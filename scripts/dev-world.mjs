@@ -25,10 +25,12 @@ const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-directory>" : "pnpm dev:world [--pack <pack-directory>]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
+const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference)" : "pnpm dev:world [--pack <pack-directory> | --example reference]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
+                     [--grant-player-move-object]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
+  --example   reference runs the fixture world for client development
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
@@ -38,6 +40,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev --pack <pack-director
   --client-origin
               a browser page's exact origin (http://localhost:5173) whose scripts may read the
               world's answers (CORS); repeat it for more. A native client needs none.
+  --grant-player-move-object
+              let the local player settle movable objects in all spaces for this run
   --safety-rule
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
@@ -55,12 +59,14 @@ async function launch() {
     const { values } = parseArgs({
       options: {
         pack: { type: "string" },
+        example: { type: "string" },
         seed: { type: "string" },
         port: { type: "string" },
         hours: { type: "string" },
         "spend-cap": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
+        "grant-player-move-object": { type: "boolean" },
         "safety-rule": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -85,8 +91,14 @@ async function launch() {
       )
         throw new Error("--spend-cap must be positive dollars with up to six decimal places");
     }
-    if (standalone && !values.pack) throw new Error("--pack is required");
-    const pack = path.resolve(values.pack ?? path.join(root, "worlds/fixture/reference"));
+    if (values.example !== undefined) {
+      if (values.pack !== undefined) throw new Error("Choose either --pack or --example");
+      if (values.example !== "reference") throw new Error("--example must be reference");
+    } else if (standalone && !values.pack) {
+      throw new Error("--pack or --example reference is required");
+    }
+    const reference = standalone ? "../examples/reference" : "worlds/fixture/reference";
+    const pack = path.resolve(values.pack ?? path.join(root, reference));
     if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
       throw new Error(`Not a world pack (no manifest.json): ${pack}`);
     const port = Number(values.port ?? 8787);
@@ -133,6 +145,7 @@ async function launch() {
       spendCapMicrousd,
       clientOrigins,
       safetyRules,
+      grantPlayerMoveObject: values["grant-player-move-object"],
       seed: values.seed,
       scenario: values.scenario,
       port,

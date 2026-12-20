@@ -6,7 +6,13 @@
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
 import { env as workerEnv } from "cloudflare:workers";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { AuthorizationRefusedError } from "@clockgrove/application";
+import {
+  ContractDecodeError,
+  decodeOpaqueId,
+  decodeRunWalk,
+  type RunInspectRequest,
+} from "@clockgrove/contracts";
 import { type DecisionAdapter, installLocalSpend } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
@@ -20,6 +26,7 @@ import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
+import { RunNotFoundError } from "../src/runs.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
@@ -73,11 +80,33 @@ function compose(env: LocalEnvironment): Promise<void> {
     ])
     .then((key) => {
       const supplied = composeRuntime(env);
+      const games = env.PRIVATE_GAMES;
       const keyring = WebCryptoKeyring.fromJson(env.ARTIFACT_KEYRING ?? "");
       injectRuntimeComposition(() => ({
         ...supplied,
         worldMcpOwner: decodeOpaqueId("principal-runtime", "PrincipalId"),
-        ...(env.PRIVATE_GAMES && { worldMcpGames: env.PRIVATE_GAMES }),
+        ...(games && {
+          worldMcpGames: games,
+          async privateRun(request: Request, { scope, entry }: RunInspectRequest) {
+            const response = await games.fetch(
+              new Request(request.url, {
+                method: "POST",
+                headers: {
+                  authorization: request.headers.get("authorization") ?? "",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ version: 1, ...scope, ...entry }),
+              }),
+            );
+            if (response.status === 403)
+              throw new AuthorizationRefusedError("private game owner required");
+            if (response.status === 404) throw new RunNotFoundError();
+            if (response.status === 400)
+              throw new ContractDecodeError("runId", "invalid private call");
+            if (response.status !== 200) throw new Error("Private game inspection failed");
+            return decodeRunWalk(await response.json());
+          },
+        }),
         mcpConfiguration: {
           secretDatabaseUrl: env.MCP_SECRET_DATABASE_URL,
           credentialKeyring: { activeVersion: "local-run", keys: new Map([["local-run", key]]) },
@@ -146,6 +175,7 @@ export default {
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
+    const games = env.PRIVATE_GAMES;
     const ledger = env.PRIVATE_LEDGER_ACCESS;
     if (
       ledger &&
@@ -155,8 +185,12 @@ export default {
       const authorization = request.headers.get("authorization");
       if (authorization) {
         const access = await ledger.fetch(new Request(request.url, { headers: { authorization } }));
-        if (access.status !== 204)
+        if (access.status !== 204) {
+          // Guests lack a runtime principal. Record the call-specific denial in their game too.
+          if (games && access.status === 403 && pathname === "/v1/runtime/runs/inspect")
+            await games.fetch(request);
           return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => access);
+        }
       }
     }
     if (spend)
@@ -165,7 +199,6 @@ export default {
           ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
           : Promise.resolve(new Response(null, { status: 405 })),
       );
-    const games = env.PRIVATE_GAMES;
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
       const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
         games.fetch(request),

@@ -256,10 +256,15 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
 }
 
 /** Fold scoped visitor records in partition order. Keep hearing evidence addressable by event ID. */
-export function replayVisitorSenses(visitor: Visitor | undefined, rows: readonly RecordRow[]) {
+export function replayVisitorSenses<Row extends RecordRow>(
+  visitor: Visitor | undefined,
+  rows: readonly Row[],
+  onChange?: (row: Row, senses: VisitorSenses) => void,
+) {
   let senses = emptyVisitorSenses;
   const hearings: Evidence[] = [];
   for (const row of rows) {
+    const before = senses;
     if (row.type !== VISITOR_HEARING) {
       decodeOpaqueId(row.attribution.principalId, "PrincipalId");
       decodeOpaqueId(row.attribution.worldMembershipId, "WorldMembershipId");
@@ -271,13 +276,14 @@ export function replayVisitorSenses(visitor: Visitor | undefined, rows: readonly
       if (transition.kind === "moved" && visitor && sameVisitor(row.attribution, visitor)) {
         senses = replayVisitorSense(senses, crossing(transition, visitor.personaId));
       }
-      continue;
+    } else {
+      const fact = decodePrivateFact(row);
+      if ("commandId" in fact)
+        hearings.push({ ...fact, eventId: decodeOpaqueId(row.eventId, "EventId") });
+      else if (fact.kind === "light-changed" || (visitor && sameVisitor(row.attribution, visitor)))
+        senses = replayVisitorSense(senses, fact);
     }
-    const fact = decodePrivateFact(row);
-    if ("commandId" in fact)
-      hearings.push({ ...fact, eventId: decodeOpaqueId(row.eventId, "EventId") });
-    else if (fact.kind === "light-changed" || (visitor && sameVisitor(row.attribution, visitor)))
-      senses = replayVisitorSense(senses, fact);
+    if (before !== senses) onChange?.(row, senses);
   }
   return { senses, hearings };
 }

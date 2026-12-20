@@ -140,7 +140,8 @@ to receive a `VisitorMapView`. A successful response echoes `version: 1`, `tenan
 `worldId`, `timelineId` and the partition's `spaceId` alongside `places`.
 
 Each place has its own `spaceId`, pack `name` and `exits` in pack order. Entering a place
-reveals its public exits. Each exit carries its `name` and a boolean `taken` that becomes
+reveals its public exits while lit. At the map’s journal cut, an unlit dark place
+keeps its space ID but shows `Darkness` and no exits. Each exit carries its `name` and a boolean `taken` that becomes
 true only after a successful crossing from this place. An exit includes `to` only when
 its destination is on the map. A return exit can therefore link to a known place
 even before the visitor takes it.
@@ -326,6 +327,17 @@ The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 `{ kind: "extinguish", target }`, where `target` is a public name or handle.
 The optional `found` list pairs each new handle with its name. Optional
 `soundChanges` lists only changes heard by the acting visitor.
+
+In worlds with sensory rules, a successful hosted look lists the standing sounds
+currently audible in the room as `sounds` in policy order. Where standing sounds
+are declared, a successful listen also returns this list at the act’s journal cut.
+An empty list means none are audible. Hosted sensory look includes `soundChanges`
+in journal order through the same sequence as the room and inventory. Each
+`{ kind, text, cause, act, eventId }` explains the change inline. The `cause`
+identifies the command, `act` names the action and `eventId` cites the private
+hearing. Reading the list leaves it intact. This grants no inspector access.
+In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
+and entities. Inventory uses the same public handles and lit groups as movement.
 
 Under the command lock, the visitor adapter selects the last transition per
 principal, membership and persona and checks each listener with `visitor_authorized`.

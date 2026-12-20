@@ -112,7 +112,7 @@ export interface RunSummary {
   readonly actorId: string;
   readonly principalId: string;
   readonly personaId: string;
-  readonly activation: "conversation_message";
+  readonly activation: "conversation_message" | "private_game_call";
   readonly inputMessageId: string;
   readonly parentRunId: string | null;
   readonly parentStep: number | null;
@@ -141,6 +141,9 @@ export interface RunBreakerTransition {
 
 export interface RunView extends RunSummary {
   readonly prompt: ProtectedPayload | null;
+  /** Private calls expose the missing ceiling and the player note length independently of text. */
+  readonly withheldReason?: ProtectedPayload["privacyClass"] | null;
+  readonly wordLength?: number | null;
   readonly steps: readonly RunStepView[];
   /** Absent when no breaker changed during the run. */
   readonly breakerTransitions?: readonly RunBreakerTransition[];

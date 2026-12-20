@@ -132,7 +132,11 @@ function run(value: unknown, path: string): RunView {
     actorId: string(v.actorId, `${path}.actorId`),
     principalId: string(v.principalId, `${path}.principalId`),
     personaId: string(v.personaId, `${path}.personaId`),
-    activation: literal(v.activation, ["conversation_message"], `${path}.activation`),
+    activation: literal(
+      v.activation,
+      ["conversation_message", "private_game_call"],
+      `${path}.activation`,
+    ),
     inputMessageId: string(v.inputMessageId, `${path}.inputMessageId`),
     parentRunId: nullable(v.parentRunId, `${path}.parentRunId`, string),
     parentStep: nullable(v.parentStep, `${path}.parentStep`, nonNegativeInteger),
@@ -148,6 +152,18 @@ function run(value: unknown, path: string): RunView {
     startedAt: string(v.startedAt, `${path}.startedAt`),
     endedAt: nullable(v.endedAt, `${path}.endedAt`, string),
     prompt: nullable(v.prompt, `${path}.prompt`, payload),
+    ...(v.withheldReason === undefined
+      ? {}
+      : {
+          withheldReason: nullable(v.withheldReason, `${path}.withheldReason`, (reason, at) =>
+            literal(reason, ["conversation", "private_cognition"] as const, at),
+          ),
+        }),
+    ...(v.wordLength === undefined
+      ? {}
+      : {
+          wordLength: nullable(v.wordLength, `${path}.wordLength`, nonNegativeInteger),
+        }),
     steps: list(v.steps, `${path}.steps`, 32, step),
     // At most 512 per run: 32 steps x 16 transitions a call (guard_breaker_transition, 0077).
     ...(v.breakerTransitions === undefined

@@ -318,16 +318,16 @@ sentence citing the event:
 
 ### Away summaries
 
-`readAwaySummary` posts scope to `/v1/runtime/away-summary`: “Summary of events”, pack-ranked `deterministic-grouping`, citing authorized events and Why/flashback scopes.
+POST `/v1/runtime/away-summary` (`readAwaySummary`, scope) returns “Summary of events”, pack-ranked `deterministic-grouping` with Why/flashback citations.
 
-Pages cover ≤100 authorized settled public events. Pass `nextAfterEventId` as `afterEventId` even after nonmaterial pages. Continuations require authorized settled unread events.
+Snapshot ≤100 authorized settled public events. Continue even empty pages via `nextAfterEventId` → `afterEventId` (authorized, settled, unread). Recheck requested/contributing scopes together before delivery.
 
-Pending (at page end), broken and expired promises need attention. Kept promises remain history. Each cites its on-page events.
+Other visitors require event-time co-location and full-detail sight/sound. Group visible movement (join/arrival/departure) per visitor/room/kind/page. List say, emote and whisper individually as routine. Same-room whispers require exact recipient principal/membership/persona instead of sensory checks.
 
-Intervals span cursor (initially genesis/fork) and visible page times, including lagging spaces. Empty endpoints coincide.
+Promises cite page events. Page-end pending, broken/expired need attention, kept remain history.
 
-One page snapshot, then delivery rechecks requested and contributing scopes together.
+Intervals span cursor (initially genesis/fork) and visible times including lagging spaces. Empty endpoints coincide.
 
-`markSummaryRead` posts `readThroughEventId` to `/v1/runtime/away-summary/read`. Only acknowledgement advances member/world/timeline cursors, accepting any unread authorized receipt across pages.
+Only `markSummaryRead` advances member/world/timeline cursors. POST any authorized unread `readThroughEventId` across pages to `/v1/runtime/away-summary/read`.
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.

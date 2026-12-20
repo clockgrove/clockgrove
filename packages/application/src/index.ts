@@ -73,7 +73,12 @@ export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
 export * from "./visitor-command.js";
-export { replayMobility, type VisitorHoldings, visitorPossession } from "./visitor-mobility.js";
+export {
+  publicVisitorInventory,
+  replayMobility,
+  type VisitorHoldings,
+  visitorPossession,
+} from "./visitor-mobility.js";
 export * from "./visitor-referee.js";
 export * from "./visitor-senses.js";
 export { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";

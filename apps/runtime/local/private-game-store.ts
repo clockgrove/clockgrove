@@ -2,10 +2,11 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { RunView } from "@clockgrove/contracts";
 import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
 
 import { type CostRow, costTotals } from "../src/cost-totals.js";
-import type { callRecord, completion } from "./private-game-calls.js";
+import { type callRecord, completion } from "./private-game-calls.js";
 
 type Call = ReturnType<typeof callRecord>;
 
@@ -54,7 +55,7 @@ export function openGameStore(directory: string, now: () => number) {
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT, completed_at INTEGER,
-      PRIMARY KEY (game_id, sequence)
+      action_id TEXT, UNIQUE (game_id, action_id), PRIMARY KEY (game_id, sequence)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_call_audit (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -103,12 +104,15 @@ export function openGameStore(directory: string, now: () => number) {
     ORDER BY active_at DESC, id DESC LIMIT ?
   `);
   const append = db.prepare(`
-    INSERT INTO game_calls (game_id, sequence, record)
-    SELECT ?, coalesce(max(sequence), 0) + 1, ? FROM game_calls WHERE game_id = ?
+    INSERT INTO game_calls (game_id, sequence, record, action_id)
+    SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM game_calls WHERE game_id = ?
     RETURNING sequence
   `);
-  function log(id: string, call: Call, response?: Response) {
-    const sequence = append.get(id, JSON.stringify(call), id)?.sequence;
+  const actionSequence = db.prepare(
+    "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
+  );
+  function log(id: string, call: Call, response?: Response, actionId: string | null = null) {
+    const sequence = append.get(id, JSON.stringify(call), actionId, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
     response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
@@ -122,6 +126,9 @@ export function openGameStore(directory: string, now: () => number) {
     "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL",
   );
   const exists = db.prepare("SELECT 1 FROM game_calls WHERE game_id = ? AND sequence = ?");
+  const prompt = db.prepare(
+    "SELECT record, completion, completed_at, owner FROM game_calls JOIN games ON games.id = game_id WHERE game_id = ? AND sequence = ?",
+  );
   const inspect = db.prepare(
     "SELECT sequence, record, completion FROM game_calls WHERE game_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
   );
@@ -206,6 +213,7 @@ export function openGameStore(directory: string, now: () => number) {
       id: string,
       owner: string,
       inspector: boolean,
+      actionId: string | null,
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
@@ -216,6 +224,11 @@ export function openGameStore(directory: string, now: () => number) {
         const player = load.get(time, id, owner);
         const prior = (player ?? (inspector ? inspectGame.get(id) : undefined))?.state;
         if (typeof prior !== "string") return;
+        if (actionId && actionSequence.get(id, actionId))
+          return Response.json(
+            { error: "duplicate-action" },
+            { status: 409, headers: { "cache-control": "no-store" } },
+          );
         const state: RecordState = JSON.parse(prior);
         // Games saved before refusal history tracked only the latest refusal.
         state.refusals ??= state.refusal ? [state.refusal] : [];
@@ -232,14 +245,22 @@ export function openGameStore(directory: string, now: () => number) {
               { status: 409, headers: { "cache-control": "no-store" } },
             );
         }
-        return log(id, call, response);
+        return log(id, call, response, actionId);
       });
     },
-    complete(id: string, owner: string, sequence: number, value: ReturnType<typeof completion>) {
+    complete(
+      id: string,
+      owner: string,
+      target: string | number,
+      value: ReturnType<typeof completion>,
+    ) {
       return access((time) => {
         if (!owns.get(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return "ok";
+        const sequence =
+          typeof target === "number" ? target : actionSequence.get(id, target)?.sequence;
+        if (typeof sequence !== "number") return "unknown-call";
+        if (finish.run(JSON.stringify(value), time, id, sequence).changes) return sequence;
         return exists.get(id, sequence) ? "call-completed" : "unknown-call";
       });
     },
@@ -283,6 +304,61 @@ export function openGameStore(directory: string, now: () => number) {
     denyInspection(id: string, viewer: string, operation: "calls" | "copy" | "costs") {
       access(() => audit.run(viewer, id, operation, "deny"));
     },
+    prompt(
+      entry: { gameId: string; callId: string },
+      viewer: string,
+      ceiling: { conversation: boolean; privateCognition: boolean } | undefined,
+    ) {
+      return access(() => {
+        const { gameId, callId } = entry;
+        const [sequence, ordinal] = callId.split(".").map(Number);
+        const row = ceiling && prompt.get(gameId, sequence!);
+        const model = row?.completion
+          ? completion(JSON.parse(String(row.completion)))?.modelCalls[ordinal! - 1]
+          : undefined;
+        if (!row || !model?.input || !ceiling) {
+          audit.run(viewer, gameId, `prompt:${callId}`, "deny");
+          return;
+        }
+        const { privacyClass, text } = model.input;
+        const withheldReason = !ceiling.conversation
+          ? "conversation"
+          : privacyClass === "private_cognition" && !ceiling.privateCognition
+            ? "private_cognition"
+            : null;
+        audit.run(viewer, gameId, `prompt:${callId}`, withheldReason ? "withheld" : "allow");
+        const { wordLength }: Call = JSON.parse(String(row.record));
+        const runId = `private:${gameId}:${callId}`;
+        // The client reports one atomic receipt. Only its completion time is authoritative.
+        const receiptTime = new Date(Number(row.completed_at)).toISOString();
+        return {
+          runId,
+          sessionId: gameId,
+          actorId: "private-game",
+          principalId: String(row.owner),
+          personaId: "private-game",
+          activation: "private_game_call",
+          inputMessageId: String(sequence),
+          parentRunId: null,
+          parentStep: null,
+          rootRunId: runId,
+          model: model.servedModel,
+          promptVersion: "1",
+          inputRevision: sequence!,
+          status: "completed",
+          outcomeCode: null,
+          turn: sequence!,
+          summary: model.feature,
+          stepCount: 0,
+          steps: [],
+          startedAt: receiptTime,
+          endedAt: receiptTime,
+          prompt: { artifactId: callId, privacyClass, text: withheldReason ? null : text },
+          withheldReason,
+          wordLength,
+        } satisfies RunView;
+      });
+    },
     inspect(id: string, principal: string, conversation: boolean, after: number, limit: number) {
       return access((time) => {
         if (!db.prepare("SELECT 1 FROM games WHERE id = ?").get(id)) return;
@@ -291,11 +367,16 @@ export function openGameStore(directory: string, now: () => number) {
           const result =
             row.completion === null
               ? { answerBytes: null, elapsedMs: null, modelCalls: [] }
-              : JSON.parse(String(row.completion));
+              : completion(JSON.parse(String(row.completion)));
+          if (!result) throw new Error("Invalid stored private game completion");
           return {
             sequence: row.sequence,
             ...call,
             ...result,
+            modelCalls: result.modelCalls.map(({ input: _input, ...metrics }, index) => ({
+              ...metrics,
+              callId: `${row.sequence}.${index + 1}`,
+            })),
             words: conversation || call.words === null ? call.words : "redacted",
           };
         });

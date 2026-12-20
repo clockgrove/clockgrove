@@ -35,6 +35,16 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 0.8.6 or later
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+`clockgrove world dev --example reference` selects the bundled copy of `worlds/fixture/reference`
+at `examples/reference` in the installed package. It accepts the same local play options,
+including `--scenario showcase`. Choose either `--example reference` or `--pack <directory>`.
+The example is a complete source pack. Copy the directory to make changes and pass the copy
+to `--pack`.
+
+The owner can add `--grant-player-move-object` at startup to let the local player
+settle objects in every space for this run. The grant is off by default.
+See [object settlement](../../../docs/protocols/runtime-world-commands.md#authority-and-readiness).
+
 The disposable CLI owner has the full `owner` role in the local world. This lets you set
 the preview budget, moderate conversations and register usage webhooks. Running a local
 world grants no roles in hosted worlds.

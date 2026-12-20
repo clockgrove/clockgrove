@@ -81,8 +81,14 @@ export class PostgreSqlRunInspector {
     this.reader = new PostgreSqlRunReader(client, artifacts);
   }
 
-  walk(input: RunInspectRequest, context: TrustedExecutionContext): Promise<RunWalk> {
+  walk(
+    input: RunInspectRequest,
+    context: TrustedExecutionContext,
+    privateWalk?: (input: RunInspectRequest) => Promise<RunWalk>,
+  ): Promise<RunWalk> {
     return this.read(input, context, async (authorization) => {
+      if (privateWalk && "runId" in input.entry && input.entry.runId.startsWith("private:"))
+        return privateWalk(input);
       const runs = await this.reader.walk(authorization, input.scope, input.entry);
       if (runs.length === 0) throw new RunNotFoundError();
       return { entry: input.entry, runs };

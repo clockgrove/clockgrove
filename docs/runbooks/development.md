@@ -110,22 +110,13 @@ Approve each dispatch (#1344).
 
 Locally (unset `CLOCKGROVE_CLOUD_ENVIRONMENT`, pass `--out <dir>`), both report `hosted only` and exit 1.
 
-The rubric pilot spends Gateway credits and can change staging. Set staging variable `PILOT_RECIPIENT_CERT` to the authorized operator’s public RSA certificate (PEM).
+The rubric pilot spends Gateway credits and can change staging. Its scored records hold private dialogue, so a hosted run stores them only in private `clockgrove/internal`. Set staging secret `PILOT_EVIDENCE_TOKEN` to a fine-grained token with Contents read and write on `clockgrove/internal` and nothing else.
 
 ```sh
 gh workflow run qualification.yml --ref main -f hosted=qualify:wave5:pilot:staging
 ```
 
-Keep the private key outside Actions. Recover hosted evidence privately (OpenSSL 3):
-
-```sh
-dir=$(mktemp -d) || exit 1
-for i in 1 2 3; do
-  openssl cms -decrypt -binary -inform DER -inkey operator.key -in "out/pilot/scored-$i.json.cms" -out "$dir/scored-$i.json" || exit 1
-done
-```
-
-On the deployed commit, run `pnpm run qualify:wave5` with one `--pilot-evidence` per recovered file. Check digests against `out/pilot/summary.json`, then delete plaintext.
+The run keeps only `pilot/summary.json` (digests, and the `stored` folder under `clockgrove/internal/evidence/rubric-pilot/<commit>/`). To check the evidence, download the three `scored-<n>.json` files from that folder, then run `pnpm run qualify:wave5` on the deployed commit with one `--pilot-evidence` per file. Check digests against the summary, then delete the copies.
 
 ### CI
 
@@ -236,20 +227,21 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
+pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |
 | --- | --- |
-| `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). The same pack and seed start the same world. Without it the pack's own seeds are used. |
+| `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
 | `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--client-origin <origin>` | An exact browser origin, such as `http://localhost:5173`, allowed to read answers through CORS (`CLIENT_ORIGINS`). Repeatable. Native clients need none. Anything but an exact origin exits 2. |
+| `--grant-player-move-object` | Grants `player` `runtime:world-move-object` across spaces for this run. |
 | `--safety-rule <name>` | Enables a safety rule (`SAFETY_RULES`), such as `adults-only-free-text-chat`. Repeatable; an unknown name exits 2 ([runtime runbook](runtime.md#trusted-token-issuers)). The owner token carries `age_verified` true and the player token does not, so the player is refused naming `ageVerified`. |
 
-**The ready line.** When the world accepts connections, the command prints one JSON line on stdout, its only stdout output. Progress and runtime logs go to stderr.
+**The ready line.** Once listening, the command emits only one JSON line on stdout. Progress and runtime logs use stderr.
 
 ```json
 {"event":"clockgrove.world.ready","version":1,"origin":"http://127.0.0.1:8787","scene":"ws://127.0.0.1:8787/v1/projection","scope":{"tenantId":"…","worldId":"…","timelineId":"…","spaceId":"fixture.neighborhood"},"spaces":["fixture.neighborhood","fixture.zz-household-store"],"pack":{"id":"clockgrove.fixture-hall","version":"1.7.0","contentHash":"…"},"seed":null,"scenario":null,"clock":{"running":false,"advance":"http://127.0.0.1:8787/v1/runtime/clock/advance"},"owner":{"principalId":"principal-runtime","credential":"…"},"player":{"principalId":"principal-player","credential":"…"},"mcp":{"anonymous":"https://mcp.fixture.clockgrove.test/anonymous","static":{"url":"https://mcp.fixture.clockgrove.test/static","token":"local-mcp-fixture-token"},"oauth":{"url":"https://mcp.fixture.clockgrove.test/oauth","issuer":"https://mcp.fixture.clockgrove.test/issuer"}}}
