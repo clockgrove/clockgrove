@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Node | 26.15.0 | Everything (`mise.toml`, `package.json` `engines`) |
 | pnpm | 12.9.1 | Everything (`packageManager`, through Corepack) |
-| PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 0.8.6 or later in 0.8, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
+| PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 1.0.x or 0.8.6+, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
 | Python 3 | any | `verify:docs` |
 | Git and Git LFS | any | LFS inputs of the checks |
 | OpenTofu | 1.13.1, on `PATH` | `infra:validate`, `infra:plan` |

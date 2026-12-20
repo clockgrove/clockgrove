@@ -992,7 +992,7 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     lockfileDigest: hash,
     bundleDigest: hash,
     schemas: ["clockgrove", "clockgrove_management"],
-    tools: { ...tools, postgres: "postgres (PostgreSQL) 18.6", pgvector: "0.8.7" },
+    tools: { ...tools, postgres: "postgres (PostgreSQL) 18.6", pgvector: "1.0.0" },
     storageLoss: {
       persistedOwners: ["world", "space", "actor-agent"],
       persistedFiles: 3,
@@ -1018,7 +1018,7 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     installed.wrangler,
   );
   for (const postgres of ["postgres (PostgreSQL) 18.6", "postgres (PostgreSQL) 18.7"]) {
-    for (const pgvector of ["0.8.6", "0.8.7", "0.8.9"]) {
+    for (const pgvector of ["0.8.6", "0.8.7", "0.8.9", "1.0.0", "1.0.3"]) {
       const observed = proof(installed);
       Object.assign(observed.tools, { postgres, pgvector });
       expect(validateNativeRecoveryProof(observed, candidate, hash).tools).toEqual({
@@ -1035,11 +1035,11 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
       "PostgreSQL 18 is required",
     );
   }
-  for (const pgvector of ["0.7.4", "0.8.5", "0.9.0"]) {
+  for (const pgvector of ["0.7.4", "0.8.5", "0.9.0", "1.1.0"]) {
     const observed = proof(installed);
     observed.tools.pgvector = pgvector;
     expect(() => validateNativeRecoveryProof(observed, candidate, hash)).toThrow(
-      "must be pgvector 0.8.x with patch >= 6",
+      "must be pgvector 1.0.x, or 0.8.6 or later in 0.8;",
     );
   }
   const earlier = { ...installed, wrangler: "4.156.2", miniflare: "5.20261102.0-beta" };

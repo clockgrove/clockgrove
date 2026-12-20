@@ -20,10 +20,13 @@ import { withSubprocessDeadline } from "../../scripts/lib/subprocess.mjs";
 
 export async function testDisposableDatabaseLifecycle() {
   for (const source of ["available pgvector extension", "installed pgvector extension"]) {
-    for (const version of ["0.8.6", "0.8.7", "0.8.9"])
+    for (const version of ["0.8.6", "0.8.7", "0.8.9", "1.0.0", "1.0.3"])
       assertSupportedPgvectorVersion(version, source);
-    for (const version of ["0.7.4", "0.8.5", "0.9.0", ""]) {
-      assertStrict.throws(() => assertSupportedPgvectorVersion(version, source), /0\.8\.x/u);
+    for (const version of ["0.7.4", "0.8.5", "0.9.0", "1.1.0", ""]) {
+      assertStrict.throws(
+        () => assertSupportedPgvectorVersion(version, source),
+        /1\.0\.x, or 0\.8\.6/u,
+      );
     }
   }
   assert(databaseTransport({}) === "socket", "socket is not the default transport");
