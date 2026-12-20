@@ -1,0 +1,126 @@
+import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
+import {
+  remembersVisitorExit,
+  type VisitorObserver,
+  type VisitorSenses,
+  visitorDark,
+  visitorItem,
+} from "@clockgrove/kernel";
+import type { GameAction, GameAnswer, PrivateGameDefinition } from "./private-game.js";
+
+type Look = Extract<GameAnswer["look"], { ok: true }>;
+type Step = { exit: string; place: string };
+
+export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
+  const rooms = new Map<SpaceId, { name: string; exits: Map<string, SpaceId> }>();
+  function record(look: Look, dark: boolean, visitor: VisitorObserver) {
+    const room = rooms.get(look.spaceId) ?? { name: look.name, exits: new Map<string, SpaceId>() };
+    if (!dark) room.name = look.name;
+    const source = policy.spaces.find(({ id }) => id === look.spaceId)!;
+    for (const exit of source.exits) {
+      if (!dark || remembersVisitorExit(policy, visitor, source, exit))
+        room.exits.set(exit.name, decodeOpaqueId(exit.to, "SpaceId"));
+    }
+    rooms.set(look.spaceId, room);
+    const crossing = visitor.senses.crossings.at(-1);
+    if (crossing?.spaceId === look.spaceId)
+      rooms.get(crossing.fromSpaceId)?.exits.set(crossing.exit, look.spaceId);
+  }
+
+  function wayBack(from: SpaceId, place: string, occurrence?: number): Step[] | null {
+    const matches = [...rooms].filter(([, room]) => room.name === place);
+    if (occurrence === undefined && matches.length !== 1) return null;
+    const destination = matches[(occurrence ?? 1) - 1]?.[0];
+    if (!destination) return null;
+    const queue = [from];
+    const via = new Map<SpaceId, { from: SpaceId; step: Step }>();
+    for (const id of queue) {
+      if (id === destination) {
+        const path: Step[] = [];
+        for (let at = id; at !== from; ) {
+          const edge = via.get(at)!;
+          path.push(edge.step);
+          at = edge.from;
+        }
+        return path.reverse();
+      }
+      for (const [name, to] of rooms.get(id)?.exits ?? []) {
+        const next = rooms.get(to);
+        if (!next || to === from || via.has(to)) continue;
+        via.set(to, { from: id, step: { exit: name, place: next.name } });
+        queue.push(to);
+      }
+    }
+    return null;
+  }
+
+  function exits(id: SpaceId) {
+    return new Set(rooms.get(id)?.exits.keys());
+  }
+  return { record, wayBack, exits };
+}
+
+export function availableActions(
+  { look, inventory, outcome }: GameAnswer,
+  exits: Set<string>,
+  perceived: ReadonlyMap<string, string>,
+  policy: PrivateGameDefinition["policy"],
+  state: PrivateGameDefinition["state"],
+  visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
+  resolves: (target: string, itemId: string) => boolean,
+  protectedItems: boolean,
+  accepts: (action: GameAction) => boolean,
+) {
+  const actions: GameAction[] = [];
+  if (!look.ok || outcome === "won") return actions;
+  function offer(action: GameAction) {
+    if (accepts(action)) actions.push(action);
+  }
+  for (const exit of exits) offer({ kind: "move", exit });
+  offer({ kind: "listen" });
+  offer({ kind: "touch" });
+
+  const carried = new Set(inventory);
+  const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
+  const local = new Set<string>(
+    state.entities
+      .filter((entity) => entity.spaceId === look.spaceId)
+      .map((entity) => entity.objectId),
+  );
+  const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);
+  const items = policy.entities.flatMap((item) => {
+    if (!local.has(item.id) || (lit && item.group)) return [];
+    const view = visitorItem(policy, visitor, item, lit);
+    if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
+      return [];
+    const held = carried.has(view.id);
+    const operand = () => {
+      if (resolves(view.id, item.id)) return view.id;
+      if (view.name.trim() === view.name && resolves(view.name, item.id))
+        return decodeOpaqueId(view.name, "ObjectId");
+      return undefined;
+    };
+    // Light commands always use visitor resolution, even in worlds with no hidden items.
+    const target = protectedItems || item.light ? operand() : undefined;
+    const id = protectedItems ? target : view.id;
+    return id ? [{ item, id, held, target }] : [];
+  });
+  for (const { item, id: objectId, held, target } of items) {
+    offer({ kind: held ? "drop" : "pickup", objectId });
+    if (item.light && target) {
+      offer({ kind: "light", target });
+      offer({ kind: "extinguish", target });
+    }
+    if (held) {
+      for (const { id: containerId } of items)
+        if (containerId !== objectId) offer({ kind: "put", objectId, containerId });
+    }
+    for (const use of item.toolUses ?? []) {
+      for (const { item: target, id: targetId } of items) {
+        if (target.visitorUses?.includes(use))
+          offer({ kind: "use", toolId: objectId, targetId, use });
+      }
+    }
+  }
+  return actions;
+}

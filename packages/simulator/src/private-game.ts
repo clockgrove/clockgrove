@@ -24,6 +24,7 @@ import {
   visitorItem,
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
+import { availableActions, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { caveGames } from "./cave-session.js";
@@ -186,6 +187,7 @@ export function createPrivateGameWorld(
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     // Kernel transitions replace state, so prior turns can share unchanged entities.
     let seen = observations();
+    let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
     let charges = 0;
     const costs: { cause: number; cost: number }[] = [];
@@ -277,16 +279,27 @@ export function createPrivateGameWorld(
     const places = new Map<number, string>();
     function remember(position: number, answer: GameAnswer) {
       if (seen.record(answer)) progress();
-      if (answer.look.ok) places.set(position, answer.look.name);
+      if (answer.look.ok) {
+        places.set(position, answer.look.name);
+        const { spaceId, state, senses } = current();
+        rooms.record(answer.look, visitorDark(policy, spaceId, state, senses), {
+          personaId,
+          senses,
+        });
+      }
       return answer;
     }
     remember(1, read());
-    function act(input: GameAction) {
+    function decide(input: GameAction) {
       const before = current();
       if (before.outcome === "won")
-        return read({ code: "won", reason: "Undo or start over to play again." });
+        return { ok: false, code: "won", reason: "Undo or start over to play again." } as const;
       if (turns.length > SCENARIO_LIMITS.steps)
-        return read({ code: "turn-limit", reason: "Undo or start over to continue." });
+        return {
+          ok: false,
+          code: "turn-limit",
+          reason: "Undo or start over to continue.",
+        } as const;
       const { kind } = input;
       let action: GameAction;
       const visitor = {
@@ -309,7 +322,7 @@ export function createPrivateGameWorld(
         case "move": {
           action = { kind, exit: input.exit };
           const route = decideVisitorAction(policy, spaceId, action, { ...visitor, state });
-          if (!route.ok) return read(route);
+          if (!route.ok) return route;
           spaceId = route.spaceId;
           if (visitorInventory(possessions, personaId).length) {
             const space = policy.spaceDefinitions.find((space) => space.id === spaceId);
@@ -319,7 +332,7 @@ export function createPrivateGameWorld(
               spaceId,
               frameId: decodeOpaqueId(space.frame.frameId, "SpatialFrameId"),
             });
-            if (!crossing.ok) return read(crossing);
+            if (!crossing.ok) return crossing;
             ({ state, possessions } = crossing);
           }
           if (route.transition?.kind === "moved")
@@ -329,15 +342,15 @@ export function createPrivateGameWorld(
         }
         case "put": {
           const object = resolve(input.objectId);
-          if (!object.ok) return read(object);
+          if (!object.ok) return object;
           const container = resolve(input.containerId);
-          if (!container.ok) return read(container);
+          if (!container.ok) return container;
           const result = decideVisitorMobility(policy, before, visitor, {
             kind: "placeInContainer",
             objectId: object.objectId,
             containerId: container.objectId,
           });
-          if (!result.ok) return read(result);
+          if (!result.ok) return result;
           ({ state, possessions } = result);
           action = { kind, objectId: input.objectId, containerId: input.containerId };
           event = {
@@ -351,7 +364,7 @@ export function createPrivateGameWorld(
         case "drop": {
           action = { kind, objectId: input.objectId };
           const target = resolve(action.objectId);
-          if (!target.ok) return read(target);
+          if (!target.ok) return target;
           const { objectId } = target;
           const containerId =
             kind === "pickup"
@@ -366,7 +379,7 @@ export function createPrivateGameWorld(
               ? { kind: "removeFromContainer", objectId, containerId }
               : { kind, objectId },
           );
-          if (!result.ok) return read(result);
+          if (!result.ok) return result;
           ({ state, possessions } = result);
           event = { kind: action.kind, objectId: target.objectId };
           break;
@@ -375,15 +388,15 @@ export function createPrivateGameWorld(
           action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
           const tool = resolve(action.toolId);
           const target = resolve(action.targetId);
-          if (!target.ok && target.code === "group") return read(target);
-          if (!tool.ok) return read(tool);
-          if (!target.ok) return read(target);
+          if (!target.ok && target.code === "group") return target;
+          if (!tool.ok) return tool;
+          if (!target.ok) return target;
           const result = decideVisitorUse(policy, before, visitor, {
             ...action,
             toolId: tool.objectId,
             targetId: target.objectId,
           });
-          if (!result.ok) return read(result);
+          if (!result.ok) return result;
           state = result.state;
           event = { kind: "use", targetId: target.objectId, use: action.use };
           break;
@@ -395,7 +408,7 @@ export function createPrivateGameWorld(
           action =
             kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
           const result = decideVisitorSense(policy, before, visitor, action);
-          if (!result.ok) return read(result);
+          if (!result.ok) return result;
           facts = result.facts;
           found = result.found;
           senses = facts.reduce(replayVisitorSense, senses);
@@ -405,6 +418,37 @@ export function createPrivateGameWorld(
         default:
           throw new Error("Unknown game action");
       }
+      return {
+        ok: true,
+        before,
+        visitor,
+        kind,
+        action,
+        event,
+        facts,
+        spaceId,
+        state,
+        senses,
+        possessions,
+        found,
+      } as const;
+    }
+    function act(input: GameAction) {
+      const result = decide(input);
+      if (!result.ok) return read(result);
+      const {
+        before,
+        visitor,
+        kind,
+        action,
+        event,
+        facts,
+        spaceId,
+        state,
+        senses,
+        possessions,
+        found,
+      } = result;
       const cause = journal.push({
         kind: "action",
         action,
@@ -500,6 +544,7 @@ export function createPrivateGameWorld(
     function startOver() {
       progress();
       seen = observations();
+      rooms = visitedRooms(policy);
       charges = 0;
       costs.length = 0;
       route = undefined;
@@ -518,6 +563,27 @@ export function createPrivateGameWorld(
       startOver,
       why,
       hint,
+      wayBack: (place: string, occurrence?: number) =>
+        rooms.wayBack(current().spaceId, place, occurrence),
+      availableActions() {
+        const before = current();
+        const { spaceId, state, senses } = before;
+        const visitor = { personaId, spaceId, senses };
+        return availableActions(
+          read(),
+          rooms.exits(spaceId),
+          seen.names,
+          policy,
+          state,
+          visitor,
+          (target, itemId) => {
+            const resolved = resolveVisitorTarget(policy, before, visitor, target);
+            return resolved.ok && resolved.objectId === itemId;
+          },
+          protectedItems,
+          (action) => decide(action).ok,
+        );
+      },
       hintCosts: () => clonePlain(costs),
       history: () =>
         journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
