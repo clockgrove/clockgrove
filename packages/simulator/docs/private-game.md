@@ -165,18 +165,25 @@ when no further hint is available.
 
 ## Play the humming stone cave
 
-The built-in cave needs no pack, model or network. Give each visitor their own session.
+Use the [fixture pack](../../../worlds/fixture/expedition/manifest.json) to create a private
+world as above. For a policy with `game.expedition`, use the issuer to open its expedition
+instead of an ordinary session. Give each visitor a separate game.
 
 ```ts
-import { createCaveSession, replayCaveSession } from "@clockgrove/simulator";
-
-const game = createCaveSession();
+const expedition = world.expedition(issuer);
+const game = expedition.start();
 game.act("take lantern");
 game.act("go mouth");
 game.act("save");
-const resumed = replayCaveSession(game.journal());
+const resumed = expedition.resume(game.journal());
 resumed.view().commands; // includes "go seep"
 ```
+
+The pack places a light at the entry and a treasure at the hazard. Commands use item
+names and exit names. Both items must be visible and distinctly named. Use plain spaces
+and items without darkness, hidden items, sounds, state conditions, mobility or object
+uses. The hazard needs one safe approach with a return passage. Bring the treasure to
+the entry to win.
 
 Bring the humming stone from the gallery to the hut. Follow the mouth, seep, stairs and
 ledge to reach the gallery. Use `light` before `take stone`. The lantern burns one of six
@@ -200,9 +207,9 @@ append records. Replay recomputes and checks each record, including control targ
 pending prompts. It checks consistency only. A host with an earlier journal can start
 a separate game from it, so never accept visitor-supplied history as authority.
 
-## Cave winnability
+## Expedition winnability
 
-`cave winnability` checks the built-in humming stone game without a pack. It explores every
+`pack winnability --pack worlds/fixture/expedition` checks the same seeded game. It explores every
 reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
 only revisit positions. The check follows edges backwards from wins to verify that every
 position, including every return to the hut after death, has a route to victory.

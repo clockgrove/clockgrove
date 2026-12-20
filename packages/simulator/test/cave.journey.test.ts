@@ -1,13 +1,28 @@
+import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import {
-  type CaveAction,
-  type CaveState,
-  caveActions,
-  caveTurn,
-  initialCaveState,
-} from "../src/cave.js";
+import type { ExpeditionAction, ExpeditionState } from "../src/index.js";
+import { loadExpedition } from "./fixtures/expedition.js";
 
-function travel(start: CaveState, ...actions: CaveAction[]) {
+const { expedition, bind, policy, issuer } = await loadExpedition();
+const { turn: caveTurn, actions: caveActions, initial: initialCaveState } = expedition;
+
+it("binds the guest and fuel supply to the selected pack policy", () => {
+  const variant = parseVisitorPolicy({
+    ...policy,
+    game: {
+      expedition: { ...policy.game!.expedition!, capacity: 3, goal: "Return to the entrance." },
+    },
+  });
+  const world = bind(variant);
+  expect(() => world.expedition({ ...issuer })).toThrow("Untrusted game issuer");
+  expect(() => world.start(issuer)).toThrow("Use the expedition session for this game");
+  const game = world.expedition(issuer).start();
+  expect(game.view()).toMatchObject({ goal: "Return to the entrance.", state: { oil: 3 } });
+  game.act("take lantern");
+  expect(game.act("light")?.state.oil).toBe(2);
+});
+
+function travel(start: ExpeditionState, ...actions: ExpeditionAction[]) {
   let state = start;
   for (const action of actions) {
     const turn = caveTurn(state, action);
@@ -20,7 +35,7 @@ function travel(start: CaveState, ...actions: CaveAction[]) {
 it("waits out an empty lantern, fills it from the seep and brings the stone home", () => {
   const start = initialCaveState();
   const mouth = travel(start, "take lantern", "light", "go mouth");
-  expect(start).toMatchObject({ lantern: "hut", oil: 6, basin: 0 });
+  expect(start).toMatchObject({ lamp: "cave.hut", oil: 6, basin: 0 });
   expect(mouth).toMatchObject({ oil: 4, basin: 1 });
   const dry = travel(mouth, "go seep", "wait", "wait", "wait");
   expect(dry).toMatchObject({ oil: 0, lit: false, basin: 3 });
@@ -43,7 +58,7 @@ it("waits out an empty lantern, fills it from the seep and brings the stone home
     "take stone",
     "go ledge",
   );
-  expect(ledge).toMatchObject({ oil: 0, lit: false, exposure: 0, stone: "carried", won: false });
+  expect(ledge).toMatchObject({ oil: 0, lit: false, exposure: 0, treasure: "carried", won: false });
   const home = caveTurn(travel(ledge, "go stairs", "go seep", "go mouth"), "go hut");
   expect(home?.state.won).toBe(true);
   expect(home?.events).toContainEqual({ kind: "win" });
@@ -64,9 +79,9 @@ it("warns twice in darkness and lets a visitor retreat and reenter safely", () =
   });
   expect(travel(last.state, "go ledge", "go gallery").exposure).toBe(1);
   expect(travel(last.state, "wait")).toMatchObject({
-    place: "hut",
-    lantern: "hut",
-    stone: "gallery",
+    place: "cave.hut",
+    lamp: "cave.hut",
+    treasure: "cave.gallery",
   });
 });
 
@@ -93,9 +108,9 @@ it("drops carried items on the ledge after two flame warnings and lets the visit
   const death = caveTurn(last.state, "wait")!;
   expect(death.events).toContainEqual({ kind: "death" });
   expect(death.state).toMatchObject({
-    place: "hut",
-    lantern: "ledge",
-    stone: "ledge",
+    place: "cave.hut",
+    lamp: "cave.ledge",
+    treasure: "cave.ledge",
     oil: 2,
     lit: false,
     exposure: 0,

@@ -1,8 +1,10 @@
 import { expect, it } from "vitest";
-import { createCaveSession, replayCaveSession } from "../src/index.js";
+import { loadExpedition } from "./fixtures/expedition.js";
+
+const { expedition } = await loadExpedition();
 
 it("restores the saved branch and its earlier undo targets after confirming replacement", () => {
-  const game = createCaveSession();
+  const game = expedition.start();
   game.act("save");
   game.act("take lantern");
   game.act("go mouth");
@@ -22,9 +24,9 @@ it("restores the saved branch and its earlier undo targets after confirming repl
   game.act("restore");
   expect(game.act("confirm")?.state).toEqual(checkpoint);
   expect(game.act("undo")?.state).toEqual({
-    place: "hut",
-    lantern: "carried",
-    stone: "gallery",
+    place: "cave.hut",
+    lamp: "carried",
+    treasure: "cave.gallery",
     oil: 6,
     lit: false,
     exposure: 0,
@@ -35,7 +37,7 @@ it("restores the saved branch and its earlier undo targets after confirming repl
 });
 
 it("requires a separate fatal confirmation and replays death, save and restore exactly", () => {
-  const game = createCaveSession();
+  const game = expedition.start();
   for (const action of [
     "take lantern",
     "go mouth",
@@ -64,19 +66,21 @@ it("requires a separate fatal confirmation and replays death, save and restore e
   game.act("cancel");
   expect(game.view()).toEqual(before);
   game.act("wait");
-  const resumed = replayCaveSession(game.journal());
+  const resumed = expedition.resume(game.journal());
   expect(resumed.view()).toEqual(game.view());
   const death = resumed.act("confirm");
   expect(death).toEqual({
+    gameId: "game-1",
+    guestId: "guest-1",
     command: "confirm",
     position: 13,
     saved: null,
     prompt: null,
     events: [{ kind: "turn", action: "wait" }, { kind: "death" }],
     state: {
-      place: "hut",
-      lantern: "ledge",
-      stone: "ledge",
+      place: "cave.hut",
+      lamp: "cave.ledge",
+      treasure: "cave.ledge",
       lit: false,
       oil: 2,
       basin: 4,
@@ -93,14 +97,14 @@ it("requires a separate fatal confirmation and replays death, save and restore e
   resumed.act("restore");
   expect(resumed.act("confirm")?.position).toBe(14);
   const journal = resumed.journal();
-  const replayed = replayCaveSession(journal);
+  const replayed = expedition.resume(journal);
   expect(replayed.journal()).toEqual(journal);
   expect(replayed.view()).toEqual(resumed.view());
   expect(replayed.act("undo")?.state).toEqual(death?.state);
   expect(replayed.act("undo")).toBeUndefined();
   expect(() =>
-    replayCaveSession(
+    expedition.resume(
       journal.map((record) => (record.position === 13 ? { ...record, events: [] } : record)),
     ),
-  ).toThrow("Inconsistent cave journal");
+  ).toThrow("Inconsistent expedition journal");
 });
