@@ -25,12 +25,13 @@ const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference)" : "pnpm dev:world [--pack <pack-directory> | --example reference]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
+const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
                      [--grant-player-move-object]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
-  --example   reference runs the fixture world for client development
+  --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
+              the non-reference Fixture World (clockgrove.test-world, the beacon hall)
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
@@ -93,12 +94,16 @@ async function launch() {
     }
     if (values.example !== undefined) {
       if (values.pack !== undefined) throw new Error("Choose either --pack or --example");
-      if (values.example !== "reference") throw new Error("--example must be reference");
+      if (!["reference", "fixture"].includes(values.example))
+        throw new Error("--example must be reference or fixture");
     } else if (standalone && !values.pack) {
-      throw new Error("--pack or --example reference is required");
+      throw new Error("--pack or --example (reference or fixture) is required");
     }
-    const reference = standalone ? "../examples/reference" : "worlds/fixture/reference";
-    const pack = path.resolve(values.pack ?? path.join(root, reference));
+    const examples = standalone
+      ? { reference: "../examples/reference", fixture: "../examples/fixture" }
+      : { reference: "worlds/fixture/reference", fixture: "worlds/fixture" };
+    const example = examples[values.example ?? "reference"];
+    const pack = path.resolve(values.pack ?? path.join(root, example));
     if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
       throw new Error(`Not a world pack (no manifest.json): ${pack}`);
     const port = Number(values.port ?? 8787);
