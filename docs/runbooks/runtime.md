@@ -934,8 +934,6 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 `pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config <world>/deploy/wrangler/<environment>.json`.
 The model sees the actor's perceptions in the member's public scene
 ([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
-`command.input` is the capability input as JSON text: structured outputs can't describe an object
-of any keys, and the provider refuses an empty schema with HTTP 400.
 `proposal_validating` checks the command against member grants and the pack's
 `clockgrove.actor-command-policy` before the owner decides
 ([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted

@@ -236,12 +236,9 @@ and scripted routes for accounting, streaming, structured output, referee attrib
 timeouts, fallback, breakers, refusals and credential isolation.
 
 `pnpm --filter @clockgrove/model-gateway test:live` requires `CLOCKGROVE_MODEL_LIVE=1`
-and a provider key (both stripped by Turbo during `pnpm test`).
-`test/production-route.journey.test.ts` prints one bounded production call's receipt.
-Pinned pricing must match any reported Vercel AI Gateway charge within 10%.
-`pnpm --filter @clockgrove/runtime test:live` sends the hosted pilot actor's own structured request
-(`test/actor-model-route.journey.test.ts`): its reply schema, gateway route and safety identifier.
-A refused request prints the provider's reason.
+and a provider key (Turbo strips both from `pnpm test`).
+`test/production-route.journey.test.ts` prints one production call's receipt; its pricing must
+match the gateway's charge within 10%. The runtime's `test:live` sends the hosted actor's request.
 
 ## Transcription
 
