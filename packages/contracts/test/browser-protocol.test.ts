@@ -591,7 +591,9 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
     mark: 2,
     reason: "The tool left a mark on the target.",
   };
-  for (const visitorReferee of [decision, marked]) {
+  const discovery = { ...decision, changed: true, reason: "You discovered something." };
+  const refusal = { ...decision, code: "state-condition", reason: "The pebble must hum." };
+  for (const visitorReferee of [decision, marked, discovery, refusal]) {
     expect(decodeRecordedWhy({ ...cited, visitorReferee }).visitorReferee).toEqual(visitorReferee);
     expect(() => decodeRecordedWhy({ ...why, visitorReferee })).toThrow(ContractDecodeError);
   }
@@ -599,6 +601,10 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
     { ...decision, eventId: "another" },
     { ...decision, mark: 1 },
     { ...decision, changed: true },
+    { ...decision, code: "private" },
+    { ...discovery, confirmed: true },
+    { ...discovery, code: "state-condition" },
+    { ...discovery, objectId: "private" },
     { ...marked, mark: 4 },
     { ...decision, disclosure: { ...decision.disclosure, voiceMode: "canonical" } },
     { ...decision, disclosure: { ...decision.disclosure, text: "Decision" } },

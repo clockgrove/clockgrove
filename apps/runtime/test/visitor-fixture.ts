@@ -1,4 +1,8 @@
-import { allowDecision, executeWorldCommand } from "@clockgrove/application";
+import {
+  allowDecision,
+  executeWorldCommand,
+  type WorldCommandPorts,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
@@ -22,20 +26,23 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-type VisitorVariant = "sight" | "sound" | "sensory-targets" | "dark";
+type VisitorVariant = "sight" | "sound" | "sensory-targets" | "dark" | "pebble-day" | "pebble-dark";
 
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
-  if (variant === "sensory-targets" || variant === "dark") {
+  const pebble = variant === "pebble-day" || variant === "pebble-dark";
+  if (variant === "sensory-targets" || variant === "dark" || pebble) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
-      ...(variant === "dark" && {
+      ...((variant === "dark" || variant === "pebble-dark") && {
         spaces: visitors.spaces.map((space) =>
           space.id === "beacon.hall" ? { ...space, dark: true, lights: ["beacon.gallery"] } : space,
         ),
+      }),
+      ...(variant === "dark" && {
         standingSounds: Array.from({ length: soundCount }, (_, index) => ({
           id: index ? `hum-${index}` : "hum",
           spaceId: "beacon.tower",
@@ -46,7 +53,40 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
           returned: index ? `Tone ${index} returns.` : "The hum returns.",
         })),
       }),
+      ...(pebble && {
+        standingSounds: [
+          {
+            id: "hum",
+            entityId: "beacon.axe-01",
+            radius: 0,
+            silentWhenLit: true,
+            description: "A low hum.",
+            stopped: "The hum stops.",
+            returned: "The hum returns.",
+          },
+        ],
+        stateConditions: [
+          {
+            entityId: "beacon.axe-01",
+            state: "found",
+            actions: ["touch", "referee"],
+            dark: true,
+            soundId: "hum",
+            reason: "The pebble must hum in the dark.",
+          },
+        ],
+      }),
       entities: visitors.entities.map((item) => {
+        if (pebble) {
+          return item.id === "beacon.axe-01"
+            ? {
+                ...item,
+                name: "Humming pebble",
+                description: "A smooth, vibrating stone.",
+                discoverBy: "touch",
+              }
+            : item;
+        }
         if (variant === "dark") {
           if (item.id === "beacon.hammer") return { ...item, light: true };
           if (item.id === "beacon.axe-01") return { ...item, discoverBy: "listen" };
@@ -78,7 +118,11 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
   return source;
 }
 
-export async function visitorFixture(fixture: DatabaseFixture, variant?: VisitorVariant) {
+export async function visitorFixture(
+  fixture: DatabaseFixture,
+  variant?: VisitorVariant,
+  referee?: WorldCommandPorts["referee"],
+) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
   const packed = await packWorld(source);
@@ -177,6 +221,7 @@ export async function visitorFixture(fixture: DatabaseFixture, variant?: Visitor
               },
             },
           }),
+          ...(referee && { referee }),
           visitors: {
             policy,
             spaceDefinitions: validated.value.spaces,

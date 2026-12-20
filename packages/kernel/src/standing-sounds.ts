@@ -1,6 +1,6 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { reachesLight } from "./visitor-senses.js";
+
 import type { VisitorMap } from "./visitors.js";
 
 export interface StandingSound {
@@ -76,6 +76,29 @@ function silent(
     (!policy.spaces.find((space) => space.id === origin)?.dark ||
       reachesLight(policy, origin, burning))
   );
+}
+
+export function reachesLight(
+  policy: Pick<VisitorMap, "spaces">,
+  spaceId: string,
+  sources: ReadonlySet<string>,
+) {
+  return (
+    sources.has(spaceId) ||
+    policy.spaces.some((s) => sources.has(s.id) && s.lights?.includes(spaceId))
+  );
+}
+
+export function standingSoundActive(
+  policy: SoundMap,
+  id: string,
+  state: WorldState,
+  burning: ReadonlySet<string>,
+) {
+  const sound = policy.standingSounds?.find((sound) => sound.id === id);
+  if (!sound) return false;
+  const origin = source(sound, state);
+  return origin !== undefined && !silent(policy, sound, origin, burning);
 }
 
 export function audibleStandingSounds(

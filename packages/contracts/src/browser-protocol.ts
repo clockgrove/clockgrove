@@ -1582,12 +1582,50 @@ export function decodePublicVisitorUse(value: unknown): PublicVisitorUse {
   };
 }
 
+const refereeRefusalCodes = [
+  "state-condition",
+  "no-effect",
+  "not-offered",
+  "not-joined",
+  "entry-denied",
+  "unknown-target",
+  "group",
+  "unknown-use",
+  "same-object",
+  "tool-unreachable",
+  "target-unreachable",
+  "tool-unsupported",
+  "target-unsupported",
+  "policy-denied",
+  "missing-physics",
+  "unusable",
+  "already-opened",
+  "unavailable",
+  "timeout",
+  "rate_limited",
+  "refused",
+  "request_rejected",
+  "invalid_output",
+  "budget_exceeded",
+  "spend-cap-reached",
+  "input_too_large",
+  "cancelled",
+] as const;
+
+const discoveryReason = "You discovered something.";
+
 export type PublicVisitorReferee = {
   readonly eventId: EventId;
   readonly reason: string;
   readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" };
 } & (
-  | { readonly changed: false }
+  | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] }
+  | {
+      readonly changed: true;
+      readonly reason: typeof discoveryReason;
+      readonly mark?: never;
+      readonly confirmed?: never;
+    }
   | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true }
 );
 
@@ -1597,7 +1635,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   exactKeys(
     v,
     ["eventId", "changed", "reason", "disclosure"],
-    v.changed === true ? ["mark", "confirmed"] : [],
+    v.changed === true ? ["mark", "confirmed"] : ["code"],
     path,
   );
   const disclosure = record(v.disclosure, `${path}.disclosure`);
@@ -1610,8 +1648,21 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
       text: literal(disclosure.text, ["AI referee decision"], `${path}.disclosure.text`),
     },
   };
-  if (v.changed === false) return { ...outcome, changed: false };
+  if (v.changed === false)
+    return {
+      ...outcome,
+      changed: false,
+      ...(Object.hasOwn(v, "code")
+        ? { code: literal(v.code, refereeRefusalCodes, `${path}.code`) }
+        : {}),
+    };
   if (v.changed !== true) throw new ContractDecodeError(`${path}.changed`, "expected a boolean");
+  if (!Object.hasOwn(v, "mark") && !Object.hasOwn(v, "confirmed"))
+    return {
+      ...outcome,
+      changed: true,
+      reason: literal(v.reason, [discoveryReason], `${path}.reason`),
+    };
   if (v.mark !== 1 && v.mark !== 2 && v.mark !== 3)
     throw new ContractDecodeError(`${path}.mark`, "expected a mark grade from 1 to 3");
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };

@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
+import { reachesLight, standingSoundActive } from "./standing-sounds.js";
 import type { VisitorMap, VisitorTransition } from "./visitors.js";
 
 type Discovery = {
@@ -104,17 +105,6 @@ export function visitorDark(
 ) {
   if (!policy.spaces.find((s) => s.id === spaceId)?.dark) return false;
   return !state || !reachesLight(policy, spaceId, new Set(burningSpaces(state, senses)));
-}
-
-export function reachesLight(
-  policy: Pick<VisitorMap, "spaces">,
-  spaceId: string,
-  sources: ReadonlySet<string>,
-) {
-  return (
-    sources.has(spaceId) ||
-    policy.spaces.some((s) => sources.has(s.id) && s.lights?.includes(spaceId))
-  );
 }
 
 type Item = VisitorMap["entities"][number];
@@ -243,6 +233,56 @@ export function resolveVisitorTarget(
   return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
 }
 
+type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
+
+export function visitorConditionDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  senses: VisitorSenses = emptyVisitorSenses,
+  rule: Condition,
+  action: NonNullable<Condition["actions"]>[number],
+) {
+  if (
+    (rule.actions && !rule.actions.includes(action)) ||
+    (rule.state === "found" &&
+      !rule.actions &&
+      policy.entities.find((item) => item.id === rule.entityId)?.discoverBy !== action) ||
+    (rule.dark !== undefined && visitorDark(policy, spaceId, state, senses) !== rule.dark) ||
+    (rule.soundId !== undefined &&
+      !standingSoundActive(policy, rule.soundId, state, new Set(burningSpaces(state, senses))))
+  )
+    return { ok: false, code: "state-condition", reason: rule.reason } as const;
+  return undefined;
+}
+
+export function visitorDiscoveryCandidates(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+) {
+  const local = reachable(policy, current, visitor);
+  if (!local) return;
+  const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+  const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
+    [];
+  for (const [index, item] of policy.entities.entries()) {
+    if (!item.discoverBy || (lit && item.group)) continue;
+    const entity = local.get(item.id);
+    if (!entity || discovered(visitor, item.id)) continue;
+    const rule = policy.stateConditions?.find(
+      (row) => row.entityId === item.id && row.state === "found",
+    );
+    const fact: Discovery = {
+      kind: "discovered",
+      personaId: visitor.personaId,
+      objectId: entity.objectId,
+    };
+    candidates.push({ item, fact, rule, thing: `hidden-${index + 1}` });
+  }
+  return candidates;
+}
+
 type SensoryAction =
   | { readonly kind: "listen" | "touch" }
   | { readonly kind: "light" | "extinguish"; readonly target: string };
@@ -271,19 +311,28 @@ export function decideVisitorSense(
     if (senses.burning.includes(objectId) !== burning)
       facts.push({ kind: "light-changed", personaId, objectId, burning });
   } else {
-    const local = reachable(policy, current, visitor);
-    if (!local) return unknown;
-    const lit = !visitorDark(policy, spaceId, current.state, senses);
-    for (const item of policy.entities) {
-      const entity = local.get(item.id);
-      if (
-        !entity ||
-        item.discoverBy !== action.kind ||
-        discovered(visitor, item.id) ||
-        (lit && item.group)
-      )
-        continue;
-      facts.push({ kind: "discovered", personaId, objectId: entity.objectId });
+    const candidates = visitorDiscoveryCandidates(policy, current, visitor);
+    if (!candidates) return unknown;
+    const applicable = candidates.filter(({ item, rule }) =>
+      rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
+    );
+    if (!applicable.length) {
+      const refusal = candidates.find(({ rule }) => rule)?.rule;
+      if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
+    }
+    for (const { item, fact, rule } of applicable) {
+      if (rule) {
+        const denial = visitorConditionDenial(
+          policy,
+          current.state,
+          spaceId,
+          senses,
+          rule,
+          action.kind,
+        );
+        if (denial) return denial;
+      }
+      facts.push(fact);
       found.push({ id: decodeOpaqueId(handle(policy, item), "ObjectId"), name: item.name });
     }
   }

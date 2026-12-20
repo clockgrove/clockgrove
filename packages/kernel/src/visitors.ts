@@ -18,6 +18,14 @@ interface Description {
 
 /** Public fields of a validated pack visitor policy. */
 export interface VisitorMap {
+  readonly stateConditions?: readonly {
+    readonly entityId: string;
+    readonly state: "found" | "marked" | "broken" | "opened" | "consumed";
+    readonly actions?: readonly (ObjectUse | "listen" | "touch" | "referee")[];
+    readonly dark?: boolean;
+    readonly soundId?: string;
+    readonly reason: string;
+  }[];
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly entrySpaceId: string;

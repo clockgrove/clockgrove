@@ -1564,14 +1564,16 @@ function runKernel(
             spaceId,
             next.simulationTime,
             undefined,
-            settled.outcome.changed
-              ? { ...settlement, action: { kind: "referee", after: next } }
-              : undefined,
+            "discovery" in settled
+              ? { ...settlement, action: { kind: "referee", discovery: settled.discovery } }
+              : transition
+                ? { ...settlement, action: { kind: "referee", after: next } }
+                : undefined,
             lifecycle,
           ),
           referee: settled.evidence,
         };
-        if (!settled.outcome.changed || append.outcome === "rejected") return append;
+        if (!transition || append.outcome === "rejected") return append;
         if (lifecycle.length && perception)
           return {
             ...append,

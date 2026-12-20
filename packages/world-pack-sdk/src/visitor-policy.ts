@@ -53,6 +53,18 @@ interface StandingSound {
   readonly returned: string;
 }
 
+const states = ["found", "marked", "broken", "opened", "consumed"] as const;
+const actions = ["listen", "touch", "referee", ...uses] as const;
+
+interface StateCondition {
+  readonly entityId: string;
+  readonly state: (typeof states)[number];
+  readonly actions?: readonly (typeof actions)[number][];
+  readonly dark?: boolean;
+  readonly soundId?: string;
+  readonly reason: string;
+}
+
 export interface VisitorPolicy {
   readonly type: typeof VISITOR_POLICY_TYPE;
   readonly schemaVersion: 1;
@@ -64,6 +76,7 @@ export interface VisitorPolicy {
     readonly denyEntry?: string;
   })[];
   readonly game?: PrivateGameRules;
+  readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly entities: readonly VisitorEntity[];
@@ -82,15 +95,15 @@ function unique(value: unknown, path: string, seen: Set<string>): string {
   return key;
 }
 
-function useList(value: unknown, path: string, allowed: readonly ObjectUse[] = uses): ObjectUse[] {
+function actionList<T extends string>(value: unknown, path: string, allowed: readonly T[]): T[] {
   const entries = list(value, path);
-  if (!entries.length) fail("INVALID_POLICY", path, "expected at least one use");
+  if (!entries.length) fail("INVALID_POLICY", path, "expected at least one action");
   const seen = new Set<string>();
   return entries.map((item, i) => {
     const at = `${path}[${i}]`;
     const name = unique(item, at, seen);
     const use = allowed.find((verb) => verb === name);
-    if (!use) fail("INVALID_POLICY", at, "unknown use or use unavailable on this target");
+    if (!use) fail("INVALID_POLICY", at, "unknown action or action unavailable on this target");
     return use;
   });
 }
@@ -188,6 +201,53 @@ function sounds(
   });
 }
 
+function stateConditions(
+  value: unknown,
+  path: string,
+  entities: readonly VisitorEntity[],
+  standingSounds: readonly StandingSound[],
+): StateCondition[] {
+  const targets = new Map(entities.map((entity) => [entity.id, entity]));
+  const soundIds = new Set(standingSounds.map((sound) => sound.id));
+  const seen = new Set<string>();
+  return list(value, path).map((item, i) => {
+    const at = `${path}[${i}]`;
+    const row = exact(
+      item,
+      ["entityId", "state", "reason"],
+      ["actions", "dark", "soundId"],
+      at,
+      "INVALID_POLICY",
+    );
+    const entityId = text(row.entityId, `${at}.entityId`, "INVALID_POLICY");
+    const target = targets.get(entityId);
+    if (!target) fail("INVALID_POLICY", `${at}.entityId`, "expected a listed entity");
+    const state = states.find((name) => name === row.state);
+    if (!state) fail("INVALID_POLICY", `${at}.state`, "unknown visitor state");
+    if (state === "found" && !target.discoverBy)
+      fail("INVALID_POLICY", `${at}.state`, "found requires discoverBy");
+    unique(`${state}:${entityId}`, at, seen);
+    const soundId = Object.hasOwn(row, "soundId")
+      ? text(row.soundId, `${at}.soundId`, "INVALID_POLICY")
+      : undefined;
+    if (soundId && !soundIds.has(soundId))
+      fail("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
+    const reason = text(row.reason, `${at}.reason`, "INVALID_POLICY");
+    if (reason.includes("\0") || /\p{Cs}/u.test(reason))
+      fail("INVALID_POLICY", `${at}.reason`, "jsonb holds no NUL or unpaired surrogate");
+    return {
+      entityId,
+      state,
+      ...(Object.hasOwn(row, "actions")
+        ? { actions: actionList(row.actions, `${at}.actions`, actions) }
+        : {}),
+      ...(Object.hasOwn(row, "dark") ? { dark: flag(row.dark, `${at}.dark`) } : {}),
+      ...(soundId && { soundId }),
+      reason,
+    };
+  });
+}
+
 function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
   const routes = new Map(
     spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
@@ -219,7 +279,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility", "eventPhrasing", "standingSounds", "game"],
+    ["mobility", "eventPhrasing", "standingSounds", "stateConditions", "game"],
     path,
     "INVALID_POLICY",
   );
@@ -293,7 +353,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "INVALID_POLICY",
     );
     const targetUses = Object.hasOwn(entity, "targetUses")
-      ? useList(entity.targetUses, `${at}.targetUses`)
+      ? actionList(entity.targetUses, `${at}.targetUses`, uses)
       : undefined;
     return {
       ...description(entity, at, entityIds),
@@ -305,7 +365,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         ? { group: text(entity.group, `${at}.group`, "INVALID_POLICY") }
         : {}),
       ...(Object.hasOwn(entity, "toolUses")
-        ? { toolUses: useList(entity.toolUses, `${at}.toolUses`) }
+        ? { toolUses: actionList(entity.toolUses, `${at}.toolUses`, uses) }
         : {}),
       ...(targetUses ? { targetUses } : {}),
       ...(Object.hasOwn(entity, "irreversible")
@@ -313,7 +373,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         : {}),
       ...(Object.hasOwn(entity, "irreversibleUses")
         ? {
-            irreversibleUses: useList(
+            irreversibleUses: actionList(
               entity.irreversibleUses,
               `${at}.irreversibleUses`,
               targetUses ?? [],
@@ -321,7 +381,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
           }
         : {}),
       ...(Object.hasOwn(entity, "visitorUses")
-        ? { visitorUses: useList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
+        ? { visitorUses: actionList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),
     };
   });
@@ -355,6 +415,16 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     spaces,
     entities,
     ...(standingSounds && { standingSounds }),
+    ...(Object.hasOwn(policy, "stateConditions")
+      ? {
+          stateConditions: stateConditions(
+            policy.stateConditions,
+            `${path}.stateConditions`,
+            entities,
+            standingSounds ?? [],
+          ),
+        }
+      : {}),
     ...(Object.hasOwn(policy, "game")
       ? {
           game: parseGame(

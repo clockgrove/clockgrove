@@ -6,8 +6,17 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
-import type { VisitorSenses } from "./visitor-senses.js";
-import { decideVisitorUse, replayVisitorUse, type VisitorUseTransition } from "./visitor-use.js";
+import {
+  type VisitorSenses,
+  visitorConditionDenial,
+  visitorDiscoveryCandidates,
+} from "./visitor-senses.js";
+import {
+  replayVisitorUse,
+  type VisitorUseTransition,
+  visitorUseDenial,
+  visitorUseLimit,
+} from "./visitor-use.js";
 import type { VisitorMap } from "./visitors.js";
 
 export type RefereeTransition = Omit<VisitorUseTransition, "use"> & { readonly killed?: true };
@@ -68,20 +77,29 @@ function proposedGrade(proposal: unknown) {
   return undefined;
 }
 
-export function decideVisitorReferee(
+interface Visitor {
+  readonly personaId: WorldPersonaId;
+  readonly spaceId: SpaceId | null;
+  readonly senses: VisitorSenses;
+}
+
+type Pair = { readonly toolId: ObjectId; readonly targetId: ObjectId };
+type Strike = Extract<ReturnType<typeof visitorUseLimit>, { ok: true }>;
+
+function unchangedStrike(state: WorldState, reason: string, code?: "state-condition") {
+  return { changed: false, state, reason, ...(code && { code }) } as const;
+}
+
+function ruleStrike(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: {
-    readonly personaId: WorldPersonaId;
-    readonly spaceId: SpaceId | null;
-    readonly senses: VisitorSenses;
-  },
-  pair: { readonly toolId: ObjectId; readonly targetId: ObjectId },
-  eventId: EventId,
+  visitor: Visitor,
+  limit: Strike,
   proposal: unknown,
   lifecycle?: LifecyclePolicy,
 ) {
-  const unchanged = (reason: string) => ({ changed: false, reason, state: current.state }) as const;
+  const unchanged = (reason: string, code?: "state-condition") =>
+    unchangedStrike(current.state, reason, code);
   const destructive =
     proposal &&
     typeof proposal === "object" &&
@@ -94,9 +112,7 @@ export function decideVisitorReferee(
       : undefined;
   const mark = destructive ? 3 : proposedGrade(proposal);
   if (!mark) return unchanged("That action has no supported effect here.");
-  const { toolId, targetId } = pair;
-  const limit = decideVisitorUse(policy, current, visitor, { toolId, targetId, use: "strike" });
-  if (!limit.ok) return unchanged(limit.reason);
+  const { toolId, targetId } = limit.transition;
   const target = current.state.entities.find((e) => e.objectId === targetId);
   const previous = target?.useCondition;
   if (destructive === "destroy" && (!limit.transition.condition.broken || target?.needs))
@@ -130,13 +146,119 @@ export function decideVisitorReferee(
     condition: {
       ...previous,
       mark,
-      damageEventId: eventId,
       ...(destructive === "destroy" && { broken: true }),
     },
+  };
+  const denial = visitorUseDenial(policy, current.state, visitor.senses, previous, {
+    ...transition,
+    use: "strike",
+  });
+  if (denial) return unchanged(denial.reason, denial.code);
+  return { changed: true, transition } as const;
+}
+
+export function decideVisitorReferee(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Visitor,
+  pair: Pair,
+  eventId: EventId,
+  proposal: unknown,
+  lifecycle?: LifecyclePolicy,
+) {
+  const limit = visitorUseLimit(policy, current, visitor, { ...pair, use: "strike" });
+  if (!limit.ok) return unchangedStrike(current.state, limit.reason);
+  const result = ruleStrike(policy, current, visitor, limit, proposal, lifecycle);
+  if (!result.changed) return result;
+  const transition = {
+    ...result.transition,
+    condition: { ...result.transition.condition, damageEventId: eventId },
   };
   return {
     changed: true,
     transition,
     state: replayVisitorReferee(current.state, transition),
   } as const;
+}
+
+const strikes = [
+  { kind: "mark", grade: 1 },
+  { kind: "mark", grade: 2 },
+  { kind: "mark", grade: 3 },
+  { kind: "destroy" },
+  { kind: "kill" },
+] as const;
+
+export function visitorRefereeChoices(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Visitor,
+  pair: Pair,
+  lifecycle?: LifecyclePolicy,
+) {
+  const limit = visitorUseLimit(policy, current, visitor, { ...pair, use: "strike" });
+  if (!limit.ok) return limit;
+  const { spaceId } = limit.transition;
+  const conditionsFor = (id: string, thing: string) =>
+    (policy.stateConditions ?? [])
+      .filter((rule) => rule.entityId === id)
+      .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
+  const conditions = conditionsFor(pair.targetId, "target");
+  const offers: ((typeof strikes)[number] | { kind: "found"; thing: string })[] = strikes.filter(
+    (proposal) => ruleStrike(policy, current, visitor, limit, proposal, lifecycle).changed,
+  );
+  for (const { thing, rule } of visitorDiscoveryCandidates(policy, current, {
+    ...visitor,
+    spaceId,
+  }) ?? []) {
+    if (!rule) continue;
+    conditions.push(...conditionsFor(rule.entityId, thing));
+    if (!visitorConditionDenial(policy, current.state, spaceId, visitor.senses, rule, "referee"))
+      offers.push({ kind: "found", thing });
+  }
+  return { ok: true, spaceId, conditions, offers } as const;
+}
+
+export function decideVisitorRefereeFound(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Visitor,
+  proposal: unknown,
+) {
+  if (
+    !proposal ||
+    typeof proposal !== "object" ||
+    !("kind" in proposal) ||
+    proposal.kind !== "found"
+  )
+    return;
+  const invalid = {
+    changed: false,
+    code: "no-effect",
+    reason: "That action has no supported effect here.",
+  } as const;
+  const { spaceId, senses } = visitor;
+  if (
+    !spaceId ||
+    Array.isArray(proposal) ||
+    !("thing" in proposal) ||
+    !Object.hasOwn(proposal, "kind") ||
+    !Object.hasOwn(proposal, "thing") ||
+    Object.keys(proposal).length !== 2
+  )
+    return invalid;
+  const candidate = visitorDiscoveryCandidates(policy, current, { ...visitor, spaceId })?.find(
+    ({ thing }) => thing === proposal.thing,
+  );
+  if (!candidate?.rule) return invalid;
+  const denial = visitorConditionDenial(
+    policy,
+    current.state,
+    spaceId,
+    senses,
+    candidate.rule,
+    "referee",
+  );
+  if (denial) return { changed: false, code: denial.code, reason: denial.reason } as const;
+  return { changed: true, fact: candidate.fact } as const;
 }

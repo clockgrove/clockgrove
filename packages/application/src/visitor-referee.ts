@@ -2,13 +2,14 @@ import type { EventId, ObjectId, PrincipalId, SpaceId } from "@clockgrove/contra
 import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorReferee,
-  decideVisitorUse,
+  decideVisitorRefereeFound,
   type MobilityState,
   type RefereeTransition,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
   type VisitorMap,
   type VisitorObserver,
+  visitorRefereeChoices,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
@@ -51,12 +52,12 @@ interface Receipt {
 
 type Reply = { readonly record: Receipt } & (
   | { readonly status: "completed"; readonly value: { readonly proposal: unknown } }
-  | { readonly status: "failed" }
+  | { readonly status: "failed"; readonly code?: string; readonly rejectedProposal?: unknown }
 );
 
 /** The caller resolves visitor-facing handles before passing canonical IDs here. */
 export function prepareVisitorReferee(
-  { policy, current, visitor }: Context,
+  { policy, current, visitor, lifecycle }: Context,
   call: { readonly alias: string; readonly callId: string; readonly action: string },
   pair?: Pair,
 ) {
@@ -72,7 +73,7 @@ export function prepareVisitorReferee(
     return { ok: false, reason: "Describe your action in 1 to 512 characters." } as const;
   if (!pair) return { ok: false, reason: "Choose a tool and a target within reach." } as const;
   const { toolId, targetId } = pair;
-  const eligible = decideVisitorUse(policy, current, visitor, { toolId, targetId, use: "strike" });
+  const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (!eligible.ok) return eligible;
   const description = (id: ObjectId) => {
     const item = policy.entities.find((item) => item.id === id)!;
@@ -89,7 +90,11 @@ export function prepareVisitorReferee(
       worldId,
       principalId: visitor.principalId,
       personaId: visitor.personaId,
-      spaceId: eligible.transition.spaceId,
+      spaceId: eligible.spaceId,
+      ...(eligible.conditions.length && {
+        conditions: eligible.conditions,
+        offers: eligible.offers,
+      }),
       tool: description(toolId),
       target: description(targetId),
     },
@@ -143,11 +148,11 @@ export function settleVisitorReferee(
 
   const evidence = { action: request.action, pair, receipt: record };
   const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
-  const unchanged = (reason: string) =>
+  const unchanged = (reason: string, code?: string) =>
     ({
       state,
       evidence,
-      outcome: { changed: false, reason, disclosure },
+      outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
         transition: null,
         revision: state.revision.toString(),
@@ -156,17 +161,61 @@ export function settleVisitorReferee(
     }) as const;
   if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
     return unchanged("The scene changed before the action could take effect.");
-  if (reply.status === "failed") return unchanged("The referee could not decide this action.");
-  const result = decideVisitorReferee(
-    policy,
-    current,
-    visitor,
-    pair,
-    eventId,
-    reply.value.proposal,
-    lifecycle,
-  );
-  if (!result.changed) return unchanged(result.reason);
+  const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
+  if (reply.status === "failed") {
+    const proposal = reply.rejectedProposal;
+    if (reply.code === "invalid_output" && request.conditions && proposal) {
+      const ruling =
+        decideVisitorRefereeFound(policy, current, visitor, proposal) ??
+        decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
+      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code);
+    }
+    return unchanged("The referee could not decide this action.", reply.code);
+  }
+
+  const { proposal } = reply.value;
+  const discovery = decideVisitorRefereeFound(policy, current, visitor, proposal);
+  if (discovery) {
+    if (!discovery.changed) return unchanged(discovery.reason, discovery.code);
+    const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
+    if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
+    if (
+      !request.offers?.some(
+        (offer) =>
+          offer.kind === "found" &&
+          proposal &&
+          typeof proposal === "object" &&
+          "thing" in proposal &&
+          proposal.thing === offer.thing,
+      )
+    )
+      return notOffered();
+    return {
+      state,
+      evidence,
+      discovery: discovery.fact,
+      outcome: { changed: true, reason: "You discovered something.", disclosure },
+      effect: {
+        transition: null,
+        revision: state.revision.toString(),
+        simulationTime: state.simulationTime.toString(),
+      },
+    } as const;
+  }
+  const result = decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
+  if (!result.changed) return unchanged(result.reason, result.code);
+  if (
+    request.offers &&
+    !request.offers.some(
+      (offer) =>
+        proposal &&
+        typeof proposal === "object" &&
+        "kind" in proposal &&
+        offer.kind === proposal.kind &&
+        (offer.kind !== "mark" || ("grade" in proposal && proposal.grade === offer.grade)),
+    )
+  )
+    return notOffered();
   const { personaId: _persona, ...transition } = result.transition;
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {

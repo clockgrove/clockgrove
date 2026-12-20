@@ -24,6 +24,7 @@ import {
   replayPartition,
   replayRecordedReferee,
   settleVisitorReferee,
+  settleVisitorSenses,
   VISITOR_REFEREE,
   type WorldCommandAppend,
 } from "../src/index.js";
@@ -108,6 +109,66 @@ const reply = {
   value: { proposal: { kind: "mark", grade: 1 } },
 } as const;
 const eventId = "decision" as EventId;
+
+it("checks the original offer and current light before recording a private discovery", () => {
+  const reason = "Only in darkness.";
+  const hidden: VisitorMap = {
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: true })),
+    entities: [
+      ...policy.entities,
+      { id: "witness", name: "Bell", description: "Brass", discoverBy: "touch" },
+    ],
+    stateConditions: [
+      { entityId: "witness", state: "found", dark: true, actions: ["referee"], reason },
+    ],
+  };
+  const dark = { ...context, policy: hidden };
+  const lit = {
+    ...dark,
+    visitor: { ...visitor, senses: { ...visitor.senses, burning: [pair.toolId] } },
+  };
+  const offered = prepareVisitorReferee(dark, call, pair);
+  const withheld = prepareVisitorReferee(lit, call, pair);
+  if (!offered.ok || !withheld.ok) throw new Error("Expected two eligible requests");
+  const proposal = { kind: "found", thing: "hidden-3" };
+  const answer = { ...reply, value: { proposal } };
+  expect(offered.request.offers).toContainEqual(proposal);
+  expect(withheld.request.offers).not.toContainEqual(proposal);
+  expect(settleVisitorReferee(lit, offered, answer, eventId).outcome).toMatchObject({
+    changed: false,
+    code: "state-condition",
+    reason,
+  });
+  expect(settleVisitorReferee(dark, withheld, answer, eventId).outcome).toMatchObject({
+    changed: false,
+    code: "not-offered",
+  });
+  const settled = settleVisitorReferee(dark, offered, answer, eventId);
+  if (!("discovery" in settled)) throw new Error(settled.outcome.reason);
+  expect(settled.state).toBe(state);
+  expect(settled.effect).toEqual({ transition: null, revision: "7", simulationTime: "100" });
+  const sensory = settleVisitorSenses({
+    ...dark,
+    ...visitor,
+    worldMembershipId: "member" as WorldMembershipId,
+    commandId: "find" as CommandId,
+    firstEventIndex: 1,
+    listeners: [],
+    action: { kind: "referee", discovery: settled.discovery },
+  });
+  expect(sensory).toMatchObject({
+    found: [{ id: "visitor-object-2", name: "Bell" }],
+    events: [
+      {
+        type: "visitor.sense",
+        eventId: "find:event:1",
+        privacyClass: "operator_evidence",
+        payload: { kind: "discovered", personaId: "ada", objectId: "witness" },
+      },
+    ],
+  });
+});
 
 it("separates a local AI decision from its private receipt and replays only the recorded mark", () => {
   const prepared = prepareVisitorReferee(context, call, pair);

@@ -7,7 +7,11 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
-import { type VisitorSenses, visitorTargetDenial } from "./visitor-senses.js";
+import {
+  type VisitorSenses,
+  visitorConditionDenial,
+  visitorTargetDenial,
+} from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
@@ -81,7 +85,7 @@ export function replayVisitorUse(
   return next;
 }
 
-export function decideVisitorUse(
+export function visitorUseLimit(
   policy: VisitorMap,
   current: MobilityState,
   visitor: {
@@ -158,5 +162,38 @@ export function decideVisitorUse(
     use,
     condition,
   };
-  return { ok: true, transition, grade, state: replayVisitorUse(state, transition) } as const;
+  return { ok: true, transition, grade, previous: target.useCondition } as const;
+}
+
+export function visitorUseDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  senses: VisitorSenses | undefined,
+  previous: UseCondition | undefined,
+  transition: VisitorUseTransition,
+) {
+  const { targetId, spaceId, use, condition } = transition;
+  for (const rule of policy.stateConditions ?? []) {
+    if (rule.entityId !== targetId || rule.state === "found") continue;
+    const field = rule.state === "marked" ? "mark" : rule.state;
+    if (condition[field] === previous?.[field]) continue;
+    const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);
+    if (denial) return denial;
+  }
+  return undefined;
+}
+
+export function decideVisitorUse(...args: Parameters<typeof visitorUseLimit>) {
+  const [policy, current, visitor] = args;
+  const limit = visitorUseLimit(...args);
+  if (!limit.ok) return limit;
+  const { transition, previous, grade } = limit;
+  const denial = visitorUseDenial(policy, current.state, visitor.senses, previous, transition);
+  if (denial) return denial;
+  return {
+    ok: true,
+    transition,
+    grade,
+    state: replayVisitorUse(current.state, transition),
+  } as const;
 }

@@ -100,6 +100,7 @@ const refusal = {
     "unknown-target",
     "group",
     "not-light",
+    "state-condition",
     "policy-denied",
     "unavailable",
     "anchored",

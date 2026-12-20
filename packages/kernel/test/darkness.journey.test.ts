@@ -324,6 +324,36 @@ it("answers for the group when removing a member from an open container in light
   });
 });
 
+it("checks only discoveries matching the sense and refuses an applicable batch atomically", async () => {
+  const { physical, visitor } = await visit();
+  const ruby = {
+    entityId: "ruby",
+    state: "found",
+    actions: ["listen"],
+    reason: "Listen.",
+  } as const;
+  const key = { entityId: "key", state: "found", actions: ["touch"], reason: "Touch." } as const;
+  const map = { ...policy, stateConditions: [ruby, key] };
+  for (const [kind, objectId] of [
+    ["listen", "ruby"],
+    ["touch", "key"],
+  ] as const) {
+    expect(decideVisitorSense(map, physical(), visitor(), { kind })).toMatchObject({
+      ok: true,
+      facts: [{ kind: "discovered", personaId: ada, objectId }],
+    });
+  }
+  const blocked = {
+    ...policy,
+    stateConditions: [ruby, { ...key, actions: ["listen"], dark: false, reason: "Needs light." }],
+  } as const;
+  expect(decideVisitorSense(blocked, physical(), visitor(), { kind: "listen" })).toEqual({
+    ok: false,
+    code: "state-condition",
+    reason: "Needs light.",
+  });
+});
+
 it("keeps discoveries personal and answers individual lit requests collectively", async () => {
   const { act, target, move, physical, visitor } = await visit();
   expect(target("gem")).toEqual({
