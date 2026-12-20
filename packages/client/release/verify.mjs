@@ -2,7 +2,8 @@
 // Verifies a packed @clockgrove/client: node packages/client/release/verify.mjs <tarball>
 //
 // 1. Its SHA-256 matches `<tarball>.sha256`, written by pack.mjs; on a mismatch it stops here.
-// 2. It holds only package.json, README.md, LICENSE and dist JS and declarations; no test file,
+// 2. It holds only package.json, README.md, LICENSE, dist JS and declarations and the two
+//    realtime-projection golden files, byte-equal to the contract tests' fixtures; no test file,
 //    TypeScript source, engine contract, `workspace:` reference, workspace import, build path or
 //    monorepo source path.
 // 3. Its manifest is public, has no dependencies or scripts, and names its licence, repository,
@@ -73,6 +74,22 @@ async function verify() {
     ...commonJs,
   ])
     if (!files.includes(file)) fail(`${file} is missing`);
+  const golden = ["snapshot.golden.json", "patch.golden.json"].map(
+    (name) => `package/golden/realtime-projection/${name}`,
+  );
+  for (const file of golden) {
+    if (!files.includes(file)) {
+      fail(`${file} is missing`);
+      continue;
+    }
+    const repository = join(
+      root,
+      "packages/contracts/test/fixtures/realtime-projection",
+      basename(file),
+    );
+    if (!(await readFile(join(unpacked, file))).equals(await readFile(repository)))
+      fail(`${file} differs from ${relative(root, repository)}`);
+  }
   const engine = new RegExp(
     `^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`,
     "u",
@@ -84,6 +101,7 @@ async function verify() {
     if (fixed.includes(file)) continue;
     if (
       !commonJs.includes(file) &&
+      !golden.includes(file) &&
       !/^package\/dist\/[\w./-]+(?<!\.d)\.js$|^package\/dist\/[\w./-]+\.d\.ts$/u.test(file)
     )
       fail(`${file} is not built JavaScript or a declaration`);

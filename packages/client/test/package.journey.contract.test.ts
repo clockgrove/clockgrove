@@ -62,7 +62,7 @@ it("packs a tarball that installs and runs a client outside the workspace", asyn
   ]);
 });
 
-it("runs the installed conformance suite and names a selected adapter failure", async () => {
+it("runs the installed conformance suite, names a selected adapter failure and reads the golden protocol examples", async () => {
   const cwd = join(work, "consumer");
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   expect(relative(root, cwd)).toMatch(/^\.\.\//u);
@@ -101,6 +101,29 @@ it("runs the installed conformance suite and names a selected adapter failure", 
     stdout:
       "FAIL say-round-trip: step 1 (connect): adapter process exited (code 7)\n0 passed, 1 failed\n",
   });
+
+  const names = ["snapshot.golden.json", "patch.golden.json"];
+  const script = `
+    import { readFileSync } from "node:fs";
+    import { relative } from "node:path";
+    import { fileURLToPath } from "node:url";
+    const read = (name) => {
+      const path = fileURLToPath(import.meta.resolve("@clockgrove/client/golden/realtime-projection/" + name));
+      return { path: relative(process.cwd(), path), content: readFileSync(path, "utf8") };
+    };
+    console.log(JSON.stringify(${JSON.stringify(names)}.map(read)));`;
+  const read = await run(process.execPath, ["--input-type=module", "-e", script], { cwd });
+  const golden: { path: string; content: string }[] = JSON.parse(read.stdout);
+  const fixtures = new URL("../../contracts/test/fixtures/realtime-projection/", import.meta.url);
+  expect(golden).toEqual(
+    await Promise.all(
+      names.map(async (name) => ({
+        path: `node_modules/@clockgrove/client/golden/realtime-projection/${name}`,
+        content: await readFile(new URL(name, fixtures), "utf8"),
+      })),
+    ),
+  );
+  expect(golden.map(({ content }) => JSON.parse(content).type)).toEqual(["snapshot", "patch"]);
 });
 
 it("refuses a version already on the registry and any other package", async () => {
