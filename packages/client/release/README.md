@@ -64,6 +64,15 @@ Use NDJSON (one JSON object per line) for stdin actions and stdout events.
 End each action with `{"type":"done"}` after settling or `{"type":"error","message":"…"}` on failure.
 Log to stderr. Exit when stdin closes.
 
+## Golden protocol examples
+
+The engine's own tested [scene protocol](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/scene-protocol.md) examples, for testing your decoder at your pinned version:
+
+- `@clockgrove/client/golden/realtime-projection/snapshot.golden.json`: a `snapshot` message.
+- `@clockgrove/client/golden/realtime-projection/patch.golden.json`: the `patch` message following it.
+
+Read them from `node_modules` or through `import.meta.resolve`.
+
 ## What's in the box
 
 - Scene snapshots, patches and automatic reconnection.

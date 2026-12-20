@@ -4,7 +4,8 @@
 // The client sources and every contracts module that packages/contracts/src/client.ts reaches are
 // copied into a staging tree, the one `@clockgrove/contracts/client` specifier is rewritten to the
 // staged copy, and the repository's TypeScript compiles it to JavaScript and declarations. The
-// tarball carries that build, the npm README, the licence and a manifest with no dependencies.
+// tarball carries that build, the npm README, the licence, a manifest with no dependencies and,
+// byte for byte, the realtime-projection golden snapshot and patch the contract tests check.
 // Prints the tarball path; `<tarball>.sha256` beside it holds its checksum.
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -18,6 +19,10 @@ const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(packageDir, "../..");
 const contractsSource = join(root, "packages/contracts/src");
 const protocolSpecifier = "@clockgrove/contracts/client";
+const goldenSource = join(root, "packages/contracts/test/fixtures/realtime-projection");
+const GOLDEN = ["snapshot.golden.json", "patch.golden.json"].map(
+  (name) => `golden/realtime-projection/${name}`,
+);
 /** The source manifest fields the published manifest keeps; nothing else is copied. */
 const PUBLISHED_FIELDS = [
   "name",
@@ -134,12 +139,15 @@ async function pack(work) {
         import: { types: "./dist/index.d.ts", default: "./dist/index.js" },
         require: { types: "./dist/index.d.cts", default: "./dist/index.cjs" },
       },
+      ...Object.fromEntries(GOLDEN.map((path) => [`./${path}`, `./${path}`])),
     },
-    files: ["dist"],
+    files: ["dist", "golden"],
   });
   await writeFile(join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   await copyFile(join(packageDir, "release", "README.md"), join(target, "README.md"));
   await copyFile(join(root, "LICENSE"), join(target, "LICENSE"));
+  await mkdir(join(target, "golden/realtime-projection"), { recursive: true });
+  for (const path of GOLDEN) await copyFile(join(goldenSource, basename(path)), join(target, path));
 
   await mkdir(outDir, { recursive: true });
   const [packed] = JSON.parse(

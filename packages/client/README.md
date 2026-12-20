@@ -186,6 +186,7 @@ Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-l
 Only `@clockgrove/client` has a public workspace manifest. Its exports target TypeScript sources. World tools share its workflow.
 
 - `release/pack.mjs` packages compiled client and reachable contracts modules (`dist/` JavaScript and declarations), `release/README.md`, MIT licence and dependency-free manifest.
+- It also ships the contracts' realtime-projection goldens at `golden/realtime-projection/`.
 - `release/verify.mjs` verifies checksum and contents, installs outside the workspace in an empty project, runs `release/consumer/client.ts` and type-checks the npm README example.
 - `release/check.mjs` refuses a version already on the registry and any other package.
 
