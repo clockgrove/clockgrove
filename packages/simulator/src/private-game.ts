@@ -29,7 +29,7 @@ import {
   visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
-import { availableActions, visitedRooms } from "./assists.js";
+import { actionScene, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { caveGames } from "./cave-session.js";
@@ -785,6 +785,29 @@ export function createPrivateGameWorld(
       journal.push({ kind: "start-over" });
       return remember(journal.length, read());
     }
+    function scene() {
+      const before = current();
+      const { spaceId, state, senses } = before;
+      const visitor = { personaId, spaceId, senses };
+      const exits = rooms.exits(spaceId);
+      return {
+        exits,
+        ...actionScene(
+          read(),
+          exits,
+          seen.names,
+          policy,
+          state,
+          visitor,
+          (target, itemId) => {
+            const resolved = resolveVisitorTarget(policy, before, visitor, target);
+            return resolved.ok && resolved.objectId === itemId;
+          },
+          protectedItems,
+          (action) => decide(action).ok,
+        ),
+      };
+    }
     function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned, senses } = current();
       return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
@@ -799,24 +822,10 @@ export function createPrivateGameWorld(
       hint,
       wayBack: (place: string, occurrence?: number) =>
         rooms.wayBack(current().spaceId, place, occurrence),
-      availableActions() {
-        const before = current();
-        const { spaceId, state, senses } = before;
-        const visitor = { personaId, spaceId, senses };
-        return availableActions(
-          read(),
-          rooms.exits(spaceId),
-          seen.names,
-          policy,
-          state,
-          visitor,
-          (target, itemId) => {
-            const resolved = resolveVisitorTarget(policy, before, visitor, target);
-            return resolved.ok && resolved.objectId === itemId;
-          },
-          protectedItems,
-          (action) => decide(action).ok,
-        );
+      availableActions: () => scene().actions,
+      scene() {
+        const { exits, things, actions } = scene();
+        return { exits: [...exits].map((name) => ({ name })), things, actions };
       },
       hintCosts: () => clonePlain(costs),
       history: () =>

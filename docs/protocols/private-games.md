@@ -148,6 +148,7 @@ Hint costs still reduce that score.
 | POST /assists | Send `{enabled: boolean}`. Returns `{assists: boolean}` |
 | GET /way-back?place=NAME | Shortest `path` of `{exit, place}` steps to a visited room by name |
 | GET /actions | `actions` accepted here now using perceived exits, items and inventory |
+| GET /look | `{answer, exits, things, actions}`: the current answer, exits takeable now, things in reach as `{id, name, description, carried}` including those found in the dark, and accepted actions. Not an assist |
 | GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |

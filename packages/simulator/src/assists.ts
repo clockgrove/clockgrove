@@ -60,7 +60,13 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
   return { record, wayBack, exits };
 }
 
-export function availableActions(
+export type SceneThing = { id: string; name: string; description: string; carried: boolean };
+
+export function availableActions(...args: Parameters<typeof actionScene>) {
+  return actionScene(...args).actions;
+}
+
+export function actionScene(
   { look, inventory, outcome }: GameAnswer,
   exits: Set<string>,
   perceived: ReadonlyMap<string, string>,
@@ -72,9 +78,11 @@ export function availableActions(
   accepts: (action: GameAction) => boolean,
 ) {
   const actions: GameAction[] = [];
-  if (!look.ok || outcome === "won") return actions;
+  const things: SceneThing[] = [];
+  if (!look.ok) return { actions, things };
+  const won = outcome === "won";
   function offer(action: GameAction) {
-    if (accepts(action)) actions.push(action);
+    if (!won && accepts(action)) actions.push(action);
   }
   for (const exit of exits) offer({ kind: "move", exit });
   offer({ kind: "listen" });
@@ -103,9 +111,10 @@ export function availableActions(
     // Light commands always use visitor resolution, even in worlds with no hidden items.
     const target = protectedItems || item.light ? operand() : undefined;
     const id = protectedItems ? target : view.id;
-    return id ? [{ item, id, held, target }] : [];
+    return id ? [{ item, id, held, target, view }] : [];
   });
-  for (const { item, id: objectId, held, target } of items) {
+  for (const { item, id: objectId, held, target, view } of items) {
+    things.push({ id: objectId, name: view.name, description: view.description, carried: held });
     offer({ kind: held ? "drop" : "pickup", objectId });
     if (item.light && target) {
       offer({ kind: "light", target });
@@ -122,5 +131,5 @@ export function availableActions(
       }
     }
   }
-  return actions;
+  return { actions, things };
 }
