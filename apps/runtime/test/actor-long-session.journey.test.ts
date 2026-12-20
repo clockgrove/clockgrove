@@ -179,12 +179,12 @@ it("a long session with a full summary and history keeps getting answers on the 
     );
   const cost = lastStep.cost ?? Number.NaN;
   const second = (await withEvidence(8_192)).reserveMicrousd;
-  expect([lastStep.reserve, cost, second]).toEqual([93_916, 16_400, 126_120]);
+  expect([lastStep.reserve, cost, second]).toEqual([94_084, 16_400, 126_288]);
   expect(lastStep.reserve + second).toBeLessThanOrEqual(250_000);
 
   // The same second step when its primary route fails: the fallback reserves its own worst case
   // against what is left of the turn's cap before it is tried. With the first step settled to
-  // 16,400 and the second's primary holding 126,120, a fallback of 126,120 would pass $0.25, so it
+  // 16,400 and the second's primary holding 126,288, a fallback of 126,288 would pass $0.25, so it
   // is never called and the step ends cost_budget_exhausted, with the primary's cost recorded. A
   // second step carrying a 4 KiB result leaves room for its fallback, which answers.
   const fallbackCase = async (octets: number, storeDown?: Error) => {
@@ -241,9 +241,9 @@ it("a long session with a full summary and history keeps getting answers on the 
       outcomeCode: "cost_budget_exhausted",
       usage: { costMicrousd: 0 },
     },
-    asked: [126_120],
+    asked: [126_288],
     routes: [route],
-    turnHeld: 142_520,
+    turnHeld: 142_688,
     record: { decision: "budget_refused", attempts: [[route, "unavailable"]] },
   });
   // A store that cannot answer the fallback's reservation is not a spent budget: the step rejects
@@ -252,16 +252,16 @@ it("a long session with a full summary and history keeps getting answers on the 
   const storeDown = new Error("store unavailable");
   expect(await fallbackCase(4_096, storeDown)).toMatchObject({
     answer: { rejected: storeDown },
-    asked: [109_736],
+    asked: [109_904],
     routes: [route],
     record: { decision: "exhausted", attempts: [[route, "unavailable"]] },
   });
-  // 16,400 settled + 109,736 for the primary + 109,736 for the fallback = 235,872.
+  // 16,400 settled + 109,904 for the primary + 109,904 for the fallback = 236,208.
   expect(await fallbackCase(4_096)).toMatchObject({
     answer: { text: "From the fallback.", usage: { costMicrousd: 16_400 } },
-    asked: [109_736],
+    asked: [109_904],
     routes: [route, "anthropic/claude-opus-5-5"],
-    turnHeld: 235_872,
+    turnHeld: 236_208,
     record: {
       decision: "fallback",
       attempts: [
@@ -946,4 +946,61 @@ it("exposes a one-unit demonstration through the installed actor command grant",
   expect(actorSystem(grants, undefined)).toContain(
     '"type":"social.demonstrate","recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>',
   );
+});
+
+it("sends a reply schema structured outputs accept and reads a command's input from JSON text", async () => {
+  const route = "vercel-ai-gateway/claude-opus-5.5";
+  const input = { type: "world.weather.set", rainIntensity: "6700" };
+  const provider = new ScriptedModelProvider({
+    [route]: [
+      {
+        kind: "reply" as const,
+        chunks: [
+          JSON.stringify({
+            reply: "I'll ask.",
+            command: { capability: "world.command", input: JSON.stringify(input) },
+          }),
+        ],
+        inputTokens: 10,
+        outputTokens: 3,
+      },
+    ],
+  });
+  const prepare = actorPreparedResponder({
+    gateway: createModelGateway({
+      aliases: PRODUCTION_ALIASES,
+      adapters: { "vercel-ai-gateway": provider, anthropic: provider },
+      budget: new InMemoryModelBudget(() => 5_000_000),
+      accounting: { record: () => undefined },
+    }),
+    grants: () =>
+      CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+        commands: ["world.weather.set"],
+        callsPerTurn: 1,
+      }),
+    perceive: async () => undefined,
+  });
+  const session = {
+    sessionId: "session-schema",
+    actorId: "actor-schema",
+    participants: [{ principalId: "principal-schema", personaId: "persona-schema" }],
+    scope: { tenantId: "tenant-schema", worldId: "world-schema" },
+  } as unknown as ConversationSession;
+  const answer = await (await prepare(session, 1, "Make it rain.", "Make it rain.")).send();
+  expect(answer.command).toMatchObject({ capability: "world.command", input });
+  // Anthropic's structured outputs refuse with HTTP 400 a subschema that names no type, such as the
+  // empty schema `{}`, and an object that is not closed (`additionalProperties: false`).
+  const open: string[] = [];
+  const walk = (schema: unknown, path: string) => {
+    const node = schema as Record<string, unknown>;
+    if (!("type" in node || "anyOf" in node || "enum" in node || "const" in node)) open.push(path);
+    if (node.type === "object" && node.additionalProperties !== false) open.push(path);
+    for (const [name, child] of Object.entries((node.properties ?? {}) as object))
+      walk(child, `${path}.${name}`);
+    if (node.items !== undefined) walk(node.items, `${path}[]`);
+    for (const [index, child] of ((node.anyOf ?? []) as unknown[]).entries())
+      walk(child, `${path}|${index}`);
+  };
+  walk(provider.calls[0]?.jsonSchema, "$");
+  expect(open).toEqual([]);
 });

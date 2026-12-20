@@ -649,17 +649,21 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         const command = tell
           ? {
               capability: "world.command",
-              input: {
+              input: JSON.stringify({
                 type: "social.tell",
                 recipientId: "fixture.keeper",
                 subjectId: "fixture.porch",
                 relation: "shelters",
-              },
+              }),
             }
           : unknown
             ? {
                 capability: "world.command",
-                input: { type: "resource.offer", objectId: "fixture.water-bowl", kind: "water" },
+                input: JSON.stringify({
+                  type: "resource.offer",
+                  objectId: "fixture.water-bowl",
+                  kind: "water",
+                }),
               }
             : null;
         yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };

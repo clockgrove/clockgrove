@@ -673,7 +673,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 reply: "I noted it.",
                 command: {
                   capability: "document.write",
-                  input: { path: "working-context.md", content: NOTE },
+                  input: JSON.stringify({ path: "working-context.md", content: NOTE }),
                 },
               }),
             ],
