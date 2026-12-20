@@ -29,6 +29,11 @@
     "seconds": 1,
     "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap"
   },
+  "test/hint-exits.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Private hints and their journal entries disclose only observed exit names"
+  },
   "test/private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

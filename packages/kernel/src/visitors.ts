@@ -101,6 +101,21 @@ function reverseExit(policy: VisitorMap, room: Room, exit: Room["exits"][number]
   return;
 }
 
+export function remembersVisitorExit(
+  policy: VisitorMap,
+  visitor: VisitorObserver,
+  room: Room,
+  exit: Room["exits"][number],
+) {
+  return remembersPassage(
+    visitor,
+    decodeOpaqueId(room.id, "SpaceId"),
+    exit.to,
+    exit.name,
+    reverseExit(policy, room, exit),
+  );
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
   policy: VisitorMap,
@@ -129,11 +144,7 @@ export function decideVisitorAction(
   if (
     visitorDark(policy, anchor, visitor?.state, visitor?.senses) &&
     !exit?.lit &&
-    !(
-      visitor &&
-      exit &&
-      remembersPassage(visitor, anchor, exit.to, exit.name, reverseExit(policy, current, exit))
-    )
+    !(visitor && exit && remembersVisitorExit(policy, visitor, current, exit))
   )
     return { ok: false, code: "too-dark", reason: "It is too dark to find that way." };
   if (!exit) return { ok: false, code: "no-exit", reason: "There is no such exit here." };

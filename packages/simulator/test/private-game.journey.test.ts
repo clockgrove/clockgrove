@@ -187,6 +187,12 @@ it("scores resolved placement handles even when a name matches another handle", 
     },
   }));
   const game = world.start(issuer);
+  const guest = world.start(issuer);
+  guest.act({ kind: "listen" });
+  const objectId = decodeOpaqueId("Hammer", "ObjectId");
+  expect(guest.availableActions()).toContainEqual({ kind: "pickup", objectId });
+  expect(guest.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([hammer]);
+  expect(guest.availableActions()).toContainEqual({ kind: "drop", objectId });
   game.act(pickup);
   game.act(north);
   game.act({ kind: "drop", objectId: hammer });
@@ -263,6 +269,7 @@ it("retrieves a placed hammer from the open chest after resume", async () => {
     containerId: decodeOpaqueId("beacon.chest", "ObjectId"),
   });
   const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.availableActions()).toContainEqual(pickup);
   expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [{ id: hammer }] });
   expect(resumed.undo()).toMatchObject({ turn: 2, inventory: [] });
 });
@@ -319,6 +326,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
     turn: 7,
     look: { name: "Darkness" },
   });
+  expect(continued.availableActions()).toContainEqual(north);
   expect(continued.act(north)).toMatchObject({ turn: 8, score: 1 });
   expect(continued.startOver()).toEqual(initial);
   expect(continued.act({ kind: "pickup", objectId }).refusal?.code).toBe("unknown-target");
@@ -713,6 +721,103 @@ it("keeps a hints-off sentence naming the visible hall even when its words match
   expect(world.start(issuer).hint()).toEqual({
     refusal: { code: "hints-off", reason: "No hints in Beacon Hall." },
   });
+});
+
+it("routes through seen rooms after undo and takes the shortest visible exit after resume", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.tower"
+        ? { ...room, exits: [...room.exits, { name: "slide", to: "beacon.hall" }] }
+        : room,
+    ),
+  }));
+  const game = world.start(issuer);
+  expect(game.wayBack("Lantern room")).toBeNull();
+  game.act(north);
+  game.act(up);
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.wayBack("Lighthouse hall")).toEqual([{ exit: "slide", place: "Lighthouse hall" }]);
+  resumed.undo();
+  resumed.undo();
+  expect(resumed.wayBack("Lighthouse hall")).toEqual([]);
+  expect(resumed.wayBack("Lantern room")).toEqual([
+    { exit: "north", place: "Chart gallery" },
+    { exit: "up", place: "Lantern room" },
+  ]);
+  resumed.startOver();
+  expect(resumed.wayBack("Lantern room")).toBeNull();
+});
+
+it("remembers paired returns in darkness without revealing other exits", async () => {
+  const place = "Lighthouse hall";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: room.id === "beacon.gallery",
+      exits: room.exits.map((exit) =>
+        ["north", "south"].includes(exit.name) ? { ...exit, name: "ladder" } : exit,
+      ),
+    })),
+  }));
+  const game = world.start(issuer);
+  const ladder = { kind: "move", exit: "ladder" } as const;
+  game.act(ladder);
+  expect(game.availableActions()).toEqual([ladder, { kind: "listen" }, { kind: "touch" }]);
+  expect(game.wayBack(place)).toEqual([{ exit: "ladder", place }]);
+  game.act(ladder);
+  game.act(ladder);
+  expect(game.wayBack(place)).toEqual([{ exit: "ladder", place }]);
+});
+
+it("selects each of two rooms with the same name after resume", async () => {
+  const place = "Lighthouse hall";
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.tower" ? { ...room, name: place } : room,
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act(north);
+  game.act(up);
+  game.undo();
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.wayBack(place)).toBeNull();
+  expect(resumed.wayBack(place, 1)).toEqual([{ exit: "south", place }]);
+  expect(resumed.wayBack(place, 2)).toEqual([{ exit: "up", place }]);
+});
+
+it("offers only accepted commands on perceived targets without playing them", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch" } : item,
+    ),
+    game: { win: { kind: "moved", spaceId: "beacon.gallery" } },
+  }));
+  const game = world.start(issuer);
+  const senses = [{ kind: "listen" }, { kind: "touch" }];
+  const other = [
+    { kind: "pickup", objectId: "beacon.chair" },
+    { kind: "pickup", objectId: "beacon.axe-01" },
+  ];
+  expect(game.availableActions()).toEqual([north, ...senses, ...other]);
+  game.act({ kind: "touch" });
+  const before = game.snapshot();
+  const objectId = "visitor-object-5";
+  expect(game.availableActions()).toEqual([
+    north,
+    ...senses,
+    { kind: "pickup", objectId },
+    { kind: "use", toolId: objectId, targetId: "beacon.desk", use: "strike" },
+    { kind: "use", toolId: objectId, targetId: "beacon.glass", use: "strike" },
+    ...other,
+  ]);
+  expect(game.snapshot()).toEqual(before);
+  game.act(north);
+  expect(game.availableActions()).toEqual([]);
 });
 
 it("refuses guarded caves on ordinary start, resume and replay", async () => {

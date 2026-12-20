@@ -148,6 +148,20 @@ trusted issuer and the owner's stored journal. This validates the same facts as 
 and returns a playable session with the original identities. Authorize the owner before
 restoring. A self-consistent journal does not authenticate its sender.
 
+## Find a way back or list actions
+
+The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
+Neither spends a turn or changes the journal.
+
+- `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
+  through rooms seen since start over, including visits later undone. It follows observed
+  exits and remembered passages, including paired returns in darkness, even if
+  carrying an object now prevents travel. Use `game.wayBack("Lighthouse hall", 2)`
+  for the second distinct room with that name in first-visit order. It returns an
+  empty list here and `null` for an unknown, ambiguous or unreachable destination.
+- `game.availableActions()` returns accepted actions using visible exits, public item
+  handles, local discoveries and inventory. After winning it returns an empty list.
+
 ## Request a hint
 
 Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visitors.md#hints).
