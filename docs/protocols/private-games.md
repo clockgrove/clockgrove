@@ -24,6 +24,19 @@ private games. All paths are relative to `/v1/private-games/cave`.
 - Send `GET` to the root to resume. Send `POST /act` with e.g.
   `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
   `view`. Actions include `result`, either an accepted record or a refusal reason.
+- Read `why` in the response for explanations of the latest turn you took.
+  Send `GET ?why=1` to inspect your first journal entry if it was turn 1.
+  Turn numbers are board-wide. Missing turns and other visitors' turns return
+  an empty list. Asking for an explanation never advances play.
+
+With a [keyed, capped session](../../packages/world-toolchain/docs/distribution.md#session-spend),
+the host asks the Decisions gateway to select a label from each legal menu.
+It sends the point and option descriptions with the visitor's identifier removed.
+Disabled models, unavailable or invalid answers and exhausted funds use the
+pack's fixed choices. Resuming replays the recorded answers without spending.
+One host orders requests per board. If another host changes or expires that
+board during a choice, the first host returns `409 board-changed` and discards
+the stale result without retrying the call.
 
 When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
 each successful response includes `narrator` alongside `view`. Use the client SDK to

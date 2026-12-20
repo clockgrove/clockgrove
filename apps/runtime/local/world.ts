@@ -42,6 +42,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "../src/hyperdrive-postgres.js";
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import { caveDecisions } from "./cave-decisions.js";
 import type { openCaveGames } from "./cave-games.js";
 import {
   literal,
@@ -553,6 +554,9 @@ export async function runLocalWorld(
                 return principal;
               });
             },
+            spend && cap !== undefined
+              ? caveDecisions(scope, spend, cap, options.onRuntimeLog)
+              : undefined,
           );
           const privateGames = games?.bind(
             (provider, subject) =>

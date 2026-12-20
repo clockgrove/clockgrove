@@ -1,9 +1,16 @@
+import { once } from "node:events";
+import { mkdtempDisposableSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { openCaveGames } from "../local/cave-games.js";
+import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { call } from "./private-game-http.js";
 
 it("isolates private caves and journals one signed-in winner of a shared treasure race across restarts", async () => {
@@ -15,6 +22,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     async function install(
       caveMode: "private" | "shared",
       play: (world: LocalWorldReady) => Promise<void>,
+      gatewayOrigin?: string,
     ) {
       const stop = Promise.withResolvers<void>();
       const ready = Promise.withResolvers<LocalWorldReady>();
@@ -23,13 +31,15 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           pack,
           caveMode,
           workerScript,
+          // Loopback tariff (spend.ts): 50 per token, reserve 1,024 after two one-token replies.
+          ...(gatewayOrigin ? { gatewayOrigin, spendCapMicrousd: 50 * (1024 + 2) } : {}),
           privateGameDirectory: store,
           port: 0,
           sessionMs: 5 * 60_000, // Same local session as private-game-http.ts.
         },
         ready.resolve,
         stop.promise,
-        "",
+        gatewayOrigin ? crypto.randomUUID() : "",
       );
       try {
         await play(
@@ -45,8 +55,81 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         await running;
       }
     }
+    let live = "";
+    let rejected = "";
+    const prompts: string[] = [];
+    const gateway = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      prompts.push(body);
+      const trust = body.includes("hermit.trust");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          answers: {
+            q: {
+              type: "choice",
+              choice: rejected ? "invented" : trust ? "trust" : "pass",
+              probabilities: trust ? { trust: 1, doubt: 0 } : { exchange_0: 0, pass: 1 },
+            },
+          },
+          usage: { inputTokens: 10, outputTokens: 1 },
+        }),
+      );
+    });
+    try {
+      gateway.listen(0, "127.0.0.1");
+      await once(gateway, "listening");
+      const address = gateway.address();
+      if (!address || typeof address === "string") throw new Error("missing gateway port");
+      await install(
+        "private",
+        async ({ origin, owner }) => {
+          const start = await call(origin, "/cave", undefined, {});
+          live = start.token;
+          const { result, why } = await call(origin, "/cave/act", live, { command: "talk" });
+          expect(result.record.message).toMatch(/^I trust you[.]/);
+          expect(result.record.decisions).toMatchObject([
+            { pointId: "hermit.trust", modelChoice: "trust", choice: "trust" },
+            {
+              pointId: "tinker.collect",
+              options: [{ key: "exchange_0" }, { key: "pass" }],
+              modelChoice: "pass",
+              choice: "pass",
+            },
+          ]);
+          expect(why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
+          expect(prompts.join("")).not.toContain(start.actor);
+          expect(prompts.join("")).not.toContain(live);
+          rejected = (await call(origin, "/cave", undefined, {})).token;
+          const invalid = await call(origin, "/cave/act", rejected, { command: "wait" });
+          expect(invalid.result.record.decisions).toMatchObject([
+            { status: "invalid", modelChoice: null, choice: "exchange_0" },
+          ]);
+          expect(JSON.stringify(invalid.result.record)).not.toContain("invented");
+          const other = await call(origin, "/cave", undefined, {});
+          const fallback = await call(origin, "/cave/act", other.token, { command: "wait" });
+          expect(fallback.result.record.decisions).toMatchObject([
+            { status: "unavailable", choice: "exchange_0" },
+          ]);
+          const status = await fetch(`${origin}/v1/runtime/spend`, {
+            headers: { authorization: `Bearer ${owner.credential}` },
+          });
+          expect(await status.json()).toMatchObject({ spentMicrousd: 150, refusedCalls: 1 });
+          expect(prompts).toHaveLength(3);
+        },
+        `http://127.0.0.1:${address.port}`,
+      );
+    } finally {
+      gateway.close();
+    }
     let guest: string;
     await install("private", async ({ origin }) => {
+      const resumed = await call(origin, "/cave?why=1", live);
+      expect(resumed.why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
+      expect((await call(origin, "/cave?why=1", rejected)).why[1]).toBe(
+        "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+      );
       const start = await call(origin, "/cave", undefined, {});
       guest = start.token;
       expect(start.narrator).toEqual({
@@ -80,6 +163,8 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         for (const command of ["go mouth", "go seep", "go choir"])
           expect((await call(origin, "/cave/act", token, { command })).result.ok).toBe(true);
       }
+      expect((await call(origin, "/cave?why=1", player.credential)).why).toEqual([]);
+      expect((await call(origin, "/cave?why=1", owner.credential)).why[1]).toContain("Models off");
       await call(
         origin,
         "/cave/act",
@@ -114,5 +199,60 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("denies a live turn and a queued read when shared membership lapses during the choice", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-revocation-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  const games = openCaveGames({
+    mode: "shared",
+    directory: directory.path,
+    definition: (await privateGameDefinition(source))!.definition,
+    now: Date.now,
+    issuers: [issuer.setting],
+    keys: {},
+  });
+  try {
+    const choosing = Promise.withResolvers<void>();
+    const admitted = Promise.withResolvers<void>();
+    let active = true;
+    let waiting = false;
+    const handle = games.bind(
+      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
+      async () => {
+        if (waiting) admitted.resolve();
+        return active ? "principal-runtime" : undefined;
+      },
+      () => async () => {
+        choosing.resolve();
+        await admitted.promise;
+        return null;
+      },
+    );
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const root = "http://localhost/v1/private-games/cave";
+    expect((await handle(new Request(root, { method: "POST", headers }))).status).toBe(200);
+    const turn = handle(
+      new Request(`${root}/act`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ command: "wait" }),
+      }),
+    );
+    await choosing.promise;
+    waiting = true;
+    const read = handle(new Request(root, { headers }));
+    await admitted.promise;
+    active = false;
+    expect((await turn).status).toBe(403);
+    expect((await read).status).toBe(403);
+    active = true;
+    expect(await (await handle(new Request(root, { headers }))).json()).toMatchObject({ why: [] });
+  } finally {
+    games.close();
   }
 });
