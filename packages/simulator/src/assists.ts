@@ -67,6 +67,8 @@ export function availableActions(
   policy: PrivateGameDefinition["policy"],
   state: PrivateGameDefinition["state"],
   visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
+  resolves: (target: string, itemId: string) => boolean,
+  protectedItems: boolean,
   accepts: (action: GameAction) => boolean,
 ) {
   const actions: GameAction[] = [];
@@ -91,14 +93,22 @@ export function availableActions(
     const view = visitorItem(policy, visitor, item, lit);
     if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
       return [];
-    return [{ item, id: view.id }];
+    const held = carried.has(view.id);
+    const operand = () => {
+      if (resolves(view.id, item.id)) return view.id;
+      if (view.name.trim() === view.name && resolves(view.name, item.id))
+        return decodeOpaqueId(view.name, "ObjectId");
+    };
+    // Light commands always use visitor resolution, even in worlds with no hidden items.
+    const target = protectedItems || item.light ? operand() : undefined;
+    const id = protectedItems ? target : view.id;
+    return id ? [{ item, id, held, target }] : [];
   });
-  for (const { item, id: objectId } of items) {
-    const held = carried.has(objectId);
+  for (const { item, id: objectId, held, target } of items) {
     offer({ kind: held ? "drop" : "pickup", objectId });
-    if (item.light) {
-      offer({ kind: "light", target: objectId });
-      offer({ kind: "extinguish", target: objectId });
+    if (item.light && target) {
+      offer({ kind: "light", target });
+      offer({ kind: "extinguish", target });
     }
     if (held) {
       for (const { id: containerId } of items)

@@ -181,6 +181,12 @@ it("scores resolved placement handles even when a name matches another handle", 
     },
   }));
   const game = world.start(issuer);
+  const guest = world.start(issuer);
+  guest.act({ kind: "listen" });
+  const objectId = decodeOpaqueId("Hammer", "ObjectId");
+  expect(guest.availableActions()).toContainEqual({ kind: "pickup", objectId });
+  expect(guest.act({ kind: "pickup", objectId }).inventory).toEqual([hammer]);
+  expect(guest.availableActions()).toContainEqual({ kind: "drop", objectId });
   game.act(pickup);
   game.act(north);
   game.act({ kind: "drop", objectId: hammer });

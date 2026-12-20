@@ -566,14 +566,21 @@ export function createPrivateGameWorld(
       wayBack: (place: string, occurrence?: number) =>
         rooms.wayBack(current().spaceId, place, occurrence),
       availableActions() {
-        const { spaceId, state, senses } = current();
+        const before = current();
+        const { spaceId, state, senses } = before;
+        const visitor = { personaId, spaceId, senses };
         return availableActions(
           read(),
           rooms.exits(spaceId),
           seen.names,
           policy,
           state,
-          { personaId, senses },
+          visitor,
+          (target, itemId) => {
+            const resolved = resolveVisitorTarget(policy, before, visitor, target);
+            return resolved.ok && resolved.objectId === itemId;
+          },
+          protectedItems,
           (action) => decide(action).ok,
         );
       },
