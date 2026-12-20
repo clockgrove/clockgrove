@@ -1108,6 +1108,11 @@
     "claim": "Every ended model step becomes one usage event a developer can query by player and window",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/state-conditions.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "The installed pebble policy excludes daylight discovery, journals a forbidden ruling and allows touch in darkness."
+  },
   "test/visitor-client.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 10,
