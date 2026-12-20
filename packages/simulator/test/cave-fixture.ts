@@ -17,7 +17,7 @@ import { loadPack } from "./conformance/pack-source.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
 /** A sealed six-room pack, optionally with no return passage from the gallery. */
-export async function caveFixture(trap = false) {
+export async function caveFixture(trap = false, variant?: "stairs" | "fork") {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
   const path = "policies/visitors.json";
@@ -25,7 +25,7 @@ export async function caveFixture(trap = false) {
   const actors = [
     ["lantern", "hut"],
     ["key", "hut"],
-    ["stone", "mouth"],
+    ["stone", variant === "stairs" ? "stairs" : "mouth"],
     ["slate", "mouth"],
     ["fork", "seep"],
     ["pin", "mouth"],
@@ -76,10 +76,21 @@ export async function caveFixture(trap = false) {
       {
         from: "cave.stairs",
         exit: "ledge",
-        toolId: "cave.key",
+        toolId: variant === "fork" ? "cave.fork" : "cave.key",
         targetId: "cave.gate",
-        refusal: "Turn the key in the gate.",
+        refusal:
+          variant === "fork" ? "Strike the gate with the fork." : "Turn the key in the gate.",
       },
+      ...(variant === "stairs"
+        ? [
+            {
+              from: "cave.seep",
+              exit: "stairs",
+              maximumLoad: 0,
+              refusal: "Cross empty-handed.",
+            },
+          ]
+        : []),
     ],
     decisions: {
       tinker: {

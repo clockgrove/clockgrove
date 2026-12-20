@@ -238,12 +238,13 @@ asks which one. A refusal leaves the whole position unchanged.
 - `go EXIT` checks the directed guard and requires a carried, burning lantern to
   enter darkness. `light` lasts until the lantern leaves your hands. A carried key
   permits passage, weight includes every carried item, and `use TOOL on TARGET`
-  opens that passage permanently.
+  opens that passage permanently. Trying to use a missing tool names what to hold.
 - `listen` points along a shortest path to the choir, even if a puzzle bars the way.
   Take items there normally. At the hermit, `talk` hears her request and
   `return NAME` gives her the fork. She repeats the clue thereafter.
 - At home in shared play, `recall NAME` puts another visitor's carried item back
-  at its seed location and returns its holder home safely, even if disconnected.
+  in the choir if previously exchanged, or at its seed location otherwise.
+  Its holder returns home safely, even if disconnected.
   The visitor keeps other holdings. Recall never awards points or resets exchange history.
 
 Each accepted command, including `wait`, advances the tinker one stop after the

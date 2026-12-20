@@ -160,9 +160,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           message: target.description,
           reason,
         });
-        if (guard && "toolId" in guard && held(guard.toolId) && !s.opened.includes(i)) {
+        if (guard && "toolId" in guard && !s.opened.includes(i)) {
           moves.push({
             action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
+            reason: held(guard.toolId)
+              ? undefined
+              : `You need to hold the ${name(guard.toolId)} first.`,
             open: i,
             message: `You open the way toward ${exit.name}.`,
           });
@@ -194,12 +197,13 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         s.locations.forEach((loc, i) => {
           if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
           const id = items[i]!.id;
+          const exchanged = s.collected.includes(id);
           moves.push({
             action: `recall ${name(id)}`,
             move: { actor: loc.holder, place: home },
-            item: { index: i, to: floor(id) },
+            item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
             event: { kind: "recall", holder: loc.holder, itemId: id },
-            message: `The ${name(id)} returns to its starting place. Its holder returns home.`,
+            message: `The ${name(id)} returns to ${exchanged ? "the choir" : "its starting place"}. Its holder returns home.`,
           });
         });
       }
