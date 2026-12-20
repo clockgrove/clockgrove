@@ -162,6 +162,12 @@ import {
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
+  isPrivateGamesRoute,
+  type PrivateGameBucket,
+  type PrivateGameDO,
+  servePrivateGames,
+} from "./hosted-private-games.js";
+import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
@@ -357,6 +363,7 @@ export {
   WorldProvisioningWorkflow,
   WorldReadinessWorkflow,
 } from "./cloudflare-adapters.js";
+export { PrivateGameDO } from "./hosted-private-games.js";
 
 export interface DurableObjectNamespace<T> {
   idFromName(name: string): { readonly name?: string; toString(): string };
@@ -1675,7 +1682,7 @@ export interface RuntimeEnvironment {
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
   /** `resources.buckets.assets`: deployment owns what it holds; the runtime never writes it. */
-  readonly ASSETS_BUCKET?: R2BucketBinding;
+  readonly ASSETS_BUCKET?: R2BucketBinding & PrivateGameBucket;
   /**
    * The versioned KEK secret `WebCryptoKeyring` reads. Conversations are stored only under it:
    * without it every conversation route answers `503 conversation_unavailable`.
@@ -1723,6 +1730,8 @@ export interface RuntimeEnvironment {
         >
       >
   >;
+  /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
+  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<Pick<PrivateGameDO, "fetch">>;
   /** Retained credential owner; never exposed as a public route. */
   readonly MCP_OPERATOR_DO?: DurableObjectNamespace<
     Pick<McpOperatorDO, "execute" | "read" | "close">
@@ -1796,6 +1805,8 @@ export const runtimeBindingManifest = {
     ACTOR_AGENT_DO: "ActorAgentDO",
   },
   localDurableObjects: { MCP_OPERATOR_DO: "McpOperatorDO" },
+  /** A world's Wrangler file may bind these; one that does not serves none of what they host. */
+  optionalDurableObjects: { PRIVATE_GAME_DO: "PrivateGameDO" },
   queues: ["WORLD_REACTIONS_QUEUE", "COGNITIVE_INDEXING_QUEUE", "EXTERNAL_EFFECTS_QUEUE"],
   deadLetterQueues: ["WORLD_REACTIONS_DLQ", "COGNITIVE_INDEXING_DLQ", "EXTERNAL_EFFECTS_DLQ"],
   workflows: {
@@ -3301,6 +3312,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
 
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    // Guest play needs neither PostgreSQL nor the runtime's own authentication.
+    if (isPrivateGamesRoute(new URL(request.url).pathname)) return servePrivateGames(request, env);
     return withRequestTrace(request, () =>
       withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
     );

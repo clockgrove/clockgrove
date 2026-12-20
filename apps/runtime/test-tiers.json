@@ -1160,6 +1160,12 @@
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
   },
+  "test/hosted-private-games.journey.test.ts": {
+    "tier": 1,
+    "seconds": 7.5,
+    "claim": "A deployed world plays its published private game to guests with its own origin's tokens, keeps their games apart and across restarts, and serves none without a definition",
+    "reason": "A real-stack journey: bundles the hosted entry with Wrangler and runs four worlds in workerd, so it runs after each merge to main."
+  },
   "test/wave5-hosted.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 9,

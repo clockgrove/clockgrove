@@ -266,15 +266,18 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
   return url.toString();
 }
 
-/** Bundle the local Worker under the caller's temporary directory and return its entry path. */
-export async function bundleLocalWorker(owner: string): Promise<string> {
+/**
+ * Bundle the local Worker, or another `entry` such as the hosted one, under the caller's temporary
+ * directory and return its entry path.
+ */
+export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<string> {
   const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
     config,
     JSON.stringify({
       name: "clockgrove-world",
-      main: ENTRY,
+      main: entry,
       compatibility_date: COMPATIBILITY_DATE,
       compatibility_flags: COMPATIBILITY_FLAGS,
     }),
