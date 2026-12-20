@@ -19,6 +19,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   type VisitorTransition,
+  visitorItem,
 } from "@clockgrove/kernel";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_TRANSITION } from "./event-registry.js";
 import type { JournalEventDraft } from "./journal.js";
@@ -81,6 +82,7 @@ type Settlement = Visitor & {
   readonly firstEventIndex: number;
   readonly action:
     | SenseAction
+    | { readonly kind: "referee"; readonly discovery: Extract<Sense, { kind: "discovered" }> }
     | {
         readonly kind: "move";
         readonly after: WorldState;
@@ -129,6 +131,13 @@ function settle(input: Settlement | PhysicalSettlement) {
     after = action.after;
     if (action.kind === "move")
       senses = replayVisitorSense(senses, crossing(action.transition, input.personaId!));
+  } else if ("discovery" in action) {
+    const fact = action.discovery;
+    senses = replayVisitorSense(senses, fact);
+    append(VISITOR_SENSE, fact);
+    const item = policy.entities.find(({ id }) => id === fact.objectId)!;
+    const { id, name } = visitorItem(policy, { personaId: fact.personaId, senses }, item, false)!;
+    found.push({ id, name });
   } else {
     if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
     const { personaId, spaceId } = input;

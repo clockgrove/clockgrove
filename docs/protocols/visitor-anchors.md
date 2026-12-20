@@ -247,12 +247,17 @@ The application prepares an unmodelled action after the caller has authenticated
 the visitor and resolved the public tool and target handles. It applies the same
 text rules as visitor speech (1–512 UTF-16 code units, nonblank, well-formed,
 without NUL). Only a pair eligible for a local strike produces a gateway request.
-The caller assigns a unique call ID and supplies the alias. Only the action and
-the two pack descriptions are prompt data.
+The caller assigns a unique call ID and supplies the alias. The prompt includes the action and
+the two pack descriptions. When local conditions apply, it also lists the
+conditions and the exact effects available now. Hidden things use request-local
+references. Only an explicit referee permission can offer discovery.
 
 Keep the prepared context private. Reject receipts for another call, world or
 visitor. A changed revision or anchor, failed call or disallowed proposal leaves
-state unchanged. A stronger non-breaking mark within the strike limit, permitted
+state unchanged. Recheck both the original offers and the current conditions,
+since lighting can change without advancing the revision. Record the refusal
+cause in the outcome. A successful discovery records a private `visitor.sense`
+fact for the acting persona without a strike or revision change. A stronger non-breaking mark within the strike limit, permitted
 destruction or lethal blow advances the revision. The decision event ID identifies
 the damage cause. Pack strike warnings apply. Destruction and death always require
 confirmation. Recheck the saved ruling under lock without another inference.
