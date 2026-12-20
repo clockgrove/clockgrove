@@ -204,3 +204,55 @@ it("replays a likely meaning, a cornered bluff and the hermit's guarded secret",
   expect(replay.journal()).toEqual(game.journal());
   expect(replay.view()).toEqual(game.view());
 });
+
+it("journals chosen and fallback clarifications without advancing the cave", async () => {
+  const { definition } = await caveFixture();
+  const issuer = { issue: () => ({ gameId: "cavern", guestId: "guest" }) };
+  const cave = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const game = cave.start();
+  game.act("take key");
+  game.act("go mouth");
+  const before = game.view();
+  const reason = "Which one? singing stone or grey stone?";
+  for (const [answer, status] of [
+    ["clarify", "picked"],
+    [null, "unavailable"],
+    ["invented", "invalid"],
+    [undefined, "off"],
+  ] as const) {
+    const result =
+      answer === undefined
+        ? game.act("take stone")
+        : await game.actLive("take stone", async () => answer);
+    expect(result).toEqual({ ok: false, reason });
+    expect(game.view()).toEqual(before);
+    expect(game.journal().at(-1)).toMatchObject({
+      command: "take stone",
+      message: reason,
+      events: [],
+      decisions: [
+        {
+          pointId: "visitor.meaning",
+          actorId: "guest",
+          status,
+          options: [{ key: "take_0" }, { key: "take_1" }, { key: "clarify" }],
+          fallback: "clarify",
+          choice: "clarify",
+          modelChoice: status === "picked" ? "clarify" : null,
+        },
+      ],
+    });
+  }
+  game.act("take nothing");
+  expect(game.journalSize()).toBe(6);
+  const history = game.journal();
+  const resumed = cave.resume(game, history);
+  expect(resumed.journal()).toEqual(history);
+  expect(resumed.view()).toEqual(before);
+  expect(resumed.why(3)).toEqual(["guest (Model choice): Ask which one."]);
+  const last = history.at(-1)!;
+  const changed = { ...last.decisions![0]!, choice: "take_0" };
+  expect(() =>
+    cave.resume(game, [...history.slice(0, -1), { ...last, decisions: [changed] }]),
+  ).toThrow("Inconsistent decision journal");
+});

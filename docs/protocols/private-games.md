@@ -25,8 +25,9 @@ private games. All paths are relative to `/v1/private-games/cave`.
   `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
   `view`. Actions include `result`, either an accepted record or a refusal reason.
 
-The host journals accepted commands and character decisions under each visitor's
-identity. Only that visitor's view and action result are returned over HTTP.
+The host journals accepted commands and decisions under each visitor's identity,
+including clarification choices that leave the board unchanged. Only that
+visitor's view and action result are returned over HTTP.
 
 The local game directory stores cave journals separately by pack path, content
 hash and seed. One shared board and up to 1,024 private copies persist across

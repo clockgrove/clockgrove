@@ -14,7 +14,7 @@ type Guest = ReturnType<GameIssuer["issue"]>;
 
 export type CaveChooser = (point: LiveDecisionPoint) => Promise<string | null>;
 
-/** One accepted command and all character decisions it triggered. */
+/** One accepted command or decision-bearing refusal. Turn indexes the journal. */
 export interface CaveRecord {
   readonly mode: "private" | "shared";
   readonly gameId: string;
@@ -78,19 +78,20 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         guestId === null ? "SubjectId" : "WorldPersonaId",
       );
       function commit(command: string, result: CaveTurn, decisions: LiveDecisionRecord[]) {
-        if (!result.ok) return result;
+        if (!result.ok && !decisions.length) return result;
         const record: CaveRecord = {
           mode,
           gameId,
           actor,
           turn: records.length + 1,
           command,
-          message: result.message,
-          events: result.events,
+          message: result.ok ? result.message : result.reason,
+          events: result.ok ? result.events : [],
           ...(decisions.length && { decisions }),
         };
-        state = result.state;
         records.push(record);
+        if (!result.ok) return result;
+        state = result.state;
         return { ok: true, record: structuredClone(record) } as const;
       }
       function act(command: string) {
@@ -134,13 +135,16 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
     }
 
     for (const record of history) {
-      const actual = visitor(record.actor, record.decisions).act(record.command);
-      if (!actual.ok || !bytesEqual(canonicalBytes(actual.record), canonicalBytes(record))) {
+      const index = records.length;
+      visitor(record.actor, record.decisions).act(record.command);
+      const actual = records[index];
+      if (!actual || !bytesEqual(canonicalBytes(actual), canonicalBytes(record))) {
         throw new Error("Inconsistent cave journal");
       }
     }
     return {
       visitor: (id: string) => visitor(id),
+      journalSize: () => records.length,
       journal: (): readonly CaveRecord[] => structuredClone(records),
     };
   }
@@ -148,7 +152,13 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
   function resume({ gameId, guestId }: Guest, history: readonly CaveRecord[]) {
     decodeOpaqueId(guestId, "WorldPersonaId");
     const game = board(gameId, guestId, history);
-    return { gameId, guestId, ...game.visitor(guestId), journal: game.journal };
+    return {
+      gameId,
+      guestId,
+      ...game.visitor(guestId),
+      journal: game.journal,
+      journalSize: game.journalSize,
+    };
   }
 
   function shared(gameId: string, history: readonly CaveRecord[] = []) {

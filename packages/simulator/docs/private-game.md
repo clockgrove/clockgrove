@@ -293,8 +293,8 @@ visitor's `view()` and `act(command)` to that player. The private game has the s
 two methods. The view includes the common score, personal credit and remaining goals.
 
 A refusal returns `{ ok: false, reason }` without advancing time. Success returns
-`{ ok: true, record }`. Serialize turns per game and persist the returned record
-before acknowledging it. The private game or shared board's `journal()` returns
+`{ ok: true, record }`. Serialize commands per game and persist the journal
+whenever `journalSize()` grows before acknowledging the command. The private game or shared board's `journal()` returns
 a detached copy. Replay starts at genesis and checks the ordered records, including
 character events. The host must supply authoritative identities and history.
 Replay checks consistency and cannot authenticate the writer.
@@ -314,8 +314,10 @@ the board without contacting the model.
 
 When several loose objects match a noun, `visitor.meaning` offers just their
 take actions and `clarify`. The fixed clarification asks which one without
-spending a turn or adding a record. A selected take goes through the usual
-move check.
+spending a physical turn. A clarification, whether chosen or fixed, records the
+question, decision and empty event list. Its `turn` is a one-based journal
+position. Refusals without a decision add no record. A selected take goes
+through the usual move check.
 
 Use `corner tinker` in his room. At `tinker.corner` he can flee (fixed), hide,
 bargain or bluff before continuing his walk. A bargain is an offer. Only the
