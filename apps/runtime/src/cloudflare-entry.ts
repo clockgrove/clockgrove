@@ -231,6 +231,7 @@ import {
   refusingRuntimeQueueConsumers,
   TypedQueueConsumer,
 } from "./queues.js";
+import { admitRequest, type RequestLimitBinding } from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
 import type { RerunEnvironment } from "./rerun-model.js";
 import {
@@ -1671,6 +1672,8 @@ export interface RuntimeEnvironment {
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
+  /** `budgets.requestsPerMinute` per caller (`request-admission.ts`); absent, nothing is limited. */
+  readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
@@ -1782,6 +1785,7 @@ function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
+  rateLimits: ["REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [
@@ -3302,7 +3306,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
 export default {
   fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     return withRequestTrace(request, () =>
-      withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env)),
+      withCors(
+        request,
+        clientOrigins(env.CLIENT_ORIGINS),
+        async () => (await admitRequest(request, env)) ?? runtimeFetch(request, env),
+      ),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
