@@ -1,4 +1,4 @@
-interface LocalSpendService {
+export interface LocalSpendService {
   fetch(request: Request): Promise<Response>;
 }
 
@@ -17,14 +17,12 @@ export const dispatch = Symbol("local model dispatch");
 export type LocalDispatch = { [dispatch]?: typeof globalThis.fetch };
 
 export function sdkFetch(call: LocalDispatch, fallback?: typeof globalThis.fetch) {
-  if (!service) return fallback;
-  const send = call[dispatch];
-  if (!send) throw new Error("spend-cap-reached");
-  return send;
+  if (call[dispatch]) return call[dispatch];
+  if (service) throw new Error("spend-cap-reached");
+  return fallback;
 }
 
-export async function reserveLocal(model: string, input: number, output: number) {
-  const host = service;
+export async function reserveLocal(model: string, input: number, output: number, host = service) {
   if (!host) return undefined;
   const post = (path: string, data: object) =>
     host.fetch(

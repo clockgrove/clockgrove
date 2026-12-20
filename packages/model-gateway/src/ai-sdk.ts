@@ -41,7 +41,7 @@ import type {
   ProviderKind,
   TranscriptionPort,
 } from "./port.js";
-import { hasLocalSpend, type LocalDispatch, sdkFetch } from "./spend.js";
+import { dispatch, hasLocalSpend, type LocalDispatch, sdkFetch } from "./spend.js";
 
 /** Credential references resolve from the process environment only when a call is made. */
 export const environmentCredentials: CredentialResolver = (reference) => {
@@ -146,7 +146,9 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
           };
     const provider = createGateway({
       apiKey,
-      ...(hasLocalSpend() || route.baseURL === undefined ? {} : { baseURL: route.baseURL }),
+      ...(call[dispatch] || hasLocalSpend() || route.baseURL === undefined
+        ? {}
+        : { baseURL: route.baseURL }),
       ...(fetch === undefined ? {} : { fetch }),
     });
     const questions = Object.fromEntries(

@@ -45,7 +45,13 @@ import type {
   RouteAttemptOutcome,
   StructuredModelRequest,
 } from "./port.js";
-import { dispatch, hasLocalSpend, type LocalDispatch, reserveLocal } from "./spend.js";
+import {
+  dispatch,
+  hasLocalSpend,
+  type LocalDispatch,
+  type LocalSpendService,
+  reserveLocal,
+} from "./spend.js";
 
 export interface ModelGatewayOptions {
   readonly aliases: readonly ModelAliasDefinition[];
@@ -56,6 +62,8 @@ export interface ModelGatewayOptions {
   readonly now?: () => number;
   /** Decision aliases and the adapters that serve them; absent, `decide` refuses its alias. */
   readonly decisionAliases?: readonly DecisionAliasDefinition[];
+  /** A Node cave host shares its own session account with the Worker, isolated from other hosts. */
+  readonly decisionSpend?: LocalSpendService;
   readonly decisionAdapters?: Readonly<Partial<Record<ProviderKind, DecisionAdapter>>>;
   /**
    * The pseudonymous identifier vendors receive for a principal's calls (issue 270): the
@@ -256,8 +264,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const inputLimit = request.maxInputBytes ?? alias.maxInputBytes;
     const outputLimit = request.maxOutputTokens ?? ACTOR_MAX_OUTPUT_TOKENS;
     const local =
-      hasLocalSpend() && route.provider !== "scripted"
-        ? await reserveLocal(route.model, inputLimit, outputLimit)
+      (options.decisionSpend || hasLocalSpend()) && route.provider !== "scripted"
+        ? await reserveLocal(route.model, inputLimit, outputLimit, options.decisionSpend)
         : undefined;
     if (local === null) {
       options.budget.settle(reservation, 0);

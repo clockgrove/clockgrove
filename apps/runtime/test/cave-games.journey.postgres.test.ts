@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -15,6 +17,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
     async function install(
       caveMode: "private" | "shared",
       play: (world: LocalWorldReady) => Promise<void>,
+      gatewayOrigin?: string,
     ) {
       const stop = Promise.withResolvers<void>();
       const ready = Promise.withResolvers<LocalWorldReady>();
@@ -23,13 +26,15 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           pack,
           caveMode,
           workerScript,
+          // Loopback tariff (spend.ts): 50 per token, reserving 1,024 and billing one.
+          ...(gatewayOrigin ? { gatewayOrigin, spendCapMicrousd: 50 * (1024 + 1) } : {}),
           privateGameDirectory: store,
           port: 0,
           sessionMs: 5 * 60_000, // Same local session as private-game-http.ts.
         },
         ready.resolve,
         stop.promise,
-        "",
+        gatewayOrigin ? crypto.randomUUID() : "",
       );
       try {
         await play(
@@ -45,8 +50,71 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         await running;
       }
     }
+    let live = "";
+    const prompts: string[] = [];
+    const gateway = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      prompts.push(body);
+      const trust = body.includes("hermit.trust");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          answers: {
+            q: {
+              type: "choice",
+              choice: trust ? "trust" : "pass",
+              probabilities: trust ? { trust: 1, doubt: 0 } : { exchange_0: 0, pass: 1 },
+            },
+          },
+          usage: { inputTokens: 10, outputTokens: 1 },
+        }),
+      );
+    });
+    try {
+      gateway.listen(0, "127.0.0.1");
+      await once(gateway, "listening");
+      const address = gateway.address();
+      if (!address || typeof address === "string") throw new Error("missing gateway port");
+      await install(
+        "private",
+        async ({ origin, owner }) => {
+          const start = await call(origin, "/cave", undefined, {});
+          live = start.token;
+          const { result, why } = await call(origin, "/cave/act", live, { command: "talk" });
+          expect(result.record.message).toMatch(/^I trust you[.]/);
+          expect(result.record.decisions).toMatchObject([
+            { pointId: "hermit.trust", modelChoice: "trust", choice: "trust" },
+            {
+              pointId: "tinker.collect",
+              options: [{ key: "exchange_0" }, { key: "pass" }],
+              modelChoice: "pass",
+              choice: "pass",
+            },
+          ]);
+          expect(why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
+          expect(prompts.join("")).not.toContain(start.actor);
+          expect(prompts.join("")).not.toContain(live);
+          const other = await call(origin, "/cave", undefined, {});
+          const fallback = await call(origin, "/cave/act", other.token, { command: "wait" });
+          expect(fallback.result.record.decisions).toMatchObject([
+            { status: "unavailable", choice: "exchange_0" },
+          ]);
+          const status = await fetch(`${origin}/v1/runtime/spend`, {
+            headers: { authorization: `Bearer ${owner.credential}` },
+          });
+          expect(await status.json()).toMatchObject({ spentMicrousd: 100, refusedCalls: 1 });
+          expect(prompts).toHaveLength(2);
+        },
+        `http://127.0.0.1:${address.port}`,
+      );
+    } finally {
+      gateway.close();
+    }
     let guest: string;
     await install("private", async ({ origin }) => {
+      const resumed = await call(origin, "/cave?why=1", live);
+      expect(resumed.why[2]).toBe("bellwater.tinker (Model choice): Leave everything in place.");
       guest = (await call(origin, "/cave", undefined, {})).token;
       const other = await call(origin, "/cave", undefined, {});
       await call(origin, "/cave/act", guest, { command: "take lantern" });
@@ -67,6 +135,8 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         for (const command of ["go mouth", "go seep", "go choir"])
           expect((await call(origin, "/cave/act", token, { command })).result.ok).toBe(true);
       }
+      expect((await call(origin, "/cave?why=1", player.credential)).why).toEqual([]);
+      expect((await call(origin, "/cave?why=1", owner.credential)).why[1]).toContain("Models off");
       await call(
         origin,
         "/cave/act",

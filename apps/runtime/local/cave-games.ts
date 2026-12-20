@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { VerifiedExternalIdentity } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  type CaveChooser,
   type CaveRecord,
   createPrivateGameWorld,
   type PrivateGameDefinition,
@@ -66,23 +67,21 @@ export function openCaveGames(options: {
     board TEXT PRIMARY KEY, game TEXT NOT NULL, guest TEXT, journal TEXT NOT NULL, expires INTEGER NOT NULL
   )`);
 
-  function play(
+  const active = new Map<string, Promise<void>>();
+
+  async function play(
     board: string,
     principal: string | undefined,
     token: string | undefined,
     start: boolean,
     command: string | undefined,
+    requestedTurn: string | null,
+    choose: ((actor: string) => CaveChooser) | undefined,
   ) {
     const time = now();
     db.prepare("DELETE FROM caves WHERE expires <= ?").run(time);
     const saved = db.prepare("SELECT game, guest, journal FROM caves WHERE board = ?").get(board);
     if (!saved && !start) return reply({ error: "unknown-game" }, 404);
-    if (
-      !saved &&
-      !shared &&
-      Number(db.prepare("SELECT count(guest) AS total FROM caves").get()?.total) >= MAX_GAMES
-    )
-      return reply({ error: "game-capacity" }, 429);
     const records: CaveRecord[] = saved ? JSON.parse(String(saved.journal)) : [];
     const gameId = saved ? String(saved.game) : randomUUID();
     const game = principal
@@ -91,21 +90,63 @@ export function openCaveGames(options: {
         ? cave.resume({ gameId, guestId: String(saved.guest) }, records)
         : cave.start();
     const visitor = "visitor" in game ? game.visitor(decodeOpaqueId(principal, "SubjectId")) : game;
-    const result = command === undefined ? undefined : visitor.act(command);
     const id = "gameId" in game ? game.gameId : gameId;
-    const actor = "guestId" in game ? game.guestId : principal;
-    if (!saved || game.journalSize() !== records.length) {
-      db.prepare("INSERT OR REPLACE INTO caves VALUES (?, ?, ?, ?, ?)").run(
-        board,
-        id,
-        shared ? null : String(actor),
-        JSON.stringify(game.journal()),
-        time + lifetime,
-      );
-    } else {
-      db.prepare("UPDATE caves SET expires = ? WHERE board = ?").run(time + lifetime, board);
+    const actor = "guestId" in game ? game.guestId : principal!;
+    const result =
+      command === undefined
+        ? undefined
+        : choose
+          ? await visitor.actLive(command, choose(actor))
+          : visitor.act(command);
+    const changed = game.journalSize() !== records.length;
+    const journal = changed ? game.journal() : records;
+    const turn =
+      requestedTurn === null
+        ? journal.findLast((record) => record.actor === actor)?.turn
+        : Number(requestedTurn);
+    const why = turn && journal[turn - 1]?.actor === actor ? visitor.why(turn) : [];
+
+    // Never hold a SQLite write lock over a model call. Another host may have
+    // advanced or expired the same board while we waited.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const completed = now();
+      const current = db
+        .prepare("SELECT game, journal, expires FROM caves WHERE board = ?")
+        .get(board);
+      if (
+        current?.game !== saved?.game ||
+        current?.journal !== saved?.journal ||
+        (current && Number(current.expires) <= completed)
+      ) {
+        db.exec("ROLLBACK");
+        return reply({ error: "board-changed" }, 409);
+      }
+      if (
+        !saved &&
+        !shared &&
+        Number(db.prepare("SELECT count(guest) AS total FROM caves").get()?.total) >= MAX_GAMES
+      ) {
+        db.exec("ROLLBACK");
+        return reply({ error: "game-capacity" }, 429);
+      }
+      if (!saved || changed) {
+        db.prepare("INSERT OR REPLACE INTO caves VALUES (?, ?, ?, ?, ?)").run(
+          board,
+          id,
+          shared ? null : actor,
+          JSON.stringify(journal),
+          completed + lifetime,
+        );
+      } else {
+        db.prepare("UPDATE caves SET expires = ? WHERE board = ?").run(completed + lifetime, board);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
     }
-    return reply({ gameId: id, actor, mode, view: visitor.view(), result, token });
+    return reply({ gameId: id, actor, mode, view: visitor.view(), result, token, why });
   }
 
   return {
@@ -113,6 +154,7 @@ export function openCaveGames(options: {
     bind(
       resolveIdentity: IdentityLinkResolver,
       authorize: (identity: VerifiedExternalIdentity) => Promise<string | undefined>,
+      choose?: (actor: string) => CaveChooser,
     ) {
       const verifier = new TrustedIssuers(
         composeIssuerPorts(JSON.stringify(options.issuers), JSON.stringify(options.keys), "local"),
@@ -140,15 +182,17 @@ export function openCaveGames(options: {
           if (!principal) return reply({ error: "authorization_refused" }, 403);
         }
         const board = shared ? "shared" : createHash("sha256").update(bearer).digest("hex");
-        // Lock before reading so two servers cannot award the same treasure.
-        db.exec("BEGIN IMMEDIATE");
+        const requestedTurn =
+          request.method === "GET" ? new URL(request.url).searchParams.get("why") : null;
+        const previous = active.get(board);
+        const next = Promise.withResolvers<void>();
+        active.set(board, next.promise);
         try {
-          const response = play(board, principal, token, start, command);
-          db.exec("COMMIT");
-          return response;
-        } catch (error) {
-          db.exec("ROLLBACK");
-          throw error;
+          await previous;
+          return await play(board, principal, token, start, command, requestedTurn, choose);
+        } finally {
+          next.resolve();
+          if (active.get(board) === next.promise) active.delete(board);
         }
       };
     },
