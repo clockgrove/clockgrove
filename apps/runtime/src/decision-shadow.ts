@@ -20,6 +20,7 @@ import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
+import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 
 export type DecisionRecorder = (
   request: DecisionRequest,
@@ -124,7 +125,10 @@ export function gatewayShadowDecider(
 }
 
 type UtilityScope = Parameters<typeof featureAccounting>[1];
-export type UtilityDriver = (scope: UtilityScope) => NonNullable<WorldCommandPorts["utilityRun"]>;
+export type UtilityDriver = (
+  scope: UtilityScope,
+  admit: () => Promise<AdmissionAnswer>,
+) => NonNullable<WorldCommandPorts["utilityRun"]>;
 
 /** A pack may name a configured Decisions route, never a provider or a credential. */
 export function utilityDriver(
@@ -133,7 +137,7 @@ export function utilityDriver(
   adapter?: DecisionAdapter,
 ): UtilityDriver | undefined {
   if (!keys.VERCEL_AI_GATEWAY_API_KEY && !adapter) return undefined;
-  return (scope) => (policy) => {
+  return (scope, admit) => (policy) => {
     if (!policy.decisionPoints) return undefined;
     let configured: ReturnType<typeof actorModelConfiguration>;
     try {
@@ -170,12 +174,15 @@ export function utilityDriver(
         accounting: featureAccounting(connect, scope, "utility"),
         now,
       });
-      return gatewayShadowDecider(gateway, {
-        tenantId: scope.tenantId,
-        worldId: scope.worldId,
-        actorId: subject.record.actorId,
-        commandId: subject.commandId,
-      });
+      return admittedShadowDecider(
+        gatewayShadowDecider(gateway, {
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          actorId: subject.record.actorId,
+          commandId: subject.commandId,
+        }),
+        admit,
+      );
     });
   };
 }

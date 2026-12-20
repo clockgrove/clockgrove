@@ -1856,7 +1856,18 @@ export class PostgreSqlCommandOwner {
       return installed;
     };
     return {
-      ...(this.utility ? { utilityRun: this.utility(scope) } : {}),
+      ...(this.utility
+        ? {
+            utilityRun: this.utility(scope, async () => {
+              // Utility decisions have no conversation fiber. Check the space again after
+              // releasing the command locks, immediately before each billable call.
+              const { mode } = await this.mode(scope, authorization);
+              return mode === "restricted" || mode === "paused"
+                ? { admitted: false, cause: `world_mode_${mode}` }
+                : { admitted: true };
+            }),
+          }
+        : {}),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
