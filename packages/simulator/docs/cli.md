@@ -1,8 +1,6 @@
 # CLI
 
-`clockgrove` is the headless command line over the simulator library. It composes
-`validateWorldPack`/`buildWorldPack`, `seedGenesis`, `verifyGenesisBundle` and `runScenario`, and adds no
-world semantics. Its sources are in `packages/simulator/cli/`.
+`clockgrove` is the headless simulator CLI. It adds no world semantics.
 
 ## Invocation
 
@@ -95,17 +93,9 @@ committed, in name order; a golden is the scenario's reference file of hashes, n
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
 
-## Cave winnability
+## Cave
 
-`cave winnability` checks the built-in humming stone game without a pack. It explores every
-reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
-only revisit positions. The check follows edges backwards from wins to verify that every
-position, including every return to the hut after death, has a route to victory.
-
-On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
-`deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
-after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
-winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
+- [`cave winnability`](private-game.md#cave-winnability)
 
 ## Pack commands
 

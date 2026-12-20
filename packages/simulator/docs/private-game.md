@@ -199,3 +199,15 @@ Keep the complete in-memory journal with the trusted host until disposal. Undo a
 append records. Replay recomputes and checks each record, including control targets and
 pending prompts. It checks consistency only. A host with an earlier journal can start
 a separate game from it, so never accept visitor-supplied history as authority.
+
+## Cave winnability
+
+`cave winnability` checks the built-in humming stone game without a pack. It explores every
+reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
+only revisit positions. The check follows edges backwards from wins to verify that every
+position, including every return to the hut after death, has a route to victory.
+
+On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
+`deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
+after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
+winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
