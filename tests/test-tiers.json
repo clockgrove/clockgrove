@@ -106,13 +106,23 @@
   },
   "cloud/world-deploy.journey.test.mjs": {
     "tier": 0,
-    "seconds": 25,
-    "claim": "Two world repositories outside the checkout in one zone and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, each scratch world owning only its host's DNS record and Worker route, no zone ruleset and no Cloudflare name the other owns, and a world pinned to another Clockgrove commit is refused before any build"
+    "seconds": 15,
+    "claim": "A world repository outside the checkout and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, and a world pinned to another Clockgrove commit or a pack the deploy cannot provision is refused before any build"
+  },
+  "cloud/world-names.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Two worlds in one zone, planned offline by OpenTofu, plan no zone ruleset and own no Cloudflare name in common"
+  },
+  "cloud/world-zone.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "Two world repositories outside the checkout in one zone each plan through pnpm world:deploy --plan to their own served origin, owning only their host's DNS record and Worker route in the zone and no zone ruleset"
   },
   "cloud/zone-rulesets.journey.test.mjs": {
     "tier": 0,
     "seconds": 15,
-    "claim": "Redeploying a world whose state holds old zone rulesets plans them unchanged in provision and bindings and deleted only at routing, after the Worker carrying the limits is published; a new world plans none, and review refuses any other deletion"
+    "claim": "Redeploying a world whose state holds old zone rulesets keeps them out of the provision and bindings plans and deletes them only at routing, after the Worker carrying the limits is published; a new world plans none, and review refuses any other deletion"
   },
   "infra/configuration.test.ts": {
     "tier": 1,

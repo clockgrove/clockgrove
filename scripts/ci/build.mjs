@@ -11,8 +11,18 @@ assert.deepEqual(await readdir(directory), [], "refuse overwriting prior build a
 const worker = path.join(root, "apps/runtime/.wrangler/clockgrove-release-build");
 await mkdir(path.dirname(worker), { recursive: true });
 // Fixed source-relative producer destination makes esbuild's sources deterministic too.
-// Refuse collisions rather than deleting an existing resource.
-await mkdir(worker);
+// Never deletes an existing one: a concurrent build (two worlds' `world:deploy --plan` at once)
+// holds it until its own `finally` removes it, so wait for that, and refuse one still there after
+// two minutes, which no build lasts.
+for (const started = Date.now(); ; ) {
+  try {
+    await mkdir(worker);
+    break;
+  } catch (error) {
+    if (error?.code !== "EEXIST" || Date.now() - started > 120_000) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
 
 // One Wrangler bundle into its own directory under `worker`, then copied to `directory`. Its result
 // has spawnSync's shape (status, signal, error) for subprocessEvidence.

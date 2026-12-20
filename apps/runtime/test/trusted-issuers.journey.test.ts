@@ -177,7 +177,7 @@ describe("trusted issuers", () => {
   it("a configured browser origin may read answers through CORS; another origin only sends", async () => {
     const GAME_PAGE = "https://play.game.example";
     const preflight = await entry.fetch(
-      new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+      new Request(`https://runtime.test${CONNECTION_TICKET_ROUTE}`, {
         method: "OPTIONS",
         headers: { origin: GAME_PAGE, "access-control-request-method": "POST" },
       }),
@@ -223,7 +223,7 @@ describe("trusted issuers", () => {
       GAME_PAGE,
     ]) {
       const preflight = await entry.fetch(
-        new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+        new Request(`https://runtime.test${CONNECTION_TICKET_ROUTE}`, {
           method: "OPTIONS",
           headers: { origin: GAME_PAGE, "access-control-request-method": "POST" },
         }),
