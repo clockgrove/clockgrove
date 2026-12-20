@@ -245,3 +245,11 @@ it("plays Bellwater's structured session with guidance, guarded uses, points and
   expect(resumed.explanations!(2)).toEqual(talked.explanations);
   expect(resumed.snapshot()).toEqual(live.snapshot());
 });
+
+it("guarantees both treasures against the worst legal Bellwater decisions", async () => {
+  const { run, envelope } = await invoke(["pack", "winnability-worst-case", "--pack", pack]);
+  expect(run.exitCode).toBe(0);
+  // Sixteen moves to the vault and back, four more for the choir detour,
+  // four pickups, two deposits, lighting the lantern and opening the latch.
+  expect(envelope.result).toMatchObject({ turns: 28 });
+});

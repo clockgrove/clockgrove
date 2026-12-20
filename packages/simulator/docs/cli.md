@@ -12,8 +12,7 @@ no build step:
 node packages/simulator/cli/clockgrove.mjs <group> <command> [--option value]...
 ```
 
-The entry registers a module hook that loads the TypeScript sources, so Node may print an
-`ExperimentalWarning` to stderr.
+The TypeScript module hook may trigger Node’s `ExperimentalWarning` on stderr.
 
 Except for `capabilities --json`, every option takes exactly one value and is required. These are usage errors: an unknown group or
 command; a missing, unknown or duplicate option; an option without a value or whose value starts with
@@ -100,19 +99,19 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 
 - `pack from-brief --brief <file> --out <dir>`: generates deterministic, offline graybox pack
   source from a [world brief](world-brief.md#generate-a-playable-pack), including a pinned genesis,
-  scripted quest scenario and its conformance reference. It uses the same brief validation and
-  field paths as `brief check`. An existing output directory exits 2 and is left unchanged.
-  It generates no image, audio or voice asset and makes no paid calls.
+  scripted quest scenario and its conformance reference. Validation and field paths match `brief check`.
+  Existing directories remain unchanged (exit 2). No media generation or paid calls.
 - [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) checks winnability before saving text worlds.
 - [`pack winnability --pack <dir>`](private-game.md#check-winnability), [expeditions](private-game.md#expedition-winnability)
-  and [shared caves](private-game.md#cave-turns).
+  and [shared caves](private-game.md#cave-turns). Use [`pack winnability-worst-case --pack <dir>`](private-game.md#cave-turns)
+  to check solo play against every legal cave decision.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
   `manifest.json`, or whose manifest is not SDK resource JSON, is unreadable (`--pack`).
 - `pack build --pack <dir> --out <file>`: runs `buildWorldPack` and writes the pack artifact file
   exclusively. An existing `--out` exits 2 and is left unchanged. `result` is `{ artifact, bundleHash }`.
-  An SDK refusal exits 1 and writes no file. The same pack builds to the same bytes from any path.
+  An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths.
 - `pack test --artifact <file>`: rebuilds the embedded source and runs the checks below. `result` is
   `{ artifact, bundleHash, checks }`; each check is `{ name, scenario, status, refusal, evidence }`, with
   `status` `passed`, `failed` or `skipped`. It exits 0 only when every check passed; otherwise 1, with

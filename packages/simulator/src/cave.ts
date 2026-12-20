@@ -381,6 +381,27 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       if (!m.reason && (!include || include(m.action)))
         yield { action: m.action, state: fixed(advance(state, m, false)).state };
   }
+  // Explicit names avoid ambiguity. Speech and corner answers change only the
+  // transcript, so only the collection choice branches the physical turn.
+  function* responses(state: CaveState) {
+    for (const move of menu(state, "solo").moves) {
+      if (move.reason) continue;
+      const turn = advance(state, move, false);
+      const first = turn.next();
+      if (first.done) {
+        yield { action: move.action, outcomes: [first.value.state] };
+        continue;
+      }
+      const outcomes = first.value.options.map(({ key }, index) => {
+        const branch = index === 0 ? turn : advance(state, move, false);
+        if (index !== 0) branch.next();
+        const result = branch.next(key);
+        if (!result.done) throw new Error("Unexpected second physical cave decision");
+        return result.value.state;
+      });
+      yield { action: move.action, outcomes };
+    }
+  }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)
       .moves.filter((m) => !m.reason)
@@ -446,6 +467,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     actions,
     view,
     transitions,
+    responses,
     position,
   };
 }
