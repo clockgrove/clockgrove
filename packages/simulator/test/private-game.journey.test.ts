@@ -293,6 +293,7 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
     turn: 7,
     look: { name: "Darkness" },
   });
+  expect(continued.availableActions()).toContainEqual(north);
   expect(continued.act(north)).toMatchObject({ turn: 8, score: 1 });
   expect(continued.startOver()).toEqual(initial);
   expect(continued.act({ kind: "pickup", objectId }).refusal?.code).toBe("unknown-target");
@@ -685,4 +686,61 @@ it("keeps a hints-off sentence naming the visible hall even when its words match
   expect(world.start(issuer).hint()).toEqual({
     refusal: { code: "hints-off", reason: "No hints in Beacon Hall." },
   });
+});
+
+it("routes through seen rooms after undo and takes the shortest visible exit after resume", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === "beacon.tower"
+        ? { ...room, exits: [...room.exits, { name: "slide", to: "beacon.hall" }] }
+        : room,
+    ),
+  }));
+  const game = world.start(issuer);
+  expect(game.wayBack("Lantern room")).toBeNull();
+  game.act(north);
+  game.act(up);
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.wayBack("Lighthouse hall")).toEqual([{ exit: "slide", place: "Lighthouse hall" }]);
+  resumed.undo();
+  resumed.undo();
+  expect(resumed.wayBack("Lighthouse hall")).toEqual([]);
+  expect(resumed.wayBack("Lantern room")).toEqual([
+    { exit: "north", place: "Chart gallery" },
+    { exit: "up", place: "Lantern room" },
+  ]);
+  resumed.startOver();
+  expect(resumed.wayBack("Lantern room")).toBeNull();
+});
+
+it("offers only accepted commands on perceived targets without playing them", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch" } : item,
+    ),
+    game: { win: { kind: "moved", spaceId: "beacon.gallery" } },
+  }));
+  const game = world.start(issuer);
+  const senses = [{ kind: "listen" }, { kind: "touch" }];
+  const other = [
+    { kind: "pickup", objectId: "beacon.chair" },
+    { kind: "pickup", objectId: "beacon.axe-01" },
+  ];
+  expect(game.availableActions()).toEqual([north, ...senses, ...other]);
+  game.act({ kind: "touch" });
+  const before = game.snapshot();
+  const objectId = "visitor-object-5";
+  expect(game.availableActions()).toEqual([
+    north,
+    ...senses,
+    { kind: "pickup", objectId },
+    { kind: "use", toolId: objectId, targetId: "beacon.desk", use: "strike" },
+    { kind: "use", toolId: objectId, targetId: "beacon.glass", use: "strike" },
+    ...other,
+  ]);
+  expect(game.snapshot()).toEqual(before);
+  game.act(north);
+  expect(game.availableActions()).toEqual([]);
 });
