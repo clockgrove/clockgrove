@@ -297,3 +297,16 @@ before acknowledging it. The private game or shared board's `journal()` returns
 a detached copy. Replay starts at genesis and checks the ordered records, including
 character events. The host must supply authoritative identities and history.
 Replay checks consistency and cannot authenticate the writer.
+
+The host can use `await game.actLive(command, choose)` or the shared visitor's
+equivalent. Keep `choose` on the host. This async function receives a detached
+decision point and returns one offered key, or `null` when unavailable. Bound
+the model call with the provider deadline. Serialize play even while waiting.
+A stale answer returns a refusal if another turn committed first.
+
+At `tinker.collect`, the menu pairs each eligible loose sounding object with
+each trinket still carried, in declaration order, and offers `pass`. The first
+pair is the fixed choice for `act`, an invalid key or a failed call. With no
+pair there is no choice or model call. When present, a record's `decisions` lists the
+menus, model outcomes and effective choices in order. Resume checks them against
+the board without contacting the model.
