@@ -1,5 +1,13 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
+export type { CaveAction, CaveEvent, CavePlace, CaveState } from "./cave.js";
+export {
+  type CaveCommand,
+  type CaveRecord,
+  type CaveView,
+  createCaveSession,
+  replayCaveSession,
+} from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type {
   GenesisBundle,
