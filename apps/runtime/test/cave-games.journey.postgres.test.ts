@@ -130,7 +130,20 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       expect((await call(origin, "/cave?why=1", rejected)).why[1]).toBe(
         "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
       );
-      guest = (await call(origin, "/cave", undefined, {})).token;
+      const start = await call(origin, "/cave", undefined, {});
+      guest = start.token;
+      expect(start.narrator).toEqual({
+        defaultId: "documentary",
+        voices: [
+          {
+            id: "documentary",
+            style:
+              "Formal British documentary commentary. Keep a measured pace and a dry wit. Let understatement do the work.",
+          },
+          { id: "plain", style: "Use short, direct sentences and everyday words." },
+        ],
+      });
+      expect(start.view).not.toHaveProperty("narrator");
       const other = await call(origin, "/cave", undefined, {});
       await call(origin, "/cave/act", guest, { command: "take lantern" });
       expect((await call(origin, "/cave", guest)).view.inventory).toEqual(["lantern"]);

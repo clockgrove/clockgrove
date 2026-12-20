@@ -370,9 +370,16 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
     return fixed(steps(state, text, actor));
   }
-  function* transitions(state: CaveState, actor = "solo", shared?: SharedProjection) {
+  function* transitions(
+    state: CaveState,
+    actor = "solo",
+    filter?: SharedProjection | ((action: string) => boolean),
+  ) {
+    const shared = typeof filter === "function" ? undefined : filter;
+    const include = typeof filter === "function" ? filter : undefined;
     for (const m of menu(state, actor, shared).moves)
-      if (!m.reason) yield { action: m.action, state: fixed(advance(state, m, false)).state };
+      if (!m.reason && (!include || include(m.action)))
+        yield { action: m.action, state: fixed(advance(state, m, false)).state };
   }
   function actions(state: CaveState, actor = "solo") {
     return menu(state, actor)

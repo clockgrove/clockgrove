@@ -1,3 +1,4 @@
+import { ContractDecodeError, decodeNarrator, type Narrator } from "@clockgrove/contracts";
 import { fail } from "./errors.js";
 import { type PrivateGameRules, parseGame, uses } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
@@ -75,6 +76,7 @@ export interface VisitorPolicy {
     readonly lights?: readonly string[];
     readonly denyEntry?: string;
   })[];
+  readonly narrator?: Narrator;
   readonly presentation?: {
     readonly voice: string;
     readonly media: readonly ("text" | "image" | "audio")[];
@@ -291,12 +293,29 @@ function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
   });
 }
 
+function parseNarrator(value: unknown, path: string): Narrator {
+  try {
+    return decodeNarrator(value, path);
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
   const policy = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
-    ["mobility", "eventPhrasing", "standingSounds", "stateConditions", "game", "presentation"],
+    [
+      "mobility",
+      "eventPhrasing",
+      "standingSounds",
+      "stateConditions",
+      "game",
+      "presentation",
+      "narrator",
+    ],
     path,
     "INVALID_POLICY",
   );
@@ -435,6 +454,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { presentation: presentation(policy.presentation, `${path}.presentation`) }
       : {}),
     ...(standingSounds && { standingSounds }),
+    ...(Object.hasOwn(policy, "narrator")
+      ? { narrator: parseNarrator(policy.narrator, `${path}.narrator`) }
+      : {}),
     ...(Object.hasOwn(policy, "stateConditions")
       ? {
           stateConditions: stateConditions(

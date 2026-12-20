@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { VerifiedExternalIdentity } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type Narrator } from "@clockgrove/contracts";
 import {
   type CaveChooser,
   type CaveRecord,
@@ -51,7 +51,7 @@ function reply(data: unknown, status = 200) {
 export function openCaveGames(options: {
   mode: "private" | "shared";
   directory: string;
-  definition: PrivateGameDefinition;
+  definition: PrivateGameDefinition & { readonly policy: { readonly narrator?: Narrator } };
   now: () => number;
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;
@@ -149,7 +149,16 @@ export function openCaveGames(options: {
       db.exec("ROLLBACK");
       throw error;
     }
-    return reply({ gameId: id, actor, mode, view: visitor.view(), result, token, why });
+    return reply({
+      gameId: id,
+      actor,
+      mode,
+      view: visitor.view(),
+      narrator: definition.policy.narrator,
+      result,
+      token,
+      why,
+    });
   }
 
   return {

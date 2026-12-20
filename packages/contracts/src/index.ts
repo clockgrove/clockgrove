@@ -31,6 +31,7 @@ export * from "./ids.js";
 export * from "./ingestion.js";
 export * from "./journal-records.js";
 export * from "./learning.js";
+export * from "./narrator.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
 export * from "./privacy.js";
