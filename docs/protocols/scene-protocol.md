@@ -186,18 +186,16 @@ An action is `{kind, availability: "enabled"}` or `{kind, availability: "disable
 `kind` is `talk`, `observe`, `inspect`, `remember`, `history`, `influence` or `why`, each at most
 once. Unsupported capabilities are absent. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
-`conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
-`conversation_not_permitted` when a world safety rule refuses the viewer's free text.
+`conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Safety-blocked free text also yields `conversation_not_permitted`.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
-Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee`
-require matching `public_scene` journal `eventId` in `grounding.citations`.
-Irreversible acts carry `confirmed: true` (referee requires a marked outcome).
-`visitorReferee` reports `visitor.referee`’s `eventId`, engine `reason`, boolean `changed` and
-`disclosure` (`voiceMode: "interpreted"`, `text: "AI referee decision"`).
-Refusals may include a known `code` such as `state-condition`. Successful strikes carry
-`mark` (1–3). Discovery reports `changed: true` and “You discovered something.” without a
-mark or confirmation. Visitor text, identities and receipts stay private.
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee` require matching
+`public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
+`visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
+`disclosure` (`voiceMode:"interpreted"`, `text:"AI referee decision"`).
+Refusals allow known `code` values. Only successful strikes carry `mark` (1–3) or confirmation.
+Discovery returns `changed:true` and “You discovered something.”
+Visitor text, identities and receipts remain private.
 
 ### Private cognition
 
