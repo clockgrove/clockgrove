@@ -101,7 +101,7 @@
   "test/conformance/negative-controls.test.ts": {
     "tier": 0,
     "seconds": 4.2,
-    "claim": "A mismatched or missing conformance reference fails and names the first differing event"
+    "claim": "A mismatched or missing conformance reference fails and names the first differing event; a world pack without engine contract coverage passes pack check"
   },
   "test/conformance/regenerate.journey.test.ts": {
     "tier": 2,

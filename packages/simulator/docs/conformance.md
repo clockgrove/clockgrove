@@ -17,7 +17,8 @@ Frozen-source processes share compiled JavaScript. Sessions retain isolated work
 
 ## Installed conformance
 
-The [world toolchain](../../world-toolchain/README.md) runs these checks with `clockgrove pack check` without an engine checkout.
+The [world toolchain](../../world-toolchain/README.md) runs these checks with `clockgrove pack check` without an engine checkout,
+all but `contract-coverage`, which only the engine's own packs need.
 
 ## External worlds from a pinned checkout
 
@@ -32,9 +33,10 @@ node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/<pack>
 ```
 
 Supply `--pack` once with an absolute or working-directory-relative path. Only that pack undergoes
-validation, build, reproducibility, immutability, genesis, contract coverage and scenario/reference
-layout checks. Every scenario runs in Node and real workerd with parity, assertions, references,
-rule intents and runtime observations. World-specific identities are allowed, so engine neutrality
+validation, build, reproducibility, immutability, genesis and scenario/reference layout checks.
+`contract-coverage` is the engine's test of itself, so it runs only on the packs under `worlds/`.
+Every scenario runs in Node and real workerd with parity, assertions, references, rule intents and
+runtime observations. World-specific identities are allowed, so engine neutrality
 is unchecked.
 
 Conformance excludes `long-runs/`, dependent packs, asset manifests, art and presentation files.
@@ -141,13 +143,13 @@ Failures read `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | `reproducible-build` | Building twice, and from a reordered copy, gives identical artifact references and bytes. |
 | `artifact-immutability` | The built artifact and bytes are frozen; mutating returned bytes does not affect a later build; building leaves the loaded source unchanged. |
 | `seed-genesis` | `expectedSeedProjectionHash` equals the actual projection, `seedGenesis` succeeds and `verifyGenesisBundle` verifies the bundle. |
-| `contract-coverage` | The pack has a space; a placed mobile subject with needs; a stationary conversational object (a placed actor without needs bound to an `embodied-dialogue` or `interpreted-perspective` capability); a `clockgrove.resource` holder; a `clockgrove.needs` component; a `kind: "memory"` scripted cognition entry; a rule; a capability. |
+| `contract-coverage` | Engine packs under `worlds/` only. The pack has a space; a placed mobile subject with needs; a stationary conversational object (a placed actor without needs bound to an `embodied-dialogue` or `interpreted-perspective` capability); a `clockgrove.resource` holder; a `clockgrove.needs` component; a `kind: "memory"` scripted cognition entry; a rule; a capability. |
 | `scenario-golden-layout` | At least one scenario; scenarios and references pair one to one; nothing else in `scenarios/` or `goldens/`. |
 | `node-workers-parity` | Each scenario gives byte-identical bundles in Node and real workerd. |
 | `workers-runtime` | workerd (Miniflare from the pinned root Wrangler, bundled with `wrangler deploy --dry-run`) answers as `Cloudflare-Workers`, and the resolved Wrangler equals the root `package.json` pin. |
 | `scenario-assertions` | Every assertion recorded in the bundle passed. |
 | `golden-match` | The committed reference is byte for byte the reference of the bundle. |
-| `rule-intent-coverage` | Some committed scenario has one of the pack's rules emit an intent, whatever the firing's disposition in `rules.firings` ([scenarios](scenarios.md#rules)). |
+| `rule-intent-coverage` | A pack with rules has some committed scenario where one of them emits an intent, whatever the firing's disposition in `rules.firings` ([scenarios](scenarios.md#rules)). |
 | `run-observations` | Every run has a runtime identifier, duration, peak memory (a number, or null with a reason) and bundle hash. |
 | `engine-neutrality` | No engine source under `contracts`, `domain`, `kernel`, `world-pack-sdk` or `simulator` `src` contains, outside comments, an identity a committed pack declares, or a name in `REFERENCE_WORLD_NAMES` (`test/conformance/neutrality.ts`, case-insensitive). |
 

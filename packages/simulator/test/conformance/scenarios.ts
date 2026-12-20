@@ -319,7 +319,7 @@ export async function checkScenarios(
         for (const run of item.bundle.runs as Rec[])
           for (const intent of (run.rules?.intents ?? []) as Rec[])
             emitted.add(String(intent.ruleId));
-      if (![...ruleIds].some((id) => emitted.has(id)))
+      if (ruleIds.size > 0 && ![...ruleIds].some((id) => emitted.has(id)))
         add(CHECKS.ruleIntents, "no rule of the pack emits an intent in any committed scenario");
     }
   } finally {
