@@ -896,11 +896,6 @@
     "seconds": 10,
     "claim": "The packed client opens audited private model requests only within the current owner's ceiling and the game's lifetime."
   },
-  "test/cave-games.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 9,
-    "claim": "Private cave games isolate inventories and one shared treasure race replays with signed-in player identities."
-  },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 9,

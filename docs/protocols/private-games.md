@@ -9,58 +9,28 @@ The service starts from the seeded pack. The first visitor policy's optional `ga
 defines points, ranks and the win condition. Without a win condition, play is open-ended.
 Packs without a visitor policy serve only the existing shared routes.
 
-## Install a local cave
+## Characters
 
-Pass the [Bellwater pack](../../examples/world-packs/bellwater/README.md) to
-`runLocalWorld` with `caveMode: "private"` (default) or `caveMode: "shared"`.
-A pack declaring `game.cave` uses the following routes in place of ordinary
-private games. All paths are relative to `/v1/private-games/cave`.
+A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
+is played on the same routes as any private game. Each game is the player's own copy of the cave.
+The hermit and the tinker act by the pack's fixed choices; private games call no model.
 
-- Send `POST` to this root to start a private copy or join the shared board.
-  Private starts issue a fresh secret bearer `token`. Save it for subsequent
-  requests. Only its digest is stored. Shared requests, including joins, require
-  a signed-in personal bearer with a linked principal and active
-  `runtime:world-command` membership in every space. Guests cannot join.
-- Send `GET` to the root to resume. Send `POST /act` with e.g.
-  `{"command":"take lantern"}`. Responses include `gameId`, `mode`, `actor` and
-  `view`. Actions include `result`, either an accepted record or a refusal reason.
-- Read `why` in the response for explanations of the latest turn you took.
-  Send `GET ?why=1` to inspect your first journal entry if it was turn 1.
-  Turn numbers are board-wide. Missing turns and other visitors' turns return
-  an empty list. Asking for an explanation never advances play.
+Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
+`kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
+answer adds `speech`, the `{speaker, text}` lines heard during that turn, when someone spoke;
+a refusal has none. Use `talk`, `say`, `give` and `wait` from the action table below.
 
-With a [keyed, capped session](../../packages/world-toolchain/docs/distribution.md#session-spend),
-the host asks the Decisions gateway to select a label from each legal menu.
-It sends the point and option descriptions with the visitor's identifier removed.
-Disabled models, unavailable or invalid answers and exhausted funds use the
-pack's fixed choices. Resuming replays the recorded answers without spending.
-One host orders requests per board. If another host changes or expires that
-board during a choice, the first host returns `409 board-changed` and discards
-the stale result without retrying the call.
+After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
+for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
+the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
+`you`. `cause` is the position of the action.
 
-When the pack declares a [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator),
-each successful response includes `narrator` alongside `view`. Use the client SDK to
-list `narrator.voices` and resolve the player's preferred ID.
-
-```ts
-import { decodeNarrator, selectNarratorVoice } from "@clockgrove/client";
-
-const narrator = body.narrator === undefined ? undefined : decodeNarrator(body.narrator);
-const voice = selectNarratorVoice(narrator, preferredId);
-```
-
-Keep the preference local to the player. A missing or unknown ID selects the pack's
-default. Use the voice only for presentation. All facts come from `view` and `result`.
-
-The host journals accepted commands and decisions under each visitor's identity,
-including clarification choices that leave the board unchanged. The host returns
-only the requesting visitor's own view and action result over HTTP.
-
-The local game directory stores cave journals separately by pack path, content
-hash and seed. One shared board and up to 1,024 private copies persist across
-server restarts. Access refreshes the board's inactivity interval (14 days for
-private copies, 365 days for shared play). Access also clears expired boards.
-Join again after expiry to begin a new game.
+Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
+`{perceptions: [{position, cause, perception}]}` for each perception entry after position `N`
+(default 0), in journal order. When there is none and `M` (0 to 30000, default 0) is positive,
+the wait ends at the game's next stored turn or after `M` milliseconds, and the list is read
+again (possibly `[]`). A woken wait records a second read call. Any other parameter returns 400
+`invalid-query`.
 
 ## Start and resume
 
@@ -198,6 +168,10 @@ Use public handles for objects. All operands are strings.
 | use | toolId, targetId, use (strike, pry, open or consume) |
 | light, put-out (alias extinguish) | target |
 | listen, touch | none |
+| talk | characterId, optional topic |
+| say | text (at most 1000 characters) |
+| give | objectId, characterId |
+| wait | none |
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
@@ -212,6 +186,7 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 | State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
+| Characters | `unknown-character`, `not-present`, `declined` |
 
 ## Client calls
 

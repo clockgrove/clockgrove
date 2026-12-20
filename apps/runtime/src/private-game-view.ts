@@ -3,8 +3,9 @@ import type { createPrivateGameWorld, GameAnswer } from "@clockgrove/simulator";
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
 type PlayerAnswer = {
-  [K in Exclude<keyof GameAnswer, "look">]: GameAnswer[K];
+  [K in Exclude<keyof GameAnswer, "look" | "speech">]: GameAnswer[K];
 } & {
+  speech?: NonNullable<GameAnswer["speech"]>;
   look:
     | Extract<GameAnswer["look"], { ok: false }>
     | {
@@ -41,6 +42,8 @@ export function playerAnswer(answer: GameAnswer): PlayerAnswer {
     changes: answer.changes,
     found: answer.found,
     refusal: answer.refusal && playerRefusal(answer.refusal),
+    people: answer.people,
+    ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     look: look.ok
       ? {
           ok: true,
@@ -66,6 +69,8 @@ export function gameJournal(game: Game, owner: boolean) {
         return { kind, action: entry.action, place };
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
+      case "perception":
+        return { kind, cause: entry.cause, perception: entry.perception };
       case "hint-request":
       case "hint":
         return { ...entry };

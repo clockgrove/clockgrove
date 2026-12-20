@@ -71,6 +71,9 @@ const rules = new Map(
     "missing-physics": "Physical properties required",
     unusable: "Object condition",
     "already-opened": "Closed target required",
+    "unknown-character": "Known character",
+    "not-present": "Character present",
+    declined: "Character accepts the gift",
   }),
 );
 
@@ -146,9 +149,63 @@ function action(value: unknown): GameAction | undefined {
           };
       }
       return;
+    case "talk":
+      if (
+        (fields === 2 || fields === 3) &&
+        "characterId" in value &&
+        typeof value.characterId === "string" &&
+        value.characterId
+      ) {
+        if (fields === 2) return { kind, characterId: value.characterId };
+        if ("topic" in value && typeof value.topic === "string" && value.topic)
+          return { kind, characterId: value.characterId, topic: value.topic };
+      }
+      return;
+    case "say":
+      // One spoken line, well under the request body limit.
+      if (
+        fields === 2 &&
+        "text" in value &&
+        typeof value.text === "string" &&
+        value.text &&
+        value.text.length <= 1000
+      )
+        return { kind, text: value.text };
+      return;
+    case "give":
+      if (
+        fields === 3 &&
+        "objectId" in value &&
+        "characterId" in value &&
+        typeof value.characterId === "string" &&
+        value.characterId
+      )
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          characterId: value.characterId,
+        };
+      return;
+    case "wait":
+      return fields === 1 ? { kind } : undefined;
     default:
       return;
   }
+}
+
+const MAX_WAIT_MS = 30_000;
+const COUNT = /^(0|[1-9]\d*)$/u;
+
+function feedQuery(params: URLSearchParams) {
+  const names = [...params.keys()];
+  if (new Set(names).size !== names.length) return;
+  if (names.some((name) => name !== "after" && name !== "waitMs")) return;
+  const after = params.get("after") ?? "0";
+  const waitMs = params.get("waitMs") ?? "0";
+  if (!COUNT.test(after) || !COUNT.test(waitMs)) return;
+  const query = { after: Number(after), waitMs: Number(waitMs) };
+  if (!Number.isSafeInteger(query.after) || query.waitMs > MAX_WAIT_MS) return;
+  return query;
 }
 
 function replayPrefix(
@@ -229,6 +286,27 @@ export function openPrivateGames(options: {
     },
   };
   const { store } = options;
+  const waiters = new Map<string, Set<() => void>>();
+  let closing = false;
+  function notify(gameId: string) {
+    const wakes = waiters.get(gameId);
+    waiters.delete(gameId);
+    for (const wake of wakes ?? []) wake();
+  }
+  function nextPerception(gameId: string, ms: number) {
+    return new Promise<void>((resolve) => {
+      const wakes = waiters.get(gameId) ?? new Set();
+      waiters.set(gameId, wakes);
+      const wake = () => {
+        clearTimeout(timer);
+        wakes.delete(wake);
+        if (!wakes.size && waiters.get(gameId) === wakes) waiters.delete(gameId);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      wakes.add(wake);
+    });
+  }
   const guest = { kind: "shared-key", ...options.guest } as const;
   // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
   const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
@@ -353,6 +431,7 @@ export function openPrivateGames(options: {
         "hint",
         "calls",
         "costs",
+        "perceptions",
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
     const write =
@@ -530,7 +609,8 @@ export function openPrivateGames(options: {
         while (
           source[end]?.kind === "hearing" ||
           source[end]?.kind === "point" ||
-          source[end]?.kind === "hint"
+          source[end]?.kind === "hint" ||
+          source[end]?.kind === "perception"
         )
           end++;
         source = source.slice(0, end);
@@ -548,6 +628,8 @@ export function openPrivateGames(options: {
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     let rejected = false;
+    let stored = false;
+    let idle = false;
     const play = () => {
       const world = createPrivateGameWorld(options.definition, issuer);
       if (!id || copy) {
@@ -592,6 +674,17 @@ export function openPrivateGames(options: {
           response: json(data, status),
           call: callRecord(note, outcome),
         });
+        if (operation === "perceptions") {
+          const query = feedQuery(searchParams);
+          if (!query) return result({ error: "invalid-query" }, 400, "invalid-query");
+          const perceptions = saved.journal.flatMap((entry, index) =>
+            entry.kind === "perception" && index + 1 > query.after
+              ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
+              : [],
+          );
+          idle = perceptions.length === 0 && query.waitMs > 0;
+          return result({ perceptions });
+        }
         const game = world.resume(issuer, saved.journal);
         let answer: GameAnswer;
         switch (operation) {
@@ -605,6 +698,7 @@ export function openPrivateGames(options: {
               return result(response, 200, response.refusal.code);
             }
             const journal = game.snapshot().journal;
+            stored = true;
             return {
               response: json(response),
               call: callRecord(note, "ok", saved.journal.length, journal),
@@ -663,6 +757,7 @@ export function openPrivateGames(options: {
         const journal = game.snapshot().journal;
         const win = options.definition.policy.game?.win;
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
+        stored = true;
         return {
           response: json(playerAnswer(answer)),
           call: callRecord(
@@ -679,8 +774,16 @@ export function openPrivateGames(options: {
         store.audit(owner, id, operation, result ? "allow" : "deny");
         return result ?? denied();
       }
+      if (stored && result?.ok) notify(id);
       return result ?? missing();
     };
+    if (operation === "perceptions" && id) {
+      const first = play();
+      if (!idle || !first.ok) return first;
+      await nextPerception(id, feedQuery(searchParams)?.waitMs ?? 0);
+      // The store may already be closed when shutdown ends the wait.
+      return closing ? first : play();
+    }
     const parent = currentTrace();
     if (read || operation === "calls" || !parent) return play();
     const spanId = freshTraceId().slice(-16);
@@ -711,6 +814,8 @@ export function openPrivateGames(options: {
     issuers,
     keys,
     async close() {
+      closing = true;
+      for (const gameId of [...waiters.keys()]) notify(gameId);
       await Promise.allSettled(pending);
     },
     /** Without `inspectOwner` (hosted), the owner-only routes answer 501. */
