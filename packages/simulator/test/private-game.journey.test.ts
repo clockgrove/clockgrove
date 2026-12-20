@@ -233,6 +233,26 @@ it("keeps distinct placement causes when light groups the objects after resume",
   ]);
 });
 
+it("lists each carried thing once even when light groups them under one handle", async () => {
+  const containerId = decodeOpaqueId("beacon.chest", "ObjectId");
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools", discoverBy: "touch" as const }
+        : { ...item, light: item.id === containerId },
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  for (const handle of ["visitor-object-5", "visitor-object-9"])
+    game.act({ kind: "pickup", objectId: decodeOpaqueId(handle, "ObjectId") });
+  const { inventory } = game.act({ kind: "light", target: containerId });
+  expect(inventory).toHaveLength(2);
+  expect(inventory[1]).toEqual(inventory[0]);
+});
+
 it("retrieves a placed hammer from the open chest after resume", async () => {
   const { issuer, world } = await lighthouse();
   const game = world.start(issuer);

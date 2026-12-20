@@ -159,8 +159,8 @@ Positions in `journal` and `refusals` each start at one. An invalid selector ret
 `invalid-query`, a missing position 404 `unknown-event`. The start, actions and controls
 record the resulting room's visible name in `place` when available. The current answer's
 `inventory` lists each carried thing, in object id order, as `{id, name, description}`, the
-same entry it would have in `look.entities` in the same light. A grouped thing in the light
-gives its group's single entry. Action entries show the submitted action with a normalized
+same entry it would have in `look.entities` in the same light. In the light, each carried
+member of a group gives its own entry, reading as the group's entry. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted
 action clears the last refusal. Undo cannot cross a reset.

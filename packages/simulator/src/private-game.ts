@@ -242,24 +242,25 @@ export function createPrivateGameWorld(
       if ("targetId" in event) return { ...event, targetId: publicId(event.targetId) };
       return event;
     }
-    // Each entry reads as the thing's `look.entities` entry did.
+    // One entry per carried thing, each read as its `look.entities` entry did;
+    // grouped things share their group's handle, name and description.
     function carried(): GameAnswer["inventory"] {
       const { spaceId, state, possessions, senses } = current();
       const lit = !visitorDark(policy, spaceId, state, senses);
-      const entries = new Map<ObjectId, GameAnswer["inventory"][number]>();
+      const entries: GameAnswer["inventory"][number][] = [];
       for (const id of visitorInventory(possessions, personaId)) {
         const item = policy.entities.find((item) => item.id === id);
         if (!item) continue;
         const view = visitorItem(policy, { personaId, senses }, item, lit);
-        if (!view || entries.has(view.id)) continue;
+        if (!view) continue;
         const entity = state.entities.find((entity) => entity.objectId === id);
         const description =
           item.group && lit
             ? view.description
             : view.description + describeUseCondition(entity?.useCondition);
-        entries.set(view.id, { id: view.id, name: view.name, description });
+        entries.push({ id: view.id, name: view.name, description });
       }
-      return [...entries.values()];
+      return entries;
     }
     function why() {
       return clonePlain([...current().earned]);
