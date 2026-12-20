@@ -23,8 +23,8 @@ Record the returned facts and successful crossings with their persona. Fold them
 `replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
 Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
 Pass the same senses to those decisions. Protected handles use the entity's position
-in the installed policy. While lit, members of a `group` share a collective description
-and cannot be targeted individually. Private names, IDs and handles of undiscovered
+in the installed policy. While lit, members of a `group` show as one entity with the
+group's name and its first member's description, and cannot be targeted individually. Private names, IDs and handles of undiscovered
 members remain unknown. Public operands can reach contents through open, accessible
 containers. Lighting and discovery still require exposed objects.
 

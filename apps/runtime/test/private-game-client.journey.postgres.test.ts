@@ -25,7 +25,7 @@ const { signal } = new AbortController();
 const supplied = await world.readDirectory(credential, signal, { traceparent: "${parent}" });
 const generated = await world.readDirectory(credential, signal);
 const client = new PrivateGameClient(process.argv[2]);
-const { answer, token } = await client.start();
+const { answer, token, opening } = await client.start();
 const game = [answer.gameId, token];
 const other = await client.start();
 const owner = await credential();
@@ -97,7 +97,7 @@ console.log(JSON.stringify({
   callTraces: [unknown.traceId, won.traceId],
   completed: [parsed, walked], page, next, missing, forbidden,
   parents, traces: [supplied.traceId, generated.traceId],
-  start: [answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
+  start: [opening, answer.turn, answer.outcome], refusal: [refused.turn, why.refusal, past.refusal], event,
   result: [won.turn, won.outcome, won.score, won.maximumScore, won.rank, current.turn],
   standing: { score, maximumScore, rank }, points,
   history: journal.map(entry => entry.kind), resets: [undo.turn, over.turn, restart.turn]
@@ -118,6 +118,8 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
       win: { points: ["charts"] },
     },
     "cyclic",
+    undefined,
+    "Bring the charts home.",
   );
   const build = fileURLToPath(
     new URL("../../../packages/client/release/pack.mjs", import.meta.url),
@@ -256,7 +258,7 @@ it("wins the local lighthouse game using only the packed client", async ({ onTes
       },
       parents: [parent, generated],
       traces,
-      start: [0, "playing"],
+      start: ["Bring the charts home.", 0, "playing"],
       refusal: [
         0,
         { code: "no-exit", reason: "There is no such exit here." },

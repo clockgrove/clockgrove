@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
 import { serializeNamedRandomState } from "../../random.js";
+import { selectUtility } from "./live.js";
 import { UTILITY_SCORER, UTILITY_SCORER_VERSION } from "./registry.js";
 import { scoreUtility } from "./score.js";
 
@@ -29,6 +30,8 @@ export interface CapturedUtilityDecision {
   readonly randomState: NamedRandomState;
   /** Absence means the original decision read no learned cognition. */
   readonly learnedCognition?: LearnedCognition;
+  /** Only a validated choice from the original menu, never the raw host response. */
+  readonly utilityAnswer?: string;
 }
 
 /** One replacement, on the recorded decision's actor only. */
@@ -144,17 +147,19 @@ export function replayUtilityCounterfactual(
       captured.simulationTime < captured.state.simulationTime
     )
       return Object.freeze({ status: "unavailable", reason: "incompatible-input" });
-    const actual = scoringTrace(
-      scoreUtility(
-        captured.state,
-        actor,
-        captured.simulationTime,
-        captured.manifest.policy,
-        captured.commandId,
-        captured.learnedCognition,
-        captured.randomState,
-      ).trace,
+    const selection = selectUtility(
+      captured.state,
+      actor,
+      captured.simulationTime,
+      captured.manifest.policy,
+      captured.commandId,
+      captured.learnedCognition,
+      captured.randomState,
+      captured.utilityAnswer,
     );
+    if (captured.utilityAnswer !== undefined && selection.live?.record.status !== "picked")
+      return Object.freeze({ status: "baseline_mismatch" });
+    const actual = scoringTrace(selection.trace);
     if (canonicalSerialize(actual) !== canonicalSerialize(scoringTrace(recorded)))
       return Object.freeze({ status: "baseline_mismatch" });
 

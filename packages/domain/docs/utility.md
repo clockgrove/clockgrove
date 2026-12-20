@@ -73,8 +73,8 @@ The kernel reports these as `invalid-input` under `pack.pack.`. `decodeWorldScen
 ## Decision points
 
 `UtilityPolicy.decisionPoints` (`DecisionPointsDeclaration`) declares where the decision-model tier
-of the [decision ladder](../../../docs/adr/clockgrove-adr-actor-decision-ladder.md) runs in shadow
-mode. It is optional and requires `ambiguity`; without it no shadow tier runs. It is
+of the [decision ladder](../../../docs/adr/clockgrove-adr-actor-decision-ladder.md) can select a routine.
+It is optional and requires `ambiguity`. The declaration is
 `{schemaVersion: 1, points}`: 1 to `MAX_DECISION_POINTS` (8) points sorted by unique `id`.
 
 | Field | Contract |
@@ -89,11 +89,13 @@ mode. It is optional and requires `ambiguity`; without it no shadow tier runs. I
 | `modelAlias` | a configured model alias; the model is configuration, never pack or code |
 | `confidenceThreshold` | integer basis points, 0 to 10000; a less confident answer abstains. Recommended: 5500, [calibrated](../../../docs/protocols/shadow-calibration.md) on fixture data |
 | `budget` | `{maxCalls, maxMicrousd}` per run |
-| `fallback` | always `"utility-top-pick"`: the choice utility already took |
+| `fallback` | always `"utility-top-pick"`: the fixed choice before a live answer |
 
 Malformed declarations refuse at `policy.utility.decisionPoints` or below.
-`decodeWorldScenario` and the pack decoder read `maxMargin` as a decimal string. The application owns
-the runner ([decision shadow](../../../docs/protocols/decision-shadow.md)).
+`decodeWorldScenario` and the pack decoder read `maxMargin` as a decimal string. The first point matching
+both scope and trigger can select among distinct eligible action keys. The [kernel](../../kernel/docs/utility-decisions.md#planning-requests)
+applies the answer or fixed choice. The application owns model admission and the
+[shadow runner](../../../docs/protocols/decision-shadow.md).
 
 ## Routine repertoire
 

@@ -237,7 +237,7 @@ export const decodePrivateGameStart = fields(
     answer: decodePrivateGameAnswer,
     identity: fields({ issuer: string, subject: string }),
   },
-  { token: string },
+  { token: string, opening: string },
 );
 export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
 

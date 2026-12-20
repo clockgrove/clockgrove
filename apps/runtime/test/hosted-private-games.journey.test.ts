@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -24,6 +25,7 @@ type World = InstanceType<typeof Miniflare>;
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 // The pack the fixture world deploys to staging, whose visitor policy defines its private game.
 const FIXTURE_WORLD = path.resolve(import.meta.dirname, "../../../worlds/fixture");
+const opening = "Bring the light home.";
 const note = (tool: string, words: string) =>
   Buffer.from(JSON.stringify({ tool, app: "text", version: "1", words })).toString("base64url");
 
@@ -44,8 +46,12 @@ beforeAll(async () => {
   ]);
   if (!published) throw new Error("the fixture world defines no private game");
   script = bundled;
-  definition = serializePrivateGameDefinition(published.definition);
-  digest = published.digest;
+  const { policy } = published.definition;
+  definition = serializePrivateGameDefinition({
+    ...published.definition,
+    policy: { ...policy, opening },
+  });
+  digest = createHash("sha256").update(definition).digest("hex");
   issuer = testIssuer;
   trusted = JSON.stringify([issuer.setting]);
 }, 60_000);
@@ -210,6 +216,7 @@ it("serves a published private game to guests across restarts, and only on its o
     error: "owner-route-not-hosted",
   });
   const second = await call("", undefined, {}, 200, "begin");
+  expect(second.opening).toBe(opening);
   // As on the local world, a read of another's game is refused and a write finds no game.
   expect(await call(id, second.token, undefined, 403)).toEqual({ error: "authorization_refused" });
   expect(await call(`${id}/act`, second.token, { kind: "listen" }, 404, "listen")).toEqual({

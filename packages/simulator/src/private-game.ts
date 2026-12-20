@@ -79,6 +79,7 @@ type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][num
 export interface PrivateGameDefinition {
   readonly state: WorldState;
   readonly policy: VisitorMap & {
+    readonly opening?: string;
     readonly game?: PrivateGameRules;
     readonly spaceDefinitions: readonly (Space & {
       readonly frame: { readonly frameId: string };

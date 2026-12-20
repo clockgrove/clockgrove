@@ -10,6 +10,8 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current world placement
   to determine which described actors are present.
+- Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
+  protocol's limit on spoken text). A private game's start response carries it.
 
 Optional `presentation` carries a nonblank narrator direction in `voice` and an array of
 permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations
@@ -58,7 +60,7 @@ on either exit to the return exit's name. Each exit can have only one partner.
 Set `light: true` on an entity to make it a light source. Set `discoverBy` to
 `listen` or `touch` to withhold an individual identity until that visitor finds it.
 Give indistinguishable members the same collective `group` name, such as "stones".
-In light, requests for one member receive a collective answer. Policies using either
+In light, the group shows once, with its first member's description. Requests for one member receive a collective answer. Policies using either
 feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
 names and group names for generated handles. Keep private details out of public prose.
 
