@@ -66,8 +66,15 @@ function kind(error) {
   const name = safe(error.name, /^[A-Za-z][A-Za-z0-9_]{0,63}$/u) ?? "unnamed error";
   const code = safe(error.code) ?? safe(error.type);
   const status = [error.status, error.statusCode].find(Number.isInteger);
+  // Only a frame's file and line under scripts/ci: the stack's first line holds the message.
+  const site = String(error.stack ?? "")
+    .split("\n")
+    .slice(1)
+    .map((line) => /\/(scripts\/ci\/[a-z0-9-]+\.mjs):(\d+):\d+\)?$/u.exec(line))
+    .find(Boolean);
   return [
     name,
+    ...(site ? [`at ${site[1]}:${site[2]}`] : []),
     ...(safe(error.route) ? [`on ${error.route}`] : []),
     ...(code ? [`code ${code}`] : []),
     ...(status ? [`HTTP ${status}`] : []),

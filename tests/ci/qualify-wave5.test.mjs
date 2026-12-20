@@ -726,8 +726,8 @@ it("names the failed pilot step and the error's kind, never its message", async 
       new URL(url).pathname === "/v1/runtime/talk"
         ? Response.json({ error: "persona_required", detail: dialogue }, { status: 403 })
         : stage(new URL(url).pathname, body);
-    expect(await run("talk")).toBe(
-      "Pilot failed at participant against staging: conversation 1 talk 1: StagingRefusal on talk code persona_required HTTP 403.",
+    expect(await run("talk")).toMatch(
+      /^Pilot failed at participant against staging: conversation 1 talk 1: StagingRefusal at scripts\/ci\/[a-z-]+\.mjs:\d+ on talk code persona_required HTTP 403\.$/u,
     );
     // An assertion whose message quotes the dialogue: staging recorded other caretaker text.
     staging = (stage, url, body) =>
@@ -735,8 +735,9 @@ it("names the failed pilot step and the error's kind, never its message", async 
         new URL(url).pathname,
         body.text ? { ...body, text: `${dialogue}. ${body.text}` } : body,
       );
-    expect(await run("dialogue")).toBe(
-      "Pilot failed at scripted-conversation check: AssertionError code ERR_ASSERTION.",
+    // The assertion's own site, so the failing check is named without its message.
+    expect(await run("dialogue")).toMatch(
+      /^Pilot failed at scripted-conversation check: AssertionError at scripts\/ci\/rubric-pilot-evidence\.mjs:\d+ code ERR_ASSERTION\.$/u,
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
