@@ -17,7 +17,8 @@
   "scripts": {
     "check": "tsc --noEmit --project tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
-    "test:long-run": "vitest run --config vitest.long-run.config.ts"
+    "test:long-run": "vitest run --config vitest.long-run.config.ts",
+    "test:live": "vitest run --config vitest.config.ts test/actor-model-route.journey.test.ts"
   },
   "dependencies": {
     "@clockgrove/application": "workspace:*",

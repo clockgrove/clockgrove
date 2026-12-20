@@ -37,6 +37,11 @@
     "seconds": 8,
     "claim": "Household facts and the speaker's relationship rank respect scope, authorization and privacy ceilings"
   },
+  "test/actor-model-route.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The live gateway route answers the hosted actor's structured request with its safety identifier"
+  },
   "test/actor-long-session.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
