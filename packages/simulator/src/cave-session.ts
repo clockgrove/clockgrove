@@ -95,7 +95,8 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         );
       }
       function* stepsFor(command: string): Generator<LiveDecisionPoint, CaveTurn, string> {
-        const current = personal?.get(actor)?.state ?? state;
+        const progress = personal?.get(actor)?.state;
+        const current = progress ? { ...progress, homeDrops: state.homeDrops ?? 0 } : state;
         if (personal && normalize(command) === "why?") {
           const renewal = renewalForTurn()!;
           return {
@@ -124,8 +125,11 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         };
         records.push(record);
         if (!result.ok) return result;
-        if (personal && renewal) personal.set(actor, { state: result.state, renewal });
-        else state = result.state;
+        if (personal && renewal) {
+          const { homeDrops, ...progress } = result.state;
+          if (homeDrops) state = { ...state, homeDrops };
+          personal.set(actor, { state: progress, renewal });
+        } else state = result.state;
         return { ok: true, record: structuredClone(record) } as const;
       }
       function act(command: string) {

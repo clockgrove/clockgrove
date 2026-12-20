@@ -224,6 +224,35 @@ it("discards a shared answer if another visitor advanced the board", async () =>
   expect(board.journal().map((turn) => turn.actor)).toEqual(["alice", "alice", "alice", "bob"]);
 });
 
+it("shares drop memory across renewed hunts while keeping personal patrols", async () => {
+  const { definition } = await caveFixture(false, "renewal");
+  const games = createPrivateGameWorld(definition, issuer).cave(issuer);
+  const board = games.shared("learning");
+  const alice = board.visitor(decodeOpaqueId("alice", "SubjectId"));
+  const b = decodeOpaqueId("bob", "SubjectId");
+  const bob = board.visitor(b);
+  for (const visitor of [alice, bob, alice]) {
+    visitor.act("take key");
+    visitor.act("drop key");
+  }
+  const history = board.journal();
+  expect(history.map((r) => r.events[0]!.kind)).toEqual([
+    "renewal",
+    "walk",
+    "renewal",
+    "walk",
+    "walk",
+    "inspect",
+  ]);
+  expect(history[5]!.events[1]).toMatchObject({ kind: "walk", place: "cave.mouth" });
+  const resumed = games.shared("learning", history);
+  resumed.visitor(b).act("take key");
+  expect(resumed.journal()[6]!.events).toMatchObject([
+    { kind: "inspect", place: "cave.hut", found: ["cave.lantern"] },
+    { kind: "walk", place: "cave.seep" },
+  ]);
+});
+
 it("looks first at the third shared drop and explains the reconstructed round", () => {
   const board = cave.shared("learning");
   const alice = board.visitor(decodeOpaqueId("alice", "SubjectId"));

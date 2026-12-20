@@ -347,7 +347,8 @@ clue. Refusing to confide never prevents the return itself.
 ### Tinker memory and Why?
 
 Only a successful `drop` at home counts toward the tinker's memory. Visitors
-on a shared board contribute together. On the third drop and each subsequent
+on a shared board contribute together, even when each visitor has a separate
+hunt under per-visitor renewal. On the third drop and each subsequent
 turn he looks at home first, if he can get there and back by directed passages.
 The `inspect` event records his round trip from the current stop and the loose
 items he finds before his usual patrol step. The cache remains safe. Inspection
