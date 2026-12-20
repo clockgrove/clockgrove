@@ -237,6 +237,7 @@ it("retrieves a placed hammer from the open chest after resume", async () => {
     containerId: decodeOpaqueId("beacon.chest", "ObjectId"),
   });
   const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.availableActions()).toContainEqual(pickup);
   expect(resumed.act(pickup)).toMatchObject({ turn: 3, inventory: [hammer] });
   expect(resumed.undo()).toMatchObject({ turn: 2, inventory: [] });
 });

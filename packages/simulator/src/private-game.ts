@@ -566,6 +566,7 @@ export function createPrivateGameWorld(
         return availableActions(
           read(),
           rooms.exits(spaceId, senses),
+          seen.names,
           policy,
           state,
           { personaId, senses },

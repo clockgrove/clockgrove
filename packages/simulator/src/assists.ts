@@ -53,6 +53,7 @@ export function visitedRooms() {
 export function availableActions(
   { look, inventory, outcome }: GameAnswer,
   exits: Set<string>,
+  perceived: ReadonlyMap<string, string>,
   policy: PrivateGameDefinition["policy"],
   state: PrivateGameDefinition["state"],
   visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
@@ -67,7 +68,7 @@ export function availableActions(
   offer({ kind: "listen" });
   offer({ kind: "touch" });
 
-  const visible = new Set([...look.entities.map(({ id }) => id), ...inventory]);
+  const carried = new Set(inventory);
   const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
   const local = new Set<string>(
     state.entities
@@ -78,11 +79,12 @@ export function availableActions(
   const items = policy.entities.flatMap((item) => {
     if (!local.has(item.id) || (lit && item.group)) return [];
     const view = visitorItem(policy, visitor, item, lit);
-    if (!view || (!visible.has(view.id) && !discovered.has(item.id))) return [];
+    if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
+      return [];
     return [{ item, id: view.id }];
   });
   for (const { item, id: objectId } of items) {
-    const held = inventory.includes(objectId);
+    const held = carried.has(objectId);
     offer({ kind: held ? "drop" : "pickup", objectId });
     if (item.light) {
       offer({ kind: "light", target: objectId });
