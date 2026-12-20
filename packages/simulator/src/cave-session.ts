@@ -7,7 +7,8 @@ import {
   resolveLiveDecision,
 } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
-import type { bindCave, CaveEvent, CaveTurn } from "./cave.js";
+import type { bindCave, CaveEvent, CaveRenewal, CaveState, CaveTurn } from "./cave.js";
+import { normalize } from "./cave-commands.js";
 import type { GameIssuer } from "./private-game.js";
 
 type Guest = ReturnType<GameIssuer["issue"]>;
@@ -33,30 +34,62 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
     const mode = guestId === null ? "shared" : "private";
     const records: CaveRecord[] = [];
     let state = cave.initial();
+    const personal =
+      mode === "shared" && cave.renewal === "per-visitor"
+        ? new Map<string, { state: CaveState; renewal: CaveRenewal }>()
+        : undefined;
 
     function visitor(id: string, replay?: readonly LiveDecisionRecord[]) {
       const actor = decodeOpaqueId(
         guestId ?? id,
         guestId === null ? "SubjectId" : "WorldPersonaId",
       );
+      function renewalForTurn(): CaveRenewal | undefined {
+        if (!personal) return undefined;
+        return (
+          personal.get(actor)?.renewal ?? {
+            kind: "renewal",
+            actor,
+            rule: "per-visitor",
+            cause: "first-accepted-command",
+            turn: records.length + 1,
+          }
+        );
+      }
+      function* stepsFor(command: string): Generator<LiveDecisionPoint, CaveTurn, string> {
+        const current = personal?.get(actor)?.state ?? state;
+        if (personal && normalize(command) === "why?") {
+          const renewal = renewalForTurn()!;
+          return {
+            ok: true,
+            state: current,
+            events: [],
+            message: `${renewal.actor}'s first accepted command on turn ${renewal.turn} renewed the treasures and puzzles under the ${renewal.rule} rule.`,
+          };
+        }
+        return yield* cave.steps(current, command, actor);
+      }
       function commit(command: string, result: CaveTurn, decisions: LiveDecisionRecord[]) {
         if (!result.ok) return result;
+        const turn = records.length + 1;
+        const renewal = renewalForTurn();
         const record: CaveRecord = {
           mode,
           gameId,
           actor,
-          turn: records.length + 1,
+          turn,
           command,
           message: result.message,
-          events: result.events,
+          events: renewal && renewal.turn === turn ? [renewal, ...result.events] : result.events,
           ...(decisions.length && { decisions }),
         };
-        state = result.state;
+        if (personal && renewal) personal.set(actor, { state: result.state, renewal });
+        else state = result.state;
         records.push(record);
         return { ok: true, record: structuredClone(record) } as const;
       }
       function act(command: string) {
-        const steps = cave.steps(state, command, actor);
+        const steps = stepsFor(command);
         const decisions: LiveDecisionRecord[] = [];
         let step = steps.next();
         while (!step.done) {
@@ -70,8 +103,8 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
         return commit(command, step.value, decisions);
       }
       async function actLive(command: string, choose: CaveChooser) {
-        const before = state;
-        const steps = cave.steps(before, command, actor);
+        const before = records.length;
+        const steps = stepsFor(command);
         const decisions: LiveDecisionRecord[] = [];
         let step = steps.next();
         while (!step.done) {
@@ -81,14 +114,23 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           } catch {
             answer = null;
           }
-          if (state !== before) return { ok: false, reason: "The board changed." } as const;
+          if (records.length !== before)
+            return { ok: false, reason: "The board changed." } as const;
           const record = resolveLiveDecision(step.value, answer ?? null);
           decisions.push(record);
           step = steps.next(record.choice);
         }
         return commit(command, step.value, decisions);
       }
-      return { act, actLive, view: () => cave.view(state, actor) };
+      function view() {
+        const own = cave.view(personal?.get(actor)?.state ?? state, actor);
+        if (!personal) return own;
+        const burningLanterns: string[] = [];
+        for (const [holder, progress] of personal)
+          if (progress.state.lit) burningLanterns.push(holder);
+        return { ...own, burningLanterns, actions: [...own.actions, "why?"] };
+      }
+      return { act, actLive, view };
     }
 
     for (const record of history) {

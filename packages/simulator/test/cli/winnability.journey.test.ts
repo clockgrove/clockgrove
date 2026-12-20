@@ -125,7 +125,10 @@ it("finds a win from every cave position including every confirmed death recover
   });
 });
 
-async function caveCheck(trap = false, variant?: "stairs" | "recall-trap" | "spent-pin") {
+async function caveCheck(
+  trap = false,
+  variant?: "stairs" | "recall-trap" | "spent-pin" | "renewal",
+) {
   const { source } = await caveFixture(trap, variant);
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
@@ -146,6 +149,14 @@ it("checks every reachable cave position as the tinker walks and trades", async 
     positions: 16756,
     shared: { boards: 49201, simultaneous: 40128, simultaneousExchanges: 3243 },
     walkthrough: ["take key", "go mouth", "take singing stone", "go hut", "deposit singing stone"],
+  });
+});
+
+it("checks personal wins for visitors arriving mid-game and after victory", async () => {
+  expect((await caveCheck(false, "renewal")).result).toEqual({
+    positions: 16756,
+    shared: { midGame: true, afterWin: true },
+    walkthrough: ["take key", "go mouth", "take humming stone", "go hut", "deposit humming stone"],
   });
 });
 

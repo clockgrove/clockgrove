@@ -260,7 +260,14 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
-Shared search starts from the same seed. It keeps distinct inventories,
+With per-visitor renewal, the checker first proves that every personal position
+has a winning continuation. It then plays the shortest walkthrough on a shared
+board. A second visitor wins while the first holds the last treasure
+(`shared.midGame`). The first finishes and a third wins too (`shared.afterWin`).
+Each must retain full personal credit. These checks replace the contested board
+counts. Failure gives `UNPROVEN_RECOVERY`.
+
+For contested items, shared search starts from the same seed. It keeps distinct inventories,
 numbering their holders by first item. Every holder and one empty-handed
 visitor can act. The latter covers any number of visitors without holdings.
 The checker allows each to be anywhere, so it includes extra combinations
@@ -291,6 +298,15 @@ at genesis. Check sign-in and membership on the host before calling
 `board.visitor(subjectId)` with the verified subject. Only expose the resulting
 visitor's `view()` and `act(command)` to that player. The private game has the same
 two methods. The view includes the common score, personal credit and remaining goals.
+
+With `game.cave.renewal` set to `"per-visitor"`, shared visitors each play
+from the seed with their own items, puzzle progress, character turns and victory.
+No one can recall another's gear. The shared view lists subject IDs in
+`burningLanterns` in first-turn order. Viewing the seed or making a refused
+move never starts a hunt. Each subject's first accepted command records a
+`renewal` event before its effects, naming the rule, subject and triggering turn.
+The command `why?` explains that event, even after victory. It is journalled
+and can start a hunt but never advances the tinker.
 
 A refusal returns `{ ok: false, reason }` without advancing time. Success returns
 `{ ok: true, record }`. Serialize turns per game and persist the returned record
