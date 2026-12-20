@@ -256,7 +256,9 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
     };
     function arrives(id: string) {
       const player = visitor(id);
-      return !player.view().won && walkthrough.every((action) => player.act(action).ok) && wins(player);
+      return (
+        !player.view().won && walkthrough.every((action) => player.act(action).ok) && wins(player)
+      );
     }
 
     // Pause just before the final deposit, with the first visitor holding treasure.
