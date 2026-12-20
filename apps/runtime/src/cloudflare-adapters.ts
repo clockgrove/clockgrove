@@ -215,7 +215,7 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
-import { type DecisionRecorder, recordDecisionEvidence } from "./decision-shadow.js";
+import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import {
@@ -1563,6 +1563,9 @@ export class SpaceDO extends OwnerAdapter {
       typeof journal === "object" && journal.command.type === "visitor.referee"
         ? refereeModel(this.environment)
         : undefined,
+      utilityDriver(this.environment, (operation) =>
+        runtimeConnection(this.environment)(operation),
+      ),
     );
   }
   /** Each hint only schedules its work; one failing never skips the other. */
