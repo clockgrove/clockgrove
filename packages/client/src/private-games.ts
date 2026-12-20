@@ -118,11 +118,23 @@ const refusal = {
     "missing-physics",
     "unusable",
     "already-opened",
+    "hints-off",
+    "no-hint",
   ),
   reason: string,
 };
 export type PrivateGameRefusal = Decoded<typeof refusal>;
 export type PrivateGameRefusalCode = PrivateGameRefusal["code"];
+
+const hintLevel = choice("nudge", "pointer", "answer");
+const hintRefusal = fields({ refusal: fields(refusal) });
+const hintAnswer = fields({
+  hint: fields({ level: hintLevel, cost: nonNegativeInteger, text: string }),
+});
+export function decodePrivateGameHint(value: unknown, path = "privateGame") {
+  return "refusal" in record(value, path) ? hintRefusal(value, path) : hintAnswer(value, path);
+}
+export type PrivateGameHint = ReturnType<typeof decodePrivateGameHint>;
 
 function look(value: unknown, path: string) {
   const { ok } = record(value, path);
@@ -387,7 +399,7 @@ function entry(value: unknown, path: string) {
       return fields({
         kind: choice(kind),
         cause: positiveInteger,
-        level: choice("nudge", "pointer", "answer"),
+        level: hintLevel,
         cost: nonNegativeInteger,
         text: string,
       })(value, path);
@@ -643,6 +655,20 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameWhyScore> {
     return this.request(options, `${gamePath(gameId)}/why-score`, token, decodePrivateGameWhyScore);
+  }
+  hint(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameHint> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/hint`,
+      token,
+      decodePrivateGameHint,
+      "POST",
+      {},
+    );
   }
   journal(
     gameId: string,
