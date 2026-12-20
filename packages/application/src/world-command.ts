@@ -1028,6 +1028,7 @@ function appendControl(
             settlement.policy,
             settlement.spaceId,
             new Set(burningSpaces(settlement.current.state, settlement.senses)),
+            settlement.current.state,
           ),
         }),
       ...(sensory?.found.length ? { found: sensory.found } : {}),

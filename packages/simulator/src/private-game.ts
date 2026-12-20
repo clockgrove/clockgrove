@@ -227,7 +227,12 @@ export function createPrivateGameWorld(
         inventory: [...new Set(visitorInventory(possessions, personaId).map(publicId))],
         ...(hasSounds
           ? {
-              sounds: audibleStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses))),
+              sounds: audibleStandingSounds(
+                policy,
+                spaceId,
+                new Set(burningSpaces(state, senses)),
+                state,
+              ),
             }
           : {}),
         ...(found?.length ? { found } : {}),
@@ -381,6 +386,7 @@ export function createPrivateGameWorld(
           new Map([[personaId, spaceId]]),
           new Set(burningSpaces(before.state, before.senses)),
           new Set(burningSpaces(state, senses)),
+          { before: before.state, after: state },
         );
         for (const hearing of hearings) {
           const position = journal.push({ kind: "hearing", cause, hearing });

@@ -103,11 +103,17 @@ export function visitorDark(
   senses: VisitorSenses = emptyVisitorSenses,
 ) {
   if (!policy.spaces.find((s) => s.id === spaceId)?.dark) return false;
-  if (!state) return true;
-  const sources = new Set<string>(burningSpaces(state, senses));
+  return !state || !reachesLight(policy, spaceId, new Set(burningSpaces(state, senses)));
+}
+
+export function reachesLight(
+  policy: Pick<VisitorMap, "spaces">,
+  spaceId: string,
+  sources: ReadonlySet<string>,
+) {
   return (
-    !sources.has(spaceId) &&
-    !policy.spaces.some((s) => sources.has(s.id) && s.lights?.includes(spaceId))
+    sources.has(spaceId) ||
+    policy.spaces.some((s) => sources.has(s.id) && s.lights?.includes(spaceId))
   );
 }
 
