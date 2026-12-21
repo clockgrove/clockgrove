@@ -1,5 +1,7 @@
 import { WorldMcpAdmission } from "@clockgrove/application";
 import { PostgreSqlWorldMcpAdmission } from "@clockgrove/persistence";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect } from "vitest";
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import { handleAdmittedWorldMcpRequest } from "../src/world-mcp-admission.js";
@@ -19,7 +21,16 @@ fixtureIt(
       const secondCredential = await (await fixtureIssuer()).mint("second-subject", {
         expiresIn: 3600,
       });
-      const application = nativeMcpApplication(owner);
+      let gameReads = 0;
+      const application = {
+        ...nativeMcpApplication(owner),
+        games: {
+          async fetch(): Promise<Response> {
+            gameReads += 1;
+            throw new Error("An exhausted principal reached the game store");
+          },
+        },
+      };
       const exchange = (request: Request) =>
         handleAdmittedWorldMcpRequest(
           application,
@@ -97,6 +108,38 @@ fixtureIt(
         expect(await counters()).toBe("3|6");
       } finally {
         await client.close();
+      }
+      const events = new EventsClientExtension();
+      const subscriber = new Client(
+        { name: "game-quota", version: "1.0.0" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [events] },
+      );
+      try {
+        await subscriber.connect(
+          new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
+            authProvider: { token: () => owner.token() },
+            fetch: (url, init) => exchange(new Request(url, init)),
+          }),
+        );
+        // The opening exchange takes the final slot, so the first stream check must stop.
+        await owner.sql(
+          "UPDATE clockgrove.world_mcp_budgets SET calls=59, work_units=118 WHERE principal_id='principal-runtime'",
+        );
+        await expect(
+          events.subscribe({
+            name: "game.won",
+            arguments: {},
+            delivery: "push",
+            cursor: null,
+            onGap: () => {
+              throw new Error("Unexpected game event gap");
+            },
+          }),
+        ).rejects.toMatchObject({ kind: "resourceExhausted" });
+        expect(gameReads).toBe(0);
+        expect(await counters()).toBe("60|120");
+      } finally {
+        await subscriber.close();
       }
       await reset();
       expect((await raw(catalog, secondCredential)).status).toBe(200);
