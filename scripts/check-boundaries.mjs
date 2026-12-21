@@ -38,6 +38,7 @@ import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
+import { checkSchemaReleases } from "./database/check-releases.mjs";
 import { checkSceneConnectionSchema } from "./scene-connection-schema.mjs";
 import {
   checkDependencyPolicy,
@@ -785,30 +786,6 @@ async function assertDurableAuthorityComposition() {
   }
 }
 
-async function assertNoMigrationHistory() {
-  let entries;
-  try {
-    entries = await readdir(path.join(repositoryRoot, "db/migrations"), {
-      recursive: true,
-      withFileTypes: true,
-    });
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  const problems = entries
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) =>
-      path.relative(repositoryRoot, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"),
-    )
-    .sort()
-    .map(
-      (file) =>
-        `${file}: the schema is the db/schema baseline, edited in place; db/migrations/ holds no file (docs/runbooks/database.md)`,
-    );
-  assert.deepEqual(problems, [], problems.join("\n"));
-}
-
 async function assertCapabilityBoundaries() {
   for (const file of await sourceFiles(path.join(repositoryRoot, "packages/application/src"))) {
     assertCapabilitySourceNeutral(await readFile(file, "utf8"), file);
@@ -1260,7 +1237,7 @@ await assertInPageDependencies();
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
 await checkTaskInputs(repositoryRoot);
-await assertNoMigrationHistory();
+await checkSchemaReleases(repositoryRoot);
 await checkRetention(repositoryRoot);
 await checkMembershipInForce(repositoryRoot);
 await checkFaultMatrix(repositoryRoot);
