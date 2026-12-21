@@ -100,6 +100,15 @@ of an owner tool, and any request with a bearer, take the token path. A no-beare
 | `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
 | `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
 
+The following guest tools declare MCP Apps `_meta.ui.visibility` of `["app"]`. Hosts keep
+them out of the model's tool list. They require the same game credential as `look`.
+
+| App tool | Returns |
+| --- | --- |
+| `view_state` `{gameId, token}` | The same current projection and actions as `look`. |
+| `view_act` `{gameId, token, action}` | The result of `act` for an exact action from the latest server look, otherwise `unlisted-action` before dispatch. |
+| `view_perceptions` `{gameId, token, after, waitMs?}` | The [perception feed](private-games.md#characters) after journal position `after`, waiting up to `waitMs` (0–30000, default 0). Resume from the last received position. |
+
 The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
 expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,
 error}`. On a `won` outcome, `look` and `act` add `You have won.`
