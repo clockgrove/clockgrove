@@ -90,14 +90,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 ### Choosing the model gateway
 
-A world's `deploy/environments/<name>.json` ([`infra/environment-schema.ts`](../../infra/environment-schema.ts)) may set `"modelGateway": "vercel"` or `"openrouter"` beside `modelAliases`. Naming none keeps the Vercel AI Gateway behaviour unchanged and publishes nothing new. A named gateway's key is a deploy secret, never in JSON or an ordinary Worker variable: declare it in `<name>.secrets.json` and supply its value in the deploy's environment.
-
-| Name | Consumer / when declared |
-| --- | --- |
-| `VERCEL_AI_GATEWAY_API_KEY` | `runtime/model-gateway`; with `"modelGateway": "vercel"`. CI passes repository secret `AI_GATEWAY_API_KEY` under this name. |
-| `OPENROUTER_API_KEY` | `runtime/model-gateway`; with `"modelGateway": "openrouter"`. CI passes repository secret `OPENROUTER_API_KEY`; that workflow change is handed over for a person to apply. |
-
-The deploy publishes the key as a Worker secret and the gateway name as the Worker variable `MODEL_GATEWAY`. Preflight ([Deploy phases](#deploy-phases)) refuses first. Runtime behaviour is in the [runtime runbook](runtime.md#choosing-the-model-gateway); the contract is in [model-gateway.md](../../packages/model-gateway/docs/model-gateway.md).
+A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
 
 ## Planning and cloud tests
 
@@ -301,12 +294,11 @@ After fixture staging migration, the migrator applies [research grants](../../sc
 
 ### Deploy phases
 
-Preflight checks five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, workers.dev subdomain, state lock and lost resources. For a [chosen model gateway](#choosing-the-model-gateway), preflight (`scripts/ci/deploy.mjs`, also `pnpm world:deploy --plan`) refuses before anything is published: an unknown gateway name (the message names it and lists `vercel`, `openrouter`), a gateway whose key secret is not declared in `<name>.secrets.json`, or one whose key is absent or blank in the deploy environment.
+Preflight checks five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, workers.dev subdomain, state lock and lost resources. Preflight (and `pnpm world:deploy --plan`) refuses an unknown [model gateway](#choosing-the-model-gateway), or one whose key is undeclared or absent.
 
 - Build database URLs in memory from `database_credentials`. Readers use `sslmode=verify-full`.
 - Only the fixture staging Worker receives `MCP_CREDENTIAL_KEY` derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). After signing-secret rotation, re-encrypt MCP credentials or reinstall integrations.
-- Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings. These demo and pilot keys stay Vercel under either gateway.
-- With `modelGateway` set, publish its key as a Worker secret and `MODEL_GATEWAY` as a Worker variable.
+- Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`. `PROVIDER_ENVIRONMENT` matches the manifest environment.
 
 Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions; routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.

@@ -961,26 +961,15 @@ context in memory only: a recovered turn lacking it abandons its attempt; the cl
 
 ### Choosing the model gateway
 
-A world picks its gateway with `"modelGateway": "vercel"` or `"openrouter"` in
-`deploy/environments/<name>.json`, its key declared in `<name>.secrets.json`
-([infrastructure](infrastructure.md#choosing-the-model-gateway)). Naming none keeps Vercel AI Gateway
-unchanged. The Worker reads `MODEL_GATEWAY` and that gateway's key (`VERCEL_AI_GATEWAY_API_KEY` or
-`OPENROUTER_API_KEY`); an unknown `MODEL_GATEWAY` resolves no key, so no model call leaves the Worker.
-Contract: [model gateway](../../packages/model-gateway/docs/model-gateway.md).
-
-- Under `openrouter` every runtime model call (actor Talk, visitor referee, consolidation, graph
-  extraction, wake triage, moderation, decision, policy and belief-check shadows, model-call rerun,
-  embeddings, transcription) goes through OpenRouter via `@openrouter/ai-sdk-provider`, and
-  `@openrouter/sdk` for transcription.
-- Vercel AI Gateway routes move to OpenRouter with the same `vendor/model` id and price. Routes that
-  call a provider directly (the Anthropic fallback) are dropped, so no call leaves the chosen gateway.
-- Write model ids in a world's own configuration the way the chosen gateway names them.
-- Decisions use OpenRouter's Decisions API, which takes no output cap: a capped decision (the
-  [crisis-referral](#crisis-referral) judge) is refused unsent and answers `unjudged`.
-- Spend caps, call records, cost reporting (OpenRouter's reported `usage.cost`) and replay work the same
-  under either gateway.
-- The local `dev:world` spend host keeps forwarding to Vercel AI Gateway; an `openrouter` route fails
-  closed there. Qualification demo and rubric pilot keys stay Vercel.
+A world names `"modelGateway": "vercel"` or `"openrouter"` in `deploy/environments/<name>.json` and
+declares the key in `<name>.secrets.json` ([infrastructure](infrastructure.md#choosing-the-model-gateway));
+naming none keeps Vercel AI Gateway. The Worker reads `MODEL_GATEWAY` and that gateway's key
+(`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`); an unknown name resolves no key, so no call leaves.
+Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Vercel routes move with the
+same `vendor/model` id and price, direct Anthropic routes are dropped, and a capped decision (the
+[crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
+its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
+[model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
 ## Recoverable scene streams
 
