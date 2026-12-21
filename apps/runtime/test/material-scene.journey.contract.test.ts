@@ -62,11 +62,13 @@ it("carries physics only for visible physical entities through the scene wire", 
     material: "stone",
     shape: "sphere",
     breakable: false,
+    friction: 0.6,
+    restitution: 0.15,
   });
   expect(() =>
     decodeSceneProjection({
       ...base,
-      entities: [keeper, { ...entities[1], physics: { ...physics, mass: 0 } }],
+      entities: [keeper, { ...entities[1], physics: { ...entities[1]?.physics, mass: 0 } }],
     }),
   ).toThrow("projection.entities/1/physics/mass: invalid scene wire value");
 });
