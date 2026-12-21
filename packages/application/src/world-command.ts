@@ -1577,7 +1577,12 @@ function runKernel(
           throw new RefereePrepared(prepared, result.spaceId);
         }
         const { prepared, answer } = visit.decision;
-        if (!answer.ok) return refuse(answer.code ?? "unavailable", answer.reason);
+        if (!answer.ok)
+          return {
+            ...refuse(answer.code ?? "unavailable", answer.reason),
+            // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
+            visitorDenial: "unavailable",
+          };
         const settled = settleVisitorReferee(context, prepared, answer.reply, eventId);
         const transition = settled.effect.transition;
         if (transition) {
