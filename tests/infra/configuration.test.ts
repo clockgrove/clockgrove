@@ -855,7 +855,8 @@ describe("restricted database roles", () => {
   it("recovers the migration connection after an interrupted provision without root outputs", async () => {
     const config = await readJson(root, hosted("staging"));
     const branch = { project_id: "project", branch_id: "branch" };
-    const role = { ...branch, name: "clockgrove_migrator", password: "a/b" };
+    const prefix = generated();
+    const role = { ...branch, name: "clockgrove_migrator", password: `${prefix}/b` };
     const resources = [
       {
         address: "neon_project.world[0]",
@@ -875,7 +876,7 @@ describe("restricted database roles", () => {
     expect(new URL(String(connections.MIGRATION_DATABASE_URL))).toMatchObject({
       protocol: "postgresql:",
       username: "clockgrove_migrator",
-      password: "a%2Fb",
+      password: `${prefix}%2Fb`,
       host: "db.example.test:5432",
       pathname: "/clockgrove-clockgrove-test-world--staging--world",
       search: "?sslmode=verify-full",
