@@ -1,10 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { openGameStore } from "../local/private-game-store.js";
 import { call, serve } from "./private-game-http.js";
 
 it("streams scoped game ids for starts, inactivity and recorded wins to the inspecting owner", async ({
@@ -112,4 +114,58 @@ it("streams scoped game ids for starts, inactivity and recorded wins to the insp
     },
     () => time,
   );
+});
+
+it("reports only future idle crossings for retained games predating activity tracking", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "retained-games-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  let time = 1_500;
+  const open = () => openGameStore(directory, () => time);
+  open().close();
+  const db = new DatabaseSync(join(directory, "games.sqlite"));
+  onTestFinished(() => db.close());
+  db.exec(`
+    DROP TABLE game_activity;
+    INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
+    VALUES ('active', 'player', '{}', 10000, 11000, 500, 1, 'playing'),
+           ('finished', 'player', '{}', 10000, 11100, 500, 2, 'won');
+  `);
+  const store = open();
+  const idle = { type: "game.idle", idleSeconds: 1 } as const;
+  const { next: after } = store.events("owner", { ...idle, after: null });
+  store.close();
+  time = 2_200;
+  const reopened = open();
+  onTestFinished(() => reopened.close());
+  const rows = db.prepare("SELECT * FROM game_activity ORDER BY game_id").all();
+  expect(rows).toEqual([
+    {
+      game_id: "active",
+      active_at: 1000,
+      closed_at: null,
+      playing: 1,
+      started: 0,
+      won: 0,
+      sequence: expect.any(Number),
+    },
+    {
+      game_id: "finished",
+      active_at: 1100,
+      closed_at: null,
+      playing: 0,
+      started: 0,
+      won: 0,
+      sequence: expect.any(Number),
+    },
+  ]);
+  const page = reopened.events("owner", { ...idle, after });
+  expect(page.events).toEqual([{ gameId: "active", sequence: rows[0]?.sequence, at: 2_000 }]);
+  expect(reopened.events("owner", { ...idle, after: page.next }).events).toEqual([]);
+  for (const type of ["game.started", "game.won"] as const) {
+    expect(
+      reopened.events("owner", { type, idleSeconds: null, after: { at: 0, sequence: 0 } }).events,
+    ).toEqual([]);
+  }
 });

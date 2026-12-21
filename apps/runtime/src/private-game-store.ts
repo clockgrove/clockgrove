@@ -87,6 +87,9 @@ export function openGameStore(db: GameSql, now: () => number) {
     CREATE INDEX IF NOT EXISTS activity_idle ON game_activity(active_at, sequence) WHERE playing = 1;
     CREATE INDEX IF NOT EXISTS activity_start ON game_activity(sequence) WHERE started = 1;
     CREATE INDEX IF NOT EXISTS activity_win ON game_activity(sequence) WHERE won = 1;
+    INSERT INTO game_activity(game_id, active_at, started, won, playing)
+      SELECT id, expires_at - lifetime_ms, 0, 0, status = 'playing' FROM games
+      WHERE NOT EXISTS (SELECT 1 FROM game_activity WHERE game_id = games.id);
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT, completed_at INTEGER,
