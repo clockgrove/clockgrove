@@ -4,14 +4,20 @@ PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapsh
 
 ## Schema upgrades
 
-Update [db/schema](../../db/schema) in dependency order. Add data-preserving `db/migrations/N.sql`. Append `{"baseline":"…","upgrade":"…"}` to `db/migrations/releases.json` at index N using these SHA-256 digests (upgrade null at zero).
+Pair each [baseline](../../db/schema) change with data-preserving, transaction-safe `db/migrations/N.sql` upgrading release N−1, including policies, ownership and grants. Deploy handles transactions, tracking and stamping.
+
+Append `{"baseline":"…","upgrade":"…"}` to [releases.json](../../db/migrations/releases.json) at index N using these SHA-256 digests (upgrade null at zero).
 
 ```bash
 (export LC_ALL=C; for f in db/schema/*.sql; do printf '%s\0' "${f##*/}"; cat "$f"; done) | sha256sum
 sha256sum "db/migrations/$N.sql"
 ```
 
-`pnpm check` requires Git history (`origin/main` or set `CONTRACT_BASE_COMMIT`), verifies digests, freezes released entries and parses at least one PostgreSQL statement per upgrade without executing SQL.
+`pnpm check` freezes releases against `origin/main` or `CONTRACT_BASE_COMMIT`, verifies digests, rejects missing or edited upgrades and parses (without executing) ≥1 PostgreSQL statement per upgrade.
+
+With full Git history, `pnpm run db:verify` compares upgraded and fresh schema dumps and role metadata, covering tables, columns, types, constraints, indexes, functions, triggers, policies, roles, memberships and grants. Replay starts at the preceding release. Verify data preservation separately.
+
+[Deploy](infrastructure.md#database-upgrades) reads `clockgrove`’s `clockgrove baseline sha256:<digest>` comment. Numbered SQL commits in order with the new comment and file numbers and SHA-256 digests in `clockgrove_release.schema_upgrades`. Fresh histories start empty. Matching stamps skip upgrades.
 
 ## Local prerequisites and isolation
 
@@ -25,18 +31,18 @@ The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump`
 - It builds [pgvector 1.0.0](https://github.com/pgvector/pgvector/tree/v1.0.0) from commit `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc`. It verifies the archive's SHA-256 (`da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
-`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster under the OS temporary directory on a free port, then stop it and remove only its root. They never contact an existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
+`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster under the OS temporary directory on a free port, then always stop it and remove only its root. They never contact an existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
 
 ### One shared server per test run
 
 A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every `test:*` script on that config) starts one cluster in its global setup (`packages/testkit/src/postgres.mjs`). It applies the baseline once as database `clockgrove_baseline` and passes the address to workers in `CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
 
-- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` on the copy returns at once; a second call is refused. The fixture's `database` and `environment.PGDATABASE` name the copy. No test names a fixed database on the shared server.
-- **a template of its own state**, when it passes `template: { name, build }`. The first caller to create `clockgrove_template_<digest>_build` builds it and renames it `clockgrove_template_<digest>`; later callers wait for that name and copy it. The native harness keeps one per pack.
+- **its own database** `clockgrove_<pid>_<n>` (`database`, `environment.PGDATABASE`) via `CREATE DATABASE … TEMPLATE`. `applyMigrations` returns immediately on matching copies. Cleanup drops the copy and every `clockgrove_<pid>_<n>_…` database. Never use fixed names.
+- **a custom template** with `template: { name, build }`. The creator builds `clockgrove_template_<digest>_build`, renaming it `clockgrove_template_<digest>`. Others await and copy it. Native tests keep one per pack.
 
 Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs are shared. A write transaction open in another file holds back `pg_snapshot_xmin` everywhere, so tests wait on activation events with `expect.poll`.
 
-A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level and gets databases from its own cluster, as does every call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) builds its own cluster.
+Call `needsOwnDatabaseServer("<why>")` at file scope for server restarts/stops, role session changes/counts, relation-specific `pg_locks` queries or fixed database names. Server `settings` and standalone runs (Node, long-run, load-curve) also isolate clusters. Spawned developer commands (`pnpm dev:world`, `pnpm playground`) drop `CLOCKGROVE_TEST_DATABASE_SERVER` for independent clusters.
 
 The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` and `full_page_writes` off.
 
@@ -61,7 +67,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | Role | Purpose |
 | --- | --- |
 | `clockgrove_admin` | Initializes the cluster and enables pgvector |
-| `clockgrove_migrator` | Owns the schema and applies the baseline; has RLS bypass, never granted to runtime |
+| `clockgrove_migrator` | Owns the schema and applies the baseline and upgrades; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
 | `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
@@ -70,7 +76,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
-[`applyMigrations`](../../scripts/database/lib.mjs) checks pgvector availability, creates and verifies `vector` as admin, then applies `db/schema/*.sql` alphabetically in one `psql` transaction as `clockgrove_migrator`. Matching schemas stay. Only staging and [disposable](infrastructure.md#disposable-data) environments recreate mismatched schemas, losing all data. Others refuse.
+[`applyMigrations`](../../scripts/database/lib.mjs) checks pgvector availability, creates and verifies `vector` as admin, then on a new database applies `db/schema/*.sql` alphabetically in one `psql` transaction as `clockgrove_migrator`. Only `staging` and [disposable](infrastructure.md#disposable-data) environments recreate mismatched schemas, losing all data. Others [upgrade known releases](#schema-upgrades) and refuse unrecognized stamps.
 
 Deploy, `pnpm db:verify`, `pnpm test:db` and [`pnpm db:migrate`](../../scripts/database/migrate.mjs) share this path. Supply administrative `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER` for migration. No embedded credentials.
 
@@ -314,7 +320,7 @@ From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts
 | --- | --- |
 | `pnpm run test:db` | RLS, roles, receipt immutability, atomic append, concurrency, retry, fault injection, decisions and the runtime gateway over PostgreSQL |
 | `pnpm run test:replay` | The accepted goldens and deterministic state evidence |
-| `pnpm run db:verify` | Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
+| `pnpm run db:verify` | Checks [upgrade equivalence](#schema-upgrades). Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
 
 ## Owned local backup/restore integrity
 
