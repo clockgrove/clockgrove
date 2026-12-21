@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { root, subprocessEvidence } from "./evidence.mjs";
 
@@ -8,21 +8,11 @@ const directory = process.argv[2];
 if (!directory || !path.isAbsolute(directory)) throw new Error("explicit build directory required");
 await mkdir(directory, { recursive: true });
 assert.deepEqual(await readdir(directory), [], "refuse overwriting prior build artifacts");
-const worker = path.join(root, "apps/runtime/.wrangler/clockgrove-release-build");
-await mkdir(path.dirname(worker), { recursive: true });
-// Fixed source-relative producer destination makes esbuild's sources deterministic too.
-// Never deletes an existing one: a concurrent build (two worlds' `world:deploy --plan` at once)
-// holds it until its own `finally` removes it, so wait for that, and refuse one still there after
-// two minutes, which no build lasts.
-for (const started = Date.now(); ; ) {
-  try {
-    await mkdir(worker);
-    break;
-  } catch (error) {
-    if (error?.code !== "EEXIST" || Date.now() - started > 120_000) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
+// A destination at a fixed depth under the source keeps esbuild's source-map paths, and so the
+// digest, deterministic. Each build has its own directory there, so concurrent builds
+// (`world:deploy --plan` of several worlds at once) never wait for each other.
+await mkdir(path.join(root, "apps/runtime/.wrangler"), { recursive: true });
+const worker = await mkdtemp(path.join(root, "apps/runtime/.wrangler/clockgrove-release-build-"));
 
 // One Wrangler bundle into its own directory under `worker`, then copied to `directory`. Its result
 // has spawnSync's shape (status, signal, error) for subprocessEvidence.
