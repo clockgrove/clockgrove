@@ -15,6 +15,8 @@ function fields<T>(...keys: (keyof T & string)[]) {
   });
 }
 
+// PostgreSqlObjectHistoryReader.read scans 100 partition positions, including hidden rows.
+const journalWindow = 100n;
 const scopeFields = ["tenantId", "worldId", "timelineId", "spaceId"] as const;
 const journalFilter = fields<BrowserScope & { kind: string }>(...scopeFields, "kind");
 const journalReference = fields<BrowserScope & { eventId: string; commandId: string }>(
@@ -39,9 +41,19 @@ export function worldMcpEvents(
     async check(_ctx, { kind, ...scope }, cursor) {
       if (cursor !== null && !/^(0|[1-9][0-9]{0,18})$/u.test(cursor))
         throw new EventsError("invalidParams", "Invalid journal cursor");
+      const after = cursor === null ? null : BigInt(cursor);
+      const end = after === null ? null : after + journalWindow;
       const result = await readWorldMcpTool(
         application,
-        { name: "world_journal", arguments: { schemaVersion: 1, ...scope } },
+        {
+          name: "world_journal",
+          arguments: {
+            schemaVersion: 1,
+            ...scope,
+            // The inspector clamps this exclusive bound to head + 1.
+            ...(end === null || end + 1n >= 10n ** 19n ? {} : { beforeSequence: String(end + 1n) }),
+          },
+        },
         credential,
       );
       if (!result.ok)
@@ -50,9 +62,9 @@ export function worldMcpEvents(
           result.code,
         );
       const page = result.value as JournalPage;
-      const after = BigInt(cursor ?? page.journalHead);
-      if (after > BigInt(page.journalHead))
-        throw new EventsError("invalidParams", "Invalid journal cursor");
+      const head = BigInt(page.journalHead);
+      if (after === null) return { events: [], cursor: page.journalHead };
+      if (after > head) throw new EventsError("invalidParams", "Invalid journal cursor");
       const events = page.events
         .filter((event) => event.type === kind && BigInt(event.partitionSequence) > after)
         .reverse()
@@ -63,8 +75,7 @@ export function worldMcpEvents(
         }));
       return {
         events,
-        cursor: page.journalHead,
-        truncated: page.beforeSequence !== null && after + 1n < BigInt(page.beforeSequence),
+        cursor: end !== null && end < head ? String(end) : page.journalHead,
       };
     },
   });

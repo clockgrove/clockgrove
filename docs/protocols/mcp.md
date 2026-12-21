@@ -56,8 +56,8 @@ Only authenticated current clients use SDK Events (`io.modelcontextprotocol/even
 
 Opening and 15-second checks incur audited, rate-limited `world_journal`
 reads with the original credential until disconnect or revocation. Start at head
-or resume the same filter and scope by cursor. Checks deliver the latest page in
-sequence order. Recover gaps through `world_journal`.
+or resume the same filter and scope by cursor. Each check scans the next 100
+partition positions in order.
 
 ### Command attribution and receipts
 

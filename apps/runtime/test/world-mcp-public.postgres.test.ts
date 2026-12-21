@@ -304,17 +304,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
             delivery: expect.arrayContaining(["push"]),
           }),
         );
-        const subscribe = () =>
+        const gaps: (string | null)[] = [];
+        const subscribe = (cursor: string | null = null) =>
           events.subscribe({
             name: "world.journal",
             arguments: { ...owner.scope, kind: "weather.changed" },
             delivery: "push",
+            cursor,
+            onGap: (position) => gaps.push(position),
           });
         await expect(subscribe()).rejects.toMatchObject({ kind: "forbidden" });
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
         );
         const subscription = await subscribe();
+        const start = subscription.cursor;
+        expect(start).not.toBeNull();
         try {
           const commandId = "journal-stream-rain";
           const submitted = await owner.submit({
@@ -331,6 +336,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const event = await subscription[Symbol.asyncIterator]().next();
           expect(event.done).toBe(false);
           expect(event.value.data).toEqual({ ...owner.scope, eventId, commandId });
+
+          const burst = await owner.submit(
+            advanceCommand(
+              owner.world,
+              "journal-burst",
+              owner.world.birth.state.simulationTime + 5n * 86_400_000n,
+              null,
+              { maxInputs: 1024, maxEvents: 4096 },
+            ),
+          );
+          expect(burst.status).toBe(200);
+          const count = await owner.sql(
+            "SELECT count(*) FROM clockgrove.events WHERE command_id='journal-burst'",
+          );
+          expect(Number(count)).toBeGreaterThanOrEqual(100);
+          const resumed = await subscribe(start);
+          try {
+            expect(gaps).toEqual([]);
+            const first = await resumed[Symbol.asyncIterator]().next();
+            expect(first.value.data).toEqual({ ...owner.scope, eventId, commandId });
+          } finally {
+            await resumed.cancel();
+          }
         } finally {
           await subscription.cancel();
         }
