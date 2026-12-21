@@ -12,6 +12,7 @@ import {
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 import conformance from "../conformance/scenarios.json" with { type: "json" };
+import { decodeLivingEntity } from "../src/index.js";
 import recorded from "./fixtures/scene-messages.json" with { type: "json" };
 
 const definitions = new Ajv2020().addSchema(
@@ -65,6 +66,32 @@ it("validates recorded and conformance connection wires in JSON Schema and the S
         frame.payload.compatibility,
       );
     }
+  }
+});
+
+it("decodes each living entity's friction and restitution in JSON Schema and the SDK", () => {
+  const pose = { frameId: "hall", frameVersion: 1, coordinates: ["0", "0"] };
+  const body = { movable: true, mass: 500, shape: "box", breakable: false };
+  // Wire values livingPhysics resolves for surface "ice", declared thousandths 250/900, and "oak".
+  for (const [material, friction, restitution] of [
+    ["ice", 0.03, 0.1],
+    ["lacquer", 0.25, 0.9],
+    ["oak", 0.5, 0.2],
+  ] as const) {
+    const entity = {
+      objectId: material,
+      archetypeId: material,
+      pose,
+      physics: { ...body, material, friction, restitution },
+      presentation: { kind: "placeholder", label: material },
+    };
+    expect(accepts("LivingEntity", entity)).toBe(true);
+    expect(decodeLivingEntity(entity, "entity").physics).toEqual(entity.physics);
+    const { friction: _missing, ...refused } = entity.physics;
+    expect(accepts("LivingEntity", { ...entity, physics: refused })).toBe(false);
+    expect(() => decodeLivingEntity({ ...entity, physics: refused }, "entity")).toThrow(
+      ContractDecodeError,
+    );
   }
 });
 

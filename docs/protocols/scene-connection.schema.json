@@ -760,6 +760,16 @@
             },
             "breakable": {
               "type": "boolean"
+            },
+            "friction": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "restitution": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             }
           },
           "required": [
@@ -767,7 +777,9 @@
             "mass",
             "material",
             "shape",
-            "breakable"
+            "breakable",
+            "friction",
+            "restitution"
           ],
           "additionalProperties": false
         },
