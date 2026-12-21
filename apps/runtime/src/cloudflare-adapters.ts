@@ -3483,6 +3483,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       fixtureOnly
         ? { providerBindingPresent: this.#providerTimeline?.kind === "branch" }
         : undefined,
+      // A turn's recall decision is one of its model calls: admitted as the turn's own are.
+      (participant, fiber) => this.admit(participant, fiber, "model_call"),
     );
     if (stores === undefined) throw new Error("conversation keyring required");
     return stores;

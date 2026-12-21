@@ -364,12 +364,15 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       const companion = await open(COMPANION);
       expect(await ask(companion, "meal-1")).toBe("I don't know.");
       const other = await inspect(companion);
+      // A failed embedding is recorded even when the lexical search then finds nothing.
       expect(other.entries.map(({ source }) => source)).toEqual([
         "personality",
+        ...(configured ? ["retrieval"] : []),
         "input",
         "retrieval",
         "retrieval",
       ]);
+      expect(other.entries.some(({ rule }) => rule === "vector_unavailable")).toBe(configured);
       if (configured) {
         // The public retrievals have settled. Only the native indexing Queue runs during this next gateway attempt.
         const beforeFailure = await physicalHead(owner);

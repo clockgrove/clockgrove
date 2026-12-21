@@ -332,7 +332,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
      AND embedding.source_id = item.source_id AND embedding.revision = item.revision
      AND embedding.chunk_ordinal = 0 AND embedding.source_hash = item.source_hash
      AND embedding.alias = route_alias AND embedding.version = route_version
-   WHERE embedding.embedding IS NOT NULL
+   WHERE query_embedding IS NOT NULL AND embedding.embedding IS NOT NULL
       OR cardinality(exact_ids) > 0 AND CASE item.source_kind
            WHEN 'episode' THEN (event.payload -> 'participants') ?| exact_ids
            WHEN 'belief' THEN event.payload -> 'proposition' ->> 'subject' = ANY(exact_ids)

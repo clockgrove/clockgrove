@@ -341,8 +341,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       };
       await local?.settle(cost);
       options.budget.settle(reservation, cost ?? reservation.microusd);
-      // A named question left unanswered is a malformed answer: the call billed, the outcome fails.
-      if (names.some((name) => reply.answers?.[name] === undefined)) {
+      // A named question left unanswered, or an answer to a question never asked, is a malformed
+      // answer: the call billed, the outcome fails. The model never adds a name.
+      if (
+        names.some((name) => reply.answers?.[name] === undefined) ||
+        Object.keys(reply.answers ?? {}).some((name) => !names.includes(name))
+      ) {
         moved(routeBreaker.released(ticket), now());
         return fail("unavailable", false, withMoves(fields));
       }

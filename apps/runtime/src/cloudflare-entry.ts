@@ -1,6 +1,7 @@
 import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
+  ConversationParticipant,
   IngestionWorkflowEnvelope,
   Journal,
   JournalExecuteResult,
@@ -10,6 +11,7 @@ import type {
   RuntimeAuthorizationDenial,
   RuntimeMetrics,
   SalienceScoringCandidate,
+  TurnFiber,
 } from "@clockgrove/application";
 import {
   type AdmittedMcpExecution,
@@ -288,6 +290,7 @@ import {
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
+import type { AdmissionAnswer } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
@@ -747,6 +750,11 @@ export function composeConversations(
   historyWindow?: number,
   modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
+  /** The turn's usage admission, asked before its recall decision; without it, no decision. */
+  admitRecall?: (
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ) => Promise<AdmissionAnswer>,
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
@@ -785,9 +793,12 @@ export function composeConversations(
             pairedFixture?.providerBindingPresent,
             now,
             undefined,
-            pairedFixture
+            pairedFixture || admitRecall === undefined
               ? undefined
-              : (fiber) => recallDecider(modelBindings, fiber, runtimeConnection(env)),
+              : (fiber, participant) =>
+                  recallDecider(modelBindings, fiber, runtimeConnection(env), undefined, () =>
+                    admitRecall(participant, fiber),
+                  ),
           ),
         );
       },

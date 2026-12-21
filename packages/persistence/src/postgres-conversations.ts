@@ -320,7 +320,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
   private readonly runs: PostgreSqlRunRecorder;
   private readonly documents: PostgreSqlActorDocuments;
   private readonly manifests: PostgreSqlContextManifests;
-  private readonly embeds: boolean;
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly artifacts: ArtifactStore,
@@ -343,10 +342,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
      */
     private readonly conveysWarnings = true,
     /** The turn's recall decider, asked when its memories overflow its budget (issue 1753). */
-    private readonly recall?: (fiber: TurnFiber) => RecallDecider | undefined,
+    private readonly recall?: (
+      fiber: TurnFiber,
+      participant: ConversationParticipant,
+    ) => RecallDecider | undefined,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
-    this.embeds = embedQuery !== undefined;
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
     this.manifests = new PostgreSqlContextManifests(client);
   }
@@ -2120,8 +2121,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
     text: string,
     count: number,
     personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
+    runId: string,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
+    // A recovered turn whose answer is checkpointed reuses its recorded recall outcome below and
+    // never asks again; the new run's ID attributes a first decision (issue 1753).
+    const decider =
+      request.replyArtifactId === null
+        ? this.recall?.({ ...request, runId }, participant)
+        : undefined;
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -2166,7 +2174,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         {
           overflows: (found) =>
             recallOverflows({ ...inputs, retrieved: found }, estimateTokens(text)),
-          decider: this.recall?.(request),
+          decider,
         },
       );
       return retrieval === "unavailable"
@@ -2175,10 +2183,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             inputs: {
               ...inputs,
               retrieved: retrieval.candidates,
-              // No embedding route reads as a failed embed (issue 1753).
-              ...(retrieval.vectorUnavailable || (!this.embeds && retrieval.candidates.length > 0)
-                ? { vectorUnavailable: true }
-                : {}),
+              ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
               ...(retrieval.recallDecision === undefined
                 ? {}
                 : { recallDecision: retrieval.recallDecision }),
@@ -2194,6 +2199,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
       (source) => this.source(participant, stored, messages, texts, source, async () => text),
       async (memory) => memoryText(memories, memory),
     );
+  }
+
+  /**
+   * A recovered attempt whose answer is already checkpointed reassembles its abandoned run's
+   * recorded manifest, so the reused answer keeps the memories and the recall decision it was
+   * given and no second decision is made (issue 1753). Undefined for any other attempt, or when
+   * the recorded manifest cannot be replayed.
+   */
+  private async recordedContext(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    fiber: TurnFiber,
+  ): Promise<AssembledContext | undefined> {
+    const { runId } = fiber;
+    if (fiber.replyArtifactId === null || runId === null) return undefined;
+    const scope = { ...fiber.scope, spaceId: stored.spaceId };
+    const found = await this.transaction(participant, () => this.manifests.find(scope, { runId }));
+    if (found === undefined) return undefined;
+    return (await this.replayContext(participant, scope, found.manifest))?.context;
   }
 
   /** The immutable declaration for this actor, under the turn participant's transaction. */
@@ -2475,7 +2499,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
             },
             async () => input,
           )
-        : await this.assemble(participant, stored, fiber, input, count, personality);
+        : ((await this.recordedContext(participant, stored, fiber)) ??
+          (await this.assemble(participant, stored, fiber, input, count, personality, runId)));
     const authoredAnswer = Array.isArray(scriptedLines)
       ? scriptedLines.includes(input)
         ? input

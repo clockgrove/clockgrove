@@ -5631,9 +5631,16 @@ BEGIN
         IS DISTINCT FROM ARRAY['belief-x:true:-','episode-x:-:1','memory-x-branch:-:1','memory-x-pending:-:1'] THEN
       RAISE EXCEPTION 'exact memories are not first: %', enriched;
     END IF;
-    -- Without a query embedding the turn falls back to the lexical candidates, exact names unused.
+    -- Without a query embedding only the exactly named memory joins the lexical candidates.
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',NULL,ARRAY['snack-dish']);
+    IF (SELECT array_agg((value->>'source_id')||':'||coalesce(value->>'exact','-')||':'||coalesce(value->>'semantic','-')
+          ORDER BY ordinal) FROM jsonb_array_elements(enriched) WITH ORDINALITY AS c(value,ordinal))
+        IS DISTINCT FROM ARRAY['belief-x:true:-'] THEN
+      RAISE EXCEPTION 'lexical fallback used the vector path: %', enriched;
+    END IF;
     IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
-      'memory.embedding','test-v1',NULL,ARRAY['snack-dish'])<>'[]'::jsonb THEN
+      'memory.embedding','test-v1',NULL,ARRAY[]::text[])<>'[]'::jsonb THEN
       RAISE EXCEPTION 'lexical fallback used the vector path';
     END IF;
     PERFORM pg_temp.act_as('tenant-a','principal-a2',talk);

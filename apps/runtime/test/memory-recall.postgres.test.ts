@@ -145,6 +145,7 @@ it("recalls actor memories by meaning and exact names, deciding only when they o
         );
         return {
           messageId,
+          runId: manifest.runId,
           markers: manifest.entries
             .filter((entry) => entry.source === "retrieval" && entry.rule !== "scope_empty")
             .map(({ sourceId, rule }) => [sourceId, rule]),
@@ -193,8 +194,24 @@ it("recalls actor memories by meaning and exact names, deciding only when they o
           ["memory-x-branch", "recall_not_chosen"],
         ],
       });
-      // The reassembly inside `turn` made no further call.
+      // The reassembly inside `turn` made no further call, and the call is booked to the turn's run.
       expect(decided.decider.calls).toHaveLength(1);
+      const booked = await withClientTransaction(
+        accounting,
+        {
+          authorization: {
+            ...participant,
+            principalId: decodeOpaqueId("system:world:world-a", "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
+          },
+        },
+        () =>
+          accounting.query(
+            "SELECT run_id, call_id FROM clockgrove.feature_model_calls WHERE call_id LIKE $1",
+            [`%${picked.messageId}:recall`],
+          ),
+      );
+      expect(booked.rows.map((row) => (row as { run_id: string }).run_id)).toEqual([picked.runId]);
       expect(
         Object.keys((decided.decider.calls[0]!.question as { options: object }).options),
       ).toEqual(["m1", "m2", "m3"]);
@@ -205,7 +222,14 @@ it("recalls actor memories by meaning and exact names, deciding only when they o
         markers: [["recall", "recall_decision_unavailable"]],
         memories: [["belief-x", null]],
       };
-      for (const steps of [[choose("m9")], [{ kind: "http", status: 503 } as const], [], undefined])
+      // An extra answer naming a key off the menu refuses the whole pick too.
+      for (const steps of [
+        [choose("m9")],
+        [choose("m1", { m1: true, m2: false, m3: false, m9: true })],
+        [{ kind: "http", status: 503 } as const],
+        [],
+        undefined,
+      ])
         expect(await turn(store(BUDGET, steps), "what holds?")).toMatchObject(fallback);
 
       // (e) No embedding route: lexical, marked vector_unavailable, and no decision.
@@ -215,6 +239,50 @@ it("recalls actor memories by meaning and exact names, deciding only when they o
         memories: [["belief-x", null]],
       });
       expect(lexical.decider.calls).toHaveLength(0);
+      // A question sharing no word with any memory still records why it had no meaning search.
+      expect(await turn(lexical, "hungry?")).toMatchObject({
+        markers: [["vector", "vector_unavailable"]],
+        memories: [],
+      });
+      // Exact names are resolved without an embedding route.
+      const routeless = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client).retrieve(
+          "tenant-a",
+          "session-m1",
+          "snack-dish?",
+          (items) => items,
+        ),
+      );
+      if (routeless === "unavailable") throw new Error("retrieval unavailable");
+      expect(routeless.vectorUnavailable).toBe(true);
+      expect(routeless.candidates.find(({ sourceId }) => sourceId === "belief-x")?.exact).toBe(
+        true,
+      );
+
+      // A recovered turn whose answer was checkpointed reuses its recorded recall decision and
+      // asks no second one.
+      const resumed = store(BUDGET, [choose("m2", { m1: false, m2: true, m3: false })]);
+      const accepted = await resumed.conversations.acceptTurn(participant, {
+        scope,
+        sessionId: "session-m1",
+        messageId: `recall-${++turns}`,
+        text: "hungry?",
+      });
+      let first = (await resumed.conversations.claimTurn(participant, accepted.fiber!, "a", 1))!;
+      first = (await resumed.conversations.assembleTurn(participant, first))!;
+      first = (await resumed.conversations.advanceTurn(participant, first, "model_running"))!;
+      first = (await resumed.conversations.answerTurn(participant, first, {
+        text: "Noted.",
+        usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
+      }))!;
+      const second = (await resumed.conversations.claimTurn(participant, first, "b", 1))!;
+      expect(second.runId).not.toBe(first.runId);
+      expect(resumed.decider.calls).toHaveLength(1);
+      const entries = async (runId: string) =>
+        (await withClientTransaction(client, { authorization: participant }, () =>
+          new PostgreSqlContextManifests(client).find(scope, { runId }),
+        ))!.manifest.entries;
+      expect(await entries(second.runId!)).toEqual(await entries(first.runId!));
     } finally {
       await client.close();
       await accounting.close();

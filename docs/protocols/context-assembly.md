@@ -260,14 +260,14 @@ Entry fields:
 Optional `semantic` encodes cosine similarity as round-trippable decimal text.
 Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
 Missing embeddings keep lexical ranking; a missing or failed route keeps lexical results and adds
-a `retrieval` entry, rule `vector_unavailable`.
+a `retrieval` entry `vector_unavailable`, even unmatched.
 
-With an embedding route, memories are recalled by meaning: exact entity matches (an input word
-naming an object ID or visitor-policy name), then the nearest, then lexical matches. If the rest
-overflow the budget, one `memory.recall` decision picks among keys `m1`…`mN`; the others record
-`recall_not_chosen`, and a `retrieval` marker `recall_decided` cites the call ID. A failed call,
-spent budget, no decider or off-menu key records `recall_decision_unavailable`
-(`sourceId: "recall"`) and admits lexically. Replay calls no model.
+Exact entity matches (input words naming an object ID or visitor name) lead, route or not;
+a route adds the nearest, then lexical matches. If these overflow the budget, one admitted
+`memory.recall` decision picks among `m1`…`mN`; the rest record `recall_not_chosen` and a
+`recall_decided` marker cites the call. A failed or refused call, no decider or off-menu key
+records `recall_decision_unavailable` (`sourceId: "recall"`) and admits lexically, keeping exact
+matches. Replay and checkpointed recovery call no model.
 
 Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
 toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden

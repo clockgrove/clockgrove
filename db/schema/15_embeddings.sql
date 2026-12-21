@@ -62,7 +62,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgr
 -- No runtime table privileges: even a world system principal reads only authorized candidates.
 
 -- Candidates by meaning (issue 1753): the authorized lexical matches with their similarity, joined by
--- the exactly named and the nearest authorized memories or sources, at most 20 per scope
+-- the exactly named and the nearest authorized memories or sources, at most 20 per scope; with no
+-- query embedding, the exactly named memories alone join the lexical matches
 -- (RETRIEVAL_CANDIDATE_LIMIT, issue 486). Exact first, then semantic, rank, relationship.
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
  route_alias text,route_version text,query_embedding public.vector(1536),exact_ids text[] DEFAULT NULL) RETURNS jsonb
@@ -73,7 +74,9 @@ BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
  candidates := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
  SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
+ IF query_embedding IS NOT NULL AND public.vector_norm(query_embedding)=0 THEN query_embedding := NULL; END IF;
+ -- Without a query embedding only the exactly named memories join the lexical matches.
+ IF query_embedding IS NULL AND (scope_name<>'actor' OR coalesce(cardinality(exact_ids),0)=0) THEN
   SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
    INTO result FROM jsonb_array_elements(candidates) WITH ORDINALITY AS c(value,ordinal);
   RETURN result;

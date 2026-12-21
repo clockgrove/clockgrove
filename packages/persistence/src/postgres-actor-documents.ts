@@ -7,6 +7,7 @@ import {
   markRecallPick,
   memoryKey,
   operationRefusal,
+  RETRIEVAL_CANDIDATE_LIMIT,
   type RecallDecider,
   type RetrievalPage,
   type RetrievalPageRequest,
@@ -677,7 +678,11 @@ export class PostgreSqlActorDocuments {
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
-      let vectorUnavailable = false;
+      // Exact matches are resolved before, and independently of, the embedding route (issue 1753):
+      // a turn with no route, a failed embed or a refused decision still admits them.
+      const exactIds = await this.exactIds(tenantId, sessionId, query);
+      // No embedding route reads as a failed embed, whatever the lexical search then finds.
+      let vectorUnavailable = this.embedQuery === undefined;
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
       if (this.embedQuery !== undefined) {
         try {
@@ -694,38 +699,69 @@ export class PostgreSqlActorDocuments {
         }
       }
       await bound();
+      const vectorCandidates = (
+        scope: string,
+        embedding: Awaited<ReturnType<QueryEmbedding>> | undefined,
+      ) =>
+        this.client.query(
+          "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::text[]) AS candidates",
+          [
+            tenantId,
+            sessionId,
+            scope,
+            query,
+            embedding?.alias ?? null,
+            embedding?.version ?? null,
+            embedding === undefined ? null : JSON.stringify(embedding.vector),
+            exactIds,
+          ],
+        );
+      const exactRows = async (): Promise<Row[]> => {
+        await this.client.query("SAVEPOINT turn_exact_lookup");
+        try {
+          const found = (await vectorCandidates("actor", undefined)).rows[0] as Row;
+          await this.client.query("RELEASE SAVEPOINT turn_exact_lookup");
+          return (found.candidates as Row[]).filter((row) => row.exact === true);
+        } catch {
+          await this.client.query("ROLLBACK TO SAVEPOINT turn_exact_lookup");
+          await this.client.query("RELEASE SAVEPOINT turn_exact_lookup");
+          signal.throwIfAborted();
+          return [];
+        }
+      };
       const ranked = async (embedding?: Awaited<ReturnType<QueryEmbedding>>) => {
-        const exactIds =
-          embedding === undefined ? [] : await this.exactIds(tenantId, sessionId, query);
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();
+          if (embedding !== undefined) {
+            // The vector SQL returns its final order (exact, nearest, rank).
+            rows.push(
+              ...(((await vectorCandidates(scope, embedding)).rows[0] as Row).candidates as Row[]),
+            );
+            continue;
+          }
           const cached = await this.client.query(
-            embedding === undefined
-              ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
-              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::text[]) AS candidates",
-            embedding === undefined
-              ? [tenantId, sessionId, scope, query]
-              : [
-                  tenantId,
-                  sessionId,
-                  scope,
-                  query,
-                  embedding.alias,
-                  embedding.version,
-                  JSON.stringify(embedding.vector),
-                  exactIds,
-                ],
+            "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates",
+            [tenantId, sessionId, scope, query],
           );
           const scoped = (cached.rows[0] as Row).candidates as Row[];
-          // The vector SQL returns its final order (exact, nearest, rank); lexical rows are ranked
-          // here, the stable sort retaining the candidate SQL's identity order.
-          if (embedding === undefined)
-            scoped.sort(
-              (a, b) =>
-                Number(b.rank) - Number(a.rank) || Number(b.relationship) - Number(a.relationship),
-            );
-          rows.push(...scoped);
+          // Lexical rows are ranked here, the stable sort retaining the candidate SQL's identity order.
+          scoped.sort(
+            (a, b) =>
+              Number(b.rank) - Number(a.rank) || Number(b.relationship) - Number(a.relationship),
+          );
+          // Exact matches come first, found without a route; a lexical match keeps its rank. A
+          // failed exact lookup leaves today's lexical result.
+          const exact = scope === "actor" && exactIds.length > 0 ? await exactRows() : [];
+          const identity = (row: Row) =>
+            JSON.stringify([row.source_kind, row.source_id, row.revision, row.chunk_ordinal]);
+          const exactKeys = new Set(exact.map(identity));
+          rows.push(
+            ...[...exact, ...scoped.filter((row) => !exactKeys.has(identity(row)))].slice(
+              0,
+              RETRIEVAL_CANDIDATE_LIMIT,
+            ),
+          );
         }
         return rows;
       };
@@ -813,7 +849,7 @@ export class PostgreSqlActorDocuments {
       return {
         candidates,
         texts,
-        ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+        ...(vectorUnavailable ? { vectorUnavailable: true } : {}),
         ...outcome,
       };
     } catch (error) {

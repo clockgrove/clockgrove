@@ -205,7 +205,8 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
                  "sessionId": "…", "runId": "…" } }
 ```
 
-`source` is `run_step`, `wake_triage`, `moderation_shadow` or `actor_reply_shadow`. The hook answers
+`source` is `run_step`, `wake_triage`, `moderation_shadow` or `actor_reply_shadow`; a turn's
+`memory.recall` decision is asked as its `run_step`. The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 

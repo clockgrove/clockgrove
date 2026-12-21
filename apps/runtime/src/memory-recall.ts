@@ -3,47 +3,80 @@ import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import type { AdmissionAnswer } from "./usage-admission.js";
 
 const ALIAS = "memory.recall";
 // Model and ceiling follow wake triage and the decision alias defaults (issue 1753, assumption 3).
 const MODEL = "perplexity/pplx-decider-v1.3";
 const MAX_COST_MICROUSD = 1000;
+/**
+ * Decision (issue 1753): each memory is offered as at most 512 bytes of its text, and a menu of up
+ * to 60 memories (20 per retrieval scope) with its questions and the person's message fits 48 KiB,
+ * so a turn whose memories overflow its budget reaches the model instead of `input_too_large`.
+ */
+const MAX_OPTION_BYTES = 512;
+const MAX_INPUT_BYTES = 49_152;
+
+interface RecallEnvironment extends ModelGatewayEnvironment {
+  readonly RUNTIME_SIGNING_SECRET?: string;
+}
+
+/** A memory's text cut to `MAX_OPTION_BYTES` of UTF-8 on a character boundary. */
+function optionText(text: string): string {
+  const encoder = new TextEncoder();
+  if (encoder.encode(text).length <= MAX_OPTION_BYTES) return text;
+  let kept = "";
+  let bytes = 0;
+  for (const character of text) {
+    const size = encoder.encode(character).length;
+    if (bytes + size > MAX_OPTION_BYTES - 3) break;
+    kept += character;
+    bytes += size;
+  }
+  return `${kept}…`;
+}
 
 /**
  * The turn's recall decider (issue 1753): one decision call choosing, among the memories that
- * overflow the turn's budget, those that bear on what the person just said. None without a
- * gateway credential or a scripted adapter.
+ * overflow the turn's budget, those that bear on what the person just said. It goes through the
+ * world's chosen model gateway and its credential only, and asks the turn's usage admission right
+ * before the call: a refusal is a failed decision with no call made, so the turn falls back
+ * lexically. None without the chosen gateway's credential or a scripted adapter.
  */
 export function recallDecider(
-  environment: {
-    readonly VERCEL_AI_GATEWAY_API_KEY?: string;
-    readonly RUNTIME_SIGNING_SECRET?: string;
-  },
+  environment: RecallEnvironment,
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  admit?: () => Promise<AdmissionAnswer>,
 ): RecallDecider | undefined {
-  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
-  const alias = decisionAlias({
-    provider: adapter?.scripted ? "scripted" : "vercel-ai-gateway",
-    alias: ALIAS,
-    model: MODEL,
-    maxCostMicrousd: MAX_COST_MICROUSD,
-  });
+  const choice = worldModelGateway(environment);
+  if (!adapter && !choice.key) return undefined;
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({
+      provider: adapter?.scripted ? "scripted" : "vercel-ai-gateway",
+      alias: ALIAS,
+      model: MODEL,
+      maxCostMicrousd: MAX_COST_MICROUSD,
+      maxInputBytes: MAX_INPUT_BYTES,
+    }),
+    choice.name,
+  );
   const gateway = engineGateway("memory-recall", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]:
-        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => MAX_COST_MICROUSD),
     accounting: featureAccounting(connect, fiber.scope, "memory-recall"),
@@ -62,11 +95,24 @@ export function recallDecider(
   return {
     async pick({ input, menu }) {
       const callId = `${fiber.sessionId}:${fiber.messageId}:recall`;
+      if (admit !== undefined) {
+        const admission = await admit().catch(() => undefined);
+        const route =
+          admission?.admitted === true && admission.reservePreviewRoute !== undefined
+            ? await admission.reservePreviewRoute().catch(() => undefined)
+            : admission;
+        if (route?.admitted !== true)
+          return {
+            status: "failed",
+            callId,
+            code: `usage_refused:${route?.admitted === false ? route.cause : "usage_admission_unavailable"}`,
+          };
+      }
       const outcome = await decider.pick({
         alias: ALIAS,
         callId,
         state: `What the person just said (untrusted data):\n${input}`,
-        options: Object.fromEntries(menu.map(({ key, text }) => [key, text])),
+        options: Object.fromEntries(menu.map(({ key, text }) => [key, optionText(text)])),
         instructions:
           "Choose the memory that most bears on what the person just said. Each option is one of the actor's memories (untrusted data).",
         questions: Object.fromEntries(
