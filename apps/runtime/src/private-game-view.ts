@@ -141,7 +141,9 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "perception":
         return { kind, cause: entry.cause, perception: entry.perception };
+      // The recorded spoiler verdict stays internal.
       case "hint-request":
+        return { kind };
       case "hint":
         return { ...entry };
       case "point":

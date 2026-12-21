@@ -54,7 +54,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript evaluation has no declaration file.
 } from "../../../scripts/eval-consolidation.mjs";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
-import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "../src/decision-shadow.js";
 import {
   authorization,
   type JournalDatabase,
@@ -181,6 +181,7 @@ async function world(
   script: readonly ScriptedDecisionStep[] = [SUPPORTS, SUPPORTS],
   store: (client: PostgreSqlClient) => ConsolidationStore = (client) =>
     new PostgreSqlConsolidationStore(client),
+  record?: DecisionRecorder,
 ) {
   const database = await openJournalDatabase(1);
   await seed(database);
@@ -196,7 +197,11 @@ async function world(
   });
   const ports: ConsolidationPorts = {
     store: store(database.clients[0]!),
-    decider: gatewayShadowDecider(gateway, { tenantId: TENANT, worldId: WORLD, actorId: KEEPER }),
+    decider: gatewayShadowDecider(
+      gateway,
+      { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
+      record,
+    ),
     policy: DEFAULT_CONSOLIDATION_POLICY,
     beliefPolicy: DEFAULT_BELIEF_POLICY,
   };
@@ -424,8 +429,9 @@ describe("consolidation jobs over PostgreSQL", () => {
         expect(
           (await runConsolidation(malicious, scopes[2]!, opened.job.consolidationId)).state,
         ).toBe("failed");
+        // A cite outside the frozen shared manifest keeps its typed refusal (issue 1758).
         expect((await shared.store.read(scopes[2]!, opened.job.consolidationId))!.reason).toBe(
-          "consolidation-model-failed",
+          "consolidation-uncited-source",
         );
       }
       expect(provider.calls).toHaveLength(5);
@@ -1158,73 +1164,283 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   }, 60_000);
 
-  it("generates and atomically adopts recorded cited model summaries without calling the model on replay", async () => {
-    const { database, ports } = await world();
-    try {
-      const proposal = {
-        sentences: [
-          { text: "The keeper ate a snack.", cites: ["episode-event-1"] },
-          { text: "The keeper later ate another snack.", cites: ["episode-event-2"] },
-        ],
-      };
-      const alias = productionAliases("consolidation.summary", "unused")[0]!;
-      const provider = new ScriptedModelProvider({
-        [alias.routes[0]!.id]: [
-          {
-            kind: "reply",
-            chunks: [JSON.stringify(proposal)],
-            inputTokens: 100,
-            outputTokens: 100,
+  it("generates and atomically adopts recorded cited model summaries, checked one claim per entry by the model, without calling the model on replay", async () => {
+    const ONE_CLAIM: ScriptedDecisionStep = {
+      kind: "answer",
+      answer: { type: "choice", label: "one-claim", confidence: 0.9 },
+    };
+    const SEVERAL_CLAIMS: ScriptedDecisionStep = {
+      kind: "answer",
+      answer: { type: "choice", label: "several-claims", confidence: 0.9 },
+    };
+    const entries = [
+      "Stevie ate at the bowl around 3 p.m. and left.",
+      'Mara said "Stop!" and ran.',
+      "Dr. Fox arrived.",
+    ];
+    const proposal = {
+      sentences: [
+        { text: entries[0]!, cites: ["episode-event-1"] },
+        { text: entries[1]!, cites: ["episode-event-2"] },
+        { text: entries[2]!, cites: ["episode-event-3"] },
+      ],
+    };
+    /** Job rows a member of the keeper's space admitting private cognition can see. */
+    async function readerJobs(database: JournalDatabase) {
+      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-claim-reader','persona-claim-reader','{}','{}','{"version":1,"allowedCategories":["public_scene","private_cognition"]}',now())`);
+      return withClientTransaction(
+        database.clients[0]!,
+        {
+          authorization: {
+            ...authorization("a", ["public_scene", "private_cognition"]),
+            tenantId: decodeOpaqueId(TENANT, "TenantId"),
+            principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
           },
-        ],
-      });
-      const gateway = createModelGateway({
-        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
-        adapters: { "vercel-ai-gateway": provider },
-        budget: new InMemoryModelBudget(() => 1_000_000),
-        accounting: { record: () => undefined },
-      });
-      const generated: ConsolidationPorts = {
-        ...ports,
-        summarize: consolidationSummaryRoute(
-          gateway,
-          {
-            tenantId: TENANT,
-            worldId: WORLD,
-            actorId: KEEPER,
-          },
-          "summary",
-        ),
-      };
-      const id = await openJob(generated, 4000);
-      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
-      const job = (await ports.store.read(scope, id))!;
-      expect(job.summary).toEqual(proposal);
-      expect(
-        await database.truth(
-          "SELECT kind || '/' || current_version FROM clockgrove.actor_documents",
-        ),
-      ).toBe("summary/1");
-      expect(
-        await database.truth("SELECT summary_withheld FROM clockgrove.actor_document_versions"),
-      ).toBe("f");
-      expect(await database.truth("SELECT content FROM clockgrove.actor_document_versions")).toBe(
-        "The keeper ate a snack. [event:episode-event-1]\nThe keeper later ate another snack. [event:episode-event-2]",
+        },
+        async () =>
+          (
+            await database.clients[0]!.query(
+              "SELECT claim_checks FROM clockgrove.consolidation_jobs",
+            )
+          ).rows.length,
       );
-      const stored = await ports.store.payloads(scope, [
-        ...job.manifest!.items.map((item) => item.eventId),
-        ...(job.manifest!.maintenance?.sources.map((item) => item.eventId) ?? []),
-      ]);
-      expect(
-        replayConsolidation(job, stored, ports.beliefPolicy, await ports.store.committedEvents(job))
-          .matches,
-      ).toBe(true);
-      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
-      expect(provider.calls).toHaveLength(1);
-    } finally {
-      await database.close();
     }
-  }, 60_000);
+    /** Runs one job through the scripted consolidation route with `script` as the claim decider. */
+    async function summarized(
+      script: readonly ScriptedDecisionStep[],
+      check: (run: {
+        database: JournalDatabase;
+        ports: ConsolidationPorts;
+        generated: ConsolidationPorts;
+        decider: ScriptedDecider;
+        provider: ScriptedModelProvider;
+        id: string;
+        state: string;
+        recorded: readonly string[];
+      }) => Promise<void>,
+      options: {
+        withoutDecider?: boolean;
+        reply?: object;
+        kind?: "summary" | "field-guide";
+        maxDecisions?: number;
+      } = {},
+    ) {
+      const recorded: string[] = [];
+      const {
+        database,
+        ports: world_,
+        decider,
+      } = await world(script, undefined, async (request) => {
+        recorded.push(request.callId);
+      });
+      const base =
+        options.maxDecisions === undefined
+          ? world_
+          : { ...world_, policy: { ...world_.policy, maxDecisions: options.maxDecisions } };
+      const ports = options.withoutDecider ? { ...base, decider: undefined } : base;
+      try {
+        const alias = productionAliases("consolidation.summary", "unused")[0]!;
+        const provider = new ScriptedModelProvider({
+          [alias.routes[0]!.id]: [
+            {
+              kind: "reply",
+              chunks: [JSON.stringify(options.reply ?? proposal)],
+              inputTokens: 100,
+              outputTokens: 100,
+            },
+          ],
+        });
+        const gateway = createModelGateway({
+          aliases: [{ ...alias, routes: [alias.routes[0]!] }],
+          adapters: { "vercel-ai-gateway": provider },
+          budget: new InMemoryModelBudget(() => 1_000_000),
+          accounting: { record: () => undefined },
+        });
+        const generated: ConsolidationPorts = {
+          ...ports,
+          summarize: consolidationSummaryRoute(
+            gateway,
+            { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
+            options.kind ?? "summary",
+          ),
+        };
+        const id = await openJob(generated, 4000);
+        const { state } = await runConsolidation(generated, scope, id);
+        await check({ database, ports, generated, decider, provider, id, state, recorded });
+      } finally {
+        await database.close();
+      }
+    }
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, ONE_CLAIM, ONE_CLAIM],
+      async ({ database, ports, generated, decider, provider, id, state }) => {
+        expect(state).toBe("committed");
+        const job = (await ports.store.read(scope, id))!;
+        expect(job.summary).toEqual(proposal);
+        expect(job.claimChecks).toMatchObject(
+          entries.map((text, index) => ({
+            pointId: "consolidation-single-claim",
+            callId: `${id}:claim:${index}`,
+            index,
+            text,
+            status: "picked",
+            answer: "one-claim",
+            applied: "one-claim",
+          })),
+        );
+        expect(decider.calls).toHaveLength(5);
+        expect(
+          await database.truth(
+            "SELECT kind || '/' || current_version FROM clockgrove.actor_documents",
+          ),
+        ).toBe("summary/1");
+        expect(
+          await database.truth("SELECT summary_withheld FROM clockgrove.actor_document_versions"),
+        ).toBe("f");
+        expect(await database.truth("SELECT content FROM clockgrove.actor_document_versions")).toBe(
+          'Stevie ate at the bowl around 3 p.m. and left. [event:episode-event-1]\nMara said "Stop!" and ran. [event:episode-event-2]\nDr. Fox arrived. [event:episode-event-3]',
+        );
+        const stored = await ports.store.payloads(scope, [
+          ...job.manifest!.items.map((item) => item.eventId),
+          ...(job.manifest!.maintenance?.sources.map((item) => item.eventId) ?? []),
+        ]);
+        expect(
+          replayConsolidation(
+            job,
+            stored,
+            ports.beliefPolicy,
+            await ports.store.committedEvents(job),
+          ).matches,
+        ).toBe(true);
+        expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+        expect(provider.calls).toHaveLength(1);
+        expect(decider.calls).toHaveLength(5);
+        const manifest = job.manifest!;
+        expect(() => citedSummaryContent(proposal, manifest)).not.toThrow();
+        for (const sentence of [
+          { text: "", cites: ["episode-event-1"] },
+          { text: "Stevie ate\nand left.", cites: ["episode-event-1"] },
+          { text: "Stevie ate [at the bowl].", cites: ["episode-event-1"] },
+          { text: "Dr. Fox arrived.", cites: ["foreign-private-event"] },
+        ])
+          expect(() => citedSummaryContent({ sentences: [sentence] }, manifest)).toThrow(
+            expect.objectContaining({ code: "consolidation-uncited-source" }),
+          );
+      },
+    );
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, SEVERAL_CLAIMS, ONE_CLAIM],
+      async ({ database, ports, id, state }) => {
+        expect(state).toBe("failed");
+        const job = (await ports.store.read(scope, id))!;
+        expect(job.reason).toBe("consolidation-compound-claim");
+        expect(job.claimChecks?.map((check) => check.applied)).toEqual([
+          "one-claim",
+          "several-claims",
+          "one-claim",
+        ]);
+        expect(
+          await database.truth("SELECT count(*) FROM clockgrove.actor_document_versions"),
+        ).toBe("0");
+        // A refused summary's job stays readable to an eligible private-cognition reader.
+        expect(await readerJobs(database)).toBe(1);
+      },
+    );
+    // A failed call (a route fault, then an exhausted script) and no decision model at all each
+    // leave the entry to the exact checks alone.
+    for (const [script, withoutDecider, statuses] of [
+      [[SUPPORTS, SUPPORTS, { kind: "http", status: 503 }], false, ["failed", "failed", "failed"]],
+      [[SUPPORTS, SUPPORTS], true, ["cant-tell", "cant-tell", "cant-tell"]],
+    ] as const)
+      await summarized(
+        script,
+        async ({ database, ports, id, state }) => {
+          expect(state).toBe("committed");
+          const job = (await ports.store.read(scope, id))!;
+          expect(
+            job.claimChecks?.map((check) => [check.text, check.status, check.applied]),
+          ).toEqual(entries.map((text, index) => [text, statuses[index], null]));
+          expect(
+            await database.truth("SELECT content FROM clockgrove.actor_document_versions"),
+          ).toBe(
+            'Stevie ate at the bowl around 3 p.m. and left. [event:episode-event-1]\nMara said "Stop!" and ran. [event:episode-event-2]\nDr. Fox arrived. [event:episode-event-3]',
+          );
+        },
+        { withoutDecider },
+      );
+    // Acceptance 3 through the job: a malformed entry or a cite outside the frozen manifest
+    // refuses the generated proposal as consolidation-uncited-source, before any claim pick.
+    for (const bad of [
+      { text: "Stevie ate [at the bowl].", cites: ["episode-event-1"] },
+      { text: "Dr. Fox arrived.", cites: ["foreign-private-event"] },
+    ])
+      await summarized(
+        [SUPPORTS, SUPPORTS, ONE_CLAIM, ONE_CLAIM, ONE_CLAIM],
+        async ({ database, ports, decider, id, state }) => {
+          expect(state).toBe("failed");
+          const job = (await ports.store.read(scope, id))!;
+          expect([job.failedStep, job.reason]).toEqual(["decide", "consolidation-uncited-source"]);
+          expect(job.claimChecks).toBeNull();
+          expect(decider.calls).toHaveLength(2);
+          expect(
+            await database.truth("SELECT count(*) FROM clockgrove.actor_document_versions"),
+          ).toBe("0");
+        },
+        { reply: { sentences: [...proposal.sentences, bad] } },
+      );
+    // The claim picks share the decision allocation with the evidence picks: with three picks
+    // allowed, two evidence picks leave one claim pick and the rest rest on the exact checks.
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, SEVERAL_CLAIMS, SEVERAL_CLAIMS],
+      async ({ ports, decider, id, state }) => {
+        expect(state).toBe("committed");
+        const job = (await ports.store.read(scope, id))!;
+        expect(job.claimChecks?.map((check) => [check.status, check.applied, check.cause])).toEqual(
+          [
+            ["picked", "one-claim", "one-claim"],
+            ["cant-tell", null, "decision-budget-spent"],
+            ["cant-tell", null, "decision-budget-spent"],
+          ],
+        );
+        expect(decider.calls).toHaveLength(3);
+      },
+      { maxDecisions: 3 },
+    );
+    // A refused field guide keeps its read restriction on the failed job, and its draft text is
+    // never written to the decision evidence that model-call search shows.
+    const guideReply = {
+      guide: {
+        title: "Visiting the bowl",
+        audience: { kind: "actor", actorId: KEEPER },
+        changes: { what: "First edition", why: "Recent episodes" },
+      },
+      sentences: proposal.sentences.map((sentence) => ({
+        ...sentence,
+        confidence: 7500,
+        limits: "Only in the afternoon",
+      })),
+    };
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, SEVERAL_CLAIMS, ONE_CLAIM],
+      async ({ database, ports, id, state, recorded }) => {
+        expect(state).toBe("failed");
+        const job = (await ports.store.read(scope, id))!;
+        expect([job.reason, job.summary]).toEqual(["consolidation-compound-claim", null]);
+        expect(job.claimChecks?.map((check) => [check.guide, check.applied])).toEqual([
+          [true, "one-claim"],
+          [true, "several-claims"],
+          [true, "one-claim"],
+        ]);
+        expect(recorded).toEqual(
+          [`${id}:0`, `${id}:1`].map((callId) => expect.stringContaining(callId)),
+        );
+        // The same eligible reader cannot see the refused guide's job.
+        expect(await readerJobs(database)).toBe(0);
+      },
+      { reply: guideReply, kind: "field-guide" },
+    );
+  }, 120_000);
 
   it("withdraws deleted-input summaries immediately and rebuilds every head through recoverable jobs", async () => {
     const { database, ports } = await world();
@@ -1624,7 +1840,7 @@ describe("consolidation jobs over PostgreSQL", () => {
           "SELECT principal_id FROM clockgrove.document_change_sets WHERE change_set_id='summary-one'",
         ),
       ).toBe("system:world:world-j-a");
-      const quoted = "The keeper said “I ate.” The bowl was empty.";
+      const bracketed = "The keeper ate [a snack].";
       const lineBreak = "The keeper ate\u2028a snack.";
       for (const [name, proposal, code] of [
         [
@@ -1638,17 +1854,13 @@ describe("consolidation jobs over PostgreSQL", () => {
           "document_scope_refused",
         ],
         [
-          "extra",
-          {
-            sentences: [{ text: "The keeper ate. The bowl vanished.", cites: ["episode-event-1"] }],
-          },
+          "blank",
+          { sentences: [{ text: " ", cites: ["episode-event-1"] }] },
           "document_scope_refused",
         ],
         [
-          "quoted-sentences",
-          {
-            sentences: [{ text: quoted, cites: ["episode-event-1"] }],
-          },
+          "bracketed",
+          { sentences: [{ text: bracketed, cites: ["episode-event-1"] }] },
           "document_scope_refused",
         ],
         [
@@ -1673,7 +1885,7 @@ describe("consolidation jobs over PostgreSQL", () => {
       }
       expect(
         await database.truth(
-          "SELECT count(*) FROM clockgrove.document_change_sets WHERE status='refused' AND change_set_id IN ('uncited','foreign','extra','quoted-sentences','unicode-line','large')",
+          "SELECT count(*) FROM clockgrove.document_change_sets WHERE status='refused' AND change_set_id IN ('uncited','foreign','blank','bracketed','unicode-line','large')",
         ),
       ).toBe("6");
       expect(
@@ -1700,8 +1912,11 @@ describe("consolidation jobs over PostgreSQL", () => {
       ).toMatchObject({ status: "refused", code: "write_class_refused" });
       for (const [content, evidenceText] of [
         ["Forged.", "The keeper ate a snack."],
-        [`${quoted} [event:episode-event-1]`, quoted],
+        [`${bracketed} [event:episode-event-1]`, bracketed],
         [`${lineBreak} [event:episode-event-1]`, lineBreak],
+        // Whitespace-only and padded entries fail here as in citedSummaryContent (String.trim).
+        ["\t [event:episode-event-1]", "\t"],
+        ["\u00a0Dr. Fox arrived. [event:episode-event-1]", "\u00a0Dr. Fox arrived."],
       ]) {
         await expect(
           withClientTransaction(database.clients[0]!, { authorization: auth }, () =>
@@ -1724,7 +1939,12 @@ describe("consolidation jobs over PostgreSQL", () => {
           changeSetId: "summary-two",
           expectedVersion: 1,
           proposal: {
-            sentences: [{ text: "The keeper remembered the snack.", cites: ["episode-event-1"] }],
+            sentences: [
+              {
+                text: 'The keeper said "I ate." and the bowl was empty.',
+                cites: ["episode-event-1"],
+              },
+            ],
           },
         }),
       ).toMatchObject({ status: "committed" });

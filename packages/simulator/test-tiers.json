@@ -118,6 +118,11 @@
     "seconds": 7.2,
     "claim": "Every committed pack validates, builds reproducibly, seeds genesis and keeps engine sources free of pack names"
   },
+  "test/conformance/decision-points.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2.5,
+    "claim": "Pack check records a reached declared-ambiguity decision point on an exact tie with no-model and the fallback, in Node and workerd, matching its golden"
+  },
   "test/conformance/external.journey.test.ts": {
     "tier": 0,
     "seconds": 7.2,

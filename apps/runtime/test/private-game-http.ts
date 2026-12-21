@@ -8,6 +8,7 @@ export async function serve<T>(
   pack: string,
   play: (line: LocalWorldReady) => Promise<T>,
   privateGameNow = Date.now,
+  gateway?: { gatewayOrigin: string; spendCapMicrousd: number },
 ) {
   const stop = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<LocalWorldReady>();
@@ -18,6 +19,7 @@ export async function serve<T>(
       privateGameDirectory: join(pack, "state"),
       privateGameNow,
       spendCapMicrousd: 10_000,
+      ...gateway,
       port: 0,
       sessionMs: 5 * 60_000,
     },
