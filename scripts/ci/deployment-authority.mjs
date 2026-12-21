@@ -540,7 +540,37 @@ export async function awaitNeonOperations(projectId, token, options = {}) {
   }
 }
 
-export function roleConnections(credentials, config) {
+export function priorDatabaseCredentials(state) {
+  const output = state.values?.outputs?.database_credentials?.value;
+  if (output != null) return output;
+
+  // An interrupted provision can persist Neon resources before the root output.
+  const values = (address) =>
+    state.values?.root_module?.resources?.find((resource) => resource.address === address)?.values;
+  const database = values("neon_database.world[0]");
+  if (!database) return undefined;
+  const project = values("neon_project.world[0]");
+  const migrations = values('neon_role.database["migrations"]');
+  assert(
+    project?.id &&
+      project.branch?.id &&
+      database.project_id === project.id &&
+      database.branch_id === project.branch.id &&
+      migrations?.project_id === project.id &&
+      migrations.branch_id === project.branch.id &&
+      database.owner_name === migrations.name,
+    "owned database identity missing",
+  );
+  return {
+    project_id: project.id,
+    branch_id: project.branch.id,
+    host: project.branch.endpoint?.host,
+    database: database.name,
+    roles: { migrations: { name: migrations.name, password: migrations.password } },
+  };
+}
+
+export function roleConnections(credentials, config, { migrationsOnly = false } = {}) {
   assert(
     credentials?.project_id &&
       credentials.branch_id &&
@@ -562,6 +592,7 @@ export function roleConnections(credentials, config) {
         ]
       : []),
   ]) {
+    if (migrationsOnly && key !== "migrations") continue;
     const role = credentials.roles?.[key];
     assert(
       role?.name === config.resources.database.roles[key] && role.password,
