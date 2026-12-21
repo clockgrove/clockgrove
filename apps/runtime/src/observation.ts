@@ -50,6 +50,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   isWorldDecisionEvent,
+  livingPhysics,
   validateWorldPromise,
   visibleStructuralRelationships,
   WORLD_FEED_EVENT_TYPES,
@@ -994,7 +995,7 @@ export function livingSceneOf(scope: BrowserScope, state: WorldState): LivingSce
         frameVersion: entity.pose.frameVersion,
         coordinates: entity.pose.coordinates.map(String),
       },
-      ...(entity.physics === undefined ? {} : { physics: entity.physics }),
+      ...(entity.physics === undefined ? {} : { physics: livingPhysics(entity.physics) }),
       presentation: { kind: "placeholder", label: entity.objectId },
     })),
   };
@@ -1530,7 +1531,7 @@ export class PostgreSqlEntitySelectionReader {
           frameVersion: entity.pose.frameVersion,
           coordinates: entity.pose.coordinates.map(String),
         },
-        ...(entity.physics === undefined ? {} : { physics: entity.physics }),
+        ...(entity.physics === undefined ? {} : { physics: livingPhysics(entity.physics) }),
         presentation: { kind: "placeholder", label: entity.objectId },
       },
       physical: {

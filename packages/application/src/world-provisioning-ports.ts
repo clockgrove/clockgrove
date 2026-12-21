@@ -23,6 +23,12 @@ export interface PackAuthoringDeclarations {
     readonly sound?: string;
   }[];
   readonly components: readonly { readonly type: string; readonly version: number }[];
+  /** The built pack's recorded physics material classes, applied when definitions are reinstalled. */
+  readonly materialClasses?: readonly {
+    readonly material: string;
+    readonly class: string;
+    readonly classified: boolean;
+  }[];
 }
 
 /** The identity and content digests of a built world pack artifact. */

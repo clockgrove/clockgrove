@@ -64,6 +64,7 @@ export async function seedProvisioningBirth(
       assets: pack.assets,
       ...(pack.cueBindings ? { cueBindings: pack.cueBindings } : {}),
       components: pack.components,
+      ...(pack.materialClasses ? { materialClasses: pack.materialClasses } : {}),
     },
     resources: kinds.flatMap(([kind, entries]) =>
       entries.map((entry) => {

@@ -166,6 +166,7 @@ async function guest(world: World, pin: Pin) {
   const { gameId, token } = started.value;
   return {
     client,
+    call,
     started: started.value,
     gameId,
     token,
@@ -202,7 +203,21 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const b = await guest(world, "2025-11-25");
   for (const player of [a, b]) {
     const { tools } = await player.client.listTools();
-    expect(tools.map(({ name }) => name).sort()).toEqual([
+    const appTools = tools.filter(({ name }) =>
+      ["view_act", "view_perceptions", "view_state"].includes(name),
+    );
+    expect(appTools.map(({ name }) => name).sort()).toEqual([
+      "view_act",
+      "view_perceptions",
+      "view_state",
+    ]);
+    for (const tool of appTools) expect(tool._meta?.ui).toEqual({ visibility: ["app"] });
+    expect(
+      tools
+        .filter((tool) => !appTools.includes(tool))
+        .map(({ name }) => name)
+        .sort(),
+    ).toEqual([
       "act",
       "look",
       ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
@@ -270,6 +285,26 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     { ok: false, status: 403, error: "authorization_refused" },
   ]);
   expect((await b.look()).value).toEqual(bBefore);
+
+  const session = { gameId: a.gameId, token: a.token };
+  expect((await a.call("view_state", session)).value).toEqual(dark);
+  expect((await a.call("view_perceptions", { ...session, after: 0 })).value.perceptions).toEqual(
+    [],
+  );
+  expect((await a.call("view_perceptions", { ...foreign, after: 0, waitMs: 0 })).value).toEqual({
+    ok: false,
+    status: 403,
+    error: "authorization_refused",
+  });
+  const pickup = { objectId: "visitor-object-5", kind: "pickup" };
+  expect((await a.call("view_act", { ...session, action: pickup })).value.turn).toBe(2);
+  // The id is still visible in inventory, but pickup is no longer offered.
+  expect((await a.call("view_act", { ...session, action: pickup })).value).toEqual({
+    ok: false,
+    status: 422,
+    error: "unlisted-action",
+  });
+  expect((await a.look()).value.answer.turn).toBe(2);
 
   // Three guests reach the win by kind from look alone; B acts in between and keeps its own game.
   const results = [];

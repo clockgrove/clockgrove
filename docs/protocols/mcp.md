@@ -83,23 +83,31 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 
 ## Guest play
 
-A world serving private games ([hosted](private-games.md#hosted) or `pnpm dev:world`) answers a
-no-bearer `/mcp` POST with a stateless guest server on both protocol versions, listing only guest
-tools, never a challenge. An owner tool's call, or any bearer, takes the token path; a no-bearer
-non-POST answers 405. The Origin rule and per-IP budget apply once per request.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
+tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
+Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
 
-| Tool | Returns |
-| --- | --- |
-| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
-| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`, each with an id (an exit's is the `move` operand; a thing's, in reach even in the dark, names it alone), and the `actions` accepted now, assists on or off. |
-| `act` `{gameId, token, action}` | One typed action (`deposit`, `talk` and `give` included; not `say` or `referee`) by current `look` ids (else `unknown-id`): the next answer, or `refusal: {code, reason}`. |
+- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+  ([answer](private-games.md#play), policy-dependent opening).
+- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
+  Place and exits supply `{id, name, description}` (move by exit id), reachable things
+  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
+  Actions reflect current availability regardless of assists.
+- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
+  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
+  Returns the next answer with world text or `refusal:{code, reason}`.
 
-The token is the guest's secret: it reaches only its own game and expires with it after 14 idle
-days. A failed call is a tool error `{ok: false, status, error}`; a `won` outcome adds
-`You have won.`
+Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
+`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
+`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
+Pass the last received position on reconnect.
 
-In Claude: Settings → Connectors → Add custom connector, `RUNTIME_ORIGIN` + `/mcp`,
-OAuth empty.
+Secret tokens cover one game (others unknown), expiring after 14 idle days.
+Failures return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+
+In Claude (including mobile), choose Settings → Connectors → Add custom connector,
+enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
 
@@ -110,8 +118,8 @@ shared tool refuses: "This world does not let guests join its shared space."
 `shared_join {token?}` joins, or resumes `token`'s guest: `{token, personaId, look}`. Then, with
 `token`: `shared_look`; `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}`
 and `shared_wait`, each returning `{outcome, look, perceived}`; and `shared_retry {retry}`, which
-resubmits a `pending` command unchanged. A look lists the place, exits, things, people and the
-`actions` accepted now, by id. `outcome` is `committed` with `text` (the guest's own acts, as
+resubmits a `pending` command unchanged. A look lists place, exits, things, people and `actions`,
+by id. `outcome` is `committed` with `text` (the guest's own acts, as
 journaled), `refused` with `code` and `reason`, or `pending` with `retry` after 3 attempts answered
 5xx. `perceived` is the world's text of the guest's [scene perceptions](scene-protocol.md) since its
 last call.
