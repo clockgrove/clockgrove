@@ -291,6 +291,7 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           await call(origin, "", token, {}),
         );
         expect(answer.mode).toBe("shared");
+        expect(answer.look.ok && answer.look.selfId).toBe(answer.guestId);
         expect(howTo?.trim().split(/\s+/u).length).toBeLessThan(80);
         expect(suggestions).toEqual([
           { kind: "status", characterId: answer.guestId },

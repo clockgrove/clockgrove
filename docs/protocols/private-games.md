@@ -52,7 +52,8 @@ with the `runtime:world-command` grant in every space. `POST /v1/private-games` 
 member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
 As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
 read-only actions selected from this member's current view. `status` and `inventory` take the
-member's `answer.guestId` as `characterId`. When an object is visible, `examine` takes the first
+member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
+visible, `examine` takes the first
 `answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
 answer without spending a turn, even on a won board. An action outside the current suggestions
 for these three kinds returns 400 `invalid-action`. Every answer is marked

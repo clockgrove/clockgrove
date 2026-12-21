@@ -277,10 +277,14 @@ export function openCaveBoard(options: {
           const visitor = board.visitor(principal);
           if (saved) enrol(gameId, board.members());
           // Members see what a private game's player sees: no space IDs or exit destinations.
-          const shown = (answer: GameAnswer) => ({
-            ...playerAnswer(answer, narrator),
-            mode: "shared",
-          });
+          const shown = (answer: GameAnswer) => {
+            const view = playerAnswer(answer, narrator);
+            return {
+              ...view,
+              look: view.look.ok ? { ...view.look, selfId: view.guestId } : view.look,
+              mode: "shared",
+            };
+          };
           switch (operation) {
             case "start": {
               if (!saved && save(gameId, [], undefined) !== "saved")

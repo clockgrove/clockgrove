@@ -278,7 +278,7 @@ function look(value: unknown, path: string) {
         ),
       ),
     },
-    { spaceId: string, ...reading },
+    { spaceId: string, selfId: string, ...reading },
   )(value, path);
 }
 
