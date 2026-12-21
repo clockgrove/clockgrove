@@ -9,6 +9,14 @@ import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
+const narrator = {
+  defaultId: "quiet",
+  voices: [{ id: "quiet", style: "Measured, with short pauses." }],
+};
+const scratch = "Scratch my name into the desk.";
+const gold = "Turn the desk to gold.";
+const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
+const disclosure = { voiceMode: "interpreted", text: "AI referee decision" };
 const REFUSED = "This world does not let guests join its shared space.";
 
 /**
@@ -22,7 +30,7 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
   const { manifest, resources } = await lighthouseSource((policy) => ({
     ...policy,
     game,
-    ...(sharedGuests && { sharedGuests }),
+    ...(sharedGuests && { sharedGuests, narrator }),
   }));
   for (const [name, bytes] of plain ? [] : Object.entries(resources)) {
     await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
@@ -32,9 +40,22 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
-    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
+    {
+      pack,
+      port: 0,
+      privateGameDirectory: join(work, "state"),
+      sessionMs: 5 * 60_000,
+      ...(sharedGuests && {
+        refereeScript: {
+          [scratch]: { kind: "mark", grade: 1, ...pair },
+          [gold]: { kind: "none" },
+          "Try again.": { refused: "referee-budget" },
+        },
+      }),
+    },
     ready.resolve,
     stop.promise,
+    "",
   );
   const world = await Promise.race([ready.promise, running]);
   if (!world) throw new Error("Local world stopped before ready");
@@ -65,14 +86,19 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await callTool(name, args);
     const { text } = (result.content as { text: string }[])[0]!;
-    return { error: result.isError === true, text, value: JSON.parse(text) };
+    return {
+      error: result.isError === true,
+      text,
+      value: JSON.parse(text),
+      structured: result.structuredContent,
+    };
   };
   const close = async () => {
     if (!plain) await client.close();
     stop.resolve();
     await running;
   };
-  return { world, call, close };
+  return { world, call, close, instructions: client.getInstructions() };
 }
 
 it("lets guests with no account play beside each other in a shared world that allows them", {
@@ -94,12 +120,76 @@ it("lets guests with no account play beside each other in a shared world that al
   );
   const { call, world } = open;
 
+  expect(open.instructions).toContain("Narrator voice: Measured, with short pauses.");
+  expect(open.instructions).toContain(
+    'Tell answers in that voice when present. Add no fact. Quote speech exactly. Never write or paraphrase another human player\'s words. Never mock terse input such as "n" or "x lamp". Fill tool fields only from what the player said.',
+  );
+  expect(closed.instructions).toContain("No narrator voice is declared.");
+  const off = (await closed.call("start_game")).value;
+  expect(off.narrator).toBeNull();
+  const refused = await closed.call("act", {
+    gameId: off.gameId,
+    token: off.token,
+    action: { kind: "attempt", text: scratch },
+  });
+  expect(refused.value).toMatchObject({
+    turn: 0,
+    refusal: { code: "referee-off", reason: "The referee is off for this game." },
+  });
+  expect(refused.value).not.toHaveProperty("ruling");
+
+  const started = (await call("start_game")).value;
+  expect(started.narrator).toEqual(narrator);
+  const attempt = (text: string, hints: Record<string, string> = {}) =>
+    call("act", {
+      gameId: started.gameId,
+      token: started.token,
+      action: { kind: "attempt", text, ...hints },
+    });
+  expect(await attempt(scratch, { targetId: "Desk" })).toMatchObject({
+    error: true,
+    value: { error: "unknown-id" },
+  });
+  expect((await attempt(scratch, { toolId: pair.targetId })).value.refusal).toEqual({
+    code: "no-effect",
+    reason: "That action has no supported effect here.",
+  });
+  const unchanged = await attempt(gold, pair);
+  expect(unchanged.structured).toMatchObject({
+    turn: 1,
+    look: started.answer.look,
+    ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
+  });
+  const mark = {
+    changed: true,
+    reason: "The tool left a mark on the target.",
+    mark: 1,
+    disclosure,
+  };
+  const marked = await attempt(scratch);
+  expect(marked.structured).toMatchObject({ turn: 2, ruling: { ...mark, ...pair } });
+  expect(marked.value.look.entities).toContainEqual({
+    id: pair.targetId,
+    name: "Desk",
+    description: "A chart desk bolted to the floor. It bears a light mark.",
+  });
+  expect((await attempt("Try again.")).value.refusal).toEqual({
+    code: "referee-budget",
+    reason: "The referee has no budget left for this action.",
+  });
+  expect((await attempt("Make it disappear.")).value.refusal).toEqual({
+    code: "referee-unavailable",
+    reason: "The referee could not decide this action.",
+  });
+
   // Without the opt-in, or with no visitor policy at all, every shared tool refuses with the
   // world's plain reason (never an authorization challenge).
   for (const [name, args] of [
     ["shared_join", {}],
     ["shared_look", { token: "t" }],
     ["shared_go", { token: "t", exit: "north" }],
+    ["shared_attempt", { token: "t", text: scratch }],
+    ["shared_emote", { token: "t", text: "waves" }],
     ["shared_say", { token: "t", text: "Hi." }],
     ["shared_whisper", { token: "t", personId: "p", text: "Hi." }],
     ["shared_wait", { token: "t" }],
@@ -113,6 +203,7 @@ it("lets guests with no account play beside each other in a shared world that al
   }
 
   const a = (await call("shared_join")).value;
+  expect(a.narrator).toEqual(narrator);
   const b = (await call("shared_join")).value;
   const c = (await call("shared_join")).value;
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
@@ -137,6 +228,8 @@ it("lets guests with no account play beside each other in a shared world that al
     expect.arrayContaining([
       { kind: "go", exit: "north" },
       { kind: "say" },
+      { kind: "attempt" },
+      { kind: "emote" },
       { kind: "whisper", personId: b.personaId },
       { kind: "wait" },
     ]),
@@ -167,12 +260,22 @@ it("lets guests with no account play beside each other in a shared world that al
     personId: b.personaId,
     text: "Psst.",
   });
-  expect(whisper.value.outcome.text).toBe(`You whispered to ${b.personaId}: Psst.`);
+  const listener = hall.people.find(({ id }: { id: string }) => id === b.personaId);
+  expect(whisper.value.outcome.text).toBe(`You whispered to ${listener.name}: Psst.`);
+  expect(whisper.value.outcome.text).not.toContain(b.personaId);
   const whispered = `${a.personaId} whispered: Psst.`;
   expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(whispered);
   const third = (await call("shared_wait", { token: c.token })).value.perceived;
   expect(third).toContain(`${a.personaId} said: Hello there.`);
   expect(third).not.toContain(whispered);
+
+  const emote = await call("shared_emote", { token: a.token, text: "waves" });
+  expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
+  const seen = `${a.personaId} emoted: waves`;
+  expect((await call("shared_look", { token: b.token })).value.perceived).toContain(seen);
+  expect((await call("shared_wait", { token: c.token })).value.perceived).toContain(seen);
+  const shared = await call("shared_attempt", { token: a.token, text: scratch });
+  expect(shared.structured).toMatchObject({ outcome: { status: "committed", ruling: mark } });
 
   // The runtime's own limits and ids: 512 characters of speech, people only by a listed id.
   const long = await call("shared_say", { token: a.token, text: "x".repeat(513) });

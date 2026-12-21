@@ -222,7 +222,9 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     ).toEqual([
       "act",
       "look",
-      ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
+      ...["attempt", "emote", "go", "join", "look", "retry", "say", "wait", "whisper"].map(
+        (tool) => `shared_${tool}`,
+      ),
       "start_game",
     ]);
     expect(player.started).toMatchObject({
@@ -566,7 +568,7 @@ it("resubmits only the guest's own visitor command in its own space, within the 
   }
   const forged = [
     envelope,
-    // A command no guest tool sends, such as a referee's, which would spend the world's budget.
+    // An unsigned change from speech to a referee command could spend the world’s budget.
     { ...envelope, command: encodeCanonicalNode({ ...command, type: "visitor.referee" }) },
     // Another visitor's command.
     {
