@@ -14,6 +14,8 @@ import {
   type GameAction,
   type GameAnswer,
   type GameEvent,
+  type HintScreen,
+  type HintVerdict,
   type PrivateGameDefinition,
   type RefereeMenu,
   type RefereeRuling,
@@ -263,7 +265,7 @@ function replayPrefix(
   for (const entry of journal) {
     switch (entry.kind) {
       case "hint-request":
-        if ("refusal" in game.hint()) throw new Error("Inconsistent hint request");
+        if ("refusal" in game.hint(entry.screen)) throw new Error("Inconsistent hint request");
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
@@ -313,6 +315,9 @@ function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) 
 
 /** Decides a referee menu. Without one, a referee action is refused `referee-off`. */
 export type RefereePort = (menu: RefereeMenu) => Promise<RefereeRuling>;
+
+/** Decides whether an authored hint reveals something unseen; `undefined` leaves it to the name screen. */
+export type HintPort = (screen: HintScreen) => Promise<boolean | undefined>;
 
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
@@ -468,6 +473,7 @@ export function openPrivateGames(options: {
     inspectOwner: InspectOwner | undefined,
     choose: ((actor: string) => CaveChooser) | undefined,
     referee: RefereePort | undefined,
+    hints: HintPort | undefined,
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
@@ -746,6 +752,19 @@ export function openPrivateGames(options: {
         }
       }
     }
+    // Ask whether a hint reveals something unseen outside the store's transaction too. The game
+    // ignores a verdict whose hint or discovery state no longer matches.
+    let verdict: HintVerdict | undefined;
+    if (hints && operation === "hint" && write && id && !error) {
+      const journal = store.peek(id, owner);
+      const screen =
+        journal &&
+        createPrivateGameWorld(options.definition, issuer).resume(issuer, journal).hintScreen?.();
+      if (screen) {
+        const reveals = await hints(screen).catch(() => undefined);
+        if (reveals !== undefined) verdict = { key: screen.key, reveals };
+      }
+    }
     let rejected = false;
     let stored = false;
     let idle = false;
@@ -873,7 +892,7 @@ export function openPrivateGames(options: {
               const off = options.definition.policy.game?.hints?.policy === "off";
               return result({ hint: off ? null : playerHint(playerAnswer(game.read())) });
             }
-            const response = game.hint();
+            const response = game.hint(verdict);
             if ("refusal" in response) {
               rejected = true;
               return result(response, 200, response.refusal.code);
@@ -991,6 +1010,7 @@ export function openPrivateGames(options: {
         inspectOwner,
         choose,
         referee,
+        hints,
         deadline,
       );
     }
@@ -1073,13 +1093,14 @@ export function openPrivateGames(options: {
     /**
      * Without `inspectOwner` (hosted), the owner-only routes answer 501. With `choose`, a
      * cave's characters make live choices for the player `actor`, recorded for replay. Without
-     * `referee`, referee actions are refused.
+     * `referee`, referee actions are refused. Without `hints`, the name screen judges authored hints.
      */
     bind(
       resolveIdentity: IdentityLinkResolver,
       inspectOwner?: InspectOwner,
       choose?: (actor: string) => CaveChooser,
       referee?: RefereePort,
+      hints?: HintPort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
@@ -1092,7 +1113,7 @@ export function openPrivateGames(options: {
             ? inspectRun(request, verifier, inspectOwner)
             : withRequestTrace(
                 request,
-                () => handle(request, verifier, inspectOwner, choose, referee),
+                () => handle(request, verifier, inspectOwner, choose, referee, hints),
                 host,
               ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>

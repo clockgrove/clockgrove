@@ -252,6 +252,16 @@ a `hint-request` and a `hint` with its level, text, cost and request position as
 `{cause, cost, event: {kind: "hint"}}` for each active deduction. Undo keeps deductions
 and starting over clears them.
 
+An authored hint is shown unless a decision says it reveals something unseen; then the
+pack's `unseen` text, or a default sentence, takes its place. The decision is given the hint
+text, the names the player has seen and the names they have not, and answers yes or no.
+Exact fast paths ask nothing: a hint naming an unseen ID, a game with nothing unseen, or a hint
+whose every word is among the seen names. The verdict is journalled with its `hint-request`,
+keyed by hint and discovery state, so a repeat in the same state, resume, copy and replay never
+ask again. Journal reads show the request as `{kind: "hint-request"}` only. With no decision
+model, a spent budget or a failed call, the name screen decides and nothing is recorded.
+Walkthrough suggestions are never asked about.
+
 The owner's other reads also show internal space IDs, exit destinations, damage event IDs where
 present, point IDs and detailed score facts. Owner refusal explanations include `rule`.
 
