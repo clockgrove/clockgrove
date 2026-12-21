@@ -3,8 +3,8 @@ import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts"
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { jwtVerify, SignJWT } from "jose";
-import { guestMcpEvents } from "./guest-mcp-events.js";
 import { nowDate } from "./clock.js";
+import { guestMcpEvents } from "./guest-mcp-events.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "./guest-shared.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
@@ -115,7 +115,10 @@ const ids = (list: unknown) =>
   new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
 
 // Talk and give go to the engine for unknown-character, not-present and not-held.
-function unlistedOperand(action: Record<string, string>, look: Record<string, unknown> | undefined) {
+function unlistedOperand(
+  action: Record<string, string>,
+  look: Record<string, unknown> | undefined,
+) {
   if (action.kind === "talk" || action.kind === "give" || action.kind === "say") return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
@@ -588,41 +591,42 @@ export async function handleGuestMcpRequest(
             answer: body.answer,
           })),
       );
-      for (const name of ["wait_for_perceptions", "view_perceptions"]) server.registerTool(
-        name,
-        {
-          ...(name === "view_perceptions" && { _meta: appOnly }),
-          description:
-            "Without taking a turn, read perceptions after a journal position (initially 0). Wait up to waitMs milliseconds for the next one. Resume from the last returned position.",
-          annotations: { readOnlyHint: true },
-          inputSchema: fromJsonSchema({
-            ...object({
-              ...game,
-              after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-              // GET /perceptions in docs/protocols/private-games.md.
-              waitMs: { type: "integer", minimum: 0, maximum: 30_000 },
+      for (const name of ["wait_for_perceptions", "view_perceptions"])
+        server.registerTool(
+          name,
+          {
+            ...(name === "view_perceptions" && { _meta: appOnly }),
+            description:
+              "Without taking a turn, read perceptions after a journal position (initially 0). Wait up to waitMs milliseconds for the next one. Resume from the last returned position.",
+            annotations: { readOnlyHint: true },
+            inputSchema: fromJsonSchema({
+              ...object({
+                ...game,
+                after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+                // GET /perceptions in docs/protocols/private-games.md.
+                waitMs: { type: "integer", minimum: 0, maximum: 30_000 },
+              }),
+              required: [...Object.keys(game), "after"],
             }),
-            required: [...Object.keys(game), "after"],
-          }),
-        },
-        async (args) => {
-          const {
-            gameId,
-            token,
-            after,
-            waitMs = 0,
-          } = args as {
-            gameId: string;
-            token: string;
-            after: number;
-            waitMs?: number;
-          };
-          return answer(
-            await call(`/${gameId}/perceptions?after=${after}&waitMs=${waitMs}`, token),
-            (body) => body,
-          );
-        },
-      );
+          },
+          async (args) => {
+            const {
+              gameId,
+              token,
+              after,
+              waitMs = 0,
+            } = args as {
+              gameId: string;
+              token: string;
+              after: number;
+              waitMs?: number;
+            };
+            return answer(
+              await call(`/${gameId}/perceptions?after=${after}&waitMs=${waitMs}`, token),
+              (body) => body,
+            );
+          },
+        );
       for (const name of ["look", "view_state"]) {
         server.registerTool(
           name,

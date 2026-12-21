@@ -34,8 +34,5 @@
       "kind": "inhabitant"
     }
   ],
-  "turns": [
-    16,
-    17
-  ]
+  "turns": [16, 17]
 }
