@@ -135,6 +135,23 @@ measured or unknown cost; `node scripts/belief-check-shadow-report.mjs payloads.
 exported payloads. A scripted native test compares state hashes and belief revisions with
 shadow off and on.
 
+## Episode salience
+
+After a live perception pass, the native owner scores the perceptions the table formed no episode
+for at point `episode-salience` ([model-scored salience](cognitive-events.md#model-scored-salience)).
+Code: `packages/application/src/salience-scoring.ts` (`runSalienceScoring`) and
+`apps/runtime/src/salience-scoring.ts` (`recordSalienceScores`).
+
+`SALIENCE_SCORING_CONFIG` enables it, with JSON fields `policyVersion`, `modelAlias`, `model`,
+`confidenceThreshold` (basis points), `maxCalls` and `maxBatchMicrousd` (per perception batch), and
+`maxCostMicrousd` (per call). It never runs on a branch or preview: the owner schedules no pass
+there, and the receipts query admits only a `live` timeline. No transaction is held while awaiting
+the model. Request evidence and accounting are stored as for belief checks, under feature
+`salience-scoring`.
+
+Unlike the other shadow points, its `picked` answer changes cognition: it forms an episode. Replay
+reads the recorded score and never calls the model.
+
 ## Wake triage
 
 Wake triage (`packages/application/src/wake-triage.ts`), a shadow point at the actor's

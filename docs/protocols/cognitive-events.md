@@ -87,9 +87,10 @@ After command commit, the world's system principal records perceptions and resul
 
 ### Formation and the salience policy
 
-`formEpisode` (`packages/kernel/src/cognition/episodes.ts`) forms episodes with no model call, in the
-same pure fold that produces perceptions. The live pass, gap recovery and a rebuild therefore form
-the same episodes.
+`formEpisode` (`packages/kernel/src/cognition/episodes.ts`) forms the table's episodes with no model
+call, in the same pure fold that produces perceptions. The live pass, gap recovery and a rebuild
+therefore form the same table episodes. A model-scored episode is formed after the commit
+([below](#model-scored-salience)).
 
 `SALIENCE_POLICY` (`clockgrove-salience@2`) scores a perception:
 
@@ -110,6 +111,25 @@ version 2 added the empty-arrival weight. So an actor arriving at the empty hold
 4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
 relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a witness scores 2.
 
+### Model-scored salience
+
+After a live perception commit, the native owner scores each perception the table formed no
+episode for through decision point `episode-salience`
+([episode salience](decision-shadow.md#episode-salience)). A candidate has detail other than `none`
+and is not testimony (`social.told`, `social.taught`, `social.demonstrated`, `guide.read`).
+
+| Term | Value |
+|---|---|
+| Shown | Event type, actor, target, detail level, the perceiver's role, its current relationships to the participants, its personality |
+| Answer | One of `score:0` … `score:10` or `cant_tell`, with a confidence |
+| Policy | `MODEL_SALIENCE_POLICY`: `clockgrove-salience-model@1`, scores 0–10, threshold 4 |
+| Forms | A `picked` answer (confidence at or above the point's threshold) scoring at least 4: a `direct` episode recording the score, threshold and reason (`participant` or `witness`), offered through `PostgreSqlPerceptionStore.proposeEpisode` |
+| Falls back | No configuration, a spent budget (`maxCalls`, the batch's micro-USD), a failed call, `cant_tell` or low confidence: nothing is offered and the table's answer stands under `clockgrove-salience@2` |
+
+An episode the table formed at commit is never rescored. Detail `none` forms nothing and calls
+nothing. Directly given testimony always reaches the table threshold, so it forms its episode at
+commit with no call.
+
 ### The episode validator
 
 `episodeRefusal` validates every episode in the transaction that writes it. A refusal throws
@@ -120,7 +140,7 @@ relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a 
 | `episode-perception-not-held` | A cited perception is not the actor's own `PerceptionRecorded`, or a `perception` source is not in `perceptionIds` |
 | `episode-direct-unsupported` | A `direct` episode's provenance is not `direct-perception`/`direct`, or a cited perception is hearsay or inferred |
 | `episode-assertion-unsupported` | A cited perception is of another event, an `event` source is not the episode's source event at a perceived revision, or its time, place or a participant appears in no cited perception. A perception at detail `none` supports nothing. |
-| `episode-salience-unsupported` | Its salience differs from what `SALIENCE_POLICY` gives its perceptions, or the score is below the threshold |
+| `episode-salience-unsupported` | Under `clockgrove-salience@2`, its salience differs from what `SALIENCE_POLICY` gives its perceptions, or the score is below the threshold. Under `clockgrove-salience-model@1`, the recorded score is accepted, not recomputed, unless the cited perception is not a scoring candidate, the score is not an integer from the threshold to 10, the threshold is not 4, or the reason is not the perception's role |
 | `episode-malformed` | The body does not decode |
 
 The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a version-2
@@ -139,6 +159,9 @@ the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the 
 episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
 the same revisions hash identically when the live pass appends them by command and the rebuild
 appends them by replay page.
+
+It takes the actor's recorded model scores (`recordedSalienceScores`) and re-forms those episodes
+with no model call (`replayScoredEpisodes`), after each replayed page's drafts.
 
 ## BeliefRevised body (version 2)
 
