@@ -139,9 +139,20 @@ export async function readVisitorPage(
     ...(previous && { cursor: previous.scene }),
   });
   if (!feed.cursor) throw new AuthorizationRefusedError("visitor perceptions unavailable");
+  // Only weather bands exposed in public_scene (observation.ts), never its advancing clock.
+  const { weather, environment } = stored.document.state;
   const position: VisitorPosition = {
     scene: feed.cursor,
-    place: digest([look.spaceId, look.name, look.description, look.exits, look.enterable]),
+    place: digest([
+      look.spaceId,
+      look.name,
+      look.description,
+      look.exits,
+      look.enterable,
+      weather.rainIntensity,
+      environment?.lightBand,
+      environment?.temperatureBand,
+    ]),
     people: [],
   };
   const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
@@ -163,15 +174,7 @@ export async function readVisitorPage(
     }
     if (!hasMore) position.scene = feed.cursor;
   } else if (name === "visitor.place") {
-    if (
-      previous &&
-      (previous.place !== position.place ||
-        feed.frames.some(
-          (frame) =>
-            frame.type === "perception" && !("speech" in frame) && frame.spaceId === look.spaceId,
-        ))
-    )
-      emit(feed.cursor, { placeId: look.spaceId });
+    if (previous && previous.place !== position.place) emit(feed.cursor, { placeId: look.spaceId });
   } else {
     const { room } = await readScenePerceptions(client, reader, context, attachment, {
       ...request,
