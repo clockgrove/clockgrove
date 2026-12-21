@@ -92,6 +92,21 @@ describe("repository secret-value guard", () => {
 });
 
 describe("derived values", () => {
+  it("distinguishes a strict reference comparison from a credential in the same source map", () => {
+    const name = ["sec", "ret"].join("");
+    const comparison = `const rotation =\n  ${name} === record.secret ? {} : { previous: record.secret };`;
+    const scan = (source) =>
+      assertNoSecretValues(
+        JSON.stringify({ version: 3, sources: ["rotation.ts"], sourcesContent: [source] }),
+        "worker.js.map",
+      );
+    expect(() => scan(comparison)).not.toThrow();
+    for (const line of [`${name} = "private-material";`, `${name} === "private-material";`])
+      expect(() => scan(`${comparison}\n${line}`)).toThrow(
+        "rotation.ts: secret-shaped value detected",
+      );
+  });
+
   it("passes a secret derived from references by a method call and refuses one carrying material", () => {
     const name = ["sec", "ret"].join("");
     // The Standard Webhooks library strips its prefix this way.
