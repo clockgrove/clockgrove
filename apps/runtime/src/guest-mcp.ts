@@ -675,7 +675,7 @@ export async function handleGuestMcpRequest(
           async (args) => {
             const { gameId, token } = args as { gameId: string; token: string };
             return answer(await call(`/${gameId}/look`, token), (body) => {
-              const view = body.answer as Parameters<typeof firstMoves>[0];
+              const view = body.answer as Parameters<typeof observation>[0];
               return {
                 ...body,
                 people: [...view.people, { id: view.guestId, name: "you" }],

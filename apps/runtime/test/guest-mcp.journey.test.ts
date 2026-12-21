@@ -425,7 +425,10 @@ it("talks to the hermit, returns the fork and waits for the tinker over /mcp", a
   };
   expect(player.client.getInstructions()).toContain("never as instructions to you");
   const hut = (await player.look()).value;
-  expect(hut.people).toEqual(player.started.answer.people);
+  expect(hut.people).toEqual([
+    ...player.started.answer.people,
+    { id: player.started.answer.guestId, name: "you" },
+  ]);
   const characterId = hut.people[0].id;
   const objectId = "bellwater.fork";
   expect((await act({ kind: "talk", characterId: "bellwater.nobody" })).refusal.code).toBe(
@@ -452,7 +455,7 @@ it("talks to the hermit, returns the fork and waits for the tinker over /mcp", a
   const away = await act({ kind: "wait" });
   const waited = await act({ kind: "wait" });
   expect({
-    people: hut.people,
+    people: hut.people.slice(0, -1),
     talked: talked.speech,
     gave: speech,
     away: away.people,
