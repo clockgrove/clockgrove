@@ -433,8 +433,9 @@ const SCOPE = { tenantId: "tenant-1", worldId: "world-1", timelineId: "timeline-
  * `observations`. A command applies on its first submission, whatever the answer, and its act is
  * reported by the next perceptions read only: the guest's feed checkpoint moves past it once.
  */
-function sharedWorld(commands: number[], observations: number[]) {
+function sharedWorld(commands: number[], observations: number[], speech: string[] = []) {
   const submitted: string[] = [];
+  const reads: string[] = [];
   let unread: string[] = [];
   const guest: GuestMcp = {
     ownOrigin: WORLD,
@@ -442,6 +443,8 @@ function sharedWorld(commands: number[], observations: number[]) {
     games: async () => Response.json({ scope: SCOPE }),
     runtime: async (request) => {
       const path = new URL(request.url).pathname;
+      if (path === "/v1/runtime/guests/join")
+        return Response.json({ personaId: "persona-guest-0123456789abcdef" });
       if (path === "/v1/runtime/visitors/context")
         return Response.json({
           personaId: "persona-guest-0123456789abcdef",
@@ -460,13 +463,19 @@ function sharedWorld(commands: number[], observations: number[]) {
           encodeCanonicalNode({ value: { status: "committed", visitorSpaceId: "beacon.hall" } }),
         );
       }
+      reads.push(path);
       const status = observations.shift() ?? 200;
       if (status >= 500) return Response.json({ error: "database_unavailable" }, { status });
       if (path === "/v1/runtime/visitors/look")
-        return Response.json({ spaceId: "beacon.hall", name: "Lighthouse hall", exits: [] });
+        return Response.json({
+          spaceId: "beacon.hall",
+          name: "Lighthouse hall",
+          exits: [],
+          enterable: ["south"],
+        });
       const acted = unread;
       unread = [];
-      return Response.json({ version: 1, perceived: [], acted });
+      return Response.json({ version: 1, perceived: speech.splice(0), acted });
     },
   };
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -493,7 +502,7 @@ function sharedWorld(commands: number[], observations: number[]) {
     const value = JSON.parse(result.content[0]!.text) as Record<string, any>;
     return result.isError ? { refused: value } : value;
   };
-  return { submitted, call };
+  return { submitted, call, reads };
 }
 
 it("keeps an unanswered command's identity so asking again never applies it twice", async () => {
@@ -507,6 +516,9 @@ it("keeps an unanswered command's identity so asking again never applies it twic
   // A pending outcome leaves the feed checkpoint: its act is not read, so not lost, here.
   expect(said).not.toHaveProperty("perceived");
   expect(said.outcome).not.toHaveProperty("text");
+  expect((await call("shared_wait", { token: "guest-token" })).outcome).toEqual({
+    status: "waited",
+  });
   const again = await call("shared_retry", { token: "guest-token", retry: said.outcome.retry });
   expect(submitted).toHaveLength(4);
   expect(submitted[3]).toBe(submitted[0]);
@@ -590,4 +602,16 @@ it("returns a command's outcome even when the observation after it fails", async
   const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
   expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
   expect(done.unobserved).toMatchObject({ status: 503 });
+});
+
+it("preserves unread speech when a resumed guest's look fails", async () => {
+  const { call, reads } = sharedWorld([200], [503], ["visitor said: Still here."]);
+  const guest = { token: "guest-token" };
+  expect((await call("shared_join", guest)).refused).toMatchObject({ status: 503, ...guest });
+  expect(reads).toEqual(["/v1/runtime/visitors/look"]);
+  const next = await call("shared_wait", guest);
+  expect(next.perceived).toEqual(["visitor said: Still here."]);
+  expect(next.look.exits).toEqual([{ id: "south" }]);
+  expect(next.look.actions).toContainEqual({ kind: "go", exit: "south" });
+  expect((await call("shared_wait", guest)).perceived).toEqual([]);
 });

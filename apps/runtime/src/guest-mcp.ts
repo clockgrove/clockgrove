@@ -206,14 +206,9 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
   const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
     required("runtime", path, token, { version: 1, ...scope, ...extra });
 
-  /**
-   * The world's text for what this guest perceived since its last call, and for its own acts since
-   * then as the journal recorded them (`acted`); the place is the server's.
-   */
   async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
-    const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-    return { perceived: strings(read.perceived), acted: strings(read.acted) };
+    return Array.isArray(read.perceived) ? read.perceived.map(String) : [];
   }
 
   async function lookAt(token: string, scope: Fields) {
@@ -222,15 +217,17 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     const people = list(seen.people).map(({ id, name }) => ({ id, name }));
     // Only the exits a move would be accepted through now: a visible way may still be closed.
     const enterable = new Set(Array.isArray(seen.enterable) ? seen.enterable : []);
+    const visible = new Set(exits.map(({ name }) => name));
     return {
       place: { id: seen.spaceId, name: seen.name, description: seen.description },
-      exits: exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+      exits: [
+        ...exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+        ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
+      ],
       things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
       people,
       actions: [
-        ...exits
-          .filter(({ name }) => enterable.has(name))
-          .map(({ name }) => ({ kind: "go", exit: name })),
+        ...[...enterable].map((exit) => ({ kind: "go", exit })),
         { kind: "say" },
         ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
         { kind: "wait" },
@@ -335,20 +332,38 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
   }
 
   /**
-   * The outcome, with the world's words for the guest's own acts the journal recorded (`text`), the
-   * new look and what it perceived. Only a committed outcome or a wait reads, and so moves, the
-   * guest's feed checkpoint: a pending or refused one leaves it, so the `shared_retry` that commits
-   * a pending command reports its acts, and what was perceived meanwhile, exactly once. A failed
-   * observation never loses a decided or pending outcome (a pending one's `retry` above all): it is
-   * reported beside it as `unobserved`.
+   * Only a committed command or a wait advances the perception checkpoint. Observation failure
+   * must preserve the command outcome, especially the signed retry of a pending command.
    */
-  async function observed(token: string, scope: Fields, outcome: Fields) {
+  async function observed(
+    token: string,
+    scope: Fields,
+    outcome: Fields,
+    type?: unknown,
+    payload?: Fields,
+  ) {
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
-      const { perceived, acted } = await perceptions(token, scope);
-      const text = outcome.status === "committed" && acted.length ? { text: acted.join(" ") } : {};
-      return { outcome: { ...outcome, ...text }, look, perceived };
+      const perceived = await perceptions(token, scope);
+      // A wait may already have read past this command, or another act may still be unread.
+      // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
+      if (outcome.status === "committed") {
+        if (type === "visitor.say") outcome = { ...outcome, text: `You said: ${payload?.text}` };
+        if (type === "visitor.whisper")
+          outcome = {
+            ...outcome,
+            text: `You whispered to ${message(payload?.recipient)?.personaId}: ${payload?.text}`,
+          };
+        if (type === "visitor.move" || type === "visitor.join") {
+          const place =
+            outcome.placeId === look.place.id
+              ? (look.place.name ?? outcome.placeId)
+              : outcome.placeId;
+          outcome = { ...outcome, text: place ? `You arrive in ${place}.` : "You arrive." };
+        }
+      }
+      return { outcome, look, perceived };
     } catch (error) {
       return {
         outcome,
@@ -386,13 +401,12 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
             reason: joined.reason,
             ...(joined.retry !== undefined && { retry: joined.retry }),
           });
-        // A first join starts the guest's feed checkpoint at the head, so later calls report only
-        // what happens after joining; a resumed one reports what was perceived since its last call.
-        const { perceived } = await perceptions(token, scope);
+        const look = await lookAt(token, scope);
+        const perceived = await perceptions(token, scope);
         return {
           token,
           personaId: admitted.personaId,
-          look: await lookAt(token, scope),
+          look,
           perceived,
         };
       } catch (error) {
@@ -403,7 +417,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     async look(token: string) {
       const scope = await scopeOf(token);
       const seen = await lookAt(token, scope);
-      return { ...seen, perceived: (await perceptions(token, scope)).perceived };
+      return { ...seen, perceived: await perceptions(token, scope) };
     },
     async act(token: string, kind?: string, payload: Fields = {}) {
       const scope = await scopeOf(token);
@@ -432,7 +446,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
           : kind
             ? await command(token, scope, kind, payload)
             : { status: "waited" };
-      return observed(token, scope, outcome);
+      return observed(token, scope, outcome, `visitor.${kind}`, payload);
     },
     /**
      * Resubmits a pending command's exact bytes; the runtime answers a decided one from its receipt.
@@ -473,7 +487,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
         attribution?.worldMembershipId !== context.worldMembershipId
       )
         throw new SharedRefusal(INVALID_RETRY);
-      return observed(token, scope, await submit(token, bytes));
+      return observed(token, scope, await submit(token, bytes), sent?.type, message(sent?.payload));
     },
   };
 }
