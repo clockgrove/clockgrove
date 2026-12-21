@@ -9,7 +9,12 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
-import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";
+import {
+  decideVisitorSense,
+  emptyVisitorSenses,
+  replayVisitorSense,
+  type VisitorMap,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   decodePartitionState,
@@ -109,6 +114,65 @@ const reply = {
   value: { proposal: { kind: "mark", grade: 1 } },
 } as const;
 const eventId = "decision" as EventId;
+
+it("checks a words-only selection against both the offered pairs and current perception", () => {
+  const prepared = prepareVisitorReferee(context, call);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const proposal = { kind: "mark", grade: 1, toolId: "hammer", targetId: "desk" };
+  expect(prepared.request.offers).toEqual([proposal, { ...proposal, grade: 2 }]);
+  const answer = { ...reply, value: { proposal } };
+  const settled = settleVisitorReferee(context, prepared, answer, eventId);
+  expect(settled.evidence.pair).toEqual(pair);
+  expect(settled.effect.transition).toEqual({
+    ...pair,
+    spaceId,
+    condition: { mark: 1, damageEventId: "decision" },
+  });
+  const dark = {
+    ...context,
+    policy: { ...policy, spaces: policy.spaces.map((space) => ({ ...space, dark: true })) },
+  };
+  const invalid = { ...reply, value: { proposal: { ...proposal, targetId: "witness" } } };
+  for (const refusal of [
+    settleVisitorReferee(context, prepared, invalid, eventId),
+    settleVisitorReferee(dark, prepared, answer, eventId),
+  ]) {
+    expect(refusal.state).toBe(state);
+    expect(refusal.outcome).toMatchObject({
+      changed: false,
+      code: "not-offered",
+      reason: "That change was not offered to the referee.",
+    });
+  }
+});
+
+it("offers the public handles found by touch in darkness only to their discoverer", () => {
+  const dark: VisitorMap = {
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: true })),
+    entities: policy.entities.map((item) => ({ ...item, discoverBy: "touch" })),
+  };
+  const touch = decideVisitorSense(dark, context.current, visitor, { kind: "touch" });
+  if (!touch.ok) throw new Error(touch.reason);
+  const senses = touch.facts.reduce(replayVisitorSense, emptyVisitorSenses);
+  const known = { ...context, policy: dark, visitor: { ...visitor, senses } };
+  const prepared = prepareVisitorReferee(known, call);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const proposal = {
+    kind: "mark",
+    grade: 1,
+    toolId: "visitor-object-0",
+    targetId: "visitor-object-1",
+  };
+  expect(prepared.request.offers).toEqual([proposal, { ...proposal, grade: 2 }]);
+  const settled = settleVisitorReferee(known, prepared, { ...reply, value: { proposal } }, eventId);
+  expect(settled.evidence.pair).toEqual(pair);
+  expect(settled.outcome.changed).toBe(true);
+  const other = { ...known.visitor, personaId: "bob" as WorldPersonaId };
+  const unseen = prepareVisitorReferee({ ...known, visitor: other }, call);
+  if (!unseen.ok) throw new Error(unseen.reason);
+  expect(unseen.request.offers).toEqual([]);
+});
 
 it("checks the original offer and current light before recording a private discovery", () => {
   const reason = "Only in darkness.";

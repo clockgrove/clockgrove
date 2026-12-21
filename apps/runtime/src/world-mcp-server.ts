@@ -1,8 +1,10 @@
 import { MAX_RUN_SEARCH_PAGE, RUN_STATUSES } from "@clockgrove/contracts";
 import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
+import { EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
+import { worldMcpEvents } from "./world-mcp-events.js";
 import {
   operateWorldMcpTool,
   WORLD_MCP_OPERATION_TOOLS,
@@ -322,6 +324,7 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
+      events: () => worldMcpEvents(application, credential),
       instructions:
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
@@ -330,7 +333,7 @@ export async function handleWorldMcpRequest(
 
 /**
  * One stateless MCP exchange over an already-read body: a fixed method allow-list, JSON answers
- * (the legacy lane's event stream is read back to JSON), and masked protocol errors. A tool's own
+ * except for world event streams (the legacy lane's event stream is read back to JSON), and masked protocol errors. A tool's own
  * refusal survives only when its text was passed to `fail`; any other error result is reported
  * as `invalid_tool_input`.
  */
@@ -338,13 +341,17 @@ export async function answerStatelessMcp(
   request: Request,
   body: string,
   build: (server: McpServer, fail: (text: string) => void) => void,
-  info: { readonly name: string; readonly instructions: string },
+  info: {
+    readonly name: string;
+    readonly instructions: string;
+    readonly events?: () => ReturnType<typeof worldMcpEvents>;
+  },
 ): Promise<Response> {
   try {
     const input: unknown = JSON.parse(body);
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
-    // No retained subscriptions, streams, conversation, or session operations.
+
     if (
       !("method" in input) ||
       ![
@@ -354,15 +361,24 @@ export async function answerStatelessMcp(
         "tools/list",
         "tools/call",
         "ping",
+        ...(info.events ? [EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD] : []),
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
+    const stream = input.method === EVENTS_STREAM_METHOD;
+    const events =
+      stream || input.method === EVENTS_LIST_METHOD || input.method === "server/discover"
+        ? info.events
+        : undefined;
     let applicationErrorText: string | undefined;
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
           { name: info.name, version: "1.0.0" },
-          { instructions: info.instructions },
+          {
+            instructions: info.instructions,
+            ...(events && { extensions: [events()] }),
+          },
         );
         build(server, (text) => {
           applicationErrorText = text;
@@ -379,7 +395,7 @@ export async function answerStatelessMcp(
         // stateless legacy lane, which retains no session; authentication, grants and
         // tool envelopes are the same on both protocols.
         legacy: "stateless",
-        responseMode: "json",
+        responseMode: stream ? "auto" : "json",
         maxRequestBodySize: WORLD_MCP_MAX_REQUEST_BYTES,
       },
     );
@@ -391,7 +407,7 @@ export async function answerStatelessMcp(
         signal: request.signal,
       }),
     );
-    if (!response.body) return response;
+    if (!response.body || stream) return response;
     const headers = new Headers(response.headers);
     let result: Record<string, unknown>;
     if (headers.get("content-type")?.includes("text/event-stream")) {

@@ -11,6 +11,15 @@ import {
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
 import type { localSpend } from "./spend.js";
 
+export type RefereeScript = Readonly<Record<string, RefereeRuling>>;
+
+/** Play only recorded decisions. The simulator still checks each choice against the current menu. */
+export function scriptedReferee(script: RefereeScript) {
+  const rulings = new Map(Object.entries(script));
+  return async ({ action }: RefereeMenu): Promise<RefereeRuling> =>
+    rulings.get(action) ?? { refused: "referee-unavailable" };
+}
+
 export function refereeDecisions(
   scope: { tenantId: string; worldId: string },
   spend: ReturnType<typeof localSpend>,
