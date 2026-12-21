@@ -15,7 +15,12 @@ import {
 
 export const VISITOR_POLICY_TYPE = "clockgrove.visitor-policy";
 
-interface Description {
+export interface NameReading {
+  readonly proper?: true;
+  readonly article?: string;
+}
+
+interface Description extends NameReading {
   readonly id: string;
   readonly name: string;
   readonly description: string;
@@ -129,9 +134,25 @@ function actionList<T extends string>(value: unknown, path: string, allowed: rea
 }
 
 function description(record: Rec, path: string, ids: Set<string>): Description {
+  const id = unique(record.id, `${path}.id`, ids);
+  const name = text(record.name, `${path}.name`, "INVALID_POLICY");
+  if (Object.hasOwn(record, "proper") && record.proper !== true)
+    fail(
+      "INVALID_POLICY",
+      `${path}.proper`,
+      "expected true; omit proper for a name that is not proper",
+    );
+  const proper = record.proper === true ? (true as const) : undefined;
+  const article = Object.hasOwn(record, "article")
+    ? text(record.article, `${path}.article`, "INVALID_POLICY")
+    : undefined;
+  if (proper && article !== undefined)
+    fail("INVALID_POLICY", `${path}.article`, "a proper name takes no article");
   return {
-    id: unique(record.id, `${path}.id`, ids),
-    name: text(record.name, `${path}.name`, "INVALID_POLICY"),
+    id,
+    name,
+    ...(proper && { proper }),
+    ...(article !== undefined && { article }),
     description: text(record.description, `${path}.description`, "INVALID_POLICY"),
   };
 }
@@ -339,7 +360,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     const space = exact(
       raw,
       [...fields, "exits"],
-      ["denyEntry", "dark", "lights"],
+      ["denyEntry", "dark", "lights", "proper", "article"],
       at,
       "INVALID_POLICY",
     );
@@ -392,6 +413,8 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "light",
         "discoverBy",
         "group",
+        "proper",
+        "article",
       ],
       at,
       "INVALID_POLICY",

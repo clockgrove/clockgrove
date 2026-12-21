@@ -78,4 +78,9 @@ export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.j
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
-export { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
+export {
+  type NameReading,
+  parseVisitorPolicy,
+  VISITOR_POLICY_TYPE,
+  type VisitorPolicy,
+} from "./visitor-policy.js";
