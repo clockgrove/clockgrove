@@ -2267,7 +2267,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ) {
     if (
       !this.pilotKey() &&
-      !("VERCEL_AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment)
+      !(
+        "VERCEL_AI_GATEWAY_API_KEY" in this.environment ||
+        "OPENROUTER_API_KEY" in this.environment ||
+        "ANTHROPIC_API_KEY" in this.environment
+      )
     )
       return;
     const known = this.#providerTimeline;

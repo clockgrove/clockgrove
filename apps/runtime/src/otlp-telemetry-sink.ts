@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/application";
 import { currentTrace } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 
 export interface OtlpTelemetryEnvironment {
   /** OTLP/HTTP base URL; `/v1/logs`, `/v1/metrics` and `/v1/traces` are appended. */
@@ -15,12 +16,12 @@ export interface OtlpTelemetryEnvironment {
    * `name=value` pairs, values percent-decoded, e.g. `Authorization=Basic%20<base64>`.
    */
   readonly TELEMETRY_OTLP_HEADERS?: string;
+  /** The world's model gateway, named as the provider of its spans. */
+  readonly MODEL_GATEWAY?: string;
 }
 
 /** The OTLP exporter default, `OTEL_EXPORTER_OTLP_TIMEOUT` = 10 s (OpenTelemetry SDK environment variables). */
 export const OTLP_TIMEOUT_MS = 10_000;
-/** The only decision route moderation judges use (`moderationShadowDecider`). */
-const PROVIDER = "vercel-ai-gateway";
 const SCOPE = { name: "clockgrove.moderation" };
 export const RESOURCE = {
   attributes: [{ key: "service.name", value: { stringValue: "clockgrove-runtime" } }],
@@ -84,7 +85,8 @@ function judgementAttributes(event: ModerationJudgementEvent): Record<string, Va
 }
 
 /** The OTLP/HTTP JSON bodies of one judgement: one log record, its counter points and one span. */
-function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
+/** `provider` is the world gateway's: the only decision route moderation judges use. */
+function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number, provider: string) {
   const trace = currentTrace();
   const start = nanos(nowMs - (event.latencyMs ?? 0));
   const end = nanos(nowMs);
@@ -163,7 +165,7 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number) {
                   endTimeUnixNano: end,
                   attributes: keyValues({
                     "gen_ai.operation.name": "chat",
-                    "gen_ai.provider.name": PROVIDER,
+                    "gen_ai.provider.name": provider,
                     ...(event.model === null ? {} : { "gen_ai.request.model": event.model }),
                     "gen_ai.agent.id": event.actorId,
                     "gen_ai.conversation.id": event.sessionId,
@@ -277,10 +279,11 @@ export function otlpTelemetrySink(
     return NO_TELEMETRY;
   }
   if (!post) return NO_TELEMETRY;
+  const { provider } = worldModelGateway(environment);
   return {
     emit(event) {
       try {
-        const bodies = otlpModerationBodies(event, now());
+        const bodies = otlpModerationBodies(event, now(), provider);
         background(
           Promise.all(
             Object.entries(bodies).map(([path, body]) =>

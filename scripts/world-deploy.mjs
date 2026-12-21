@@ -2,7 +2,8 @@
 // repository (a world pack, its `deploy/` environments and a `CLOCKGROVE_COMMIT` pin) through
 // Clockgrove's deploy tooling. With `--plan` it resolves the pin against this checkout, reads the
 // world's environment, builds the candidate worker and plans that environment offline from no state
-// (no account or credential but a named model gateway's key, which it checks is present), then reports on stdout what would be served where and every zone
+// (no account or credential but a named model gateway's key, which it checks is present), then
+// reports on stdout what would be served where and every zone
 // resource the world would own; nothing is applied. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
 // for that world and environment, with the evidence and secrets that deploy requires, and reports
 // where the world is served. Secret values and environment contents are never printed.

@@ -15,6 +15,7 @@ import {
   otlpExporter,
   RESOURCE,
 } from "./otlp-telemetry-sink.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 
 export interface EngineEnvironment extends OtlpTelemetryEnvironment {
   readonly TELEMETRY_PSEUDONYM_KEY?: string;
@@ -347,7 +348,7 @@ function modelCall(
           ...(last ||
           "providerCalled" in record ||
           ("operation" in record && !model?.startsWith("scripted"))
-            ? { "gen_ai.provider.name": last?.provider ?? "vercel-ai-gateway" }
+            ? { "gen_ai.provider.name": last?.provider ?? worldModelGateway(environment).provider }
             : {}),
           ...(route?.responseModel ? { "gen_ai.response.model": route.responseModel } : {}),
           ...(input == null ? {} : { "gen_ai.usage.input_tokens": input }),

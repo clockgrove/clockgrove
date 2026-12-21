@@ -187,6 +187,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
   PostgreSqlAwaySummaryReader,
@@ -735,16 +736,13 @@ export function composeConversations(
     | "METRICS"
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
-    | "VERCEL_AI_GATEWAY_API_KEY"
+    | ModelGatewayBinding
     | "RUNTIME_SIGNING_SECRET"
   >,
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
-  modelBindings: Pick<
-    RuntimeEnvironment,
-    "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET"
-  > = env,
+  modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
@@ -1190,7 +1188,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
-    | "VERCEL_AI_GATEWAY_API_KEY"
+    | ModelGatewayBinding
     | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
@@ -1199,6 +1197,7 @@ export function withIngestionPorts<T>(
 ): Promise<T> {
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
+  const choice = worldModelGateway(env);
   return session((client, artifacts) =>
     operation({
       store: new PostgreSqlIngestionStore(client),
@@ -1209,23 +1208,21 @@ export function withIngestionPorts<T>(
           client,
           record,
           pages,
-          env.VERCEL_AI_GATEWAY_API_KEY,
+          choice.key,
           undefined,
           env.RUNTIME_SIGNING_SECRET,
+          undefined,
+          choice.name,
         ),
       graphRefusal: (record, policyVersion, pending) =>
         recordSourceGraphRefusal(client, record, policyVersion, pending),
       audioDuration: validateIngestionAudio,
       transcription: {
         transcribe: (request) =>
-          env.VERCEL_AI_GATEWAY_API_KEY
+          choice.key
             ? observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
                 principalTranscription(
-                  new AiSdkTranscriptionAdapter((reference) =>
-                    reference === "VERCEL_AI_GATEWAY_API_KEY"
-                      ? env.VERCEL_AI_GATEWAY_API_KEY
-                      : undefined,
-                  ),
+                  new AiSdkTranscriptionAdapter(choice.credentials, undefined, choice.name),
                   env.RUNTIME_SIGNING_SECRET,
                 ).transcribe(request),
               )
@@ -1715,6 +1712,10 @@ export interface RuntimeEnvironment {
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  /** The gateway serving every runtime model call: `vercel` (unset or blank) or `openrouter`. */
+  readonly MODEL_GATEWAY?: string;
+  /** OpenRouter's key, read only when `MODEL_GATEWAY` is `openrouter`. */
+  readonly OPENROUTER_API_KEY?: string;
   /** Fixture staging only, for member Talk with the installed command policy's named actor. */
   readonly RUBRIC_PILOT_GATEWAY_KEY?: string;
   /** Fixture staging only: the Wave 8 demo's AI Gateway key, never an actor's. */
@@ -4216,14 +4217,15 @@ function embeddingSystemAuthorization(
   };
 }
 
+type ModelGatewayBinding = "MODEL_GATEWAY" | "VERCEL_AI_GATEWAY_API_KEY" | "OPENROUTER_API_KEY";
+
 function memoryEmbeddingRoute(
-  env: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  env: Pick<RuntimeEnvironment, ModelGatewayBinding>,
   worldId?: string,
 ): CognitiveEmbeddingRoute {
-  const adapter = env.VERCEL_AI_GATEWAY_API_KEY
-    ? new AiSdkEmbeddingAdapter((reference) =>
-        reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
-      )
+  const choice = worldModelGateway(env);
+  const adapter = choice.key
+    ? new AiSdkEmbeddingAdapter(choice.credentials, undefined, choice.name)
     : offlineEmbeddings;
   return {
     ...adapter.route,

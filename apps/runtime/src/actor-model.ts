@@ -31,15 +31,18 @@ import {
 } from "@clockgrove/domain";
 import {
   AiSdkRouteAdapter,
+  aliasesThroughGateway,
   callUsage,
   createModelGateway,
   InMemoryModelBudget,
   inputTokenBound,
   MAX_ALIAS_ROUTES,
   MAX_ROUTE_NAME_BYTES,
+  MODEL_GATEWAYS,
   type ModelAliasDefinition,
   type ModelCallRecord,
   type ModelGateway,
+  type ModelGatewayName,
   type ModelRequest,
   PRODUCTION_ALIASES,
   routeCostCeilingMicrousd,
@@ -48,6 +51,7 @@ import {
 import { MCP_READ_TURN_DEFAULTS, type TraceContext } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { observeGateway } from "./engine-telemetry.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { TalkStep } from "./rerun-source.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -845,9 +849,8 @@ export function actorWorldCommand(
   return { scope, epochs, command };
 }
 
-export interface ActorModelKeys {
+export interface ActorModelKeys extends ModelGatewayEnvironment {
   readonly ANTHROPIC_API_KEY?: string;
-  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly WORLD_MODEL_CONFIG?: string;
   readonly RUNTIME_SIGNING_SECRET?: string;
 }
@@ -856,42 +859,53 @@ let gateway: { readonly keys: string; readonly value: ModelGateway } | undefined
 
 /** The production route, or undefined without a key: the actor then answers from the scripted fixture. */
 export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
-  const anthropic = keys.ANTHROPIC_API_KEY || undefined;
-  const vercel = keys.VERCEL_AI_GATEWAY_API_KEY || undefined;
-  if (anthropic === undefined && vercel === undefined) return undefined;
+  const choice = worldModelGateway(keys);
+  if (!choice.known) return undefined;
+  // Direct Anthropic routes serve only a Vercel world; another gateway drops them.
+  const anthropic = choice.name === "vercel" ? keys.ANTHROPIC_API_KEY || undefined : undefined;
+  const key = choice.key;
+  if (anthropic === undefined && key === undefined) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
   const fingerprint = JSON.stringify([
+    choice.name,
     anthropic,
-    vercel,
+    key,
     keys.WORLD_MODEL_CONFIG,
     keys.RUNTIME_SIGNING_SECRET,
   ]);
   if (gateway?.keys === fingerprint) return gateway.value;
-  const value = buildActorGateway(configuration, vercel, anthropic, keys.RUNTIME_SIGNING_SECRET);
+  const value = buildActorGateway(
+    configuration,
+    choice.name,
+    key,
+    anthropic,
+    keys.RUNTIME_SIGNING_SECRET,
+  );
   gateway = { keys: fingerprint, value };
   return value;
 }
 
 export function rubricPilotGateway(key: string, signingSecret: string | undefined): ModelGateway {
-  return buildActorGateway(RUBRIC_PILOT_MODEL, key, undefined, signingSecret);
+  return buildActorGateway(RUBRIC_PILOT_MODEL, "vercel", key, undefined, signingSecret);
 }
 
 function buildActorGateway(
   configuration: ActorModelConfiguration,
-  vercel: string | undefined,
+  name: ModelGatewayName,
+  key: string | undefined,
   anthropic: string | undefined,
   signingSecret: string | undefined,
 ): ModelGateway {
+  const { provider, credential } = MODEL_GATEWAYS[name];
   const adapter = new AiSdkRouteAdapter((reference) =>
-    reference === "ANTHROPIC_API_KEY"
-      ? anthropic
-      : reference === "VERCEL_AI_GATEWAY_API_KEY"
-        ? vercel
-        : undefined,
+    reference === "ANTHROPIC_API_KEY" ? anthropic : reference === credential ? key : undefined,
   );
   return createModelGateway({
-    aliases: configuration.aliases,
-    adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
+    aliases: aliasesThroughGateway(configuration.aliases, name),
+    adapters:
+      name === "vercel"
+        ? { "vercel-ai-gateway": adapter, anthropic: adapter }
+        : { [provider]: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
     // sendActorStep persists the returned record under the turn’s participant and trace.
     accounting: "settle-with-turn",
@@ -994,7 +1008,7 @@ export function actorModelConfiguration(source: string | undefined): ActorModelC
               .array(
                 z.object({
                   id: z.string().min(1).refine(fitsRouteName),
-                  provider: z.enum(["scripted", "vercel-ai-gateway", "anthropic"]),
+                  provider: z.enum(["scripted", "vercel-ai-gateway", "openrouter", "anthropic"]),
                   model: z.string().min(1),
                   credential: z.string().nullable(),
                   baseURL: z.string().optional(),
