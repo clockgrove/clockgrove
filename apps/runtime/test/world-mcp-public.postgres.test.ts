@@ -1,6 +1,7 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -269,6 +270,71 @@ it.skipIf(!isNativeWorldOwnerChild())(
           }),
         );
         expect(outsider.status).toBe(401);
+      } finally {
+        await client.close();
+      }
+    });
+  },
+  180_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "streams only scoped journal identifiers to a granted Events client",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await owner.reset();
+      await owner.sql(`UPDATE clockgrove.world_memberships SET
+        grants=ARRAY['runtime:world-observe','runtime:world-clock','runtime:world-command'],
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
+      const events = new EventsClientExtension();
+      const client = new Client(
+        { name: "journal-reader", version: "1.0.0" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [events] },
+      );
+      try {
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+            authProvider: { token: () => owner.token("local-reader-session") },
+            fetch: (url, init) => owner.fetchStream(new Request(url, init)),
+          }),
+        );
+        expect((await events.list()).events).toContainEqual(
+          expect.objectContaining({
+            name: "world.journal",
+            delivery: expect.arrayContaining(["push"]),
+          }),
+        );
+        const subscribe = () =>
+          events.subscribe({
+            name: "world.journal",
+            arguments: { ...owner.scope, kind: "time.advanced" },
+            delivery: "push",
+          });
+        await expect(subscribe()).rejects.toMatchObject({ kind: "forbidden" });
+        await owner.sql(
+          "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
+        );
+        const subscription = await subscribe();
+        try {
+          const commandId = "journal-stream-advance";
+          const command = advanceCommand(
+            owner.world,
+            commandId,
+            owner.world.birth.state.simulationTime + 1000n,
+            null,
+          );
+          expect((await owner.submit(command)).status).toBe(200);
+          const eventId = await owner.sql(
+            `SELECT event_id FROM clockgrove.events WHERE command_id='${commandId}'
+              AND event_type='time.advanced' ORDER BY partition_sequence LIMIT 1`,
+          );
+          expect(eventId).not.toBe("");
+          const event = await subscription[Symbol.asyncIterator]().next();
+          expect(event.done).toBe(false);
+          expect(event.value.data).toEqual({ ...owner.scope, eventId, commandId });
+        } finally {
+          await subscription.cancel();
+        }
       } finally {
         await client.close();
       }
