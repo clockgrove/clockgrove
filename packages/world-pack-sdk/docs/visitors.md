@@ -10,8 +10,25 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current world placement
   to determine which described actors are present.
+- Each space and entity may say how its name reads in a sentence. Add `"proper": true` when
+  the name reads as is, with no article. Add `"article"` with the article a sentence puts
+  before the name, such as `"a"` or `"some"` for some water. Never declare both. A name that
+  declares neither carries nothing extra. Private-game answers carry the declaration next to
+  the name.
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
   protocol's limit on spoken text). A private game's start response carries it.
+
+A character whose name is proper:
+
+```json
+{ "id": "beacon.keeper", "name": "Marta", "proper": true, "description": "The keeper." }
+```
+
+A thing whose name takes an article:
+
+```json
+{ "id": "beacon.lantern", "name": "lantern", "article": "a", "description": "A brass lantern." }
+```
 
 Optional `presentation` carries a nonblank narrator direction in `voice` and an array of
 permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations

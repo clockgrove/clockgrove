@@ -78,8 +78,11 @@ import {
 import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contracts";
 import {
   AiSdkRouteAdapter,
+  aliasesThroughGateway,
   InMemoryModelBudget,
+  MODEL_GATEWAYS,
   type ModelAliasDefinition,
+  type ModelGatewayName,
   type RouteAdapter,
 } from "@clockgrove/model-gateway";
 import {
@@ -113,15 +116,14 @@ export function graphExtractionGateway(
   credential?: string,
   signingSecret?: string,
   adapter?: RouteAdapter,
+  modelGateway: ModelGatewayName = "vercel",
 ): ModelGateway {
+  const { provider, credential: reference } = MODEL_GATEWAYS[modelGateway];
   return engineGateway("graph-extraction", {
-    aliases: [policy.alias],
+    aliases: aliasesThroughGateway([policy.alias], modelGateway),
     adapters: {
-      "vercel-ai-gateway":
-        adapter ??
-        new AiSdkRouteAdapter((reference) =>
-          reference === "VERCEL_AI_GATEWAY_API_KEY" ? credential : undefined,
-        ),
+      [provider]:
+        adapter ?? new AiSdkRouteAdapter((asked) => (asked === reference ? credential : undefined)),
     },
     budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
     accounting: featureAccounting(connect, scope, "graph-extraction"),
@@ -139,6 +141,7 @@ export async function runSourceGraphExtraction(
   gatewayOverride?: ModelGateway,
   signingSecret?: string,
   adapter?: RouteAdapter,
+  modelGateway: ModelGatewayName = "vercel",
 ): Promise<void> {
   const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
@@ -198,6 +201,7 @@ export async function runSourceGraphExtraction(
       credential,
       signingSecret,
       adapter,
+      modelGateway,
     );
   // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
   // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
@@ -292,7 +296,7 @@ export function graphExtractionPolicy(value: unknown): InstalledGraphExtractionP
           .array(
             z.object({
               id: z.string(),
-              provider: z.literal("vercel-ai-gateway"),
+              provider: z.enum(["vercel-ai-gateway", "openrouter"]),
               model: z.string(),
               credential: z.string().nullable(),
               priceUsdPerMTok: z.object({

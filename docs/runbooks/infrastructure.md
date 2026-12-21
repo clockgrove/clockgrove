@@ -88,6 +88,10 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 - Never reuse hosted secrets elsewhere. Rotate through the owning consumer, dual-key and reviewed.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
+### Choosing the model gateway
+
+A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
+
 ## Planning and cloud tests
 
 `pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects undeclared resources and deletions except of a world's old `cloudflare_ruleset` in routing.
@@ -290,7 +294,7 @@ After fixture staging migration, the migrator applies [research grants](../../sc
 
 ### Deploy phases
 
-Preflight checks five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, workers.dev subdomain, state lock and lost resources.
+Preflight checks five required secrets, routing metadata, both readiness variables, `RUNTIME_SIGNING_SECRET`, workers.dev subdomain, state lock and lost resources. Preflight (and `pnpm world:deploy --plan`) refuses an unknown [model gateway](#choosing-the-model-gateway), or one whose key is undeclared or absent.
 
 - Build database URLs in memory from `database_credentials`. Readers use `sslmode=verify-full`.
 - Only the fixture staging Worker receives `MCP_CREDENTIAL_KEY` derived via HKDF-SHA256 (UTF-8 `RUNTIME_SIGNING_SECRET`, empty salt, info `clockgrove/fixture/staging/mcp-credential/v1`, 32 bytes, unpadded base64url). After signing-secret rotation, re-encrypt MCP credentials or reinstall integrations.
