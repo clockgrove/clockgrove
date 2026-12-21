@@ -6,6 +6,7 @@ import type {
   CommandId,
   EpisodeRecordedPayload,
   EventEnvelope,
+  ObjectId,
   PartitionId,
   RuleFiringId,
   SimTimeMs,
@@ -27,6 +28,7 @@ import {
   createWorldState,
   MAX_SCRIPTED_ENTRIES,
   validateWorldBehaviorPack,
+  withResourcePerception,
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
@@ -46,6 +48,7 @@ import {
   emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
+  PERCEPTION_POLICY_TYPE,
   perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
@@ -338,7 +341,16 @@ export function installedWorldBehaviorPack(
     archetypes: installed.resources
       .filter((resource) => resource.kind === "archetypes")
       .map((resource) => `${resource.id}@${resource.version}`),
-    policy: decoded.policy,
+    policy: withResourcePerception(
+      decoded.policy as WorldBehaviorPack["policy"],
+      policies.find(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          "type" in item &&
+          item.type === PERCEPTION_POLICY_TYPE,
+      ),
+    ),
   } as WorldBehaviorPack;
   validateWorldBehaviorPack(pack);
   return pack;
@@ -497,6 +509,7 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      refereeTargetId?: ObjectId;
       inventory?: readonly string[];
       found?: SenseResult["found"];
       sounds?: readonly string[];
@@ -969,7 +982,7 @@ function visitorRefusal({ code, reason }: { code: string; reason: string }): Wor
 
 function refereeDeathEvents(
   state: WorldState,
-  objectId: PreparedReferee["pair"]["targetId"],
+  objectId: ObjectId,
   commandId: CommandId,
   attribution: AttributionEnvelope,
   behavior: WorldBehaviorPack,
@@ -1031,6 +1044,7 @@ function appendControl(
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
   settlement?: Omit<Settlement, "firstEventIndex">,
   lifecycle: readonly WorldSemanticEvent[] = [],
+  refereeTargetId?: ObjectId,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -1118,6 +1132,7 @@ function appendControl(
       ...(sensory?.found.length ? { found: sensory.found } : {}),
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
+      ...(refereeTargetId && { refereeTargetId }),
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
@@ -1481,7 +1496,7 @@ function runKernel(
         visitor: { senses, spaceId, personaId, principalId },
       };
       const refuse = (code: string, reason: string) => visitorRefusal({ code, reason });
-      let targetId: PreparedReferee["pair"]["targetId"];
+      let targetId: ObjectId;
       const confirmed = result.confirmCommandId !== undefined;
       const actHash = () =>
         sha256Hex(
@@ -1536,18 +1551,22 @@ function runKernel(
         if (!visit.decision) {
           const resolve = (operand: string) =>
             resolveVisitorTarget(context.policy, context.current, context.visitor, operand);
-          const tool = resolve(result.referee.toolId);
-          const target = resolve(result.referee.targetId);
-          if (!target.ok && target.code === "group") return refuse(target.code, target.reason);
-          if (!tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
+          const tool = result.referee.toolId ? resolve(result.referee.toolId) : undefined;
+          const target = result.referee.targetId ? resolve(result.referee.targetId) : undefined;
+          if (target && !target.ok && target.code === "group")
+            return refuse(target.code, target.reason);
+          if (tool && !tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
           if (!visit.referee)
             return refuse("unavailable", "The referee is unavailable for this action.");
-          if (!tool.ok) return refuse(tool.code, tool.reason);
-          if (!target.ok) return refuse(target.code, target.reason);
+          if (tool && !tool.ok) return refuse(tool.code, tool.reason);
+          if (target && !target.ok) return refuse(target.code, target.reason);
           const prepared = prepareVisitorReferee(
             context,
             { alias: visit.referee.alias, action: result.referee.action, callId: eventId },
-            { toolId: tool.objectId, targetId: target.objectId },
+            {
+              ...(tool && { toolId: tool.objectId }),
+              ...(target && { targetId: target.objectId }),
+            },
           );
           if (!prepared.ok)
             return refuse("code" in prepared ? prepared.code : "invalid-input", prepared.reason);
@@ -1562,7 +1581,6 @@ function runKernel(
           if (refused) return { ...refused, referee: settled.evidence };
         }
         const payload = publicVisitorRefereePayload(settled);
-        targetId = prepared.pair.targetId;
         const lifecycle = transition?.killed
           ? refereeDeathEvents(
               settled.state,
@@ -1600,10 +1618,12 @@ function runKernel(
                 ? { ...settlement, action: { kind: "referee", after: next } }
                 : undefined,
             lifecycle,
+            "publicTargetId" in settled ? settled.publicTargetId : undefined,
           ),
           referee: settled.evidence,
         };
         if (!transition || append.outcome === "rejected") return append;
+        targetId = transition.targetId;
         if (lifecycle.length && perception)
           return {
             ...append,

@@ -203,18 +203,22 @@ when no further hint is available.
 
 A player can describe an action in free text. `game.referee({ action, toolId?, targetId? })`
 returns the menu without a turn: `{ ok: true, request: { action, tool?, target?, conditions,
-offers } }`. With a tool and target (public handles, both or neither) the offers are the marks
-that strike could leave, none on a target `irreversible` for strikes, and the things the player could discover where they stand. Without
-them, only discoveries are offered. `tool` and `target` are `name: description` texts. The
-action text must be 1 to 512 UTF-16 units of well-formed text without NUL; a bad text or a
-lone tool or target throws, so the caller validates first. A menu that offers nothing refuses
-with `no-effect`. `won` and `turn-limit` refuse first, then handles refuse as for `use`.
+offers } }`. With words alone, the menu lists discoveries and legal marks using things
+the player sees or carries, plus discoveries still within reach, including objects found
+by touch in the dark. Either public handle can constrain the marks. Each mark then
+includes `toolId`, `targetId` and their `tool` and `target` descriptions. With both handles,
+the descriptions appear on the request and each mark needs only its grade. Private games
+exclude strikes requiring confirmation. Validate action text first, since blank, malformed,
+NUL-containing or over-512-unit UTF-16 text throws. An empty menu refuses with `no-effect`.
+`won` and `turn-limit` refuse first, then a supplied pair resolves as for `use`.
 
-The caller asks a model to pick `{ kind: "none" }` or one offer, then sends
-`{ kind: "referee", action, toolId?, targetId?, ruling }`. A ruling outside the menu throws.
-`mark` applies a recorded strike mark and `found` makes a discovery, named in `found`. `none` and a
-ruling the rules turn down still take a turn. The answer has `ruling: { changed,
-reason, mark? }`. The journal keeps the action with its proposal, the event
+The caller sends `{ kind: "referee", action, toolId?, targetId?, ruling }` with
+`{ kind: "none" }` or one offer, omitting descriptions. The game rebuilds the menu and
+refuses a choice outside it with `referee-unavailable` without spending a turn.
+`mark` applies a recorded strike mark and `found` makes a discovery, named in `found`.
+`none` and a ruling the rules turn down still take a turn. The answer has
+`ruling: { changed, reason, mark?, toolId?, targetId? }` with public IDs for inferred marks.
+The journal keeps the action with its proposal, the event
 `{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and
 `resume` reapply the recorded proposal without a model.
 

@@ -165,6 +165,16 @@
     "seconds": 0,
     "claim": "Accounts each holder and resource kind against the native command journal"
   },
+  "test/resource-memory.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A witnessed meal leaves a resource memory only after a salient model score"
+  },
+  "test/resource-perception.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A fixture actor finds and eats distant food by smell and replays the recorded decisions offline"
+  },
   "test/rules-continuation.test.ts": {
     "tier": 0,
     "seconds": 0.1,

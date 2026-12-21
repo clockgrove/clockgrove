@@ -11,7 +11,7 @@ import type {
   VoiceMode,
   WorldId,
 } from "@clockgrove/contracts";
-import { decodeAttributionEnvelope } from "@clockgrove/contracts";
+import { decodeAttributionEnvelope, PERCEPTION_MODALITIES } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
@@ -175,6 +175,12 @@ export interface WorldBehaviorPack {
 
 /** Need/exposure values and policy weights use integer basis points (0..10,000). */
 export interface WorldBehaviorPolicy {
+  /** Derived from the pack's perception declaration, never authored on the behavior policy. */
+  readonly resourcePerception?: {
+    readonly actors: readonly string[];
+    readonly modalities: readonly string[];
+    readonly policy: Readonly<Record<string, unknown>>;
+  };
   readonly resourceAccess?: readonly Readonly<{
     objectId: string;
     mode: "share" | "compete";
@@ -488,7 +494,55 @@ const POLICY_SECTIONS: readonly string[] = [
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
+  "resourcePerception",
 ] satisfies readonly (keyof WorldBehaviorPolicy)[];
+
+/** Pin the same validated perception inputs for installed worlds and simulator decisions. */
+export function withResourcePerception(
+  behavior: WorldBehaviorPolicy,
+  declaration: unknown,
+): WorldBehaviorPolicy {
+  if (Object.hasOwn(behavior, "resourcePerception"))
+    throw new DomainValidationError("policy.resourcePerception", "derived from perception policy");
+  if (
+    typeof declaration !== "object" ||
+    declaration === null ||
+    !("resourceModalities" in declaration)
+  )
+    return behavior;
+  const { actors, resourceModalities, policy } = declaration as Record<string, unknown>;
+  const resourcePerception = { actors, modalities: resourceModalities, policy };
+  validateResourcePerception(resourcePerception);
+  return { ...behavior, resourcePerception };
+}
+
+function validateResourcePerception(
+  value: unknown,
+): asserts value is NonNullable<WorldBehaviorPolicy["resourcePerception"]> {
+  const path = "policy.resourcePerception";
+  const record = value as Record<string, unknown>;
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Object.keys(value).length !== 3 ||
+    !Array.isArray(record.actors) ||
+    !record.actors.length ||
+    !Array.isArray(record.modalities) ||
+    !record.modalities.length ||
+    !record.modalities.every((item) => PERCEPTION_MODALITIES.includes(item)) ||
+    typeof record.policy !== "object" ||
+    record.policy === null ||
+    Array.isArray(record.policy) ||
+    !("version" in record.policy) ||
+    record.policy.version !== 3
+  )
+    throw new DomainValidationError(
+      path,
+      "expected actors, modalities and a version 3 audience policy",
+    );
+  uniqueNames(record.actors, `${path}.actors`);
+  uniqueNames(record.modalities, `${path}.modalities`);
+}
 
 export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   requireVersion(pack.schemaVersion, "pack.schemaVersion");
@@ -525,6 +579,8 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   ] as const) {
     requireBasisPoints(policy[key], `policy.${key}`);
   }
+  if (Object.hasOwn(policy, "resourcePerception"))
+    validateResourcePerception(policy.resourcePerception);
   if (Object.hasOwn(policy, "resourceAccess")) {
     const entries = policy.resourceAccess;
     if (!Array.isArray(entries) || entries.length > 64)

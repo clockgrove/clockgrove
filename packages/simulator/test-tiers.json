@@ -154,6 +154,11 @@
     "seconds": 1,
     "claim": "Seeding a world from a pack gives identical bytes for a reordered source and refuses bad input with published codes"
   },
+  "test/resource-policy.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack validation pins opted-in resource senses and rejects duplicate modalities"
+  },
   "test/scenario/beliefs.journey.test.ts": {
     "tier": 0,
     "seconds": 6,

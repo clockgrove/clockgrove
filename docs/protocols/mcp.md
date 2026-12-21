@@ -2,20 +2,19 @@
 
 ## First-party server readiness
 
-The endpoint is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
-It is stateless and takes a bearer token from a trusted issuer
-([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)); on a world serving
-private games, a request without one reaches the [guest tools](#guest-play). The engine issues no
-MCP credential, runs no OAuth authorization server and shows no consent screen.
+`RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
+[trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
+[guest play](#guest-play) for private games. Clockgrove issues no MCP credentials
+and provides neither OAuth authorization nor consent screens.
 
-`apps/runtime/src/world-mcp-endpoint.ts` composes credential verification, durable principal
-admission and `RuntimeWorker` dispatch. `world-mcp-server.ts` builds a fresh server per request with
-`createMcpHandler` from `agents/mcp/server`. No session, credential cache, subscription or actor memory
-survives a request.
+`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, reserves principal capacity
+durably and dispatches to `RuntimeWorker`. Each request gets a fresh `agents/mcp/server`
+`createMcpHandler` server (`world-mcp-server.ts`). Sessions, credentials, subscriptions
+and actor memory never persist.
 
 | Protocol | Behavior |
 | --- | --- |
-| `2026-07-28` (current stateless) | Finite JSON answers. |
+| `2026-07-28` (current stateless) | Finite JSON except Events push. |
 | `2025-11-25` | The SDK's stateless legacy lane: same tools, grants and envelopes; one finite JSON message; no `mcp-session-id`; server-to-client requests and the GET stream are refused. |
 
 | Tool | Use and authority |
@@ -32,8 +31,8 @@ survives a request.
 | `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
 | `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 
-A successful read of one world carries `debugger`, a path into the owner-only world debugger on the
-same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
+Successful single-world reads include the same-origin owner-only `debugger` path
+under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
 | Tool | Query |
 | --- | --- |
@@ -44,9 +43,21 @@ same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
 
 `world_directory` and refusals carry no `debugger`.
 
-There is no Talk tool; conversation stays on the session path. MCP adapters issue no SQL and supply
-no grants. Each exchange authenticates anew, and dispatch rechecks identity, membership, grants and
-privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
+Talk stays session-only. MCP adapters neither query SQL nor grant access. Each exchange
+reauthenticates. Dispatch rechecks identity, membership, grants and privacy.
+Tenant/world/timeline IDs specify untrusted scope.
+
+### Owner events
+
+Only authenticated current clients use SDK Events (`io.modelcontextprotocol/events`, SEP-3415).
+`events/list` offers `world.journal` push via `events/stream`. Supply `tenantId`, `worldId`,
+`timelineId`, `spaceId` and exact journal `kind`. Matches return only scope IDs,
+`eventId` (`event_why`) and `commandId` (`command_receipt`).
+
+Opening and 15-second checks incur audited, rate-limited `world_journal`
+reads with the original credential until disconnect or revocation. Start at head
+or resume the same filter and scope by cursor. Each check scans the next 100
+partition positions in order.
 
 ### Command attribution and receipts
 
@@ -70,35 +81,41 @@ beside the receipt.
 | Exchanges per principal | 60 per UTC database minute |
 | Input work per principal | 240 units per minute: 1 per exchange plus 1 per started 4 KiB of body |
 
-Every authenticated exchange counts, including initialization, listing and refused calls. The
-budget is per canonical principal, across credentials, worlds and connections
-(`clockgrove.reserve_world_mcp_request`, `db/schema/12_mcp.sql`). Reservation precedes body reading.
-An invalid or oversized body charges the maximum 32 body units. Failed work is not refunded. A
-storage failure refuses the exchange. Errors expose fixed categories, never exceptions, credentials
-or response text.
-
-These units bound request work, not money; no exposed tool calls a model or a billable action.
+`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges every authenticated
+exchange before body reads, including initialization, listing and refusals. Canonical
+principals share budgets across credentials, worlds and connections. Oversized or
+invalid bodies cost 32 body units. No refunds. Storage failures deny access. Only fixed
+error categories escape. Tools never call models or billable actions.
 
 ## Guest play
 
-A world serving private games ([hosted](private-games.md#hosted) or `pnpm dev:world`) answers a no-bearer `/mcp` POST with a stateless guest server on
-both protocol versions, listing only the guest tools; no 401 or challenge. A no-bearer `tools/call`
-of an owner tool, and any request with a bearer, take the token path. A no-bearer non-POST answers
-405. The Origin rule and per-IP budget apply, charging a guest request once.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
+tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
+Bearer requests and owner calls follow token authentication. Origin checks apply.
+Each request spends one IP-budget unit.
 
-| Tool | Returns |
-| --- | --- |
-| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
-| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
-| `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
+- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+  ([answer](private-games.md#play), policy-dependent opening).
+- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
+  Place and exits supply `{id, name, description}` (move by exit id), reachable things
+  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
+  Actions reflect current availability regardless of assists.
+- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
+  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
+  Returns the next answer with world text or `refusal:{code, reason}`.
 
-The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
-expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,
-error}`. On a `won` outcome, `look` and `act` add `You have won.`
+Hosts exclude app-only tools (`_meta.ui.visibility` = `["app"]`) from model tool lists.
+They require the same game credential.
+`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
+`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
+Pass the last received position on reconnect.
 
-In Claude: Settings → Connectors → Add custom connector; paste `RUNTIME_ORIGIN` + `/mcp` and leave
-OAuth empty; the Claude phone app reaches it too. Claude calls `start_game`, `look` and `act` and
-writes prose or passes on the world's text.
+Secret tokens cover one game (others unknown), expiring after 14 idle days.
+Failures return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+
+In Claude (including mobile), choose Settings → Connectors → Add custom connector,
+enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
 
 ## Token authentication
 

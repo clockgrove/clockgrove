@@ -222,7 +222,7 @@ interface NativeRuntime {
       readonly method?: string;
       readonly body?: string;
     },
-  ): Promise<NativeUpgradeResponse>;
+  ): Promise<NativeUpgradeResponse & { readonly body: globalThis.Response["body"] }>;
   getWorker(): Promise<{ scheduled(options: { readonly cron: string }): Promise<unknown> }>;
 }
 /** The canonical PostgreSQL state `durable()` compares: one text value, unchanged by a refused effect. */
@@ -247,6 +247,7 @@ export interface NativeWorldOwner {
   readonly fixture: DatabaseFixture;
   origin(): Promise<string>;
   fetch(request: Request): Promise<globalThis.Response>;
+  fetchStream(request: Request): Promise<globalThis.Response>;
   readonly world: Awaited<ReturnType<typeof testWorld>>;
   readonly packName: string;
   readonly scope: {
@@ -1167,6 +1168,19 @@ export async function withNativeWorldOwner(
     return {
       clock: started.clock,
       fixture,
+      fetchStream: async (request) => {
+        const runtime = current();
+        if (runtime === undefined) throw new Error("native runtime stopped");
+        const response = await runtime.dispatchFetch(request.url, {
+          method: request.method,
+          headers: Object.fromEntries(request.headers),
+          ...(request.body === null ? {} : { body: await request.text() }),
+        });
+        return new globalThis.Response(response.body, {
+          status: response.status,
+          headers: response.headers,
+        });
+      },
       fetch: async (request) => {
         const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
