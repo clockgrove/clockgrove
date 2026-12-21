@@ -7,6 +7,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { guestAct, mountPlayView } from "../../../templates/play-view/index.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
@@ -396,5 +397,40 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   expect(last?.value).toMatchObject({ outcome: "won", score: 1, maximumScore: 1 });
   expect(last?.texts).toContain("You have won.");
   expect((await other.look()).value).toEqual(otherBefore);
+
+  // Node supplies native click events. Capture the document writes beside the real MCP turn.
+  const createElement = (tag: string) =>
+    Object.assign(new EventTarget(), { tag, type: "", textContent: "" });
+  const buttons: ReturnType<typeof createElement>[] = [];
+  let help = "";
+  const selected = mountPlayView(
+    {
+      ownerDocument: { createElement },
+      replaceChildren(...nodes) {
+        help = nodes.join("");
+        buttons.length = 0;
+      },
+      append(button) {
+        buttons.push(button);
+      },
+    },
+    other.started,
+    guestAct(other.client, other.started),
+  );
+  expect(help).toBe(howTo);
+  expect(buttons.map(({ tag, type, textContent }) => [tag, type, textContent])).toEqual([
+    ["button", "button", "Talk to hermit"],
+    ["button", "button", "Pick up lantern"],
+  ]);
+  buttons[1]!.dispatchEvent(new Event("click"));
+  buttons[0]!.dispatchEvent(new Event("click"));
+  const result = await selected;
+  expect(result).toBeDefined();
+  expect(result?.isError).not.toBe(true);
+  expect(buttons).toHaveLength(0);
+  expect((await other.look()).value.answer).toMatchObject({
+    turn: 1,
+    inventory: [{ id: "cave.lantern" }],
+  });
   await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);

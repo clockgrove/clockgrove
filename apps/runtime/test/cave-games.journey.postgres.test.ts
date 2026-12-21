@@ -287,7 +287,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       const people = [owner.credential, player.credential];
       let board = "";
       for (const token of people) {
-        const { answer, howTo, suggestions } = decodePrivateGameStart(await call(origin, "", token, {}));
+        const { answer, howTo, suggestions } = decodePrivateGameStart(
+          await call(origin, "", token, {}),
+        );
         expect(answer.mode).toBe("shared");
         expect(howTo?.trim().split(/\s+/u).length).toBeLessThan(80);
         expect(suggestions).toEqual([
