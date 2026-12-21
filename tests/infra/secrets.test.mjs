@@ -108,6 +108,20 @@ describe("derived values", () => {
     }
   });
 
+  it("refuses credentials in comparison comments in source and source maps", () => {
+    const key = ["API", "KEY"].join("_");
+    const source = `const valid = provided === /*\n${key}=private-material\n*/ expected;`;
+    const map = JSON.stringify({ version: 3, sources: ["valid.ts"], sourcesContent: [source] });
+    for (const [content, location] of [
+      [source, "valid.ts"],
+      [map, "worker.js.map"],
+    ]) {
+      expect
+        .soft(() => assertNoSecretValues(content, location))
+        .toThrow("valid.ts: secret-shaped value detected");
+    }
+  });
+
   it("passes a secret derived from references by a method call and refuses one carrying material", () => {
     const name = ["sec", "ret"].join("");
     // The Standard Webhooks library strips its prefix this way.
