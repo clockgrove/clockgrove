@@ -135,13 +135,9 @@ Outside the manifest, the next prompt carries:
   scene (the `space-contents` rule of [perception](../../packages/kernel/docs/perception.md)).
 
 The actor's space supplies its range; runtime worlds declare no modality ranges. Non-entity actors
-perceive the whole scene. Entities the message names as a whole word (case-insensitive ID or full
-label) come first, with no model call. When the digest would omit entities and nothing matches
-exactly, one `scene.reference` decision picks the referred entity from the perceived list (a pick
-off the list is ignored), ranked next. No decider, a refused budget or a failed call keeps the
-physical order: nearest same-frame entities, then other frames; object IDs break ties. The digest
-lists at most 24 entities/8 KiB and counts the rest. The stored prompt carries the digest, so a
-replay re-asks nothing.
+perceive the whole scene. Whole-word ID/label matches lead. If the 24-entity/8 KiB digest cuts
+some and none match, one `scene.reference` decision picks a perceived entity next. Nearest, then
+object IDs, follow.
 
 ### Reading a document
 
