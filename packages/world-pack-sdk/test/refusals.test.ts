@@ -786,6 +786,45 @@ describe("world pack refusals", () => {
     await built((context) => addConsolidationPolicy(context, { optOutActors: ["unit.actor"] }));
   });
 
+  it("accepts graph extraction routes through either gateway and refuses another provider", async () => {
+    const withProvider = (provider: string) => (c: Context) => {
+      c.docs["policies/graph-extraction.json"] = {
+        type: "clockgrove.graph-extraction-policy",
+        extractor: "unit",
+        extractorVersion: "1",
+        claimConfidenceFloor: 8000,
+        identityConfidenceFloor: 9000,
+        budgetMicrousd: 100000,
+        alias: {
+          alias: "graph.extract",
+          policyVersion: "unit@1",
+          maxInputTokens: 45000,
+          maxOutputTokens: 4096,
+          timeouts: { firstByteMs: 1000, idleMs: 1000, totalMs: 5000 },
+          routes: [
+            {
+              id: "unit-graph",
+              provider,
+              model: "openai/gpt-5-mini",
+              credential: "OPENROUTER_API_KEY",
+              priceUsdPerMTok: { input: 0, output: 0 },
+            },
+          ],
+        },
+      };
+      c.manifest.policies.push({
+        id: "unit.graph-extraction",
+        version: 1,
+        path: "policies/graph-extraction.json",
+      });
+    };
+    await built(withProvider("openrouter"));
+    await built(withProvider("vercel-ai-gateway"));
+    expect(await buildWorldPack(await build(withProvider("openai")), ports)).toEqual(
+      refusal("INVALID_POLICY", "manifest.policies[2]"),
+    );
+  });
+
   it("accepts a placement on a region boundary", async () => {
     await built((c) => (actor(c).placement.coordinates = [2000n, 1000n]));
   });
