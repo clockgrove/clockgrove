@@ -129,8 +129,10 @@ it("rules a free-text referee action through the packed client and replays it wi
   ) {
     const ready = Promise.withResolvers<LocalWorldReady>();
     const stop = Promise.withResolvers<void>();
+    const workerScript = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
     const running = runLocalWorld(
       {
+        ...(workerScript && { workerScript }),
         pack,
         port: 0,
         ...(refereeScript && { refereeScript }),

@@ -72,7 +72,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the CPUs; its `alone` project runs files near 60 s one at a time, last. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
+Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the CPUs; its `alone` project runs files sensitive to CPU contention one at a time, last. The packed cave and referee journeys and the Wave 7 and 8 local previews share one read-only local Worker build from `test/local-worker-setup.ts`. Each launch still creates its own world. The visitor journal journey uses a file-private server because snapshot xmin depends on cluster-wide transactions. Its sequential cases each get a fresh copy of that server’s migrated baseline. Other files that stop the server or assert on server-wide state call `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
 
 ## The native runtime
 

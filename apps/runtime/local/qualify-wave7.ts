@@ -49,7 +49,9 @@ async function preview(
 ) {
   const { owner, author, origin } = target;
   const scope = decodeBrowserScope(target.scope);
-  // Match the deployed cloud journey deadline. Poll once a second to limit owner traffic.
+  // Limit hosted owner traffic to one poll per second. On loopback, observe short
+  // transitions promptly without busy waiting, under the same cloud journey deadline.
+  const pollMs = hosted ? 1_000 : 100;
   const signal = AbortSignal.timeout(120_000);
   const post = async (route: string, body: object, delivery?: Mode | "archive") => {
     const response = await fetch(`${origin}/v1/runtime/${route}`, {
@@ -164,7 +166,7 @@ async function preview(
         status === "queued" || status === "running" || status === "waiting",
         "Unexpected provider status",
       );
-      await delay(1000, undefined, { signal });
+      await delay(pollMs, undefined, { signal });
     }
   };
   if (mode === "start") return observe("start");
@@ -205,8 +207,10 @@ async function preview(
 export async function localPreview(mode: Mode, runId: string) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
+  const workerScript = process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
   const running = runLocalWorld(
     {
+      ...(workerScript && { workerScript }),
       pack: FIXTURE_PACK,
       scenario: "showcase",
       port: 0,
