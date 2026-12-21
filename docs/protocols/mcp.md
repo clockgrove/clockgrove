@@ -43,12 +43,12 @@ Authenticated `2026-07-28` SDK push (`io.modelcontextprotocol/events`, SEP-3415)
 Opening and 15-second checks repeat audited reads with original credentials
 (`runtime:world-inspect`, `operator_evidence`) until disconnect/refusal.
 
-With `game_client_calls`, `game.started`, `game.won` (empty inputs) and `game.idle`
-(positive integer `idleSeconds`, playing games only) return its `gameId` on transitions.
-Each check samples the [owner list](private-games.md)'s 100 most recently active games.
-Brief transitions and older games can be missed. Returning matches can repeat.
+[Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
+(positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
+and entry scope (`runtime_state`): `tenantId`, `worldId`, `timelineId`, `spaceId`.
+Each check spends principal quota, reading 100 transitions across retained games.
 
-Other streams require `tenantId`, `worldId`, `timelineId`, `spaceId` and enforce tool rate limits.
+Other streams require scope and enforce tool limits.
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
