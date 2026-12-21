@@ -521,7 +521,7 @@ export async function applyMigrations(tools, environment, options = {}) {
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
-    { environment, input, timeoutMs: 300_000 },
+    { environment, ...(input === undefined ? {} : { input }), timeoutMs: 300_000 },
   );
   if (upgrade) return "upgraded";
   return recreate ? "recreated" : "created";
