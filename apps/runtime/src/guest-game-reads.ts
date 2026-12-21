@@ -3,6 +3,7 @@ import type {
   GameAnswer,
   PrivateGameDefinition,
 } from "@clockgrove/simulator";
+import type { GameFact } from "@clockgrove/world-pack-sdk";
 import { gameJournal, playerAnswer, playerScore, scorePoints } from "./private-game-view.js";
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
@@ -36,21 +37,33 @@ export function guestWhy(game: Game, event: number, score: boolean) {
   return events.length ? { chain: events } : undefined;
 }
 
+// Authored text and target ids can name things the player has not discovered.
+function condition(fact: GameFact) {
+  const { kind } = fact;
+  if (kind === "sensed") return { kind, sense: fact.sense };
+  if (kind === "use") return { kind, use: fact.use };
+  return { kind };
+}
+
+function playerGoals(rules: PrivateGameDefinition["policy"]["game"], current: GameAnswer) {
+  if (rules?.cave) return [{ kind: "deposit", count: current.maximumScore }];
+  if (rules?.expedition) return [{ kind: "return-with-treasure" }];
+  const win = rules?.win;
+  if (!win) return [];
+  if (!("points" in win)) return [condition(win)];
+  const required = new Set(win.points);
+  const conditions = rules?.points
+    ?.filter(({ id }) => required.has(id))
+    .map(({ when }) => condition(when));
+  return [{ points: win.points.length, conditions }];
+}
+
 export function guestRecap(
   game: Game,
   rules: PrivateGameDefinition["policy"]["game"],
   turns: Map<number, GameAnswer>,
 ): object {
   const current = game.read();
-  // Authored goal text may name treasure the guest has not discovered.
-  const win = rules?.win;
-  const goals = rules?.cave
-    ? [{ kind: "deposit", count: current.maximumScore }]
-    : rules?.expedition
-      ? [{ kind: "return-with-treasure" }]
-      : win
-        ? ["points" in win ? { points: win.points.length } : { kind: win.kind }]
-        : [];
   const answers = gameJournal(game, false).map((entry, index) => {
     const position = index + 1;
     const answer = turns.get(position);
@@ -62,19 +75,20 @@ export function guestRecap(
     place: game.scene().place,
     carried: playerAnswer(current).inventory,
     ...playerScore(current),
-    goals,
+    goals: playerGoals(rules, current),
     answers,
   };
 }
 
 export function previewHint(game: Game, level: string) {
   // This resumed session is discarded. Only a committed POST /hint charges the guest.
-  for (const step of ["nudge", "pointer", "answer"]) {
+  const levels = ["nudge", "pointer", "answer"];
+  const requested = levels.indexOf(level);
+  for (let attempt = 0; attempt < levels.length; attempt++) {
     const result = game.hint();
     if ("refusal" in result) return result;
     const { level: shown, text } = result.hint;
-    if (shown === level || shown === "answer" || step === "answer")
-      return { hint: { level: shown, text } };
+    if (levels.indexOf(shown) >= requested) return { hint: { level: shown, text } };
   }
   throw new Error("Missing hint level");
 }

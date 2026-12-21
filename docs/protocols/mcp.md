@@ -98,10 +98,12 @@ Owner calls and bearer requests require verification. Origin checks and one IP-b
 Read with `{gameId,token}` without changing turn or journal.
 
 - `recap` returns `{place,carried,score,maximumScore?,goals,answers}` with recent answers by position.
+  Goals include required senses and uses, including point conditions, without target ids.
 - `why` takes one-based `event` for the perceived `chain` (selected event first),
   or `topic` of `refusal` (default, last refusal) or `score` (points with causes).
 - `hint` previews `{hint:{level,text}}` or `{refusal}`. Escalate `level` from `nudge` (default)
-  through `pointer` to `answer`. Each free preview overrides assists-off but respects disabled hints.
+  through `pointer` to `answer`. Previews start at the next available level after committed hints.
+  They override assists-off but respect disabled hints.
 
 Hosts relay `howTo` and `suggestions` in their first reply. Suggestions match `look` actions.
 Puzzle-safe reads cost no turn and add only an `observation` string from the unchanged answer.
