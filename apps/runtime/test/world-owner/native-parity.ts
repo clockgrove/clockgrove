@@ -185,7 +185,8 @@ export class NativeDriver implements ScenarioKernelDriver {
   async settle(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
     if (this.rules) {
-      const rules = await this.owner.request(`/scene/rule-passes?${query}`, null);
+      const waitOnly = this.owner.consolidationReader ? "&waitOnly" : "";
+      const rules = await this.owner.request(`/scene/rule-passes?${query}${waitOnly}`, null);
       if (rules.status !== 200) throw new Error(`rule passes status ${rules.status}`);
     }
     const wait = this.owner.scriptedConsolidation ? "" : "&consolidation";
