@@ -24,6 +24,7 @@ import {
   deployScope,
   hostedTofuEnv,
   ownedInventory,
+  priorDatabaseCredentials,
   requestLimitBinding,
   resourceAddresses,
   restrictedRolePasswords,
@@ -1050,7 +1051,7 @@ export async function runDeployment() {
         await assertNoUnrecordedDuplicates(config, env, owned, target);
         return {
           inventory: owned,
-          credentials: state.values?.outputs?.database_credentials?.value,
+          credentials: priorDatabaseCredentials(state),
         };
       };
       const { inventory, credentials: priorCredentials } = await readInventory(1);

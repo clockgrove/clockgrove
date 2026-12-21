@@ -46,6 +46,7 @@ import {
   assertWorkersDevSubdomain,
   awaitNeonOperations,
   duplicableResources,
+  priorDatabaseCredentials,
   resourceAddresses,
   restoresRetiredRoles,
   restrictedRolePasswords,
@@ -849,6 +850,32 @@ describe("restricted database roles", () => {
     await expect(
       restore(never, staging, backup("2026-11-09T10-00-00-000Z-provision-pre")),
     ).resolves.toMatch(/^restored/u);
+  });
+
+  it("recovers the migration connection after an interrupted provision without root outputs", async () => {
+    const config = await readJson(root, hosted("staging"));
+    const branch = { project_id: "project", branch_id: "branch" };
+    const role = { ...branch, name: "clockgrove_migrator", password: "a/b" };
+    const resources = [
+      {
+        address: "neon_project.world[0]",
+        values: { id: "project", branch: { id: "branch", endpoint: { host: "db.example.test" } } },
+      },
+      { address: 'neon_role.database["migrations"]', values: role },
+      {
+        address: "neon_database.world[0]",
+        values: { ...branch, name: config.resources.database.database, owner_name: role.name },
+      },
+    ];
+    const state = { values: { root_module: { resources } } };
+    expect(
+      roleConnections(priorDatabaseCredentials(state), config, { migrationsOnly: true }),
+    ).toEqual({
+      MIGRATION_DATABASE_URL:
+        "postgresql://clockgrove_migrator:a%2Fb@db.example.test:5432/clockgrove-clockgrove-test-world--staging--world?sslmode=verify-full",
+    });
+    role.branch_id = "another";
+    expect(() => priorDatabaseCredentials(state)).toThrow("owned database identity missing");
   });
 
   it("publishes dedicated direct TLS provider and executor logins only to the staging world Worker", async () => {
