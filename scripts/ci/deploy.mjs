@@ -753,7 +753,7 @@ export async function deployDatabase({
     explain: (_stdout, stderr) => roleCheckFailures(stderr),
   });
   // The one migration line shown: a fixed text, never output the script did not write.
-  const notice = recreatedNotice(target);
+  const notice = recreatedNotice(target, config?.disposableData === true);
   if (migrated.split("\n").includes(notice)) log(notice);
   if (fixture)
     await phase(
