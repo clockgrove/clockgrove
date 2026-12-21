@@ -403,6 +403,8 @@ export interface ActorModelDeps {
     session: ConversationSession,
   ) => Promise<boolean>;
   readonly configuration?: ActorModelConfiguration;
+  /** The gateway `gateway` sends through, `vercel` when unset: the step reserves as it routes. */
+  readonly modelGateway?: ModelGatewayName;
   readonly gateway: ModelGateway;
   readonly grants: (
     participant: ConversationSessionParticipant,
@@ -522,7 +524,10 @@ export function actorResponder(deps: ActorModelDeps): ConversationResponder {
 /** The actor's model step, built and measured by the gateway's measure before it is sent. */
 export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder {
   const configuration = deps.configuration ?? DEFAULT_ACTOR_MODEL;
-  const alias = actorAlias(configuration);
+  // The routes the gateway dispatches, so the reservation prices the route it sends first.
+  const alias = actorAlias(
+    actorConfigurationThroughGateway(configuration, deps.modelGateway ?? "vercel"),
+  );
   const jsonSchema = z.toJSONSchema(OUTPUT) as Readonly<Record<string, unknown>>;
   return async (session, caretakerMessages, input, prompt, turn, steering) => {
     const participant = session.participants[0];
@@ -901,7 +906,7 @@ function buildActorGateway(
     reference === "ANTHROPIC_API_KEY" ? anthropic : reference === credential ? key : undefined,
   );
   return createModelGateway({
-    aliases: aliasesThroughGateway(configuration.aliases, name),
+    aliases: actorConfigurationThroughGateway(configuration, name).aliases,
     adapters:
       name === "vercel"
         ? { "vercel-ai-gateway": adapter, anthropic: adapter }
@@ -1059,6 +1064,14 @@ export function actorModelConfiguration(source: string | undefined): ActorModelC
       })),
     })),
   };
+}
+
+/** The configuration as the named gateway serves it: its aliases hold only that gateway's routes. */
+export function actorConfigurationThroughGateway(
+  configuration: ActorModelConfiguration,
+  name: ModelGatewayName,
+): ActorModelConfiguration {
+  return { ...configuration, aliases: aliasesThroughGateway(configuration.aliases, name) };
 }
 
 function actorAlias(configuration: ActorModelConfiguration): ModelAliasDefinition {

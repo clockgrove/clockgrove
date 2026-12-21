@@ -1,6 +1,6 @@
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
-import type { ModelCallRecord } from "@clockgrove/model-gateway";
+import type { ModelCallRecord, ModelGateway } from "@clockgrove/model-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTOR_ALIAS,
@@ -104,6 +104,73 @@ describe("the world's model gateway", () => {
         "https://ai-gateway.vercel.sh Bearer vercel-key",
       ],
     });
+  });
+});
+
+describe("an actor step under the chosen gateway", () => {
+  const pilotAlias = RUBRIC_PILOT_MODEL.aliases.find(
+    (alias) => alias.alias === RUBRIC_PILOT_MODEL.alias,
+  )!;
+  const direct = {
+    id: "anthropic/claude-opus-5-5",
+    provider: "anthropic" as const,
+    model: "claude-opus-5-5",
+    credential: "ANTHROPIC_API_KEY",
+    priceUsdPerMTok: { input: 1, output: 1 },
+  };
+  const hosted = {
+    id: "vercel-ai-gateway/claude-opus-5.5",
+    provider: "vercel-ai-gateway" as const,
+    model: "anthropic/claude-opus-5.5",
+    credential: "VERCEL_AI_GATEWAY_API_KEY",
+    priceUsdPerMTok: { input: 40, output: 200 },
+  };
+  const configured = (routes: (typeof direct | typeof hosted)[]) => ({
+    ...RUBRIC_PILOT_MODEL,
+    aliases: [{ ...pilotAlias, routes }],
+  });
+  const session = {
+    sessionId: "gateway-choice-session",
+    actorId: "beacon.pilot",
+    participants: [
+      { principalId: "principal-gateway-choice", personaId: "persona-gateway-choice" },
+    ],
+    scope: { tenantId: "tenant-gateway-choice", worldId: "world-gateway-choice" },
+  } as unknown as ConversationSession;
+  const reserve = async (
+    configuration: ReturnType<typeof configured>,
+    modelGateway: "vercel" | "openrouter",
+  ) => {
+    const prepare = actorPreparedResponder({
+      configuration,
+      modelGateway,
+      gateway: {} as ModelGateway,
+      grants: () =>
+        CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe"], { commands: [], callsPerTurn: 1 }),
+      perceive: async () => undefined,
+    });
+    return (await prepare(session, 1, "Hello.", "Hello.")).reserveMicrousd;
+  };
+
+  it("reserves for the route the gateway sends first", async () => {
+    const both = configured([direct, hosted]);
+    const throughVercel = await reserve(both, "vercel");
+    const throughOpenRouter = await reserve(both, "openrouter");
+    // Under OpenRouter the direct route is dropped, so the dearer hosted route is reserved for.
+    expect(throughOpenRouter).toBe(await reserve(configured([hosted]), "vercel"));
+    expect(throughOpenRouter).toBeGreaterThan(throughVercel);
+  });
+
+  it("refuses an alias left with no route before anything is reserved", () => {
+    expect(() =>
+      actorPreparedResponder({
+        configuration: configured([direct]),
+        modelGateway: "openrouter",
+        gateway: {} as ModelGateway,
+        grants: () => undefined,
+        perceive: async () => undefined,
+      }),
+    ).toThrow("world model alias unavailable");
   });
 });
 

@@ -450,3 +450,76 @@ describe("model calls through the OpenRouter gateway, replayed from recorded ans
     expect(sent).toEqual([]);
   });
 });
+
+describe("routes the OpenRouter gateway never serves", () => {
+  it("drops an endpoint override from a route already on OpenRouter, so its key reaches only OpenRouter", async () => {
+    const overridden = {
+      ...conversation,
+      routes: [
+        {
+          id: ROUTE,
+          provider: "openrouter" as const,
+          model: MODEL,
+          credential: "OPENROUTER_API_KEY",
+          baseURL: "https://fixture.invalid/v1",
+          priceUsdPerMTok: { input: 4, output: 20 },
+        },
+      ],
+    };
+    const [served] = aliasesThroughGateway([overridden], "openrouter");
+    expect(served?.routes).toEqual([
+      {
+        id: ROUTE,
+        provider: "openrouter",
+        model: MODEL,
+        credential: "OPENROUTER_API_KEY",
+        priceUsdPerMTok: { input: 4, output: 20 },
+      },
+    ]);
+    const instance = createModelGateway({
+      aliases: aliasesThroughGateway([overridden], "openrouter"),
+      adapters: { openrouter: new AiSdkRouteAdapter(credentials, recordedFetch) },
+      budget: new InMemoryModelBudget(() => 1_000_000),
+      accounting: { record: () => undefined },
+    });
+    replies.push(sse200(RECORDED_CHAT));
+    expect(await instance.stream(request)).toMatchObject({ status: "completed" });
+    // afterEach holds every request to openrouter.ai with the key.
+    expect(sent.map(({ url }) => url.href)).toEqual([
+      "https://openrouter.ai/api/v1/chat/completions",
+    ]);
+  });
+
+  it("refuses an alias with no OpenRouter route before reserving any budget", async () => {
+    const anthropicOnly = {
+      ...conversation,
+      alias: "actor.direct",
+      routes: [
+        {
+          id: "anthropic/claude-opus-5-5",
+          provider: "anthropic" as const,
+          model: "claude-opus-5-5",
+          credential: "ANTHROPIC_API_KEY",
+          priceUsdPerMTok: { input: 4, output: 20 },
+        },
+      ],
+    };
+    expect(aliasesThroughGateway([anthropicOnly, conversation], "openrouter")).toEqual([
+      conversation,
+    ]);
+    const budget = new InMemoryModelBudget(() => 1);
+    const instance = createModelGateway({
+      aliases: [{ ...anthropicOnly, routes: [] }, conversation],
+      adapters: { openrouter: new AiSdkRouteAdapter(credentials, recordedFetch) },
+      budget,
+      accounting: { record: () => undefined },
+    });
+    await expect(instance.stream({ ...request, alias: "actor.direct" })).rejects.toThrow(
+      "model alias actor.direct has no route",
+    );
+    expect(budget.spentMicrousd(SCOPE)).toBe(0);
+    // The budget still refuses a call over its one microdollar.
+    expect(await instance.stream(request)).toMatchObject({ code: "budget_exceeded" });
+    expect(sent).toEqual([]);
+  });
+});

@@ -241,6 +241,17 @@ export function workerSecrets(
 }
 
 /**
+ * The key the fixture's demo and rubric pilot are published with. Both call the Vercel AI Gateway
+ * directly, so a world naming another gateway publishes neither and every model call goes through
+ * its own gateway.
+ * @param {{ modelGateway?: keyof typeof modelGatewayCredentials }} config
+ * @param {Record<string, string | undefined>} env
+ */
+export function demoGatewayKey(config, env) {
+  return (config.modelGateway ?? "vercel") === "vercel" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined;
+}
+
+/**
  * The model gateway a world names in its environment manifest, as the Worker variable
  * `MODEL_GATEWAY` and its key as a Worker secret. A world that names none publishes neither and
  * keeps the Vercel AI Gateway. Refuses, never showing the key, a key the environment's secret
@@ -1097,7 +1108,7 @@ export async function runDeployment() {
           issuerKeys,
           keyring,
           Boolean(fixture),
-          env.VERCEL_AI_GATEWAY_API_KEY,
+          demoGatewayKey(config, env),
         ),
         ...gateway.secrets,
         ...telemetry,

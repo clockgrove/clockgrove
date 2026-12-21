@@ -120,6 +120,23 @@ export async function planWorldDeploy({ world: directory, environment }) {
   };
 }
 
+/**
+ * The manifest's refusal of its `modelGateway`, kept through the deploy's error boundary: its
+ * message names only the manifest's value and the gateways there are, never a secret.
+ * @param {unknown} error
+ */
+export function modelGatewayRefusal(error) {
+  const issues = /** @type {{ name?: unknown, issues?: unknown }} */ (error ?? {}).issues;
+  if (/** @type {{ name?: unknown }} */ (error ?? {}).name !== "ZodError" || !Array.isArray(issues))
+    return undefined;
+  const issue = issues.find(
+    (candidate) => candidate?.path?.length === 1 && candidate.path[0] === "modelGateway",
+  );
+  return issue === undefined
+    ? undefined
+    : new assert.AssertionError({ message: `deployment refused: ${issue.message}` });
+}
+
 export async function deployWorld({ world: directory, environment }) {
   const world = await readWorld(directory);
   const candidate = process.env.DEPLOY_CANDIDATE?.trim() || world.clockgroveCommit;
@@ -134,7 +151,8 @@ export async function deployWorld({ world: directory, environment }) {
   const { result, config } = await runDeployment().catch((error) => {
     throw error instanceof assert.AssertionError
       ? error
-      : new Error("deployment held or failed: operation failed; sensitive details withheld");
+      : (modelGatewayRefusal(error) ??
+          new Error("deployment held or failed: operation failed; sensitive details withheld"));
   });
   return {
     world: { id: world.id, packVersion: world.packVersion },
