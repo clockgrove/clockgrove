@@ -122,6 +122,12 @@ export function openGameStore(db: GameSql, now: () => number) {
       db.query(sql, ...params)[0];
   const inspectGame = first("SELECT state FROM games WHERE id = ?");
   const peekGame = first("SELECT state FROM games WHERE id = ? AND owner = ? AND expires_at > ?");
+  /** The owner's saved record, read without extending, recording or auditing anything. */
+  function peekRecord(id: string, owner: string): RecordState | undefined {
+    const prior = peekGame(id, owner, now())?.state;
+    if (typeof prior !== "string") return undefined;
+    return JSON.parse(prior);
+  }
   const plays = first("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
   const audit = statement(
     "INSERT INTO read_audit(viewer,game_id,operation,decision) VALUES(?,?,?,?)",
@@ -274,11 +280,10 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** The owner's saved journal, read without extending, recording or auditing anything. */
     peek(id: string, owner: string) {
-      const prior = peekGame(id, owner, now())?.state;
-      if (typeof prior !== "string") return undefined;
-      const state: RecordState = JSON.parse(prior);
-      return state.journal;
+      return peekRecord(id, owner)?.journal;
     },
+    /** The owner's saved record, read as `peek` reads its journal. */
+    peekRecord,
     play(
       id: string,
       owner: string,

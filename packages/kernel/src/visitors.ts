@@ -3,6 +3,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { Possession, VisitorMobility } from "./mobility.js";
 import type { StandingSound } from "./standing-sounds.js";
 import {
+  nameReading,
   remembersPassage,
   type VisitorObserver,
   visitorDark,
@@ -14,6 +15,8 @@ interface Description {
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly proper?: true;
+  readonly article?: string;
 }
 
 /** Public fields of a validated pack visitor policy. */
@@ -185,11 +188,15 @@ export function lookAsVisitor(
       readonly ok: true;
       readonly spaceId: SpaceId;
       readonly name: string;
+      readonly proper?: true;
+      readonly article?: string;
       readonly description: string;
       readonly exits: readonly {
         readonly name: string;
         readonly to: SpaceId;
         readonly destination: string;
+        readonly destinationProper?: true;
+        readonly destinationArticle?: string;
       }[];
       readonly entities: readonly (Description & {
         readonly id: ObjectId;
@@ -227,12 +234,19 @@ export function lookAsVisitor(
     ok: true,
     spaceId: anchor,
     name: current.name,
+    ...nameReading(current),
     description: current.description,
-    exits: current.exits.map(({ name, to }) => ({
-      name,
-      to: decodeOpaqueId(to, "SpaceId"),
-      destination: spaces.get(to)!.name,
-    })),
+    exits: current.exits.map(({ name, to }) => {
+      const destination = spaces.get(to)!;
+      const { proper, article } = nameReading(destination);
+      return {
+        name,
+        to: decodeOpaqueId(to, "SpaceId"),
+        destination: destination.name,
+        ...(proper && { destinationProper: proper }),
+        ...(article !== undefined && { destinationArticle: article }),
+      };
+    }),
     entities: policy.entities.flatMap((item) => {
       const entity = local.get(item.id);
       if (!entity) return [];

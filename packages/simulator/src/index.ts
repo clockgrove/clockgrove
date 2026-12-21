@@ -25,6 +25,7 @@ export {
   previewSeedProjection,
   seedGenesis,
 } from "./genesis.js";
+export type { Hint, HintResult, HintScreen, HintVerdict } from "./hints.js";
 export {
   createInMemoryWorldHost,
   type InMemoryWorldHost,

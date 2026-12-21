@@ -14,6 +14,8 @@ import {
   type GameAction,
   type GameAnswer,
   type GameEvent,
+  type HintScreen,
+  type HintVerdict,
   type PrivateGameDefinition,
   type RefereeMenu,
   type RefereeRuling,
@@ -263,7 +265,7 @@ function replayPrefix(
   for (const entry of journal) {
     switch (entry.kind) {
       case "hint-request":
-        if ("refusal" in game.hint()) throw new Error("Inconsistent hint request");
+        if ("refusal" in game.hint(entry.screen)) throw new Error("Inconsistent hint request");
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
@@ -314,6 +316,9 @@ function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) 
 /** Decides a referee menu. Without one, a referee action is refused `referee-off`. */
 export type RefereePort = (menu: RefereeMenu) => Promise<RefereeRuling>;
 
+/** Decides whether an authored hint reveals something unseen; `undefined` leaves it to the name screen. */
+export type HintPort = (screen: HintScreen) => Promise<boolean | undefined>;
+
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
@@ -334,6 +339,8 @@ export function openPrivateGames(options: {
   const pending = new Set<Promise<unknown>>();
   // Referee calls in flight by game and action ID, so a retried action never pays twice.
   const asking = new Set<string>();
+  // Hint decisions in flight by game; a later hint request on the game waits for its turn.
+  const hinting = new Map<string, Promise<void>>();
   const host: EngineHost = {
     environment: options.telemetry,
     retain(work) {
@@ -468,6 +475,7 @@ export function openPrivateGames(options: {
     inspectOwner: InspectOwner | undefined,
     choose: ((actor: string) => CaveChooser) | undefined,
     referee: RefereePort | undefined,
+    hints: HintPort | undefined,
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
@@ -746,6 +754,41 @@ export function openPrivateGames(options: {
         }
       }
     }
+    // Ask whether a hint reveals something unseen outside the store's transaction too. The game
+    // ignores a verdict whose hint or discovery state no longer matches.
+    let verdict: HintVerdict | undefined;
+    let release: (() => void) | undefined;
+    if (hints && operation === "hint" && write && id && !error) {
+      // One hint decision per game at a time: an overlapping request waits until the first has
+      // committed, then reads the game it left, so the same question is never paid for twice.
+      for (let turn = hinting.get(id); turn; turn = hinting.get(id)) await turn;
+      const gameId = id;
+      hinting.set(
+        gameId,
+        new Promise<void>((resolve) => {
+          release = () => {
+            hinting.delete(gameId);
+            resolve();
+          };
+        }),
+      );
+      try {
+        const saved = store.peekRecord(id, owner);
+        // Assists that are off refuse the hint in the transaction below; never pay for it first.
+        const screen =
+          saved?.assists &&
+          createPrivateGameWorld(options.definition, issuer)
+            .resume(issuer, saved.journal)
+            .hintScreen?.();
+        if (screen) {
+          const reveals = await hints(screen).catch(() => undefined);
+          if (reveals !== undefined) verdict = { key: screen.key, reveals };
+        }
+      } catch (error) {
+        release?.();
+        throw error;
+      }
+    }
     let rejected = false;
     let stored = false;
     let idle = false;
@@ -873,7 +916,7 @@ export function openPrivateGames(options: {
               const off = options.definition.policy.game?.hints?.policy === "off";
               return result({ hint: off ? null : playerHint(playerAnswer(game.read())) });
             }
-            const response = game.hint();
+            const response = game.hint(verdict);
             if ("refusal" in response) {
               rejected = true;
               return result(response, 200, response.refusal.code);
@@ -991,6 +1034,7 @@ export function openPrivateGames(options: {
         inspectOwner,
         choose,
         referee,
+        hints,
         deadline,
       );
     }
@@ -1032,6 +1076,7 @@ export function openPrivateGames(options: {
       return traced();
     } finally {
       if (reserved) inflight.delete(reserved);
+      release?.();
     }
 
     function traced(): Response {
@@ -1073,13 +1118,14 @@ export function openPrivateGames(options: {
     /**
      * Without `inspectOwner` (hosted), the owner-only routes answer 501. With `choose`, a
      * cave's characters make live choices for the player `actor`, recorded for replay. Without
-     * `referee`, referee actions are refused.
+     * `referee`, referee actions are refused. Without `hints`, the name screen judges authored hints.
      */
     bind(
       resolveIdentity: IdentityLinkResolver,
       inspectOwner?: InspectOwner,
       choose?: (actor: string) => CaveChooser,
       referee?: RefereePort,
+      hints?: HintPort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
@@ -1092,7 +1138,7 @@ export function openPrivateGames(options: {
             ? inspectRun(request, verifier, inspectOwner)
             : withRequestTrace(
                 request,
-                () => handle(request, verifier, inspectOwner, choose, referee),
+                () => handle(request, verifier, inspectOwner, choose, referee, hints),
                 host,
               ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>

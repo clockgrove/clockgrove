@@ -38,7 +38,15 @@ import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
 import { expeditionSessions } from "./expedition-game.js";
 import { expeditionGames } from "./expedition-session.js";
-import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
+import {
+  type Hint,
+  type HintResult,
+  type HintScreen,
+  type HintVerdict,
+  hintScreen,
+  observations,
+  selectHint,
+} from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 import { shortestWalkthrough } from "./walkthrough.js";
@@ -75,6 +83,8 @@ export type GameAction =
 export interface PrivateGamePerson {
   readonly id: string;
   readonly name: string;
+  readonly proper?: true;
+  readonly article?: string;
   readonly kind: "visitor" | "inhabitant";
 }
 
@@ -162,7 +172,7 @@ export interface GameIssuer {
 }
 
 export type GameEvent =
-  | { readonly kind: "hint-request" }
+  | { readonly kind: "hint-request"; readonly screen?: HintVerdict }
   | ({ readonly kind: "hint"; readonly cause: number } & Hint)
   | ({ readonly kind: "started" } & Guest)
   | {
@@ -222,6 +232,8 @@ export interface GameAnswer extends Guest {
   readonly inventory: readonly {
     readonly id: ObjectId;
     readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
     readonly description: string;
   }[];
   readonly people: readonly PrivateGamePerson[];
@@ -229,7 +241,12 @@ export interface GameAnswer extends Guest {
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
-  readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
+  readonly found?: readonly {
+    readonly id: ObjectId;
+    readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
+  }[];
   /** The character choices and renewals behind this turn, recorded or fixed. */
   readonly explanations?: readonly string[];
   /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
@@ -268,7 +285,10 @@ export interface PrivateGameSession {
   undo(): GameAnswer;
   startOver(): GameAnswer;
   why(): EarnedPoint[];
-  hint(): HintResult;
+  /** `verdict` answers the question `hintScreen` asked; a cave or expedition ignores it. */
+  hint(verdict?: HintVerdict): HintResult;
+  /** Whether the next authored hint reveals something unseen, when a judgement must decide. */
+  hintScreen?(): HintScreen | undefined;
   hintCosts(): { cause: number; cost: number }[];
   history(): { entry: GameEvent; place: string | undefined }[];
   whySounds(): SoundExplanation[];
@@ -477,16 +497,29 @@ export function createPrivateGameWorld(
       pending = undefined;
       level = "nudge";
     }
-    function hint(): HintResult {
-      const result = selectHint(policy, seen, read(), current().earned, level, () => {
+    // Keyed by hint text and discovery state, so undo and start over keep them.
+    const verdicts = new Map<string, boolean>();
+    function hint(verdict?: HintVerdict): HintResult {
+      const asked: { used?: HintVerdict } = {};
+      const judge = (screen: HintScreen) => {
+        const known = verdicts.get(screen.key);
+        if (known !== undefined) return known;
+        if (verdict?.key !== screen.key || typeof verdict.reveals !== "boolean") return undefined;
+        asked.used = { key: verdict.key, reveals: verdict.reveals };
+        return verdict.reveals;
+      };
+      const next = () => {
         route ??= shortestWalkthrough(policy, () => session({ gameId, guestId }, [...turns]));
         return route?.[0];
-      });
+      };
+      const result = selectHint(policy, seen, read(), current().earned, level, next, judge);
       if ("refusal" in result) return result;
       const { cost } = result.hint;
       if (!Number.isSafeInteger(charges + cost))
         return { refusal: { code: "no-hint", reason: "The hint cost exceeds the score range." } };
-      const cause = journal.push({ kind: "hint-request" });
+      const { used } = asked;
+      if (used) verdicts.set(used.key, used.reveals);
+      const cause = journal.push({ kind: "hint-request", ...(used && { screen: used }) });
       journal.push({ kind: "hint", cause, ...result.hint });
       costs.push({ cause, cost });
       charges += cost;
@@ -537,7 +570,7 @@ export function createPrivateGameWorld(
           item.group && lit
             ? view.description
             : view.description + describeUseCondition(entity?.useCondition);
-        entries.push({ id: view.id, name: view.name, description });
+        entries.push({ ...view, description });
       }
       return entries;
     }
@@ -1114,6 +1147,12 @@ export function createPrivateGameWorld(
       startOver,
       why,
       hint,
+      hintScreen() {
+        // A hint the score range refuses is never put to a decision.
+        if (!Number.isSafeInteger(charges + (policy.game?.hints?.cost ?? 0))) return undefined;
+        const screen = hintScreen(policy, seen, read(), current().earned, level);
+        return screen && !verdicts.has(screen.key) ? screen : undefined;
+      },
       wayBack: (place: string, occurrence?: number) =>
         rooms.wayBack(current().spaceId, place, occurrence),
       availableActions: () => scene().actions,
@@ -1174,7 +1213,7 @@ export function createPrivateGameWorld(
           game.act(entry.action);
           break;
         case "hint-request":
-          game.hint();
+          game.hint(entry.screen);
           break;
         case "undo":
           game.undo();

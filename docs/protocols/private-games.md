@@ -71,6 +71,11 @@ Every answer lists `people`: each person the player perceives now, as `{id, name
 answer adds `speech`, the `{speaker, text}` lines heard during that turn, when someone spoke;
 a refusal has none. Use `talk`, `say`, `give` and `wait` from the action table below.
 
+Each named character, thing and space in an answer (`people`, speakers, the `look` and its
+entities, `inventory` and `found`) carries `proper: true` or `article` next to its name when
+the pack [declared how the name reads](../../packages/world-pack-sdk/docs/visitors.md), and
+nothing otherwise.
+
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
@@ -230,7 +235,8 @@ No assist uses a model or takes a turn.
 Positions in `journal` and `refusals` each start at one. An invalid selector returns 400
 `invalid-query`, a missing position 404 `unknown-event`. The start, actions and controls
 record the resulting room's visible name in `place` when available. The current answer's
-`inventory` lists each carried thing, in object id order, as `{id, name, description}`, the
+`inventory` lists each carried thing, in object id order, as `{id, name, description}` with
+the name's declared `proper` or `article` when the pack made one, the
 same entry it would have in `look.entities` in the same light. In the light, each carried
 member of a group gives its own entry, reading as the group's entry. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
@@ -251,6 +257,16 @@ a `hint-request` and a `hint` with its level, text, cost and request position as
 `cause`. The score can go negative. The `/why-score` list includes
 `{cause, cost, event: {kind: "hint"}}` for each active deduction. Undo keeps deductions
 and starting over clears them.
+
+An authored hint is shown unless a decision says it reveals something unseen; then the
+pack's `unseen` text, or a default sentence, takes its place. The decision is given the hint
+text, the names the player has seen and the names they have not, and answers yes or no.
+Exact fast paths ask nothing: a hint naming an unseen ID, a game with nothing unseen, or a hint
+whose every word is among the seen names. The verdict is journalled with its `hint-request`,
+keyed by hint and discovery state, so a repeat in the same state, resume, copy and replay never
+ask again. Journal reads show the request as `{kind: "hint-request"}` only. With no decision
+model, a spent budget or a failed call, the name screen decides and nothing is recorded.
+Walkthrough suggestions are never asked about.
 
 The owner's other reads also show internal space IDs, exit destinations, damage event IDs where
 present, point IDs and detailed score facts. Owner refusal explanations include `rule`.

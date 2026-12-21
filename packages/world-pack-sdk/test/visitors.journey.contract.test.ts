@@ -443,6 +443,29 @@ it("validates hint policies and ties authored hints to declared game points", as
   }
 });
 
+it("reads a declared proper name or article and refuses a malformed declaration", () => {
+  const lantern = { id: "lantern", name: "lantern", description: "Brass.", article: "a" };
+  const rope = { id: "rope", name: "rope", description: "Frayed." };
+  const parse = (space: object, entity: object) =>
+    parseVisitorPolicy({ ...policy, spaces: [{ ...hall, ...space }], entities: [entity, rope] });
+  const parsed = parse({ proper: true }, lantern);
+  expect(parsed.spaces[0]).toMatchObject({ name: "Hall", proper: true });
+  expect(parsed.entities[0]).toMatchObject({ name: "lantern", article: "a" });
+  expect(parsed.entities[1]).not.toHaveProperty("proper");
+  expect(parsed.entities[1]).not.toHaveProperty("article");
+  expect(parse({}, lantern).spaces[0]).not.toHaveProperty("proper");
+  for (const [space, entity, field] of [
+    [{ proper: false }, lantern, "spaces[0].proper"],
+    [{}, { ...lantern, article: " " }, "entities[0].article"],
+    [{}, { ...lantern, article: " a" }, "entities[0].article"],
+    [{}, { ...lantern, proper: true }, "entities[0].article"],
+  ] as const) {
+    expect(() => parse(space, entity)).toThrowError(
+      expect.objectContaining({ code: "INVALID_POLICY", path: `visitorPolicy.${field}` }),
+    );
+  }
+});
+
 it("binds cave guards and fixed decisions to the visitor map and distinct item roles", () => {
   const spaces = [
     {

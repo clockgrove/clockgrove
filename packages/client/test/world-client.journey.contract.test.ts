@@ -481,6 +481,36 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     );
 });
 
+it("decodes how each name reads: proper, with an article, or undeclared", () => {
+  const marta = { id: "marta", name: "Marta", kind: "inhabitant", proper: true };
+  const lamp = { id: "lamp", name: "lamp", description: "Brass.", article: "a" };
+  const rope = { id: "rope", name: "rope", description: "Frayed." };
+  const exit = { name: "north", destination: "Bell Hall", destinationArticle: "the" };
+  const look = { ok: true, name: "Cave", description: "Dark.", exits: [exit], entities: [lamp] };
+  const base = { gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing" };
+  const answer = decodePrivateGameAnswer({
+    ...{ ...base, look: { ...look, proper: true }, light: "lantern", people: [marta] },
+    ...{ inventory: [rope, lamp], found: [{ id: "rope", name: "rope" }] },
+  });
+  expect(answer.people).toEqual([marta]);
+  expect(answer.look).toMatchObject({ proper: true, exits: [exit], entities: [lamp] });
+  expect(answer.inventory).toEqual([rope, lamp]);
+  expect(answer.inventory[0]).not.toHaveProperty("proper");
+  expect(answer.inventory[0]).not.toHaveProperty("article");
+  expect(answer.found?.[0]).toEqual({ id: "rope", name: "rope" });
+  const people = (person: object) => ({
+    ...base,
+    look,
+    light: "lantern",
+    inventory: [],
+    people: [person],
+  });
+  for (const wrong of [{ proper: false }, { article: 1 }])
+    expect(() =>
+      decodePrivateGameAnswer(people({ id: "marta", name: "Marta", kind: "inhabitant", ...wrong })),
+    ).toThrow(ContractDecodeError);
+});
+
 it("decodes a shared board's recall action, common score, credit and burning lanterns", () => {
   expect(decodePrivateGameAction({ kind: "recall", objectId: "bellwater.lantern" })).toEqual({
     kind: "recall",
