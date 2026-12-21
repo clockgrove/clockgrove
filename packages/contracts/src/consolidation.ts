@@ -332,6 +332,8 @@ export interface ConsolidationClaimCheck {
   readonly index: number;
   /** The entry text judged. */
   readonly text: string;
+  /** Present on a field guide's entries: the job keeps the guide's read restriction even when it fails. */
+  readonly guide?: true;
   readonly modelAlias: string;
   /** `none` when no decision model was configured. */
   readonly model: string;

@@ -54,7 +54,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript evaluation has no declaration file.
 } from "../../../scripts/eval-consolidation.mjs";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
-import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import { type DecisionRecorder, gatewayShadowDecider } from "../src/decision-shadow.js";
 import {
   authorization,
   type JournalDatabase,
@@ -181,6 +181,7 @@ async function world(
   script: readonly ScriptedDecisionStep[] = [SUPPORTS, SUPPORTS],
   store: (client: PostgreSqlClient) => ConsolidationStore = (client) =>
     new PostgreSqlConsolidationStore(client),
+  record?: DecisionRecorder,
 ) {
   const database = await openJournalDatabase(1);
   await seed(database);
@@ -196,7 +197,11 @@ async function world(
   });
   const ports: ConsolidationPorts = {
     store: store(database.clients[0]!),
-    decider: gatewayShadowDecider(gateway, { tenantId: TENANT, worldId: WORLD, actorId: KEEPER }),
+    decider: gatewayShadowDecider(
+      gateway,
+      { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
+      record,
+    ),
     policy: DEFAULT_CONSOLIDATION_POLICY,
     beliefPolicy: DEFAULT_BELIEF_POLICY,
   };
@@ -424,8 +429,9 @@ describe("consolidation jobs over PostgreSQL", () => {
         expect(
           (await runConsolidation(malicious, scopes[2]!, opened.job.consolidationId)).state,
         ).toBe("failed");
+        // A cite outside the frozen shared manifest keeps its typed refusal (issue 1758).
         expect((await shared.store.read(scopes[2]!, opened.job.consolidationId))!.reason).toBe(
-          "consolidation-model-failed",
+          "consolidation-uncited-source",
         );
       }
       expect(provider.calls).toHaveLength(5);
@@ -1179,6 +1185,27 @@ describe("consolidation jobs over PostgreSQL", () => {
         { text: entries[2]!, cites: ["episode-event-3"] },
       ],
     };
+    /** Job rows a member of the keeper's space admitting private cognition can see. */
+    async function readerJobs(database: JournalDatabase) {
+      await database.truth(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a','principal-j-a','member-claim-reader','persona-claim-reader','{}','{}','{"version":1,"allowedCategories":["public_scene","private_cognition"]}',now())`);
+      return withClientTransaction(
+        database.clients[0]!,
+        {
+          authorization: {
+            ...authorization("a", ["public_scene", "private_cognition"]),
+            tenantId: decodeOpaqueId(TENANT, "TenantId"),
+            principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+          },
+        },
+        async () =>
+          (
+            await database.clients[0]!.query(
+              "SELECT claim_checks FROM clockgrove.consolidation_jobs",
+            )
+          ).rows.length,
+      );
+    }
     /** Runs one job through the scripted consolidation route with `script` as the claim decider. */
     async function summarized(
       script: readonly ScriptedDecisionStep[],
@@ -1190,18 +1217,35 @@ describe("consolidation jobs over PostgreSQL", () => {
         provider: ScriptedModelProvider;
         id: string;
         state: string;
+        recorded: readonly string[];
       }) => Promise<void>,
-      withoutDecider = false,
+      options: {
+        withoutDecider?: boolean;
+        reply?: object;
+        kind?: "summary" | "field-guide";
+        maxDecisions?: number;
+      } = {},
     ) {
-      const { database, ports: base, decider } = await world(script);
-      const ports = withoutDecider ? { ...base, decider: undefined } : base;
+      const recorded: string[] = [];
+      const {
+        database,
+        ports: world_,
+        decider,
+      } = await world(script, undefined, async (request) => {
+        recorded.push(request.callId);
+      });
+      const base =
+        options.maxDecisions === undefined
+          ? world_
+          : { ...world_, policy: { ...world_.policy, maxDecisions: options.maxDecisions } };
+      const ports = options.withoutDecider ? { ...base, decider: undefined } : base;
       try {
         const alias = productionAliases("consolidation.summary", "unused")[0]!;
         const provider = new ScriptedModelProvider({
           [alias.routes[0]!.id]: [
             {
               kind: "reply",
-              chunks: [JSON.stringify(proposal)],
+              chunks: [JSON.stringify(options.reply ?? proposal)],
               inputTokens: 100,
               outputTokens: 100,
             },
@@ -1218,12 +1262,12 @@ describe("consolidation jobs over PostgreSQL", () => {
           summarize: consolidationSummaryRoute(
             gateway,
             { tenantId: TENANT, worldId: WORLD, actorId: KEEPER },
-            "summary",
+            options.kind ?? "summary",
           ),
         };
         const id = await openJob(generated, 4000);
         const { state } = await runConsolidation(generated, scope, id);
-        await check({ database, ports, generated, decider, provider, id, state });
+        await check({ database, ports, generated, decider, provider, id, state, recorded });
       } finally {
         await database.close();
       }
@@ -1299,6 +1343,8 @@ describe("consolidation jobs over PostgreSQL", () => {
         expect(
           await database.truth("SELECT count(*) FROM clockgrove.actor_document_versions"),
         ).toBe("0");
+        // A refused summary's job stays readable to an eligible private-cognition reader.
+        expect(await readerJobs(database)).toBe(1);
       },
     );
     // A failed call (a route fault, then an exhausted script) and no decision model at all each
@@ -1321,9 +1367,80 @@ describe("consolidation jobs over PostgreSQL", () => {
             'Stevie ate at the bowl around 3 p.m. and left. [event:episode-event-1]\nMara said "Stop!" and ran. [event:episode-event-2]\nDr. Fox arrived. [event:episode-event-3]',
           );
         },
-        withoutDecider,
+        { withoutDecider },
       );
-  }, 60_000);
+    // Acceptance 3 through the job: a malformed entry or a cite outside the frozen manifest
+    // refuses the generated proposal as consolidation-uncited-source, before any claim pick.
+    for (const bad of [
+      { text: "Stevie ate [at the bowl].", cites: ["episode-event-1"] },
+      { text: "Dr. Fox arrived.", cites: ["foreign-private-event"] },
+    ])
+      await summarized(
+        [SUPPORTS, SUPPORTS, ONE_CLAIM, ONE_CLAIM, ONE_CLAIM],
+        async ({ database, ports, decider, id, state }) => {
+          expect(state).toBe("failed");
+          const job = (await ports.store.read(scope, id))!;
+          expect([job.failedStep, job.reason]).toEqual(["decide", "consolidation-uncited-source"]);
+          expect(job.claimChecks).toBeNull();
+          expect(decider.calls).toHaveLength(2);
+          expect(
+            await database.truth("SELECT count(*) FROM clockgrove.actor_document_versions"),
+          ).toBe("0");
+        },
+        { reply: { sentences: [...proposal.sentences, bad] } },
+      );
+    // The claim picks share the decision allocation with the evidence picks: with three picks
+    // allowed, two evidence picks leave one claim pick and the rest rest on the exact checks.
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, SEVERAL_CLAIMS, SEVERAL_CLAIMS],
+      async ({ ports, decider, id, state }) => {
+        expect(state).toBe("committed");
+        const job = (await ports.store.read(scope, id))!;
+        expect(job.claimChecks?.map((check) => [check.status, check.applied, check.cause])).toEqual(
+          [
+            ["picked", "one-claim", "one-claim"],
+            ["cant-tell", null, "decision-budget-spent"],
+            ["cant-tell", null, "decision-budget-spent"],
+          ],
+        );
+        expect(decider.calls).toHaveLength(3);
+      },
+      { maxDecisions: 3 },
+    );
+    // A refused field guide keeps its read restriction on the failed job, and its draft text is
+    // never written to the decision evidence that model-call search shows.
+    const guideReply = {
+      guide: {
+        title: "Visiting the bowl",
+        audience: { kind: "actor", actorId: KEEPER },
+        changes: { what: "First edition", why: "Recent episodes" },
+      },
+      sentences: proposal.sentences.map((sentence) => ({
+        ...sentence,
+        confidence: 7500,
+        limits: "Only in the afternoon",
+      })),
+    };
+    await summarized(
+      [SUPPORTS, SUPPORTS, ONE_CLAIM, SEVERAL_CLAIMS, ONE_CLAIM],
+      async ({ database, ports, id, state, recorded }) => {
+        expect(state).toBe("failed");
+        const job = (await ports.store.read(scope, id))!;
+        expect([job.reason, job.summary]).toEqual(["consolidation-compound-claim", null]);
+        expect(job.claimChecks?.map((check) => [check.guide, check.applied])).toEqual([
+          [true, "one-claim"],
+          [true, "several-claims"],
+          [true, "one-claim"],
+        ]);
+        expect(recorded).toEqual(
+          [`${id}:0`, `${id}:1`].map((callId) => expect.stringContaining(callId)),
+        );
+        // The same eligible reader cannot see the refused guide's job.
+        expect(await readerJobs(database)).toBe(0);
+      },
+      { reply: guideReply, kind: "field-guide" },
+    );
+  }, 120_000);
 
   it("withdraws deleted-input summaries immediately and rebuilds every head through recoverable jobs", async () => {
     const { database, ports } = await world();
@@ -1797,6 +1914,9 @@ describe("consolidation jobs over PostgreSQL", () => {
         ["Forged.", "The keeper ate a snack."],
         [`${bracketed} [event:episode-event-1]`, bracketed],
         [`${lineBreak} [event:episode-event-1]`, lineBreak],
+        // Whitespace-only and padded entries fail here as in citedSummaryContent (String.trim).
+        ["\t [event:episode-event-1]", "\t"],
+        ["\u00a0Dr. Fox arrived. [event:episode-event-1]", "\u00a0Dr. Fox arrived."],
       ]) {
         await expect(
           withClientTransaction(database.clients[0]!, { authorization: auth }, () =>

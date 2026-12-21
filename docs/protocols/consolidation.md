@@ -302,11 +302,23 @@ never change afterwards.
 An applied `several-claims` answer fails the job at decide with `consolidation-compound-claim`.
 Without a usable answer no label applies, and the entry stands on its exact checks alone. That
 covers no decision model, an abstention, an unknown label, a confidence below the threshold, a
-failed call and a spent budget. Unlike an evidence decision, a failed single-claim call does not fail
-the job. Answers are not checkpointed one by one: like the summary call before them, an interrupted
+failed call and a spent budget. Single-claim picks share the decision allocation with evidence
+picks: once the evidence decisions and earlier entries reach `maxDecisions` picks (the quarter of
+the reservation the decider is given), the remaining entries record `cant-tell` with cause
+`decision-budget-spent` and ask no model. Unlike an evidence decision, a failed single-claim call
+does not fail the job. Answers are not checkpointed one by one: like the summary call before them, an interrupted
 decide step asks again. There is at most one call per entry, and the summary's byte limits bound
 the entries. Commit and replay re-apply the recorded answers; replay makes no model call.
 Direct adoption through `PostgreSqlActorDocuments.summarize` applies the exact checks only.
+PostgreSQL adoption applies the same exact checks; an entry with leading or trailing whitespace of
+any kind (a tab-only entry, say) is refused there as in the application.
+
+A field guide's entries are judged the same way, with two restrictions that keep the draft
+private. Each answer records `guide: true`, and the `field_guide_job_private` read policy hides a
+job whose summary or claim checks are a guide's from every principal but the world system, so a
+refused guide stays private though its summary is never recorded. Its single-claim requests are
+not written to decision evidence (`withholdEvidence`), so model-call search never shows the draft
+to evidence readers.
 
 The commit transaction adopts the recorded summary through the governed document gate after
 checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set

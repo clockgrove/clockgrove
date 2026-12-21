@@ -2414,7 +2414,8 @@ CREATE POLICY field_guide_private ON clockgrove.actor_documents AS RESTRICTIVE F
 CREATE POLICY field_guide_version_private ON clockgrove.actor_document_versions AS RESTRICTIVE FOR SELECT USING (
  NOT coalesce(summary_evidence ? 'guide',false) OR clockgrove.runtime_principal_id()='system:world:'||world_id);
 CREATE POLICY field_guide_job_private ON clockgrove.consolidation_jobs AS RESTRICTIVE FOR SELECT USING (
- NOT coalesce(summary ? 'guide',false) OR clockgrove.runtime_principal_id()='system:world:'||world_id);
+ NOT (coalesce(summary ? 'guide',false) OR coalesce(claim_checks @> '[{"guide":true}]'::jsonb,false))
+ OR clockgrove.runtime_principal_id()='system:world:'||world_id);
 
 -- Only the scoped world adoption writer can check these immutable operator records. A caller
 -- receives one boolean for its entire citation list; the decision payload stays private.

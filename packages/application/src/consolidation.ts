@@ -574,6 +574,8 @@ async function judgeClaim(
   callId: string,
   index: number,
   text: string,
+  guide: boolean,
+  spent: boolean,
 ): Promise<ConsolidationClaimCheck> {
   const { policy, decider } = ports;
   const base = {
@@ -581,6 +583,7 @@ async function judgeClaim(
     callId,
     index,
     text,
+    ...(guide ? { guide: true as const } : {}),
     modelAlias: policy.modelAlias,
     confidenceThreshold: policy.confidenceThreshold,
   } as const;
@@ -599,6 +602,14 @@ async function judgeClaim(
       status: "cant-tell",
       cause: "no-decision-model",
     };
+  if (spent)
+    return {
+      ...base,
+      ...unanswered,
+      model: "none",
+      status: "cant-tell",
+      cause: "decision-budget-spent",
+    };
   let result: Awaited<ReturnType<ShadowDecider["pick"]>>;
   try {
     result = await decider.pick({
@@ -608,6 +619,9 @@ async function judgeClaim(
       state: `Entry: ${JSON.stringify(text)}`,
       options: CLAIM_OPTIONS,
       instructions: CLAIM_INSTRUCTIONS,
+      // A field guide is readable by the world system only; its draft text stays out of the
+      // decision evidence that model-call search shows to evidence readers.
+      ...(guide ? { withholdEvidence: true } : {}),
     });
   } catch {
     return { ...base, ...unanswered, model: "none", status: "failed", cause: "model-failed" };
@@ -757,9 +771,18 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
                 ]),
               ),
       });
-      citedSummaryContent(summary, manifest);
     } catch {
       await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      return;
+    }
+    try {
+      citedSummaryContent(summary, manifest);
+    } catch (error) {
+      // A malformed entry or a cite outside the frozen manifest keeps its typed refusal; an
+      // oversized document stays a model failure.
+      const code =
+        error instanceof ConsolidationRefusal ? error.code : "consolidation-model-failed";
+      await store.fail({ ...job, decisions }, "decide", code);
       return;
     }
   }
@@ -767,9 +790,19 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   if (summary !== undefined) {
     if ((await store.read(job, job.consolidationId))?.state !== "manifested") return;
     claimChecks = [];
+    const guide = "guide" in summary;
+    // The single-claim picks share the decision allocation (maxDecisions picks, a quarter of the
+    // job reservation) with the evidence picks; past it, an entry rests on the exact checks.
     for (const [index, sentence] of summary.sentences.entries())
       claimChecks.push(
-        await judgeClaim(ports, `${job.consolidationId}:claim:${index}`, index, sentence.text),
+        await judgeClaim(
+          ports,
+          `${job.consolidationId}:claim:${index}`,
+          index,
+          sentence.text,
+          guide,
+          decisions.length + index >= policy.maxDecisions,
+        ),
       );
     try {
       checkClaimAnswers(claimChecks);
