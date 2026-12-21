@@ -40,7 +40,7 @@ export function guestRecap(
   game: Game,
   rules: PrivateGameDefinition["policy"]["game"],
   turns: Map<number, GameAnswer>,
-) {
+): object {
   const current = game.read();
   // Authored goal text may name treasure the guest has not discovered.
   const win = rules?.win;

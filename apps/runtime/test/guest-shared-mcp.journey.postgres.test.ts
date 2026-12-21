@@ -6,6 +6,12 @@ import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import {
+  decodeBrowserScope,
+  decodeVisitorReceipt,
+  type VisitorAction,
+  visitorRequest,
+} from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
@@ -215,10 +221,10 @@ it("lets guests with no account play beside each other in a shared world that al
 
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
-  const post = (path: string, body: unknown) =>
+  const post = (path: string, body: unknown, token = a.token) =>
     fetch(`${world.origin}${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${a.token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   // The shared space's scope the guest token was issued for, as the world's guest route names it.
@@ -262,10 +268,23 @@ it("lets guests with no account play beside each other in a shared world that al
   const mover = (await call("shared_join")).value;
   const speaker = (await call("shared_join")).value;
   const away = (await call("shared_join")).value;
+  // Generate background traffic through visitor commands without a look and feed read per act.
+  const visitor = async (token: string) => {
+    const identity = (await (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token)
+    ).json()) as Record<string, string>;
+    return async (action: VisitorAction) => {
+      const { body } = visitorRequest(decodeBrowserScope(scope), identity, action);
+      const response = await post("/v1/runtime/commands", body, token);
+      identity.partitionRevision = decodeVisitorReceipt(await response.json()).revision;
+    };
+  };
+  const move = await visitor(mover.token);
+  const say = await visitor(speaker.token);
   const expected: { category: string; text: string }[] = [];
   for (let step = 0; step < 40; step++) {
     const north = step % 2 === 0;
-    await call("shared_go", { token: mover.token, exit: north ? "north" : "south" });
+    await move({ kind: "move", exit: north ? "north" : "south" });
     expected.push({
       category: "movement",
       text: `${mover.personaId} ${north ? "left" : "moved into"} beacon.hall.`,
@@ -284,7 +303,7 @@ it("lets guests with no account play beside each other in a shared world that al
         text: `${speaker.personaId} whispered: ${whisperText}`,
       });
     }
-    await call("shared_say", { token: speaker.token, text: `Nearby ${line}` });
+    await say({ kind: "say", text: `Nearby ${line}` });
     expected.push({ category: "say", text: `${speaker.personaId} said: Nearby ${line}` });
   }
   const newcomers = new Set<string>();

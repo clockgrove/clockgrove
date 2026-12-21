@@ -83,32 +83,27 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
-tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games offer stateless guest tools
+on both versions. Bearerless `POST /mcp` never challenges (other methods 405). Origin checks
+and one IP-budget unit apply. Bearers and owner calls require authentication.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+- `start_game {}` posts to `/v1/private-games` for `{gameId,token,opening?,answer}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
-  Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
-  Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
+- `look {gameId,token}` reads `GET .../{gameId}/look` for `{answer,place,exits,things,people?,actions}`.
+  Place/exits supply `{id,name,description}` (move by exit id), reachable things
+  `{id,name,description,carried}` even in darkness, cave people `{id,name}`.
+  Available actions ignore assist settings.
+- `act {gameId,token,action}` requires current thing/person ids (`unknown-id` otherwise).
   Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
-  Returns the next answer with world text or `refusal:{code, reason}`.
+  Returns world text or `refusal:{code,reason}` in the next answer.
 
-Three reads take the same `gameId` and `token` without advancing the turn or changing the journal.
+Read with `{gameId,token}` without changing turn or journal.
 
-- `recap` gives `place`, `carried`, `score`, `maximumScore` where applicable, `goals` and
-  recent `answers` with `position` and `kind`.
-- `why` takes a one-based `event` position from the player's record for its perceived cause chain,
-  returned as `chain` (selected event first, with `position` and `kind` on each entry).
-  Alternatively pass `topic` equal to `refusal` (default, last `refusal`) or `score`
-  (`points` with `cause`, `event` and `chain` explaining what earned the score).
-- `hint` previews the game's hint. Request `level` equal to `nudge` (default), then `pointer`,
-  then `answer` as the player asks for more help. Returns `hint` with `text` and `level` or a
-  `refusal`. This explicit request opts into one preview even when assists are off. It respects
-  the game's disabled hint policy and does not spend points.
+- `recap` returns `{place,carried,score,maximumScore?,goals,answers}` with recent answers by position.
+- `why` takes one-based `event` for the perceived `chain` (selected event first),
+  or `topic` of `refusal` (default, last refusal) or `score` (points with causes).
+- `hint` previews `{hint:{level,text}}` or `{refusal}`. Escalate `level` from `nudge` (default)
+  through `pointer` to `answer`. Each free preview overrides assists-off but respects disabled hints.
 
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
@@ -124,24 +119,24 @@ enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world t
 
 ## Guest shared play
 
-Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
-`sharedGuests: true`. By default every shared tool refuses
-"This world does not let guests join its shared space."
+Enable bearerless [visitor play](../../packages/world-pack-sdk/docs/visitors.md) with
+`sharedGuests: true`. Default refusal is "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived, items}`.
-With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived, items}`. `shared_look` lists place, exits, things,
-people and `actions` by id. Outcomes include `committed` with journaled `text`,
-`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
-otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`. Alongside that text, `items` carries
-each perception in engine order with `category`, `text` and `eventIds`. On rejoin the host leads
-with what matters to the player and cites those ids. The world does no ranking or model call.
-Use `shared_open {token, eventIds}` with an item's ids to read its perceived events and their
-recorded causes without consuming later perceptions. Each entry in `events` has `eventId`,
-`category`, `text` and `why` with `reasonCode`, `modality` and `causes`. Unknown and unperceived
-ids are omitted alike.
+`shared_join {token?}` joins/resumes with `{token,personaId,look,perceived,items}`.
+Include `token` thereafter.
+
+- `shared_look` lists place, exits, things, people and actions by id.
+- `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId,text}` and `shared_wait`
+  return `{outcome,look,perceived,items}`. Outcomes include `committed` (journaled text),
+  `refused` (code, reason) and `pending` (signed retry after three 5xx responses).
+- `shared_retry {retry}` accepts only that guest's exact command for five minutes (else `invalid-retry`).
+- `shared_open {eventIds}` returns an item's perceived `events` with
+  `{eventId,category,text,why:{reasonCode,modality,causes}}`, omitting unknown/unperceived
+  ids without consuming new perceptions.
+
+`perceived` reports [scene perceptions](scene-protocol.md) since last call, unread on pending/refusal.
+`items` preserves engine order with `{category,text,eventIds}`. On rejoin the host leads with
+what matters to this player and cites those ids. The world neither ranks nor calls a model.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
 persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
@@ -151,30 +146,30 @@ and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Token authentication
 
-`/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
-through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
-map to an existing identity link; nothing here enrolls, links or grants. A refused token, or a
-missing one outside [guest play](#guest-play), answers 401 with
+Like `/v1/*`, `/mcp` verifies `Authorization: Bearer <token>` (issuer, audience, expiry,
+signature) through `apps/runtime/src/trusted-issuers.ts`. Issuer/subject must already link to
+a principal. No enrollment, linking or grants. Invalid tokens or missing credentials outside
+[guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource`. It names the resource (`RUNTIME_ORIGIN` + `/mcp`) and the
-world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
-The engine checks no OAuth scope; it authorizes the mapped principal itself.
+RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-protected-resource` names `RUNTIME_ORIGIN/mcp` and trusted OIDC
+`authorization_servers`, excluding shared-key/test issuers. Authorization checks the mapped
+principal independently of OAuth scope.
 
-Tokens are never stored. Access ends when the issuer stops issuing, or the principal, membership or
-identity link is revoked: the next exchange is refused. A browser is admitted only from the
-runtime's own origin or a `CLIENT_ORIGINS` entry; a native client sending no `Origin`, on its token.
+Tokens are never stored. Each exchange checks issuer availability, principal, membership and identity link
+for revocation. Browsers require runtime origin or `CLIENT_ORIGINS`. Native clients without
+`Origin` authenticate by token.
 
 ### Real path and attacks
 
 | Proof | Covers |
 | --- | --- |
-| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
+| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Worker, PostgreSQL, SDK client. Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
-| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker, no token, both protocol versions: guest tools, caves won by `look` ids, isolated guests, owner tools refused. |
-| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world, no token: guests see, hear and whisper, move and resume; limits, another actor and a world without the opt-in are refused. |
+| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted bearerless Worker, both versions. Cave wins by `look` ids, isolated guests, owner tools refused. |
+| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local bearerless guests observe, whisper, move and resume. Limits, impersonation and opt-in enforced. |
 
 ## Remote MCP installation
 
