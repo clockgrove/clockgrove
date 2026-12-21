@@ -2,9 +2,11 @@ import type { RecallDecider, TurnFiber } from "@clockgrove/application";
 import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
+  DecisionResponseFailure,
   decisionAlias,
   decisionAliasThroughGateway,
   InMemoryModelBudget,
+  ProviderFailure,
 } from "@clockgrove/model-gateway";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
@@ -46,6 +48,27 @@ function optionText(text: string): string {
 }
 
 /**
+ * A reply answering a question the call did not ask is malformed: the recall menu is closed, so a
+ * pick naming any key off it refuses the whole decision instead of being projected away.
+ */
+function closedMenu(adapter: DecisionAdapter): DecisionAdapter {
+  return {
+    ...(adapter.scripted ? { scripted: true as const } : {}),
+    async decide(call) {
+      const reply = await adapter.decide(call);
+      const asked = new Set(Object.keys(call.questions ?? {}));
+      if (Object.keys(reply.answers ?? {}).some((name) => !asked.has(name)))
+        throw new DecisionResponseFailure(
+          new ProviderFailure("unavailable", null, false),
+          reply.responseModel,
+          reply.answer,
+        );
+      return reply;
+    },
+  };
+}
+
+/**
  * The turn's recall decider (issue 1753): one decision call choosing, among the memories that
  * overflow the turn's budget, those that bear on what the person just said. It goes through the
  * world's chosen model gateway and its credential only, and asks the turn's usage admission right
@@ -76,7 +99,7 @@ export function recallDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+      [alias.route.provider]: closedMenu(adapter ?? new AiSdkDecisionAdapter(choice.credentials)),
     },
     budget: new InMemoryModelBudget(() => MAX_COST_MICROUSD),
     accounting: featureAccounting(connect, fiber.scope, "memory-recall"),
