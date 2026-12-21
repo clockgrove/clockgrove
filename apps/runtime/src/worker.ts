@@ -1574,12 +1574,13 @@ export class RuntimeWorker {
     kind: "look" | "visitorMap" | "visitorContext" | "guestPerceptions" | "visitorEvents",
   ): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
-      const input = (await request.json()) as import("./guest-perceptions.js").VisitorEventQuery & {
-        scope: unknown;
-      };
+      let input!: import("./guest-perceptions.js").VisitorEventQuery & { scope: unknown };
+      const identified = await this.authenticator.identifyWith(request, async () => {
+        input = (await request.json()) as typeof input;
+        return kind === "visitorEvents" ? input?.scope : input;
+      });
       const { version: _version, ...scope } = decodeObservationRequest(
-        kind === "visitorEvents" ? input?.scope : input,
+        kind === "visitorEvents" ? input.scope : input,
       );
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...scope, ...metadata };
