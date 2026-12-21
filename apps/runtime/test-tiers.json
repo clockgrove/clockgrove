@@ -1383,6 +1383,11 @@
     "seconds": 6.5,
     "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
   },
+  "test/readable-embedding.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A journaled food offer reaches the memory embedder with the scene sentence and installed labels"
+  },
   "test/vector-production.postgres.test.ts": {
     "tier": 0,
     "seconds": 3,
