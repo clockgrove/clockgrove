@@ -122,12 +122,15 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
         }),
       });
       expect(decodeCanonicalNode(result)).toMatchObject({ outcome: "committed" });
-      const readThroughEventId = `${commandId}:event:0`;
+      const readThroughEventId = `${commandId}:event:2`;
       expect((await post(world, "away-summary")).readThroughEventId).toBe(readThroughEventId);
       await post(world, "away-summary/read", { version: 1, ...scope, readThroughEventId });
       const before = await snapshot(world, ids);
       expect(before.summary.items).toEqual([]);
-      expect(JSON.stringify(before.feed)).toContain(readThroughEventId);
+      expect(before.feed).toMatchObject([
+        { sourceEventIds: [readThroughEventId], text: "It is raining." },
+      ]);
+      expect(before.games[0]?.journal.journal.length).toBeGreaterThan(1);
       expect(before.games[0]?.current.turn).toBe(1);
       return { ids, before };
     });
