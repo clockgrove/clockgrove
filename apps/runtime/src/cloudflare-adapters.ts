@@ -153,6 +153,7 @@ import {
   type PreparedResponder,
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
+  type SceneReferrer,
   standingOf,
 } from "./actor-model.js";
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
@@ -278,6 +279,7 @@ import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { collectSceneCues, type SceneCueHint } from "./scene-cues.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
+import { sceneReferenceDecider, sceneReferrer } from "./scene-reference.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -2447,6 +2449,21 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       recordDecision,
     );
   }
+  /** The `scene.reference` decision for a talk turn's digest (issue 1754); none without a key. */
+  protected sceneReferrer(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string | undefined,
+  ): SceneReferrer | undefined {
+    if (actorId === undefined) return undefined;
+    const decider = sceneReferenceDecider(
+      this.modelBindings(),
+      scope,
+      { actorId, principalId: participant.principalId, personaId: participant.personaId },
+      this.shadowAccounting(),
+    );
+    return decider === undefined ? undefined : sceneReferrer(decider);
+  }
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
    * never suppress a referral, and the policy's per-call ceiling bounds the cost.
@@ -3829,7 +3846,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const context = this.#talkContexts.get(participant);
     return context === undefined
       ? undefined
-      : perceiveScene(this.environment, scope, context, focus);
+      : perceiveScene(
+          this.environment,
+          scope,
+          context,
+          focus,
+          this.sceneReferrer(scope, participant, focus?.actorId),
+        );
   };
 
   /** The production route when a key is bound, else the scripted fixture; both perceive the scene. */

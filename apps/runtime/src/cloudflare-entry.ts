@@ -120,9 +120,10 @@ import {
   actorContextSettings,
   actorGateway,
   actorModelConfiguration,
-  describeScene,
+  describeReferredScene,
   type PerceptionFocus,
   rankedEntities,
+  type SceneReferrer,
 } from "./actor-model.js";
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
@@ -812,35 +813,41 @@ export class TalkContexts {
  * What the actor perceives (issue 354): the entities of the member's authorized public scene the
  * actor itself perceives, ordered for the turn's message, read over this invocation's connection.
  */
-export function perceiveScene(
+export async function perceiveScene(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
   scope: BrowserScope,
   context: TrustedContext,
   focus?: PerceptionFocus,
+  refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
-    const { scene, stored } = await new PostgreSqlLivingSceneReader(
-      new PostgreSqlWorldOwnerReader(client),
-    ).observeCanonical(scope, context);
-    const { worldMembershipId, personaId } = context;
-    const visit =
-      focus?.actorId &&
-      worldMembershipId &&
-      personaId &&
-      context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
-        ? await currentVisitorTransition(
-            client,
-            worldAuthorization(context),
-            { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
-            stored.coveredHeadSequence,
-            focus.actorId,
-          ).catch((error: unknown) => {
-            if (error instanceof AuthorizationRefusedError) return null;
-            throw error;
-          })
-        : null;
-    return describeScene(scene, stored.document.state, focus, visit);
-  });
+  const { scene, state, visit } = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE?.connectionString ?? "",
+    async (client) => {
+      const { scene, stored } = await new PostgreSqlLivingSceneReader(
+        new PostgreSqlWorldOwnerReader(client),
+      ).observeCanonical(scope, context);
+      const { worldMembershipId, personaId } = context;
+      const visit =
+        focus?.actorId &&
+        worldMembershipId &&
+        personaId &&
+        context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
+          ? await currentVisitorTransition(
+              client,
+              worldAuthorization(context),
+              { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              stored.coveredHeadSequence,
+              focus.actorId,
+            ).catch((error: unknown) => {
+              if (error instanceof AuthorizationRefusedError) return null;
+              throw error;
+            })
+          : null;
+      return { scene, state: stored.document.state, visit };
+    },
+  );
+  // After the connection is released: the reference decision never holds one across a model call.
+  return describeReferredScene(scene, state, focus ?? {}, visit, refer);
 }
 
 /**
