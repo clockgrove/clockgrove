@@ -1,3 +1,4 @@
+import { deepStrictEqual } from "node:assert/strict";
 import { expect } from "vitest";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import {
@@ -201,26 +202,33 @@ export async function northStarOwnerRecovery(
     }[];
   };
   const json = async (query: string) => JSON.parse(await owner.sql(query));
+  const messageQuery = `SELECT json_agg(m ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'`;
   const snapshot = () =>
-    json(`SELECT jsonb_build_object(
-      'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
-      'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
-      'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r WHERE target_address->>'timelineId'='${owner.scope.timelineId}'),
+    json(`SELECT json_build_object(
+      'states',(SELECT json_agg(s ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
+      'events',(SELECT json_agg(e ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
+      'receipts',(SELECT json_agg(r ORDER BY command_id) FROM clockgrove.command_receipts r WHERE target_address->>'timelineId'='${owner.scope.timelineId}'),
       'modelAttempts',(SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'),
-      'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m), 'memories',(SELECT jsonb_agg(to_jsonb(c) ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
-      'session',(SELECT to_jsonb(s) FROM clockgrove.conversation_sessions s WHERE session_id='${sessionId}'), 'messages',(SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id='${sessionId}'), 'participants',(SELECT jsonb_agg(to_jsonb(p) ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
-      'effects',(SELECT jsonb_agg(to_jsonb(e) ORDER BY effect_id) FROM clockgrove.effect_intents e), 'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
+      'memberships',(SELECT json_agg(m ORDER BY membership_id) FROM clockgrove.world_memberships m), 'memories',(SELECT json_agg(c ORDER BY event_id) FROM clockgrove.cognitive_events c WHERE timeline_id='${owner.scope.timelineId}'),
+      'session',(SELECT row_to_json(s) FROM clockgrove.conversation_sessions s WHERE session_id='${sessionId}'), 'messages',(${messageQuery}), 'participants',(SELECT json_agg(p ORDER BY principal_id) FROM clockgrove.conversation_participants p WHERE session_id='${sessionId}'),
+      'effects',(SELECT json_agg(e ORDER BY effect_id) FROM clockgrove.effect_intents e), 'attempts',(SELECT json_agg(a ORDER BY effect_id,attempt_id) FROM clockgrove.effect_attempts a)
     )::text`) as Promise<Snapshot>;
   const history = (before: Snapshot, after: Snapshot, commands: string[] = []) => {
     const prior = new Set(before.receipts.map((row) => row.command_id));
     const additions = after.receipts.filter((row) => !prior.has(row.command_id));
     expect(additions.map((row) => row.command_id).sort()).toEqual([...commands].sort());
     expect(additions.map((row) => row.status)).toEqual(commands.map(() => "committed"));
-    expect(after.receipts.filter((row) => prior.has(row.command_id))).toEqual(before.receipts);
+    deepStrictEqual(
+      after.receipts.filter((row) => prior.has(row.command_id)),
+      before.receipts,
+    );
     const eventIds = additions.flatMap((row) => row.canonical_event_ids);
     const added = after.events.filter((row) => eventIds.includes(row.event_id));
     expect(added.map((row) => row.event_id).sort()).toEqual(eventIds.sort());
-    expect(after.events.filter((row) => !eventIds.includes(row.event_id))).toEqual(before.events);
+    deepStrictEqual(
+      after.events.filter((row) => !eventIds.includes(row.event_id)),
+      before.events,
+    );
   };
   const sessionRows = (value: Snapshot) =>
     (["session", "messages", "participants", "memberships"] as const).map((key) => value[key]);
@@ -241,7 +249,8 @@ export async function northStarOwnerRecovery(
   const preserved = async (before: Witness, commands: string[] = [], memoryIds: string[] = []) => {
     const [current, status] = await Promise.all([witness(), body("world-status")]);
     history(before[0], current[0], commands);
-    expect(current[0].memories.filter((row) => !memoryIds.includes(row.event_id))).toEqual(
+    deepStrictEqual(
+      current[0].memories.filter((row) => !memoryIds.includes(row.event_id)),
       before[0].memories,
     );
     const addedMemories = current[0].memories.filter((row) => memoryIds.includes(row.event_id));
@@ -339,7 +348,7 @@ export async function northStarOwnerRecovery(
     };
     const beforeStream = await snapshot();
     const beforeHistory = beforeStream.messages as Record<string, unknown>[];
-    const history = async () => (await snapshot()).messages as Record<string, unknown>[];
+    const history = () => json(messageQuery) as Promise<Record<string, unknown>[]>;
     const durable = ({ session, messages, modelAttempts, ...retained }: Snapshot) => retained;
     const preserved = async () => {
       const [current, currentTraces, currentCalls] = await Promise.all([
@@ -348,7 +357,7 @@ export async function northStarOwnerRecovery(
         researchCalls(),
         converge(),
       ]);
-      expect(durable(current)).toEqual(durable(beforeStream));
+      deepStrictEqual(durable(current), durable(beforeStream));
       expect(current.session).toMatchObject({ actor_id: "fixture.keeper", state: "active" });
       expect([currentTraces, currentCalls]).toEqual([traces, externalCalls]);
     };
