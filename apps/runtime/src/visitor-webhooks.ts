@@ -24,6 +24,16 @@ export function visitorWebhooks(
   subscriber: Subscriber,
 ): EventsOptions {
   let current: WebhookSubscriptionRecord | undefined;
+  let visitorCursor: string | null = null;
+  const authorize = (record: WebhookSubscriptionRecord, cursor: string | null) =>
+    readVisitorEvents(
+      (request) => application.fetch(request),
+      credential,
+      record.arguments as Record<string, string>,
+      record.name,
+      cursor,
+      1,
+    );
   const active = async (id: string) => {
     const record = await leases.get(id);
     return !current || current === record ? record : undefined;
@@ -37,19 +47,12 @@ export function visitorWebhooks(
       get: active,
       listByName: (name) => leases.listByName(name),
       async put(record) {
-        if (await leases.get(record.id)) {
-          // The SDK resumes a refresh without the initial check it runs on creation.
-          await readVisitorEvents(
-            (request) => application.fetch(request),
-            credential,
-            record.arguments as Record<string, string>,
-            record.name,
-            null,
-            1,
-          );
-        }
+        // Bind deliveries to the authorized membership and persona, including on renewal
+        // where the SDK skips the initial check.
+        const { cursor } = await authorize(record, null);
         await leases.put(record);
         current = record;
+        visitorCursor = cursor;
         application.retainWebhookLease?.(
           new Promise<void>((resolve) =>
             setTimeout(resolve, Math.max(0, record.expiresAt - now()) + 1000),
@@ -72,7 +75,16 @@ export function visitorWebhooks(
         !subscriber.clientOrigins?.has(target.origin)
       )
         return { error: "connection_refused" };
-      if (current && !(await active(current.id))) return { status: 410, body: "" };
+      // SDK verification precedes put. Queued deliveries may outlive the original check.
+      if (current) {
+        try {
+          await authorize(current, visitorCursor);
+        } catch {
+          return { status: 410, body: "" };
+        }
+        if (!(await active(current.id)) || current.expiresAt <= now())
+          return { status: 410, body: "" };
+      }
       const timeout = AbortSignal.timeout(5000);
       try {
         const response = await fetch(target, {

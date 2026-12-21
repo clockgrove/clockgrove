@@ -3,6 +3,7 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
+import { isGuestPrincipal } from "./guest-shared.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import {
   boundedWorldMcpBody,
@@ -49,7 +50,7 @@ export async function handleAdmittedWorldMcpRequest(
         body: body.text,
         signal: request.signal,
       }),
-      { principalId, clientOrigins },
+      isGuestPrincipal(principalId) ? undefined : { principalId, clientOrigins },
     );
   } catch (error) {
     if (error instanceof AuthenticationRefusedError) return refusal(401, "authentication_refused");

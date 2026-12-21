@@ -1,5 +1,7 @@
 import { WorldMcpAdmission } from "@clockgrove/application";
 import { PostgreSqlWorldMcpAdmission } from "@clockgrove/persistence";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect } from "vitest";
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import { handleAdmittedWorldMcpRequest } from "../src/world-mcp-admission.js";
@@ -113,6 +115,27 @@ fixtureIt(
       expect(await counters()).toBe("60|120");
       expect((await raw(catalog, "outsider-session-token")).status).toBe(200);
       expect(await counters()).toBe("60|120");
+      await owner.sql(
+        `INSERT INTO clockgrove_management.identity_links VALUES ('${TEST_ISSUER}', 'guest-subject', 'identity-runtime-guest', 'guest:admission', NULL)`,
+      );
+      const feed = new EventsClientExtension();
+      const guest = new Client(
+        { name: "guest-bearer", version: "1.0.0" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [feed] },
+      );
+      const token = await (await fixtureIssuer()).mint("guest-subject", { expiresIn: 3600 });
+      try {
+        await guest.connect(
+          new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
+            authProvider: { token: async () => token },
+            fetch: (url, init) => exchange(new Request(url, init)),
+          }),
+        );
+        const speech = (await feed.list()).events.find(({ name }) => name === "visitor.speech");
+        expect(speech?.delivery.toSorted()).toEqual(["poll", "push"]);
+      } finally {
+        await guest.close();
+      }
       const beforeRefusal = application.paths.length;
       expect(
         (
