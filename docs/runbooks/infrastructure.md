@@ -58,15 +58,15 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 ### Database upgrades
 
-`pnpm check` requires [numbered forward SQL and digests](database.md#schema-upgrades) alongside baseline edits and freezes releases. `pnpm run db:verify` compares upgraded schema, roles and grants against fresh installation.
+`pnpm check` freezes releases, pairing baseline changes with [numbered forward SQL and digests](database.md#schema-upgrades). `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.
 
-After role grants, `clockgrove_migrator` installs fresh baselines, leaves matching ones and upgrades older releases atomically in order, recording files in `clockgrove_release.schema_upgrades` and stamping the schema. Unrecognized stamps (including missing or newer versions) block isolation checks, provisioning and publication.
+After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies ordered upgrades, recording files in `clockgrove_release.schema_upgrades` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
 
 ### Disposable data
 
-Before applying, hosted deploys check pack id, version and content hash against the provisioning case. For changed content, bump the version or recreate disposable data. Offline `--plan` skips this check.
+Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` skips checks.
 
-Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` permits recreation on schema mismatch, even for recognized releases. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 
@@ -158,7 +158,7 @@ The deploy prints the cause, never secrets:
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
-| `the database already holds another clockgrove schema: …` | Unrecognized stamp | Choose a qualified candidate recognizing it. Investigate unregistered stamps. Never relabel or discard data |
+| `the database already holds another clockgrove schema: …` | Unrecognized stamp | Investigate. Choose a compatible qualified candidate. Never relabel/discard data |
 | `database locale` refusal | Wrong locale | Verify [locale](database.md#text-search-locale). Only recreate [disposable data](#disposable-data) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
@@ -275,13 +275,13 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 
 #### Database and publication timeouts
 
-Timeouts leave deployments `unknown`. Before redispatch, check remote completion.
+Verify remote completion before redispatch.
 
-- **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
-- **`database migrations`** Wait for session exit. Compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` against [releases](database.md#schema-upgrades). Inspect `clockgrove_release.schema_upgrades` where present. Commits survive publication failure. Retry the same candidate only with previous or target stamp after resolving errors.
-- **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
+- **`reviewed database-role grants`** Verify session exit (`pg_stat_activity`, `pg_locks`) and roles against `deployment-grants.sql`.
+- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` against [releases](database.md#schema-upgrades). Inspect `clockgrove_release.schema_upgrades` if present. Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
+- **`Wrangler Worker publication`** Check whether Wrangler uploaded or activated the version with release secret bindings. Routing remains pending.
 
-Migration, apply or publication failures yield `unknown`. Failed migrations preserve the schema. Read the first error.
+Migration/apply/publication failures, including timeouts, yield `unknown`. Failed migrations preserve schemas. Read the first error.
 
 ### Database roles
 

@@ -4,7 +4,7 @@ PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapsh
 
 ## Schema upgrades
 
-Pair each [baseline](../../db/schema) change with data-preserving, transaction-safe `db/migrations/N.sql` upgrading release N−1, including policies, ownership and grants. Leave transactions, tracking and stamping to deploy.
+Pair each [baseline](../../db/schema) change with data-preserving, transaction-safe `db/migrations/N.sql` upgrading release N−1, including policies, ownership and grants. Deploy handles transactions, tracking and stamping.
 
 Append `{"baseline":"…","upgrade":"…"}` to [releases.json](../../db/migrations/releases.json) at index N using these SHA-256 digests (upgrade null at zero).
 
@@ -13,11 +13,11 @@ Append `{"baseline":"…","upgrade":"…"}` to [releases.json](../../db/migratio
 sha256sum "db/migrations/$N.sql"
 ```
 
-`pnpm check` uses `origin/main` or `CONTRACT_BASE_COMMIT` to freeze released entries, verify digests and reject missing or edited upgrades. It parses each upgrade (≥1 PostgreSQL statement) without execution.
+`pnpm check` freezes releases against `origin/main` or `CONTRACT_BASE_COMMIT`, verifies digests, rejects missing or edited upgrades and parses (without executing) ≥1 PostgreSQL statement per upgrade.
 
-With full Git history, `pnpm run db:verify` upgrades the preceding released baseline and compares schema dumps and role metadata against fresh installation, covering tables, columns, types, constraints, indexes, functions, triggers, policies, roles, memberships and grants. Verify data preservation separately.
+With full Git history, `pnpm run db:verify` compares upgraded and fresh schema dumps and role metadata, covering tables, columns, types, constraints, indexes, functions, triggers, policies, roles, memberships and grants. Replay starts at the preceding release. Verify data preservation separately.
 
-[Deploy](infrastructure.md#database-upgrades) reads schema `clockgrove`’s `clockgrove baseline sha256:<digest>` comment. Pending SQL runs numerically, committing with the updated comment and each file’s number and SHA-256 in `clockgrove_release.schema_upgrades`. Fresh installations have empty histories. Matching stamps need no work.
+[Deploy](infrastructure.md#database-upgrades) reads `clockgrove`’s `clockgrove baseline sha256:<digest>` comment. Numbered SQL commits in order with the new comment and file numbers and SHA-256 digests in `clockgrove_release.schema_upgrades`. Fresh histories start empty. Matching stamps skip upgrades.
 
 ## Local prerequisites and isolation
 

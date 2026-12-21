@@ -18,6 +18,10 @@ const releases = JSON.parse(
 );
 const git = (...args) => execFileSync("git", args, { cwd: repositoryRoot });
 
+export function isShallowCheckout() {
+  return git("rev-parse", "--is-shallow-repository").toString().trim() === "true";
+}
+
 function releaseTree(version) {
   const base = baseCommit(repositoryRoot);
   assert(base, "missing schema comparison base");
@@ -35,10 +39,10 @@ function releaseTree(version) {
       return { tree: `${commit}:db/schema`, baseline };
     }
   }
-  // In shallow infra checkouts release zero survives as the exact prefix before
+  // In shallow infra checkouts release 3 survives as the exact prefix before
   // the tracking schema. The digest check below still covers every original byte.
-  if (version === 0 && git("rev-parse", "--is-shallow-repository").toString().trim() === "true")
-    return { tree: `${base}:db/schema`, baseline: releases[0].baseline, prefix: true };
+  if (version === 3 && isShallowCheckout())
+    return { tree: `${base}:db/schema`, baseline: releases[version].baseline, prefix: true };
   throw new Error("previous schema release unavailable, db:verify needs full Git history");
 }
 

@@ -8,7 +8,10 @@ import {
   scramVerifier,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
-import { installReleasedSchema } from "../../scripts/database/verify-releases.mjs";
+import {
+  installReleasedSchema,
+  isShallowCheckout,
+} from "../../scripts/database/verify-releases.mjs";
 import { ownedSubprocess } from "../../scripts/lib/subprocess.mjs";
 
 needsOwnDatabaseServer("logs in as clockgrove_migrator and installs an event trigger");
@@ -18,7 +21,8 @@ const releases = JSON.parse(
 
 it("rolls back a failed deploy, applies each pending release once and refuses an unknown version", async () => {
   await withDisposableDatabase(async ({ tools, environment }) => {
-    await installReleasedSchema(tools, environment);
+    const start = isShallowCheckout() ? 3 : 0;
+    await installReleasedSchema(tools, environment, start);
     const execute = (sql) => psql(tools, environment, sql);
     const query = async (sql) => (await psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
@@ -34,13 +38,13 @@ it("rolls back a failed deploy, applies each pending release once and refuses an
     const failed = await deploy();
     expect(failed.status).not.toBe(0);
     expect(failed.stderr).toContain("stamp refused");
-    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases[0].baseline}`);
+    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases[start].baseline}`);
     expect(await query("SELECT to_regclass('clockgrove_release.schema_upgrades') IS NULL")).toBe(
       "t",
     );
     await execute("DROP EVENT TRIGGER fail_stamp");
     const unknown = "f".repeat(64);
-    // Hold the deployment lock until the migrator has read release zero and queued behind us.
+    // Hold the deployment lock until the migrator has read the starting stamp and queued behind us.
     const concurrent = execute(`BEGIN;
       SELECT pg_advisory_xact_lock(hashtext('clockgrove_release.schema_upgrades'));
       DO $$ BEGIN
@@ -61,7 +65,7 @@ it("rolls back a failed deploy, applies each pending release once and refuses an
       `clockgrove schema changed during deployment: clockgrove baseline sha256:${unknown}`,
     );
     await execute(
-      `COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:${releases[0].baseline}'`,
+      `COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:${releases[start].baseline}'`,
     );
     for (const operation of ["upgrade", "redeploy"]) {
       const result = await deploy();
@@ -73,8 +77,8 @@ it("rolls back a failed deploy, applies each pending release once and refuses an
         ),
       ).toBe(
         releases
-          .slice(1)
-          .map(({ upgrade }, i) => `${i + 1}|${upgrade}`)
+          .slice(start + 1)
+          .map(({ upgrade }, i) => `${start + i + 1}|${upgrade}`)
           .join("\n"),
       );
     }
