@@ -380,7 +380,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         ["episode-x", 0, "1"],
         ["memory-x-branch", 0, "1"],
       ]);
-      expect(distant.manifestEntries.map(({sourceId,withheldBy}) => [sourceId,withheldBy])).toEqual([
+      expect(distant.manifestEntries?.map(({sourceId,withheldBy}) => [sourceId,withheldBy])).toEqual([
         ["episode-x",undefined],["memory-x-branch",undefined],["belief-x","hidden"]
       ]);
       const reader = { ...participant, principalId: decodeOpaqueId("principal-a2", "PrincipalId") };
@@ -603,7 +603,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         const policy = {actorId:"actor-x",withhold:[{id:"cloud-rule",kinds:["episode"],about:["cloud"]},{id:"hidden",kinds:["belief"]}]} as const;
         const result=await documents.retrieve(...args,items=>items,policy);
         if(result==="unavailable") throw new Error("testimony retrieval failed");
-        expect(result.manifestEntries.filter(item=>item.withheldBy==="cloud-rule")).toHaveLength(17);
+        expect(result.manifestEntries?.filter(item=>item.withheldBy==="cloud-rule")).toHaveLength(17);
         expect(result.candidates.map(item=>item.sourceId)).toEqual(["episode-x","memory-x-branch"]);
         const pages:string[]=[];
         const page = async (cursor?:string) => {

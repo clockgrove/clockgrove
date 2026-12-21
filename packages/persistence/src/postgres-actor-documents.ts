@@ -642,7 +642,7 @@ export class PostgreSqlActorDocuments {
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
         /** Ranked metadata, including exclusions, solely for the context manifest. */
-        readonly manifestEntries: readonly RankedMemoryCandidate[];
+        readonly manifestEntries?: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
       }
@@ -653,7 +653,7 @@ export class PostgreSqlActorDocuments {
       (scope) =>
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
     );
-    if (scopes.length === 0) return { candidates: [], manifestEntries: [], texts: new Map() };
+    if (scopes.length === 0) return { candidates: [], texts: new Map() };
     const bound = this.statementBound();
     const previousTimeout = await this.client.query("SHOW statement_timeout");
     let completed = false;
@@ -662,7 +662,7 @@ export class PostgreSqlActorDocuments {
       await bound();
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
-      if (access !== "readable") return { candidates: [], manifestEntries: [], texts: new Map() };
+      if (access !== "readable") return { candidates: [], texts: new Map() };
       let vectorUnavailable = false;
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
       if (this.embedQuery !== undefined) {
@@ -753,7 +753,7 @@ export class PostgreSqlActorDocuments {
       completed = true;
       return {
         candidates,
-        manifestEntries,
+        ...(manifestEntries.length > candidates.length ? { manifestEntries } : {}),
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
       };
