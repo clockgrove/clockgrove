@@ -125,6 +125,7 @@ function unlistedOperand(
     if (field === "kind" || field === "use" || field === "exit") continue;
     if (!things.has(value)) return value;
   }
+  return undefined;
 }
 
 type Fields = Record<string, unknown>;

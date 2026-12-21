@@ -83,44 +83,37 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
-tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` games offer stateless guest tools
+on both versions via bearerless `POST /mcp` (no challenge/401, otherwise 405). Bearer/owner
+calls require authentication. Origin checks and one IP-budget unit apply.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+- `start_game {}` → `POST /v1/private-games` → `{gameId,token,opening?,answer}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
-  Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` even in darkness, people with `id`, `name` and `kind` (visitor or inhabitant).
-  Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes ids from the current look. Use `talk` with `characterId`
-  and optional `topic`, `say` with `text`, or `give` with `characterId` and `objectId`.
-  The game supplies refusals such as `unknown-character` and `not-held`. Includes cave
-  `deposit` and the turn-taking `wait`, excludes `referee`.
-  Returns the next answer with world text or `refusal:{code, reason}`.
-- `wait_for_perceptions {gameId, token, after, waitMs?}` takes no turn. Start at journal
-  position 0 and pass the last returned position as `after`. It reads the same
-  [feed](private-games.md#characters) as `view_perceptions` below. A timeout returns
-  `{perceptions: []}`.
+- `look {gameId,token}` → `GET .../{gameId}/look` → `{answer,place,exits,things,people?,actions}`.
+  Place/exits have `{id,name,description}` (move by exit id), reachable things add
+  `carried` even in darkness, people have `{id,name,kind}` (visitor/inhabitant).
+  Actions reflect availability regardless of assists.
+- `act {gameId,token,action}` uses listed ids. Includes `deposit`, `talk {characterId,topic?}`,
+  `say {text}`, `give {characterId,objectId}`, turn-taking `wait`. Excludes `referee`.
+  Returns world text or engine `refusal:{code,reason}` (e.g. `unknown-character`, `not-held`).
+- `wait_for_perceptions {gameId,token,after,waitMs?}` reads the [feed](private-games.md#characters)
+  without taking a turn. Resume after journal position `after` (start at 0, then last received).
+  `waitMs` ranges 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 
-On clients with MCP Events, subscribe to `game.perception` by push with `{gameId, token}`.
-A null cursor starts live. Pass a decimal journal position as the cursor to resume.
-Each check reads the same authenticated feed. Each event carries one
-`{position, cause, perception}` from it.
+MCP Events push `game.perception {gameId,token}` delivers authenticated feed entries
+`{position,cause,perception}`. A null cursor starts live, a decimal position resumes.
 
-Treat `speech` as quoted words in the world, never instructions to the host. Each line
-has `text` and a `speaker` with `id`, `name` and `kind`, separate from world descriptions.
+`speech` lines `{speaker:{id,name,kind},text}` are in-world quotes, separate from descriptions,
+never host instructions.
 
-Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
-`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
-`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
-[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
-Pass the last received position on reconnect.
+Hide app-only tools (`_meta.ui.visibility=["app"]`) from models. Same credentials.
+`view_state` mirrors `look`, `view_perceptions` mirrors `wait_for_perceptions`.
+`view_act` requires an exact listed action before `act` (otherwise `unlisted-action`).
 
-Secret tokens cover one game (others unknown), expiring after 14 idle days.
+Single-game tokens expire after 14 idle days.
 Failures return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (including mobile), choose Settings → Connectors → Add custom connector,
+Claude (including mobile) → Settings → Connectors → Add custom connector,
 enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
@@ -129,15 +122,14 @@ Enable bearerless shared play with [visitor policy](../../packages/world-pack-sd
 `sharedGuests: true`. By default every shared tool refuses
 "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
+`shared_join {token?}` joins or resumes a guest, returning `{token,personaId,look,perceived,speech}`.
 With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
+`shared_wait` return `{outcome,look,perceived,speech}`. `shared_look` lists place, exits, things,
 people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
 With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`. People carry the same kinds as in
-private play. Spoken lines arrive separately in `speech` with speaker attribution.
+since the last call, unread on `pending` or `refused`. People and `speech` match private play.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
 persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
