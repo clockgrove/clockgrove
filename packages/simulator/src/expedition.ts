@@ -18,6 +18,7 @@ export interface ExpeditionState {
 export type ExpeditionAction =
   | `go ${string}`
   | `take ${string}`
+  | `take:${string}`
   | "light"
   | "extinguish"
   | "refill"
@@ -67,7 +68,6 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
   }
   const lampName = requireItem(home, lightId);
   const treasureName = requireItem(hazard, treasureId);
-  if (lampName === treasureName) throw new Error("Expedition items must have distinct names");
   // With static passage visibility the kernel's decisions are valid for every turn.
   const routes = new Map<SpaceId, Map<ExpeditionAction, SpaceId>>();
   const approaches = new Set<SpaceId>();
@@ -87,8 +87,25 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     throw new Error("The hazard needs one safe approach and a return passage");
   const drop = safe;
   const dropName = policy.spaces.find((space) => space.id === drop)!.name;
+  // The text callers' take commands, by name: one world with two such names has no text form.
   const takeLamp = `take ${lampName}` as const;
   const takeTreasure = `take ${treasureName}` as const;
+  /** The thing a typed `take:<id>` key names, by its id alone, or undefined for another key. */
+  const typedTake = (action: ExpeditionAction) =>
+    action === `take:${lightId}`
+      ? lightId
+      : action === `take:${treasureId}`
+        ? treasureId
+        : undefined;
+  /** The thing a take of either form selects: a typed key by its id, a text command by its name. */
+  const taken = (action: ExpeditionAction) =>
+    action.startsWith("take:")
+      ? typedTake(action)
+      : action === takeLamp
+        ? lightId
+        : action === takeTreasure
+          ? treasureId
+          : undefined;
   function initial(): ExpeditionState {
     return {
       place: home,
@@ -103,13 +120,17 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     };
   }
 
-  /** Available visitor commands, including exits even in darkness. */
-  function actions(state: ExpeditionState): readonly ExpeditionAction[] {
+  /**
+   * Available visitor commands, including exits even in darkness. `typed` offers each take as its
+   * typed key by id (`take:<id>`), for the structured private-game path, instead of by name.
+   */
+  function actions(state: ExpeditionState, typed = false): readonly ExpeditionAction[] {
     if (state.won) return [];
     const actions: ExpeditionAction[] = ["wait"];
     for (const exit of routes.get(state.place)!.keys()) actions.push(exit);
-    if (state.lamp === state.place) actions.push(takeLamp);
-    if (state.treasure === state.place && state.lit) actions.push(takeTreasure);
+    if (state.lamp === state.place) actions.push(typed ? `take:${lightId}` : takeLamp);
+    if (state.treasure === state.place && state.lit)
+      actions.push(typed ? `take:${treasureId}` : takeTreasure);
     if (state.lamp === "carried") {
       if (state.lit) actions.push("extinguish");
       else if (state.oil > 0) actions.push("light");
@@ -122,12 +143,13 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
 
   /** Preview one whole turn. An unavailable command spends no time. */
   function turn(state: ExpeditionState, action: ExpeditionAction): ExpeditionTurn | undefined {
-    if (!actions(state).includes(action)) return undefined;
+    if (!actions(state, action.startsWith("take:")).includes(action)) return undefined;
     const next = { ...state };
     const events: ExpeditionEvent[] = [{ kind: "turn", action }];
     next.place = routes.get(state.place)!.get(action) ?? state.place;
-    if (action === takeLamp) next.lamp = "carried";
-    if (action === takeTreasure) next.treasure = "carried";
+    const item = taken(action);
+    if (item === lightId) next.lamp = "carried";
+    else if (item === treasureId) next.treasure = "carried";
     if (action === "light") next.lit = true;
     if (action === "extinguish") next.lit = false;
     if (action === "refill") {
@@ -167,5 +189,11 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     return { state: next, events };
   }
 
-  return { initial, actions, turn, goal, dropName, takeLamp, takeTreasure };
+  /** A command's text form for the record: a typed take key as the text command it stands for. */
+  function spoken(action: ExpeditionAction): ExpeditionAction {
+    const item = typedTake(action);
+    return item === lightId ? takeLamp : item === treasureId ? takeTreasure : action;
+  }
+
+  return { initial, actions, turn, goal, dropName, takeLamp, takeTreasure, spoken };
 }

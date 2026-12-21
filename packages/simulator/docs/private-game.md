@@ -230,8 +230,10 @@ of any private game, as the [HTTP protocol](../../../docs/protocols/private-game
 describes. Its journal records each action with the expedition command it played, so resume and
 replay rebuild the game and refuse a journal whose commands differ.
 
-The pack places a light at the entry and a treasure at the hazard. Commands use item
-names and exit names. Both items must be visible and distinctly named. Use plain spaces
+The pack places a light at the entry and a treasure at the hazard. Text commands use item
+names and exit names, so `world.expedition` needs both items visible and distinctly named. The
+structured `pickup` names an item by its id alone (the expedition takes it as `take:<id>`, never by
+a name), so `world.start` also plays two items of one name; its journal keeps the text command. Use plain spaces
 and items without darkness, hidden items, sounds, state conditions, mobility or object
 uses. The hazard needs one safe approach with a return passage. Bring the treasure to
 the entry to win.

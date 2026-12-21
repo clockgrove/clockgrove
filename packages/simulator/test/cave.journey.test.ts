@@ -137,6 +137,46 @@ it("journals its own copy of each action, so the caller's later change leaves re
   expect(world.resume(issuer, journal).read()).toMatchObject({ inventory: [{ id: lantern }] });
 });
 
+it("takes exactly the thing an id names when the lantern and the stone share one name", () => {
+  const twin = parseVisitorPolicy({
+    ...policy,
+    entities: policy.entities.map((e) => (e.id === "cave.stone" ? { ...e, name: "lantern" } : e)),
+  });
+  const world = bind(twin);
+  // Text commands take by name, so such a world has no text form; the id path needs none.
+  expect(() => world.expedition(issuer)).toThrow("distinct names");
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const stone = decodeOpaqueId("cave.stone", "ObjectId");
+  const game = world.start(issuer);
+  game.act({ kind: "pickup", objectId: lantern });
+  for (const exit of ["mouth", "seep", "stairs", "ledge"]) game.act({ kind: "move", exit });
+  game.act({ kind: "light", target: lantern });
+  game.act({ kind: "move", exit: "gallery" });
+  expect(game.act({ kind: "pickup", objectId: stone }).inventory.map((i) => i.id)).toEqual([
+    lantern,
+    stone,
+  ]);
+  // Death drops both on the ledge: two things named "lantern", each with its own id.
+  expect(game.act({ kind: "wait" }).refusal?.code).toBe("confirm");
+  expect(game.act({ kind: "wait" }).inventory).toEqual([]);
+  const ledge = ["mouth", "seep", "stairs", "ledge"]
+    .map((exit) => game.act({ kind: "move", exit }))
+    .at(-1)!;
+  const here = ledge.look.ok ? ledge.look.entities : [];
+  expect(here.filter((e) => e.name === "lantern").map((e) => e.id)).toEqual([lantern, stone]);
+  // The lantern's id takes the lantern and leaves the stone lying there.
+  const took = game.act({ kind: "pickup", objectId: lantern });
+  expect(took.inventory.map((i) => i.id)).toEqual([lantern]);
+  expect(took.look.ok && took.look.entities.map((e) => e.id)).toEqual([stone]);
+  // The stone lifts only by lantern-light; then its id takes the stone.
+  game.act({ kind: "light", target: lantern });
+  expect(game.act({ kind: "pickup", objectId: stone }).inventory.map((i) => i.id)).toEqual([
+    lantern,
+    stone,
+  ]);
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+});
+
 it("refuses an expedition's turn past the simulator's limit until undo", () => {
   const game = bind().start(issuer);
   for (let i = 0; i < 256; i++) expect(game.act({ kind: "wait" })).not.toHaveProperty("refusal");
