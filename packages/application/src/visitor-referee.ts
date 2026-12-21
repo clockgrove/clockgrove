@@ -3,6 +3,7 @@ import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockg
 import {
   decideVisitorReferee,
   decideVisitorRefereeFound,
+  lookAsVisitor,
   type MobilityState,
   type RefereeTransition,
   replayVisitorReferee,
@@ -27,7 +28,7 @@ interface Context {
   };
 }
 
-interface Pair {
+export interface VisitorRefereePair {
   readonly toolId: ObjectId;
   readonly targetId: ObjectId;
 }
@@ -36,28 +37,25 @@ function candidates({ policy, current, visitor }: Context) {
   const lit =
     visitor.spaceId && !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
-  const known = new Set(
-    visitor.senses.discoveries
-      .filter((d) => d.personaId === visitor.personaId)
-      .map((d) => d.objectId),
-  );
+  const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
+  if (!look.ok) return [];
+  const visible = new Set(look.entities.map(({ id }) => id));
   const items = new Map(policy.entities.map((item) => [item.id, item]));
   return current.state.entities.flatMap(({ objectId, spaceId }) => {
-    if (spaceId !== visitor.spaceId || (!lit && !held.has(objectId) && !known.has(objectId)))
-      return [];
+    if (spaceId !== visitor.spaceId) return [];
     const item = items.get(objectId);
     if (!item) return [];
     const view = visitorItem(policy, visitor, item, !!lit);
-    return view
+    return view && (visible.has(view.id) || held.has(objectId))
       ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
       : [];
   });
 }
 
 type Effect = ReturnType<typeof visitorRefereeDiscoveryChoices>["offers"][number];
-type Offer = Effect & Partial<Pair>;
+type Offer = Effect & Partial<VisitorRefereePair>;
 
-function unpairedMenu(context: Context, hints: Partial<Pair>) {
+function unpairedMenu(context: Context, hints: Partial<VisitorRefereePair>) {
   const { policy, current, visitor, lifecycle } = context;
   const { conditions, offers: discoveries } = visitorRefereeDiscoveryChoices(
     policy,
@@ -131,7 +129,7 @@ type Reply = { readonly record: Receipt } & (
 export function prepareVisitorReferee(
   context: Context,
   call: { readonly alias: string; readonly callId: string; readonly action: string },
-  hints: Partial<Pair> = {},
+  hints: Partial<VisitorRefereePair> = {},
 ) {
   const { action, alias, callId } = call;
   const { policy, current, visitor, lifecycle } = context;
@@ -202,6 +200,7 @@ export function settleVisitorReferee(
   const { policy, current, visitor, lifecycle } = context;
   const { request } = prepared;
   let { pair } = prepared;
+  let publicTargetId: ObjectId | undefined;
   const { record } = reply;
   const a = record.attribution;
   if (
@@ -305,6 +304,7 @@ export function settleVisitorReferee(
     const target = items.find((item) => item.id === targetId);
     if (!tool || !target) return notOffered();
     pair = { toolId: tool.objectId, targetId: target.objectId };
+    publicTargetId = target.id;
     evidence.pair = pair;
     proposal = effect;
   }
@@ -328,6 +328,7 @@ export function settleVisitorReferee(
   return {
     state: next,
     evidence,
+    ...(publicTargetId && { publicTargetId }),
     outcome: {
       changed: true,
       reason: transition.killed

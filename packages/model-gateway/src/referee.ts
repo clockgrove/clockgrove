@@ -85,7 +85,7 @@ export function visitorRefereeDecision(menu: {
     proposals.set(label, proposal);
     options[label] =
       offer.kind === "mark"
-        ? `Grade ${offer.grade} mark. ${guidance.mark}`
+        ? `Grade ${offer.grade} mark${selected ? ` with ${offer.toolId} on ${offer.targetId}` : ""}. ${guidance.mark}`
         : `Reveal ${offer.thing}. ${guidance.found}`;
   });
   return {

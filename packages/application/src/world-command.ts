@@ -498,6 +498,7 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      refereeTargetId?: ObjectId;
       inventory?: readonly string[];
       found?: SenseResult["found"];
       sounds?: readonly string[];
@@ -1032,6 +1033,7 @@ function appendControl(
   movement?: Extract<ReturnType<typeof movePossessions>, { ok: true }>,
   settlement?: Omit<Settlement, "firstEventIndex">,
   lifecycle: readonly WorldSemanticEvent[] = [],
+  refereeTargetId?: ObjectId,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -1119,6 +1121,7 @@ function appendControl(
       ...(sensory?.found.length ? { found: sensory.found } : {}),
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
+      ...(refereeTargetId && { refereeTargetId }),
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
@@ -1604,6 +1607,7 @@ function runKernel(
                 ? { ...settlement, action: { kind: "referee", after: next } }
                 : undefined,
             lifecycle,
+            "publicTargetId" in settled ? settled.publicTargetId : undefined,
           ),
           referee: settled.evidence,
         };
