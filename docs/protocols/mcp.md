@@ -12,10 +12,10 @@ durably and dispatches to `RuntimeWorker`. Each request gets a fresh `agents/mcp
 `createMcpHandler` server (`world-mcp-server.ts`). Sessions, credentials, subscriptions
 and actor memory never persist.
 
-| Protocol | Behavior |
-| --- | --- |
-| `2026-07-28` (current stateless) | Finite JSON except Events push. |
-| `2025-11-25` | The SDK's stateless legacy lane: same tools, grants and envelopes; one finite JSON message; no `mcp-session-id`; server-to-client requests and the GET stream are refused. |
+Both protocol versions are stateless with identical tools, grants and envelopes.
+`2026-07-28` returns finite JSON except Events push. Legacy `2025-11-25`
+returns one finite JSON message without `mcp-session-id` and refuses
+server-to-client requests and GET streaming.
 
 | Tool | Use and authority |
 | --- | --- |
@@ -49,28 +49,24 @@ Tenant/world/timeline IDs specify untrusted scope.
 
 ### Owner events
 
-Only authenticated current clients use SDK Events (`io.modelcontextprotocol/events`, SEP-3415).
-`events/list` offers push via `events/stream`. Supply `tenantId`, `worldId`, `timelineId`
-and `spaceId`. Opening and 15-second checks incur audited, rate-limited reads with the
-original credential until disconnect or revocation. Each event requires its read tool's
-`runtime:world-inspect` grant and `operator_evidence` ceiling. Start at head or resume
-with the cursor for the same event, scope and parameters.
+Authenticated `2026-07-28` clients discover SDK push streams (`io.modelcontextprotocol/events`,
+SEP-3415) via `events/list`. Open `events/stream` with `tenantId`, `worldId`, `timelineId`,
+`spaceId`. Resume the same event, scope and parameters by cursor or start at head. Until disconnect or
+revocation, opening and 15-second checks repeat audited, rate-limited tool reads using
+the original credential (`runtime:world-inspect`, `operator_evidence`).
 
-- `world.journal` requires an exact journal `kind`. Each `world_journal` check scans
-  the next 100 partition positions in order. Matches return only scope IDs,
-  `eventId` (`event_why`) and `commandId` (`command_receipt`).
-- `model.failed` matches once per failed or refused call, including calls that
-  recover from a failed provider attempt through fallback.
-- `spend.crossed` requires a positive safe integer `capMicrousd` and a `fraction`
-  greater than zero and at most one. It identifies the first call to bring visible
-  spend since subscription to or above that fraction of the cap. Unknown costs
-  count at the reserved amount.
+- `world.journal` scans 100 consecutive `world_journal` positions per check for exact
+  `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `model.failed` reports failures and refusals once per call, including failed
+  attempts recovered by fallback.
+- `spend.crossed` reports the first call bringing visible spend since subscription
+  to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
+  Reservations substitute for unknown costs.
 
-Both model events read one `model_call_search` page per check. They return only
-scope IDs, `callId`, `traceId` (search by trace), nullable `runId` (`run_receipt`)
-and nullable `commandId` (`command_receipt`). Bursts can take multiple checks.
-Failure pages arrive newest page first, with calls in chronological order within
-each page. Spend checks work back to the oldest unseen page before adding charges.
+Both model events read one `model_call_search` page per check, returning only scope, `callId`,
+`traceId` (trace search), nullable `runId` (`run_receipt`) and nullable `commandId`
+(`command_receipt`). Failures arrive newest page first, chronologically within pages.
+Spend accumulates from the oldest unseen page.
 
 ### Command attribution and receipts
 
@@ -102,10 +98,10 @@ error categories escape. Tools never call models or billable actions.
 
 ## Guest play
 
-A world serving private games ([hosted](private-games.md#hosted) or `pnpm dev:world`) answers a no-bearer `/mcp` POST with a stateless guest server on
-both protocol versions, listing only the guest tools; no 401 or challenge. A no-bearer `tools/call`
-of an owner tool, and any request with a bearer, take the token path. A no-bearer non-POST answers
-405. The Origin rule and per-IP budget apply, charging a guest request once.
+Private-game worlds ([hosted](private-games.md#hosted) or `pnpm dev:world`) serve
+stateless guest servers listing only guest tools on bearerless `/mcp` POSTs across both versions,
+without 401 or challenge. Owner `tools/call` and all bearer requests require token verification.
+Bearerless non-POST methods return 405. Origin checks and one per-IP charge apply.
 
 | Tool | Returns |
 | --- | --- |
@@ -123,22 +119,20 @@ writes prose or passes on the world's text.
 
 ## Token authentication
 
-`/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
-through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
-map to an existing identity link; nothing here enrolls, links or grants. A refused token, or a
-missing one outside [guest play](#guest-play), answers 401 with
+Like `/v1/*`, `/mcp` verifies `Authorization: Bearer <token>` issuer, audience, expiry
+and signature through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require
+an existing identity link. MCP never enrolls, links or grants. Rejected tokens or missing
+tokens outside [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource`. It names the resource (`RUNTIME_ORIGIN` + `/mcp`) and the
-world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
-The engine checks no OAuth scope; it authorizes the mapped principal itself.
+RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-protected-resource` names `RUNTIME_ORIGIN/mcp` and trusted OIDC
+`authorization_servers`, excluding shared-key and test issuers. Authorization uses
+the mapped principal without OAuth scopes.
 
-Tokens are never stored. To end access, the issuer stops issuing tokens, or the principal,
-membership or identity link is revoked; the next exchange is refused.
-
-A browser request is admitted only from the runtime's own origin or a `CLIENT_ORIGINS` entry. A
-native client that sends no `Origin` is admitted on its token.
+Tokens never persist. Issuers can stop issuance. Revoking principal, membership or
+identity link blocks the next exchange. Browsers require runtime origin or
+`CLIENT_ORIGINS` membership. Native clients omitting `Origin` authenticate by token.
 
 ### Real path and attacks
 
