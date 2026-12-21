@@ -525,9 +525,15 @@ export function scoreUtility(
       features.protection = protection;
       need = ((wetness + rain) * protection * BigInt(policy.shelterWeight)) / 10000n;
     }
+    let expectationTerm = expectation * BigInt(utility.expectationWeight);
+    if (utility.scaleExpectationByNeed) {
+      const demand =
+        kind === "seek-food" ? hunger : kind === "seek-water" ? thirst : wetness + rain;
+      if (demand < 10000n) expectationTerm = (expectationTerm * demand) / 10000n;
+    }
     const score =
       (need * urgency) / 10000n +
-      expectation * BigInt(utility.expectationWeight) +
+      expectationTerm +
       (features.personalityPreference ?? 0n) -
       (features.personalityAversion ?? 0n) -
       (travelMs * BigInt(utility.travelWeight) * 10000n) / interval;
