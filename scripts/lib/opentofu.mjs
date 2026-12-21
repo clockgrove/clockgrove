@@ -48,10 +48,17 @@ export const offline = {
   NO_PROXY: "localhost,127.0.0.1,[::1]",
 };
 
-// No user CLI config, provider caches, credentials, backend or TF_VARs. The only source is the
+// The provider cache this checkout owns, inside git-ignored node_modules/.cache.
+const providerCache = (root) =>
+  path.join(root, "node_modules/.cache/clockgrove-opentofu-providers");
+
+// No user CLI config, user caches, credentials, backend or TF_VARs. The only source is the
 // lock-file-verified mirror or the public registry, never both: a mirror miss cannot fall back.
+// With `shareProviders`, offline plans share the checkout's own provider cache: OpenTofu fills it
+// only from that one source and uses an entry only where the lock file's hashes match, so each
+// plan links the providers instead of unpacking them.
 // `temporary` is a new private directory. Returns the environment and the mirror used.
-export async function isolatedTofu(root, temporary) {
+export async function isolatedTofu(root, temporary, { shareProviders = false } = {}) {
   await mkdir(path.join(temporary, "home"));
   const locked = await lockedProviders(root);
   const mirror = providerMirror(locked);
@@ -60,7 +67,13 @@ export async function isolatedTofu(root, temporary) {
     ? `filesystem_mirror {\n    path = ${JSON.stringify(mirror)}\n    include = ${sources}\n  }`
     : `direct {\n    include = ${sources}\n  }`;
   const cliConfig = path.join(temporary, "tofurc");
-  await writeFile(cliConfig, `provider_installation {\n  ${installation}\n}\n`);
+  let config = `provider_installation {\n  ${installation}\n}\n`;
+  if (shareProviders) {
+    const cache = providerCache(root);
+    await mkdir(cache, { recursive: true });
+    config += `plugin_cache_dir = ${JSON.stringify(cache)}\n`;
+  }
+  await writeFile(cliConfig, config);
   const env = {
     PATH: process.env.PATH,
     HOME: path.join(temporary, "home"),

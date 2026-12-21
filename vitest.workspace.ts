@@ -35,6 +35,11 @@ export default defineConfig({
         plugins: testTimingPlugins(),
         test: {
           name: "cloud",
+          // One file at a time: three `world:deploy --plan` runs (world-deploy's fixture, world-zone's
+          // two) each build, scan and plan on a 4-CPU runner, and side by side each file took two
+          // to three times its own time against its per-file budget (issue 1773). A file's own tests
+          // still run at once.
+          fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
