@@ -2250,7 +2250,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         : {
             inputs: {
               ...inputs,
-              retrieved: retrieval.candidates,
+              retrieved: retrieval.manifestEntries,
               ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
             },
             messages,

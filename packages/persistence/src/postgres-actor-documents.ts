@@ -641,6 +641,8 @@ export class PostgreSqlActorDocuments {
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
+        /** Ranked metadata, including exclusions, solely for the context manifest. */
+        readonly manifestEntries: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
       }
@@ -651,7 +653,7 @@ export class PostgreSqlActorDocuments {
       (scope) =>
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
     );
-    if (scopes.length === 0) return { candidates: [], texts: new Map() };
+    if (scopes.length === 0) return { candidates: [], manifestEntries: [], texts: new Map() };
     const bound = this.statementBound();
     const previousTimeout = await this.client.query("SHOW statement_timeout");
     let completed = false;
@@ -660,7 +662,7 @@ export class PostgreSqlActorDocuments {
       await bound();
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
-      if (access !== "readable") return { candidates: [], texts: new Map() };
+      if (access !== "readable") return { candidates: [], manifestEntries: [], texts: new Map() };
       let vectorUnavailable = false;
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
       if (this.embedQuery !== undefined) {
@@ -682,9 +684,12 @@ export class PostgreSqlActorDocuments {
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();
+          const rules = scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
           const cached = await this.client.query(
             embedding === undefined
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
+              : rules
+              ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
               : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
             embedding === undefined
               ? [tenantId, sessionId, scope, query]
@@ -696,6 +701,7 @@ export class PostgreSqlActorDocuments {
                   embedding.alias,
                   embedding.version,
                   JSON.stringify(embedding.vector),
+                  ...(rules ? [JSON.stringify(rules)] : []),
                 ],
           );
           // SQL ranks the entire authorized scope before applying the candidate limit.
@@ -717,7 +723,7 @@ export class PostgreSqlActorDocuments {
         await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
       rows ??= await ranked();
-      const candidates: RankedMemoryCandidate[] = rows.map((row) => {
+      const manifestEntries: RankedMemoryCandidate[] = rows.map((row) => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
           disclosure?.retrievalScopes !== undefined &&
@@ -725,7 +731,7 @@ export class PostgreSqlActorDocuments {
             ? "scope_policy"
             : disclosure === undefined || kind === "source"
               ? undefined
-              : withholdingRule(disclosure, kind, String(row.disclosure_text));
+              : typeof row.withheld_by === "string" ? row.withheld_by : withholdingRule(disclosure, kind, String(row.disclosure_text));
         return {
           kind,
           scope: row.scope as "actor" | "space" | "world",
@@ -742,14 +748,12 @@ export class PostgreSqlActorDocuments {
         };
       });
       await bound();
-      const texts = await this.memories(
-        tenantId,
-        sessionId,
-        admit(candidates.filter((candidate) => candidate.withheldBy === undefined)),
-      );
+      const candidates = manifestEntries.filter((candidate) => candidate.withheldBy === undefined);
+      const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
       return {
         candidates,
+        manifestEntries,
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
       };
@@ -846,7 +850,7 @@ export class PostgreSqlActorDocuments {
       const visible =
         authorized.session === true
           ? selected.filter(
-              (candidate) => candidate.scope === "actor" || authorized.sources === true,
+              (candidate) => candidate.withheldBy === undefined && (candidate.scope === "actor" || authorized.sources === true),
             )
           : [];
       await bound();

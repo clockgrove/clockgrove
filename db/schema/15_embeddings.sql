@@ -62,7 +62,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgr
 -- No runtime table privileges: even a world system principal reads only authorized candidates.
 
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
- route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
+ route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE lexical jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
  result jsonb; expand_search boolean;
@@ -119,11 +119,16 @@ BEGIN
     WHERE c.origin_timeline=i.timeline_id AND c.candidate->>'source_kind'=i.source_kind
      AND c.candidate->>'source_id'=i.source_id AND (c.candidate->>'revision')::integer=i.revision
      AND (c.candidate->>'chunk_ordinal')::integer IS NOT DISTINCT FROM i.chunk_ordinal)
- ), nearest AS (
-  SELECT candidate,distance
+ ), ranked AS (
+  SELECT candidate,distance,
+         row_number() OVER (ORDER BY CASE WHEN expand_search THEN distance ELSE ordinal END,
+           (candidate->>'rank')::integer DESC,(candidate->>'relationship')::integer DESC,
+           candidate->>'source_kind',candidate->>'source_id',
+           (candidate->>'chunk_ordinal')::integer) AS position,
+         policy.rule_id
   FROM eligible
   LEFT JOIN LATERAL (
-   SELECT e.embedding OPERATOR(public.<=>) query_embedding AS distance
+   SELECT e.embedding OPERATOR(public.<=>) query_embedding AS distance,e.source_event_id
    FROM clockgrove.cognitive_embeddings e
    WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=origin_timeline
     AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
@@ -131,18 +136,48 @@ BEGIN
     AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
     AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version
   ) AS matched ON true
+  -- The subject of testimony is not necessarily a participant. Read only the
+  -- public source event for this episode, never changing its indexed text/hash.
+  LEFT JOIN LATERAL (
+   SELECT jsonb_path_query_first(e.payload->'kernelEvent',
+     'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "subjectId")[1][1]') #>> '{}' AS subject
+   FROM clockgrove.cognitive_events c
+   JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
+    AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
+    AND e.event_type='social.told' AND e.privacy_class='public_scene'
+   WHERE rules<>'[]'::jsonb AND candidate->>'source_kind'='episode'
+    AND c.tenant_id=t AND c.event_id=matched.source_event_id AND c.actor_id=session_row.actor_id
+    AND c.payload->>'sourceEventType'='social.told'
+  ) testimony ON true
+  -- Mirror withholdingRule: first matching kind and exact object selector.
+  LEFT JOIN LATERAL (
+   SELECT rule->>'id' AS rule_id FROM jsonb_array_elements(rules) WITH ORDINALITY AS r(rule,n)
+   WHERE scope_name='actor'
+    AND (NOT rule ? 'kinds' OR rule->'kinds' ? (candidate->>'source_kind'))
+    AND (NOT rule ? 'about' OR rule->'about' ? testimony.subject
+         OR rule->'about' ?| regexp_split_to_array(candidate->>'disclosure_text','\s+'))
+   ORDER BY n LIMIT 1
+  ) policy ON true
   WHERE ordinal IS NOT NULL OR distance IS NOT NULL
-  ORDER BY CASE WHEN expand_search THEN distance ELSE ordinal END,
-           (candidate->>'rank')::integer DESC,(candidate->>'relationship')::integer DESC,
-           candidate->>'source_kind',candidate->>'source_id',
-           (candidate->>'chunk_ordinal')::integer
-  LIMIT 20
+ ), nearest AS (
+  -- Fill the menu first, then retain exclusion evidence in spare manifest slots.
+  SELECT * FROM ranked ORDER BY rule_id IS NOT NULL,position LIMIT 20
  )
- SELECT coalesce(jsonb_agg(CASE WHEN distance IS NULL THEN candidate
-         ELSE candidate || jsonb_build_object('semantic',1-distance) END),'[]'::jsonb)
+ SELECT coalesce(jsonb_agg(candidate
+         || CASE WHEN distance IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('semantic',1-distance) END
+         || CASE WHEN rule_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('withheld_by',rule_id) END
+         ORDER BY position),'[]'::jsonb)
  INTO result FROM nearest;
  RETURN result;
 END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
+ route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
+ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,'[]'::jsonb)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) TO clockgrove_runtime;

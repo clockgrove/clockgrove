@@ -216,7 +216,7 @@ Readers need `private_cognition` or participation in a session addressing the ac
 and ancestors through each fork's recorded actor head
 (`clockgrove.actor_memory_scope`, [cognitiveHeads](timelines.md#the-manifest)). Sibling branches are excluded.
 Lexical search keeps latest beliefs and accessible `direct` episodes. Semantic search additionally
-admits accessible `social.told` testimony, preserving hearsay provenance. Other hearsay stays excluded.
+admits accessible `social.told` hearsay, checking subject disclosure. Other hearsay stays excluded.
 
 `clockgrove.actor_memory_matches` combines scope and lexeme predicates in one indexed WHERE clause.
 It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
