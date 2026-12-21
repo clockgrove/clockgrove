@@ -3,6 +3,7 @@ import {
   canonicalBytes,
   type LiveDecisionPoint,
   type LiveDecisionRecord,
+  nameReading,
   replayLiveDecision,
   resolveLiveDecision,
 } from "@clockgrove/kernel";
@@ -102,7 +103,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const name = (id: string) => entities.get(id)?.name ?? id;
   const characters = policy.entities
     .filter(({ id }) => id === hermit.actorId || id === tinker.actorId)
-    .map(({ id, name }): PrivateGamePerson => ({ id, name, kind: "inhabitant" }));
+    .map(
+      (entity): PrivateGamePerson => ({
+        id: entity.id,
+        name: entity.name,
+        ...nameReading(entity),
+        kind: "inhabitant",
+      }),
+    );
   const person = (id: string) => characters.find((character) => character.id === id)!;
   /** Another member of a shared board, as a viewer perceives them. */
   const visitorPerson = (id: string): PrivateGamePerson => ({
@@ -136,32 +144,36 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       ...items.filter(({ id }) => loose(s, id, where)).map(({ id }) => entities.get(id)!),
       ...fixtures.filter(({ id }) => origin.get(id) === where),
     ];
+    const view = (entity: (typeof policy.entities)[number]) => ({
+      id: decodeOpaqueId(entity.id, "ObjectId"),
+      name: entity.name,
+      ...nameReading(entity),
+      description: entity.description,
+    });
     return {
       look: {
         ok: true as const,
         spaceId: decodeOpaqueId(where, "SpaceId"),
         name: room.name,
+        ...nameReading(room),
         description: room.description,
-        exits: room.exits.map((exit) => ({
-          name: exit.name,
-          to: decodeOpaqueId(exit.to, "SpaceId"),
-          destination: rooms.get(exit.to)!.name,
-        })),
-        entities: seen.map((entity) => ({
-          id: decodeOpaqueId(entity.id, "ObjectId"),
-          name: entity.name,
-          description: entity.description,
-        })),
+        exits: room.exits.map((exit) => {
+          const destination = rooms.get(exit.to)!;
+          const { proper, article } = nameReading(destination);
+          return {
+            name: exit.name,
+            to: decodeOpaqueId(exit.to, "SpaceId"),
+            destination: destination.name,
+            ...(proper && { destinationProper: proper }),
+            ...(article !== undefined && { destinationArticle: article }),
+          };
+        }),
+        entities: seen.map(view),
       },
       // Each carried thing as its look entry reads.
       inventory: items
         .filter(({ id }) => holds(s, actor, id))
-        .map(({ id }) => entities.get(id)!)
-        .map((entity) => ({
-          id: decodeOpaqueId(entity.id, "ObjectId"),
-          name: entity.name,
-          description: entity.description,
-        })),
+        .map(({ id }) => view(entities.get(id)!)),
       people: present(s, where),
       // As the cave's own view decides it: a dark room is lit only by the actor's own lit lantern.
       light: (!room.dark

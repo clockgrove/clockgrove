@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { canonicalBytes, lookAsVisitor } from "@clockgrove/kernel";
+import { canonicalBytes, lookAsVisitor, nameReading } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindExpedition, type ExpeditionAction, type ExpeditionEvent } from "./expedition.js";
 import { type ExpeditionCommand, expeditionGames } from "./expedition-session.js";
@@ -114,7 +114,12 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         inventory: [
           ...(s.lamp === "carried" ? [lamp] : []),
           ...(s.treasure === "carried" ? [treasure] : []),
-        ].map(({ id, name, description }) => ({ id, name, description })),
+        ].map(({ id, name, description, ...rest }) => ({
+          id,
+          name,
+          ...nameReading(rest),
+          description,
+        })),
         people: [],
         ...(last.length ? { sounds: sounds(last) } : {}),
         ...extra,

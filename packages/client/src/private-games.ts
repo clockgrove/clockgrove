@@ -230,6 +230,14 @@ export function decodePrivateGameHint(value: unknown, path = "privateGame") {
 }
 export type PrivateGameHint = ReturnType<typeof decodePrivateGameHint>;
 
+function proper(value: unknown, path: string) {
+  if (value !== true) throw new ContractDecodeError(path, "expected true");
+  return value;
+}
+/** How a pack says a name reads in a sentence; absent when the pack declares nothing. */
+const reading = { proper, article: string };
+export type PrivateGameNameReading = { proper?: true; article?: string };
+
 function look(value: unknown, path: string) {
   const { ok } = record(value, path);
   if (typeof ok !== "boolean") throw new ContractDecodeError(path, "expected a look result");
@@ -243,12 +251,25 @@ function look(value: unknown, path: string) {
       ok: () => true as const,
       name: string,
       description: string,
-      exits: list(fields({ name: string }, { to: string, destination: string })),
+      exits: list(
+        fields(
+          { name: string },
+          {
+            to: string,
+            destination: string,
+            destinationProper: proper,
+            destinationArticle: string,
+          },
+        ),
+      ),
       entities: list(
-        fields({ id: string, name: string, description: string }, { damageEventId: string }),
+        fields(
+          { id: string, name: string, description: string },
+          { damageEventId: string, ...reading },
+        ),
       ),
     },
-    { spaceId: string },
+    { spaceId: string, ...reading },
   )(value, path);
 }
 
@@ -258,11 +279,10 @@ export function decodePrivateGameLight(value: unknown, path = "light") {
 }
 export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
 
-export const decodePrivateGamePerson = fields({
-  id: string,
-  name: string,
-  kind: choice("visitor", "inhabitant"),
-});
+export const decodePrivateGamePerson = fields(
+  { id: string, name: string, kind: choice("visitor", "inhabitant") },
+  reading,
+);
 export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
 
 export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson, text: string });
@@ -318,7 +338,7 @@ export const decodePrivateGameAnswer = fields(
     outcome: choice("playing", "won"),
     look,
     light: decodePrivateGameLight,
-    inventory: list(fields({ id: string, name: string, description: string })),
+    inventory: list(fields({ id: string, name: string, description: string }, reading)),
     people: list(decodePrivateGamePerson),
   },
   {
@@ -328,7 +348,7 @@ export const decodePrivateGameAnswer = fields(
     refusal,
     ruling: decodeRefereeRuling,
     sounds: list(string),
-    found: list(fields({ id: string, name: string })),
+    found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
     /** `shared` on a cave's one board for signed-in members. */

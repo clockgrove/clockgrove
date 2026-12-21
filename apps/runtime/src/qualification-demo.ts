@@ -9,6 +9,7 @@ import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persis
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { QualificationOwner } from "./qualification.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -40,10 +41,10 @@ const budget = new InMemoryModelBudget(() => 5_000_000);
 export async function qualifyDemo(
   { scope, context }: QualificationOwner,
   bindings:
-    | {
+    | (Pick<ModelGatewayEnvironment, "MODEL_GATEWAY"> & {
         readonly QUALIFICATION_DEMO_GATEWAY_KEY?: string;
         readonly RUNTIME_SIGNING_SECRET?: string;
-      }
+      })
     | undefined,
   connect: FeatureConnection,
   adapter?: RouteAdapter,
@@ -54,6 +55,11 @@ export async function qualifyDemo(
     throw new Error("Missing demo route");
   const route = { alias: alias.alias, gateway: primary.provider, model: primary.model };
   if (!bindings) return { status: "hosted only", ...route, calls: 0 };
+  // The demo's route and key are Vercel AI Gateway's: a world naming another gateway refuses the
+  // demo before any call, so a kept-over key never routes a call around the world's choice.
+  const chosen = worldModelGateway(bindings);
+  if (!chosen.known || chosen.name !== "vercel")
+    throw new Error("The qualification demo needs MODEL_GATEWAY vercel");
   // Its own binding: a bound VERCEL_AI_GATEWAY_API_KEY would route every live actor to the model and
   // end the scripted staging probes.
   const key = bindings.QUALIFICATION_DEMO_GATEWAY_KEY;

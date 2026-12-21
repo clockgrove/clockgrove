@@ -71,6 +71,11 @@ Every answer lists `people`: each person the player perceives now, as `{id, name
 answer adds `speech`, the `{speaker, text}` lines heard during that turn, when someone spoke;
 a refusal has none. Use `talk`, `say`, `give` and `wait` from the action table below.
 
+Each named character, thing and space in an answer (`people`, speakers, the `look` and its
+entities, `inventory` and `found`) carries `proper: true` or `article` next to its name when
+the pack [declared how the name reads](../../packages/world-pack-sdk/docs/visitors.md), and
+nothing otherwise.
+
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
@@ -230,7 +235,8 @@ No assist uses a model or takes a turn.
 Positions in `journal` and `refusals` each start at one. An invalid selector returns 400
 `invalid-query`, a missing position 404 `unknown-event`. The start, actions and controls
 record the resulting room's visible name in `place` when available. The current answer's
-`inventory` lists each carried thing, in object id order, as `{id, name, description}`, the
+`inventory` lists each carried thing, in object id order, as `{id, name, description}` with
+the name's declared `proper` or `article` when the pack made one, the
 same entry it would have in `look.entities` in the same light. In the light, each carried
 member of a group gives its own entry, reading as the group's entry. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,

@@ -4,6 +4,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
+  encodeResource,
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
@@ -166,6 +167,59 @@ it("finds a win from every reachable Bellwater position including tinker turns",
     positions: 46667,
     shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 27048 },
   });
+});
+
+it("carries a pack's declared name readings, and only those, in the answer's JSON", async () => {
+  const { source } = await loadPack(join(REPO_ROOT, pack));
+  const path = "policies/visitors.json";
+  const raw = decodeResource(source.resources[path]!, path) as { entities: Record<string, any>[] };
+  raw.entities.find(({ id }) => id === "bellwater.hermit")!.proper = true;
+  raw.entities.find(({ id }) => id === "bellwater.lantern")!.article = "a";
+  source.resources[path] = encodeResource(raw);
+  const entry = source.manifest.policies.find((p: { path: string }) => p.path === path);
+  entry.sha256 = await sha256Hex(source.resources[path]!);
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const issuer = { issue: () => ({ gameId: "bellwater", guestId: "guest" }) };
+  const game = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+    },
+    issuer,
+  ).start(issuer);
+  const json = (answer: unknown) => JSON.parse(JSON.stringify(answer));
+  const lantern = {
+    id: "bellwater.lantern",
+    name: "lantern",
+    article: "a",
+    description: "The lamp has a flat copper foot for warming things.",
+  };
+  const start = json(game.read());
+  expect(start.people).toContainEqual({
+    id: "bellwater.hermit",
+    name: "hermit",
+    kind: "inhabitant",
+    proper: true,
+  });
+  expect(start.look.entities).toContainEqual(lantern);
+  const key = start.look.entities.find(({ id }: { id: string }) => id === "bellwater.key");
+  expect(key).toEqual({
+    id: "bellwater.key",
+    name: "key",
+    description: "Green teeth match the gate at the mouth.",
+  });
+  const taken = json(
+    game.act({ kind: "pickup", objectId: decodeOpaqueId("bellwater.lantern", "ObjectId") }),
+  );
+  expect(taken.inventory).toEqual([lantern]);
 });
 
 it("plays Bellwater's structured session with guidance, guarded uses, points and live choices", async () => {
