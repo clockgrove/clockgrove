@@ -20,6 +20,7 @@ import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
 import {
@@ -33,6 +34,7 @@ import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { PolicyWakeResult } from "./policy-wakes.js";
 import type { RuntimeScope } from "./types.js";
@@ -43,29 +45,29 @@ export const POLICY_SHADOW_MODEL = "perplexity/pplx-decider-v1.2";
 
 /** Shares the wake-triage cost limit; a missing credential disables calls. */
 export function policyShadowDecider(
-  environment: {
-    readonly VERCEL_AI_GATEWAY_API_KEY?: string;
-    readonly RUNTIME_SIGNING_SECRET?: string;
-  },
+  environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
   recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
-  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
+  const choice = worldModelGateway(environment);
+  if (!adapter && !choice.key) return undefined;
   const defaults = wakeTriagePolicy("{}")!;
-  const alias = decisionAlias({
-    alias: "policy.shadow",
-    model: POLICY_SHADOW_MODEL,
-    maxCostMicrousd: defaults.maxCostMicrousd,
-  });
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({
+      alias: "policy.shadow",
+      model: POLICY_SHADOW_MODEL,
+      maxCostMicrousd: defaults.maxCostMicrousd,
+    }),
+    choice.name,
+  );
   const gateway = engineGateway("policy-shadow", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway":
-        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
     accounting: featureAccounting(connect, fiber.scope, "policy-shadow"),

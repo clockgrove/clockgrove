@@ -25,6 +25,17 @@ const safe = z
 // Cloudflare's name limit for Workers and R2 buckets, held for every resource name. A name over it
 // is refused, never truncated.
 export const nameLimit = 63;
+
+// The model gateways a world may name and the deploy secret each one's key arrives in; mirrors
+// MODEL_GATEWAYS in packages/model-gateway/src/gateways.ts (tests/infra/configuration.test.ts).
+export const modelGatewayCredentials = {
+  vercel: "VERCEL_AI_GATEWAY_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+} as const;
+const modelGatewayNames = Object.keys(modelGatewayCredentials) as [
+  keyof typeof modelGatewayCredentials,
+  ...(keyof typeof modelGatewayCredentials)[],
+];
 const name = safe.pipe(
   z
     .string()
@@ -161,6 +172,13 @@ const manifestShape = z.strictObject({
       default: z.enum(["fixture", "interactive-standard"]),
       background: z.enum(["fixture", "background-standard"]),
     }),
+    // Absent keeps the Vercel AI Gateway; the key is a deploy secret, never a value here.
+    modelGateway: z
+      .enum(modelGatewayNames, {
+        error: ({ input }) =>
+          `modelGateway ${String(input).slice(0, 64)} is no model gateway: choose ${modelGatewayNames.join(" or ")}`,
+      })
+      .optional(),
   });
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {
@@ -271,6 +289,7 @@ export const secretSchema = z.strictObject({
           "CF_ACCESS_CLIENT_SECRET",
           "SENTRY_OTLP_TOKEN",
           "ARTIFACT_KEYRING",
+          ...Object.values(modelGatewayCredentials),
         ]),
         consumer: z.enum([
           "opentofu/cloudflare",
@@ -288,6 +307,7 @@ export const secretSchema = z.strictObject({
           "operations/access",
           "observability/sentry",
           "runtime/artifact-encryption",
+          "runtime/model-gateway",
         ]),
       }),
     )

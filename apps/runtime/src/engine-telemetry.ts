@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { currentTrace, freshTraceId } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import {
   keyValues,
   nanos,
@@ -347,7 +348,7 @@ function modelCall(
           ...(last ||
           "providerCalled" in record ||
           ("operation" in record && !model?.startsWith("scripted"))
-            ? { "gen_ai.provider.name": last?.provider ?? "vercel-ai-gateway" }
+            ? { "gen_ai.provider.name": last?.provider ?? worldModelGateway(environment).provider }
             : {}),
           ...(route?.responseModel ? { "gen_ai.response.model": route.responseModel } : {}),
           ...(input == null ? {} : { "gen_ai.usage.input_tokens": input }),

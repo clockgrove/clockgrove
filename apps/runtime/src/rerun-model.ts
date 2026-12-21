@@ -7,8 +7,10 @@ import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   AiSdkDecisionAdapter,
   AiSdkRouteAdapter,
+  aliasesThroughGateway,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
   inputTokenBound,
   type ModelAttribution,
@@ -28,18 +30,18 @@ import { now } from "./clock.js";
 import { consolidationPolicies } from "./consolidation.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { actorReplyShadowPolicy, moderationShadowPolicy } from "./moderation-shadow.js";
 import { POLICY_SHADOW_MODEL } from "./policy-shadow.js";
 import type { RerunSource } from "./rerun-source.js";
 import { wakeTriagePolicy } from "./wake-triage.js";
 
-export interface RerunEnvironment {
+export interface RerunEnvironment extends ModelGatewayEnvironment {
   readonly WORLD_PACK_LIMITS?: string;
   readonly WORLD_MODEL_CONFIG?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
-  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly ANTHROPIC_API_KEY?: string;
   readonly RUNTIME_SIGNING_SECRET?: string;
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
@@ -158,15 +160,18 @@ async function decisionRoute(
           .parse(JSON.parse(env.RERUN_DECISION_CEILINGS ?? "{}"))[model]
       : env.rerunDecisionAdapter.maxCostMicrousd;
   if (!maxCostMicrousd || !Number.isSafeInteger(maxCostMicrousd) || maxCostMicrousd < 1) return;
-  const route = decisionAlias({
-    provider: env.rerunDecisionAdapter?.scripted ? "scripted" : "vercel-ai-gateway",
-    alias,
-    model,
-    ...(source.request.maxInputBytes === undefined
-      ? {}
-      : { maxInputBytes: source.request.maxInputBytes }),
-    maxCostMicrousd,
-  });
+  const route = decisionAliasThroughGateway(
+    decisionAlias({
+      provider: env.rerunDecisionAdapter?.scripted ? "scripted" : "vercel-ai-gateway",
+      alias,
+      model,
+      ...(source.request.maxInputBytes === undefined
+        ? {}
+        : { maxInputBytes: source.request.maxInputBytes }),
+      maxCostMicrousd,
+    }),
+    worldModelGateway(env).name,
+  );
   return alias === source.request.alias ? { ...route, policyVersion: source.policyVersion } : route;
 }
 
@@ -185,9 +190,13 @@ export async function sampleReruns(
 ) {
   const alias = input.alias ?? source.request.alias;
   const decision = await decisionRoute(client, scope, source, alias, env, input.consolidationAlias);
+  const choice = worldModelGateway(env);
   const talk =
     source.feature === "talk"
-      ? actorModelConfiguration(env.WORLD_MODEL_CONFIG).aliases.find((a) => a.alias === alias)
+      ? aliasesThroughGateway(
+          actorModelConfiguration(env.WORLD_MODEL_CONFIG).aliases,
+          choice.name,
+        ).find((a) => a.alias === alias)
       : undefined;
   const request =
     source.feature === "talk"
@@ -216,19 +225,22 @@ export async function sampleReruns(
     env.rerunRouteAdapter ??
     new AiSdkRouteAdapter((reference) =>
       reference === "ANTHROPIC_API_KEY"
-        ? env.ANTHROPIC_API_KEY
-        : reference === "VERCEL_AI_GATEWAY_API_KEY"
-          ? env.VERCEL_AI_GATEWAY_API_KEY
-          : undefined,
+        ? choice.name === "vercel"
+          ? env.ANTHROPIC_API_KEY
+          : undefined
+        : choice.credentials(reference),
     );
   const held = ceiling * input.count;
   const gateway = engineGateway("rerun", {
     aliases: talk ? [talk] : [],
-    adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
+    adapters:
+      choice.name === "vercel"
+        ? { "vercel-ai-gateway": adapter, anthropic: adapter }
+        : { [choice.provider]: adapter },
     decisionAliases: decision ? [decision] : [],
     decisionAdapters: {
-      [decision?.route.provider ?? "vercel-ai-gateway"]:
-        env.rerunDecisionAdapter ?? new AiSdkDecisionAdapter(() => env.VERCEL_AI_GATEWAY_API_KEY),
+      [decision?.route.provider ?? choice.provider]:
+        env.rerunDecisionAdapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => held),
     accounting: featureAccounting((operation) => operation(client), scope, "rerun"),
