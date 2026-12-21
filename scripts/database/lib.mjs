@@ -509,9 +509,12 @@ export async function applyMigrations(tools, environment, options = {}) {
       ...(upgrade
         ? [
             "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove_release.schema_upgrades'))",
-            `--command=DO $$ BEGIN
-              IF obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS DISTINCT FROM ${literal(found)} THEN
-                RAISE EXCEPTION 'clockgrove schema changed during deployment';
+            `--command=DO $$
+            DECLARE observed text := obj_description(to_regnamespace('clockgrove'), 'pg_namespace');
+            BEGIN
+              IF observed IS DISTINCT FROM ${literal(found)} THEN
+                RAISE EXCEPTION 'clockgrove schema changed during deployment: %',
+                  coalesce(regexp_replace(left(observed, 200), '[^A-Za-z0-9 .:_-]', '?', 'g'), '<missing>');
               END IF;
             END $$;`,
             "--file=-",

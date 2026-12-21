@@ -707,6 +707,15 @@ export function migrationArguments(target, config) {
   ];
 }
 
+// Keep the exact schema identifier even though generic diagnostics redact long tokens.
+export function migrationFailure(stderr) {
+  return (
+    String(stderr).match(
+      /^(?:Error: |ERROR: +)((?:the database already holds another clockgrove schema|clockgrove schema changed during deployment): clockgrove baseline sha256:[0-9a-f]{64})$/mu,
+    )?.[1] ?? roleCheckFailures(stderr)
+  );
+}
+
 export function provisionOptions(store, scope, readInventory) {
   return {
     applyArgs: ["-parallelism=1"],
@@ -785,11 +794,7 @@ export async function deployDatabase({
   );
   const migrated = await phase("database migrations", "node", migrationArguments(target, config), {
     env: migrationEnv,
-    // Keep the exact schema identifier even though generic diagnostics redact long tokens.
-    explain: (_stdout, stderr) =>
-      String(stderr).match(
-        /^Error: (the database already holds another clockgrove schema: clockgrove baseline sha256:[0-9a-f]{64})$/mu,
-      )?.[1] ?? roleCheckFailures(stderr),
+    explain: (_stdout, stderr) => migrationFailure(stderr),
   });
   // The one migration line shown: a fixed text, never output the script did not write.
   const notice = recreatedNotice(target, config?.disposableData === true);
