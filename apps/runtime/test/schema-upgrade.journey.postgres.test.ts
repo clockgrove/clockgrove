@@ -160,8 +160,12 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
           environment.PGPASSWORD ?? randomBytes(32).toString("hex"),
         ]),
       );
-      const url = (role: string, password: string) =>
-        `postgresql://clockgrove_${role}:${encodeURIComponent(password)}@127.0.0.1:${port}/${environment.PGDATABASE}`;
+      const url = (role: string, password: string) => {
+        const connection = new URL(`postgresql://127.0.0.1:${port}/${environment.PGDATABASE}`);
+        connection.username = `clockgrove_${role}`;
+        connection.password = password;
+        return connection.toString();
+      };
       const outcome = await deployDatabase({
         phase: recordDeploymentPhase.bind(null, { phases: [] }, {}),
         log: console.log,
