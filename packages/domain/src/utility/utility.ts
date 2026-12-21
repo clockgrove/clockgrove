@@ -137,6 +137,7 @@ export interface UtilityPolicy {
   readonly thirstWeight: number;
   /** 0..10000. */
   readonly expectationWeight: number;
+  readonly scaleExpectationByNeed?: boolean;
   /** 0..10000. */
   readonly travelWeight: number;
   /** Positive fixed-point speed of routine movements. */
@@ -300,6 +301,8 @@ export function validateUtilityPolicy(
   wellbeing: WellbeingPolicy | undefined,
   path = "policy.utility",
 ): asserts value is UtilityPolicy {
+  const hasScaling =
+    value !== null && typeof value === "object" && Object.hasOwn(value, "scaleExpectationByNeed");
   const hasAmbiguity =
     value !== null && typeof value === "object" && Object.hasOwn(value, "ambiguity");
   const hasRepertoire =
@@ -322,6 +325,7 @@ export function validateUtilityPolicy(
       "biteQuantity",
       "hungerReliefPerUnit",
       "thirstReliefPerUnit",
+      ...(hasScaling ? ["scaleExpectationByNeed"] : []),
       ...(hasAmbiguity ? ["ambiguity"] : []),
       ...(hasPoints ? ["decisionPoints"] : []),
       ...(hasRepertoire ? ["repertoire"] : []),
@@ -337,6 +341,8 @@ export function validateUtilityPolicy(
   if (wellbeing === undefined) fail(path, "utility requires a wellbeing record");
   for (const key of ["thirstWeight", "expectationWeight", "travelWeight"] as const)
     basisPoints(root[key], `${path}.${key}`, 0);
+  if (hasScaling && typeof root.scaleExpectationByNeed !== "boolean")
+    fail(`${path}.scaleExpectationByNeed`, "expected a boolean");
   const speed = root.unitsPerSecond;
   if (typeof speed !== "bigint" || speed <= 0n || speed > FIXED_POINT_LIMIT)
     fail(`${path}.unitsPerSecond`, "expected a positive fixed-point bigint");

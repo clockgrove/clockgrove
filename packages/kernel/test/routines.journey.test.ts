@@ -1,6 +1,7 @@
 import { decodeSelectionAction } from "@clockgrove/contracts";
 import {
   createWorldState,
+  decodeWorldScenario,
   fixedPoint,
   personalitySchema,
   ROUTINE_REPERTOIRE_KINDS,
@@ -19,7 +20,15 @@ import {
   reviseRelationship,
   type WorldKernelInput,
 } from "../src/index.js";
-import { decisionsMaterial, food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import {
+  DEFAULT_UTILITY,
+  decisionsMaterial,
+  food,
+  shelter,
+  utilitySample,
+  utilityWorld,
+  WITH,
+} from "./decisions.scenario.js";
 import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
 import {
   eventsOf,
@@ -28,6 +37,7 @@ import {
   lifeWorldFromSample,
 } from "./lifecycle.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
+import { stateHash } from "./weather-needs.scenario.js";
 
 async function household(kind?: string) {
   const world = await utilityWorld(
@@ -951,5 +961,67 @@ it("retains valid routines for unavailable refuges and ignores unrelated, dead o
       result.traces.map((trace) => trace.selectedAction.kind),
       variant,
     ).toEqual(variant === "dead" ? ["play"] : ["play", "play"]);
+  }
+});
+
+it("scales a shelters belief by need so a hungry actor seeks food when dry and shelter in rain", async () => {
+  const learned = learnedCognition(
+    "left",
+    [
+      {
+        beliefId: "belief:den",
+        provenance: {
+          ownerActorId: "left",
+          sources: [{ kind: "event", id: "arrival", revision: 0 }],
+          acquisition: "direct-perception",
+          epistemic: "direct",
+          policyVersion: DEFAULT_BELIEF_POLICY.policyVersion,
+          modelVersion: "none",
+        },
+        proposition: { subject: "den", relation: "shelters", object: "left" },
+        confidence: 9001,
+        status: "active",
+        revision: 1,
+        previousRevisionId: null,
+        episodeId: "episode:arrival",
+        evidence: "supports",
+        simulationTime: 0,
+      },
+    ],
+    [],
+    DEFAULT_BELIEF_POLICY,
+  );
+  for (const [scale, rain, score, choice] of [
+    [undefined, 0, 3609401n, "den"],
+    [false, 0, 3609401n, "den"],
+    [true, 0, 0n, "meal"],
+    [true, 3333, 2036263n, "meal"],
+    [true, 10000, 6109401n, "den"],
+  ] as const) {
+    const spec = WITH({
+      actors: [["left", null]],
+      items: [food("meal", [1000, 0]), shelter("den", [0, 1000], 1000)],
+      segments: [[10000, rain, "weather"]],
+      hunger: 3000,
+      hungerPerInterval: 0,
+      wetnessPerInterval: 0,
+      utility: { ...DEFAULT_UTILITY, expectationWeight: 401, travelWeight: 0 },
+    });
+    const sample = utilitySample(spec);
+    if (scale !== undefined) sample.pack.policy.utility.scaleExpectationByNeed = scale;
+    const { pack } = decodeWorldScenario(sample, await stateHash(sample));
+    const world = withPolicy(await utilityWorld(spec), pack.policy);
+    const [trace] = run(
+      { ...world, template: { ...world.template, learnedCognition: learned } },
+      1024,
+      1000n,
+    ).traces;
+    expect(trace!.selectedAction.targetObjectId).toBe(choice);
+    expect(
+      trace!.candidates.find((candidate) => candidate.action.kind === "seek-shelter"),
+    ).toMatchObject({
+      features: { expectation: 9001n },
+      score,
+    });
   }
 });

@@ -3741,16 +3741,17 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
-      const { toolId, targetId } = command.payload as Pick<
-        VisitorUsePayload,
-        "toolId" | "targetId"
-      >;
       if (event.type === VISITOR_USE) {
+        const { toolId, targetId } = command.payload as VisitorUsePayload;
         const payload = { ...(event.payload as VisitorUsePayload), toolId, targetId };
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }
       const { effect, outcome } = event.payload as VisitorRefereePayload;
       if (!effect.transition) return event;
+      const targetId =
+        (command.payload as { targetId?: string }).targetId ??
+        (result.value.status === "committed" ? result.value.refereeTargetId : undefined);
+      if (!targetId) throw new TypeError("Missing visitor referee target handle.");
       const payload = {
         outcome,
         effect: { ...effect, transition: { ...effect.transition, targetId } },
@@ -3765,6 +3766,10 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     } = decodeVisitorTransition(event);
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   });
+  if (result.value.status === "committed" && result.value.refereeTargetId) {
+    const { refereeTargetId: _target, ...value } = result.value;
+    return { ...result, value, events };
+  }
   return { ...result, events };
 }
 

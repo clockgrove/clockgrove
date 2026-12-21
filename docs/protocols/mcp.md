@@ -2,20 +2,19 @@
 
 ## First-party server readiness
 
-The endpoint is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
-It is stateless and takes a bearer token from a trusted issuer
-([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)); on a world serving
-private games, a request without one reaches the [guest tools](#guest-play). The engine issues no
-MCP credential, runs no OAuth authorization server and shows no consent screen.
+`RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
+[trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
+[guest play](#guest-play) for private games. Clockgrove issues no MCP credentials
+and provides neither OAuth authorization nor consent screens.
 
-`apps/runtime/src/world-mcp-endpoint.ts` composes credential verification, durable principal
-admission and `RuntimeWorker` dispatch. `world-mcp-server.ts` builds a fresh server per request with
-`createMcpHandler` from `agents/mcp/server`. No session, credential cache, subscription or actor memory
-survives a request.
+`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, reserves principal capacity
+durably and dispatches to `RuntimeWorker`. Each request gets a fresh `agents/mcp/server`
+`createMcpHandler` server (`world-mcp-server.ts`). Sessions, credentials, subscriptions
+and actor memory never persist.
 
 | Protocol | Behavior |
 | --- | --- |
-| `2026-07-28` (current stateless) | Finite JSON answers. |
+| `2026-07-28` (current stateless) | Finite JSON except Events push. |
 | `2025-11-25` | The SDK's stateless legacy lane: same tools, grants and envelopes; one finite JSON message; no `mcp-session-id`; server-to-client requests and the GET stream are refused. |
 
 | Tool | Use and authority |
@@ -32,8 +31,8 @@ survives a request.
 | `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
 | `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 
-A successful read of one world carries `debugger`, a path into the owner-only world debugger on the
-same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
+Successful single-world reads include the same-origin owner-only `debugger` path
+under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
 | Tool | Query |
 | --- | --- |
@@ -44,9 +43,21 @@ same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
 
 `world_directory` and refusals carry no `debugger`.
 
-There is no Talk tool; conversation stays on the session path. MCP adapters issue no SQL and supply
-no grants. Each exchange authenticates anew, and dispatch rechecks identity, membership, grants and
-privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
+Talk stays session-only. MCP adapters neither query SQL nor grant access. Each exchange
+reauthenticates. Dispatch rechecks identity, membership, grants and privacy.
+Tenant/world/timeline IDs specify untrusted scope.
+
+### Owner events
+
+Only authenticated current clients use SDK Events (`io.modelcontextprotocol/events`, SEP-3415).
+`events/list` offers `world.journal` push via `events/stream`. Supply `tenantId`, `worldId`,
+`timelineId`, `spaceId` and exact journal `kind`. Matches return only scope IDs,
+`eventId` (`event_why`) and `commandId` (`command_receipt`).
+
+Opening and 15-second checks incur audited, rate-limited `world_journal`
+reads with the original credential until disconnect or revocation. Start at head
+or resume the same filter and scope by cursor. Each check scans the next 100
+partition positions in order.
 
 ### Command attribution and receipts
 
@@ -70,14 +81,11 @@ beside the receipt.
 | Exchanges per principal | 60 per UTC database minute |
 | Input work per principal | 240 units per minute: 1 per exchange plus 1 per started 4 KiB of body |
 
-Every authenticated exchange counts, including initialization, listing and refused calls. The
-budget is per canonical principal, across credentials, worlds and connections
-(`clockgrove.reserve_world_mcp_request`, `db/schema/12_mcp.sql`). Reservation precedes body reading.
-An invalid or oversized body charges the maximum 32 body units. Failed work is not refunded. A
-storage failure refuses the exchange. Errors expose fixed categories, never exceptions, credentials
-or response text.
-
-These units bound request work, not money; no exposed tool calls a model or a billable action.
+`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges every authenticated
+exchange before body reads, including initialization, listing and refusals. Canonical
+principals share budgets across credentials, worlds and connections. Oversized or
+invalid bodies cost 32 body units. No refunds. Storage failures deny access. Only fixed
+error categories escape. Tools never call models or billable actions.
 
 ## Guest play
 

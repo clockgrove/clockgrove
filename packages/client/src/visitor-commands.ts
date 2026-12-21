@@ -109,8 +109,8 @@ export type VisitorAction =
   | {
       kind: "referee";
       action: string;
-      toolId: string;
-      targetId: string;
+      toolId?: string;
+      targetId?: string;
       confirmCommandId?: string;
     };
 

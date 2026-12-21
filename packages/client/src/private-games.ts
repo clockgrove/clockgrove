@@ -53,13 +53,10 @@ function refereeText(value: unknown, path: string) {
 }
 
 function refereeAction(value: unknown, path: string) {
-  const action = fields(
+  return fields(
     { kind: choice("referee"), action: refereeText },
     { toolId: string, targetId: string },
   )(value, path);
-  if ((action.toolId === undefined) !== (action.targetId === undefined))
-    throw new ContractDecodeError(path, "expected toolId and targetId together");
-  return action;
 }
 
 function normalizedAction(value: unknown, path: string) {
@@ -136,6 +133,8 @@ export const decodeRefereeRuling = fields(
   },
   {
     mark,
+    toolId: string,
+    targetId: string,
     code: string,
     confirmed: (v: unknown, p: string) => {
       if (v !== true) throw new ContractDecodeError(p, "expected true");

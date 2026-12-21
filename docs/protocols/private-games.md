@@ -289,7 +289,7 @@ Use public handles for objects. All operands are strings.
 | use | toolId, targetId, use (strike, pry, open or consume) |
 | light, put-out (alias extinguish) | target |
 | listen, touch | none |
-| referee | action (free text), optional toolId and targetId together |
+| referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |
 | say | text (at most 1000 characters) |
 | give | objectId, characterId |
@@ -312,19 +312,30 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
 | Referee | `no-effect`, `referee-off`, `referee-budget`, `referee-unavailable` |
 
-A `referee` action asks the AI referee to rule on a described attempt. Its `action` is 1 to 512
-UTF-16 units, not blank, without NUL and well formed. The runtime builds a closed menu with the
-same kernel limits as `visitor.referee`: marks for a tool and target pair, discoveries only
-without a pair, and never destroy, kill or a strike the shared world would ask to confirm
-(an `irreversible` target) in a private game. An action with nothing on the menu
-is refused `no-effect` without a model call. The model picks `none` or one offered effect and
-the engine applies it; a player never sends a ruling. Each ruling takes one turn, even when
-nothing changed. The answer carries `ruling: {changed, reason, mark?, disclosure}`, where
-`disclosure` is `{voiceMode: "interpreted", text: "AI referee decision"}`. The journal entry and
-`/why?event=N` show the action and that ruling, never the model's proposal. Undo, replay and
-copies reuse the recorded ruling without a model. The local world asks the model only with a
-gateway key (`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, and shares that cap with cave choices. Without them, and on the hosted
-Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
+A player can send `{"kind":"referee","action":"Scratch the desk with the hammer."}`.
+The text must be 1 to 512 UTF-16 units, nonblank, well formed and free of NUL.
+The referee can choose a tool and target by public ID from things the player sees or
+carries. The menu also includes objects the player has discovered, even by touch in
+the dark, while they remain within reach.
+Supply either `toolId` or `targetId` to constrain that choice, or both to specify the pair.
+The kernel offers discoveries and legal marks. Private games exclude destruction, killing
+and strikes that require confirmation. An empty menu refuses `no-effect` without a model call.
+
+The referee picks `none` or one offered effect. Only the runtime supplies that choice.
+Each valid ruling takes one turn, even when nothing changed. The answer carries
+`ruling: {changed, reason, mark?, toolId?, targetId?, disclosure}`. An inferred mark records
+both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI referee decision"}`.
+The journal entry and `/why?event=N` show the original action and that ruling. Undo,
+replay and copies reuse the recorded ruling without a model.
+
+For local play, `world dev --referee-script rulings.json` or `runLocalWorld` with
+`refereeScript` uses a record keyed by exact action text, for example
+`{"Scratch the desk with the hammer.":{"kind":"mark","grade":1,"toolId":"beacon.hammer","targetId":"beacon.desk"}}`.
+The script takes precedence over the gateway and needs no key. A missing entry or a
+choice outside the current menu refuses `referee-unavailable` without spending a turn.
+Without a script, the local world asks the model only with a gateway key
+(`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, shared with cave choices. Without them,
+and on the hosted Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
 or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
 returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.

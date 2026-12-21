@@ -108,7 +108,7 @@ export async function withEnvironmentPlans(target, operation, world) {
 async function withOfflineWorkspace(environments, operation) {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "clockgrove-plan-"));
   try {
-    const { env, mirror } = await isolatedTofu(root, temporary);
+    const { env, mirror } = await isolatedTofu(root, temporary, { shareProviders: true });
     await cp(path.join(root, "infra"), path.join(temporary, "infra"), {
       recursive: true,
       filter: (source) =>
@@ -126,7 +126,8 @@ async function withOfflineWorkspace(environments, operation) {
         cwd: work,
         env: { ...env, ...(network ? {} : offline), TMPDIR: ipc, ...extra },
       });
-      // From the mirror this runs offline; otherwise it is the sole network phase.
+      // From the mirror this runs offline; otherwise it is the sole network phase. A warm shared
+      // cache links the providers rather than unpacking them.
       await tofu(
         ["init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
         options(!mirror),

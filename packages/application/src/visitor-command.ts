@@ -112,8 +112,8 @@ export function visitorAction(
   readonly confirmCommandId?: string;
   readonly referee?: {
     readonly action: string;
-    readonly toolId: import("@clockgrove/contracts").ObjectId;
-    readonly targetId: import("@clockgrove/contracts").ObjectId;
+    readonly toolId?: import("@clockgrove/contracts").ObjectId;
+    readonly targetId?: import("@clockgrove/contracts").ObjectId;
   };
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
@@ -194,16 +194,16 @@ export function visitorAction(
         : undefined;
     if (
       command.type === VISITOR_REFEREE &&
-      Object.keys(payload).length === (confirmation ? 5 : 4) &&
-      "toolId" in payload &&
-      "targetId" in payload &&
+      Object.keys(payload).every((key) =>
+        ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"].includes(key),
+      ) &&
       "action" in payload &&
       validSpeechText(payload.action)
     ) {
       const referee = {
         action: payload.action,
-        toolId: decodeOpaqueId(payload.toolId, "ObjectId"),
-        targetId: decodeOpaqueId(payload.targetId, "ObjectId"),
+        ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
+        ...("targetId" in payload && { targetId: decodeOpaqueId(payload.targetId, "ObjectId") }),
       };
       return (anchor) =>
         anchor === null

@@ -2,52 +2,43 @@
 
 ## Release candidates
 
-Receipts and immutable candidates are built for releases and nightly only.
-
-Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. Cutting one deploys nothing; **Guarded release**, dispatched by hand, deploys the fixture world's pin ([Deploying a world](infrastructure.md#deploying-a-world)).
+Only releases and nightlies produce receipts and immutable candidates.
+**Actions → Quality → Run workflow** on `main` uploads `quality-evidence` without deploying.
+Manually dispatch **Guarded release** to [deploy the fixture world's pin](infrastructure.md#deploying-a-world).
 
 ## npm packages
 
-The **Client release** workflow (`.github/workflows/client-release.yml`) publishes
-`@clockgrove/client`, `clockgrove` and `create-clockgrove`.
-Only staged tarballs go to npm. The world packages keep their workspace manifests private.
-
 ### How a release happens
 
-Every push to `main` runs **Client release**, and nobody approves it:
+Every `main` push automatically runs **Client release** (`.github/workflows/client-release.yml`)
+for `@clockgrove/client`, `clockgrove` and `create-clockgrove`.
 
-1. The build packs each package and compares its contents with npm's latest release of it,
-   ignoring the manifest's `version` and `clockgroveRevision`. Identical packages are skipped.
-   Each changed one gets the next version: before 1.0, npm's latest with the minor version
-   raised. The source manifests keep `0.0.0`. Never edit a package's version in a pull request.
-2. The publish job checks archive identity, digests and registry versions again. It then runs
-   `npm publish` with `--provenance --access public` using the job's OIDC identity. It holds
-   the `client-release` concurrency group until npm lists every version it published, so the
-   next run compares against them.
-3. Pull requests preview the packages in the **Quality** checks share with
-   `npm publish --dry-run` at the source versions. To reproduce locally, run
-   `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`. For recovery, use
-   **Actions → Client release → Run workflow** on `main`.
+1. Compare packed contents against npm's latest, ignoring `version` and `clockgroveRevision`.
+   Stage only changed packages, bumping npm's minor version before 1.0.
+   Leave source versions at `0.0.0`.
+2. Recheck archive identity, digests and registry versions. Publish staged tarballs via
+   OIDC (`npm publish --provenance --access public`). Hold the `client-release` concurrency
+   group until npm lists every published version.
 
-The toolchain goes out before the generator. When both advance together, the generator
-embeds the same toolchain bytes that CI publishes. A generator-only release downloads the
-exact toolchain version from npm so [generated lockfiles](../../packages/create-clockgrove/docs/scaffolding.md)
-retain the registry archive's integrity digest.
+Publish the toolchain first. The generator embeds those exact bytes, downloading
+the pinned archive from npm for generator-only releases to preserve
+[lockfile integrity](../../packages/create-clockgrove/docs/scaffolding.md).
+
+PR **Quality** checks preview source versions with `npm publish --dry-run`.
+Reproduce with `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`.
+Recover via **Actions → Client release → Run workflow** on `main`.
 
 ### One-time setup
 
-Restrict the GitHub `npm-release` environment to `main`, with no required reviewers. npm's trusted
-publisher names that environment.
-Only the publish job has `id-token: write`. Keep npm tokens out of GitHub.
+Restrict GitHub's `npm-release` environment to `main` without reviewers.
+Grant only the publish job `id-token: write`. Keep npm tokens outside GitHub.
 
-Configure trusted publishing separately for each package **before its first release**.
-The npm CLI requires the package to exist first (`npm help trust`). If a name is new,
-the owner must first register it on npm using a lower bootstrap version, such as `0.0.0`,
-under a separate tag. That registration lacks workflow provenance. Reserve the actual
-release version for CI. The client has already been bootstrapped.
+Trusted publishing requires existing packages (`npm help trust`). Owners register
+new names under a separate tag at a lower version like `0.0.0` without workflow
+provenance. Reserve releases for CI. The client already exists.
 
-With package write access, two-factor authentication and npm 11.15 or later, run the
-corresponding command for each package that still needs trust configured.
+Before the first release, sign in with package write access and two-factor authentication.
+Use npm 11.15 or later. Run the trust command for each package that still needs it.
 
 ```sh
 npm login --auth-type=web
@@ -57,24 +48,49 @@ npm trust github create-clockgrove --repo clockgrove/clockgrove --file client-re
 npm logout
 ```
 
-Verify the repository, workflow and environment under **Settings → Trusted publishing**
-on each npm package. Under **Publishing access**, choose "Require two-factor authentication
-and disallow tokens".
+Verify repository, workflow and environment in each package's **Settings → Trusted publishing**.
+Under **Publishing access**, select “Require two-factor authentication and disallow tokens”.
 
 ## The `@clockgrove/client` package
 
-The [client](../../packages/client/README.md#published-package) bundles the client-facing
-protocol without dependencies. Run `pnpm --filter @clockgrove/client run release:pack`,
-then `release:verify` and `release:check` on the printed tarball. Verification checks
-the checksum, manifest, compiled files and notices and runs a typed consumer outside
-the workspace. The release check refuses other package names, other public workspaces
-and versions already on npm. `packages/client/test/package.journey.contract.test.ts`
-covers these commands. The `prepublishOnly` hook refuses publication from source.
+The [client](../../packages/client/README.md#published-package) bundles the protocol dependency-free.
+Run `pnpm --filter @clockgrove/client run release:pack`, then `release:verify` and
+`release:check` on the printed tarball. Verification checks checksum, manifest,
+compiled files, notices and an external typed consumer. Release checks reject
+other names, other public workspaces and published versions.
+See `packages/client/test/package.journey.contract.test.ts`. `prepublishOnly` blocks source publication.
 
 ## World toolchain
 
-`pnpm --filter clockgrove release:pack -- <directory>` stages a self-contained
-`clockgrove` tarball and SHA-256 sidecar. Its source workspace stays private,
-as do engine workspaces. The packed manifest records the source commit. The
-[distribution contract](../../packages/world-toolchain/docs/distribution.md) defines its surface.
-Registry publishing belongs to release operations; this command only creates an artifact.
+`pnpm --filter clockgrove release:pack -- <directory>` stages a
+[self-contained tarball](../../packages/world-toolchain/docs/distribution.md) and SHA-256 sidecar without publishing.
+World and engine workspaces stay private.
+
+### What counts as a deploy change
+
+The packed `clockgrove` manifest records its source commit as `clockgroveRevision`.
+Worlds call `.github/workflows/deploy.yml` at that commit.
+Even with identical CLI bytes, changing that workflow or its inputs requires a new pin.
+At pack time `scripts/ci/deploy-digest.mjs` hashes their tracked paths, modes and blob IDs
+at that commit into `clockgroveDeployDigest`.
+
+- Admission uses `scripts/ci/select-candidate.mjs`, evidence schema and checklist.
+  Installation uses `scripts/ci/toolchain.sh`, package manifests, `pnpm-workspace.yaml` and `pnpm-lock.yaml`.
+- Deployment and provisioning use `scripts/world-deploy.mjs`, `scripts/infra-plan.mjs`,
+  `scripts/ci/build.mjs`, `scripts/ci/build-metadata.mjs`, `apps/runtime/` Worker entries,
+  TypeScript configuration, `infra/environments/`, `infra/opentofu/` modules and provider lock.
+  The build bundles only `infra/wrangler/ci.json` and `infra/wrangler/mcp-fixture.json`.
+  World deployments exclude `local.json`.
+- Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants and `db/schema/*.sql`.
+- Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, `vitest.workspace.ts` and
+  `worlds/fixture/` manifest, resources and deploy settings. Even with `--project cloud`,
+  Vitest loads project configurations under `packages/*` and their imports.
+
+The digest includes transitive static imports discovered by esbuild. When a deploy step
+starts another process or reads a new data file, add that input to
+`scripts/ci/deploy-digest.mjs`.
+
+The release comparison keeps the digest. A changed digest stages a new toolchain
+and a generator embedding that archive. The first comparison with an unstamped
+npm archive also stages both once. Unrelated docs, tests and workflows leave the digest
+unchanged, so otherwise identical packages skip publication.

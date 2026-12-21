@@ -227,7 +227,7 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
+pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |
@@ -235,13 +235,14 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
 | `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
+| `--referee-script <file>` | Uses [recorded private-game rulings](../../packages/world-toolchain/docs/distribution.md#local-play) without a key. Client tests pass the same JSON object as `runLocalWorld`’s `refereeScript` option. |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--client-origin <origin>` | An exact browser origin, such as `http://localhost:5173`, allowed to read answers through CORS (`CLIENT_ORIGINS`). Repeatable. Native clients need none. Anything but an exact origin exits 2. |
 | `--grant-player-move-object` | Grants `player` `runtime:world-move-object` across spaces for this run. |
 | `--safety-rule <name>` | Enables a safety rule (`SAFETY_RULES`), such as `adults-only-free-text-chat`. Repeatable; an unknown name exits 2 ([runtime runbook](runtime.md#trusted-token-issuers)). The owner token carries `age_verified` true and the player token does not, so the player is refused naming `ageVerified`. |
 
-**The ready line.** Once listening, the command emits only one JSON line on stdout. Progress and runtime logs use stderr.
+**Ready line.** Once listening, the command writes one JSON line to stdout and all logs to stderr.
 
 ```json
 {"event":"clockgrove.world.ready","version":1,"origin":"http://127.0.0.1:8787","scene":"ws://127.0.0.1:8787/v1/projection","scope":{"tenantId":"…","worldId":"…","timelineId":"…","spaceId":"fixture.neighborhood"},"spaces":["fixture.neighborhood","fixture.zz-household-store"],"pack":{"id":"clockgrove.fixture-hall","version":"1.7.0","contentHash":"…"},"seed":null,"scenario":null,"clock":{"running":false,"advance":"http://127.0.0.1:8787/v1/runtime/clock/advance"},"owner":{"principalId":"principal-runtime","credential":"…"},"player":{"principalId":"principal-player","credential":"…"},"mcp":{"anonymous":"https://mcp.fixture.clockgrove.test/anonymous","static":{"url":"https://mcp.fixture.clockgrove.test/static","token":"local-mcp-fixture-token"},"oauth":{"url":"https://mcp.fixture.clockgrove.test/oauth","issuer":"https://mcp.fixture.clockgrove.test/issuer"}}}
@@ -249,14 +250,14 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 
 | Field | Meaning |
 | --- | --- |
-| `origin`, `scene` | What `sceneSocket` and `WorldClient` take, and the scene socket endpoint on it. |
-| `scope`, `spaces` | The world and its first space; every space of the world. |
-| `pack` | Pack id, version and the provisioned artifact's content hash. The hash covers the seeded streams, so another seed gives another hash. |
+| `origin`, `scene` | Origin for `sceneSocket` and `WorldClient`, and scene socket URL. |
+| `scope`, `spaces` | World and first space, plus all world spaces. |
+| `pack` | Pack ID, version and provisioned artifact hash. Changing the seed changes the hash through the seeded streams. |
 | `owner.credential` | `runtime:world-observe`, `-inspect`, `-command`, `-clock`, `-operate`, `-repair`, `-purchase` and `runtime:mcp-install`, with `public_scene`, `operator_evidence` and `conversation`. Not `runtime:world-author`. |
 | `player.credential` | `runtime:world-observe` and `runtime:world-command`, with `public_scene` and `conversation`. |
-| `scenario` | The `--scenario` name, or `null`. The line prints only after every scenario step was answered. |
+| `scenario` | `--scenario` name or `null`. Readiness follows all scenario responses. |
 | `clock` | The world starts paused. `POST` `advance` with the owner credential, the `scope` and `spanMs` (or an absolute `throughMs`, safe to repeat) to move that one space forward ([local world clock](runtime.md#local-world-clock)). |
-| `mcp` | The local MCP server's endpoints; the same every run. |
+| `mcp` | Fixed local MCP endpoints. |
 
 Built-in test issuer bearer tokens last `--hours`: owner/player cover every space; [showcase-only author/guide](../adr/2026-12-13-local-product-eval-identities.md) cover its first space. Keep tokens secret.
 
@@ -269,7 +270,7 @@ Built-in test issuer bearer tokens last `--hours`: owner/player cover every spac
 
 **Stopping.** Ctrl-C, SIGTERM or SIGHUP removes the world, PostgreSQL and every temporary directory, and exits 0. Only a SIGKILL of the world's child process leaves its database directory behind.
 
-**A client's tests.** Run `node <checkout>/scripts/dev-world.mjs` directly, not through `pnpm`, which prints a header on stdout and may not forward SIGTERM. Use `--port 0`, and `--seed` for repeatable state. Read stdout until the first line, `JSON.parse` it, connect with `@clockgrove/client`, then send SIGTERM and wait for exit 0. `apps/runtime/test/dev-world.journey.postgres.test.ts` (in `test:db`) does exactly this.
+**Client tests.** Run `node <checkout>/scripts/dev-world.mjs --port 0` directly. `pnpm` adds a stdout header and may swallow SIGTERM. Set `--seed` for repeatability. Parse stdout’s first line with `JSON.parse`, connect with `@clockgrove/client`, then send SIGTERM and await exit 0. See `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`).
 
 ## World evidence for debuggers and agents
 

@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
+import { deployDigest } from "../../../scripts/ci/deploy-digest.mjs";
 import { SCENE_PROTOCOL_VERSION } from "../../contracts/src/scene-versions.ts";
 
 import { stageLocalWorld } from "./local-world.mjs";
@@ -133,6 +134,7 @@ try {
       "./web": "./bin/web.mjs",
     },
     clockgroveRevision: revision,
+    clockgroveDeployDigest: await deployDigest(root, revision),
     clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
     files: [
       "bin",
