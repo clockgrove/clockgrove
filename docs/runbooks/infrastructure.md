@@ -42,13 +42,15 @@ A world repository holds `manifest.json` (`id`, pack version), `CLOCKGROVE_COMMI
 
 ```yaml
 uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
-with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_run_id: <Quality run>, artifact_id: <its quality-evidence> }
+with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_run_id: <Quality run> }
 secrets: inherit
 ```
 
+The pinned commit's latest Quality attempt must pass. Deployment downloads that attempt's sole unexpired `quality-evidence` artifact unless `artifact_id` selects among eligible artifacts.
+
 The caller's workflow token cannot read Clockgrove runs. The world's `CLOCKGROVE_EVIDENCE_TOKEN` secret reads `clockgrove/clockgrove` Actions runs and artifacts for qualification (`scripts/ci/world-release.mjs`). Only qualified candidates deploy. Uploaded evidence identifies world `id`, pack version and Clockgrove commit. Credential holders can run `pnpm world:deploy` directly. To require approval, restrict cloud and state credentials to the guarded GitHub environment.
 
-**Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
+Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
 ### Private games
 
@@ -135,7 +137,7 @@ Follow these steps in order.
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
-8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+8. **First deploy.** [Cut a release candidate](release.md#release-candidates), [dispatch the deploy](#deploying-a-world) and approve it. Deployment finishes with `pnpm infra:plan` and `pnpm test:cloud` against the published world.
 
 ### When a deploy fails
 

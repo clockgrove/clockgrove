@@ -129,8 +129,10 @@ function syntaxObservation(source, location, match, rule) {
     rule === 8 &&
     ts.isBinaryExpression(containing) &&
     containing.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-    ts.isIdentifier(containing.left) &&
-    containing.left.getStart(file) === start &&
+    start >= containing.left.getStart(file) &&
+    start < containing.left.end &&
+    match.index + match[0].indexOf("=") === containing.operatorToken.getStart(file) &&
+    reference(containing.left) &&
     reference(containing.right)
   )
     return true;
