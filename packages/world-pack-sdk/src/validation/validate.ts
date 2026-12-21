@@ -46,6 +46,7 @@ import {
   CRISIS_REFERRAL_POLICY_TYPE,
   type CueBinding,
   MATERIALITY_POLICY_TYPE,
+  type MaterialClassRecord,
   NAMED_RANDOM_ALGORITHM,
   PERCEPTION_POLICY_TYPE,
   type RandomStreamEntry,
@@ -59,6 +60,12 @@ import {
   type WorldPackArtifactRef,
   type WorldPackPorts,
 } from "../manifest/types.js";
+import {
+  applyMaterialClasses,
+  applyMaterialOverrides,
+  freeTextMaterials,
+  parseMaterialClasses,
+} from "../materials.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "../visitor-policy.js";
 import {
@@ -716,7 +723,13 @@ function documentOf(record: Rec, entry: ResourceEntry): TraitDefinitionDocument 
 export async function validateWorldPackSource(
   input: unknown,
   ports: WorldPackPorts,
-): Promise<ValidatedWorldPack> {
+): Promise<{
+  readonly pack: ValidatedWorldPack;
+  /** The source's `manifest.materialClasses`, already applied to `pack.definitions` and kept there. */
+  readonly materialClasses: readonly MaterialClassRecord[];
+  /** Materials of the unfilled definitions that only a decision can class. */
+  readonly freeTextMaterials: readonly string[];
+}> {
   const limits = resolveWorldPackLimits(ports);
   const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], [], "source");
   if (!isRecord(top.manifest)) return fail("MALFORMED_SOURCE", "manifest", "expected a record");
@@ -739,7 +752,12 @@ export async function validateWorldPackSource(
     resources.set(name, bytes);
   }
 
-  const manifest = exact(top.manifest, MANIFEST_FIELDS, ["cueBindings"], "manifest");
+  const manifest = exact(
+    top.manifest,
+    MANIFEST_FIELDS,
+    ["cueBindings", "materialClasses"],
+    "manifest",
+  );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
     fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema version 2");
   const id = identity(manifest.id, "manifest.id");
@@ -819,6 +837,7 @@ export async function validateWorldPackSource(
   const cueBindings = parseCueBindings(manifest, assets);
   const migrationRefs = parseRefs(manifest, "migrations", claimed);
   const randomStreams = parseRandomStreams(manifest);
+  const materialClasses = parseMaterialClasses(manifest);
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
@@ -1384,7 +1403,13 @@ export async function validateWorldPackSource(
 
   const entries = (list: Located<ResourceEntry>[]) =>
     list.map(({ entry }) => ({ ...entry })).sort(byIdentity);
-  return {
+  const traitDocuments = traitDefinitions
+    .map((item) => documentOf(item.record, item.located.entry))
+    .sort(byIdentity);
+  const archetypeDocuments = archetypeDefinitions
+    .map((item) => documentOf(item.record, item.located.entry))
+    .sort(byIdentity);
+  const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
     version,
@@ -1409,13 +1434,10 @@ export async function validateWorldPackSource(
     seedCommands,
     behaviorPolicy,
     migrations,
+    ...(materialClasses.length ? { materialClasses: deepFreeze([...materialClasses]) } : {}),
     definitions: deepFreeze({
-      traits: traitDefinitions
-        .map((item) => documentOf(item.record, item.located.entry))
-        .sort(byIdentity),
-      archetypes: archetypeDefinitions
-        .map((item) => documentOf(item.record, item.located.entry))
-        .sort(byIdentity),
+      traits: applyMaterialClasses(traitDocuments, materialClasses),
+      archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
       actors: actorDefinitions
         .map(
           (item): ActorDefinitionDocument => ({
@@ -1423,7 +1445,7 @@ export async function validateWorldPackSource(
             version: item.located.entry.version,
             archetype: item.archetypeRef,
             traits: item.traitRefs,
-            overrides: item.overrides,
+            overrides: applyMaterialOverrides(item.overrides, materialClasses),
             capabilities: item.bound,
             placement: item.placement,
             lifecycle: item.lifecycle,
@@ -1432,6 +1454,14 @@ export async function validateWorldPackSource(
         )
         .sort(byIdentity),
     }),
+  };
+  return {
+    pack,
+    materialClasses,
+    freeTextMaterials: freeTextMaterials(
+      [...traitDocuments, ...archetypeDocuments],
+      actorDefinitions.flatMap((item) => item.overrides),
+    ),
   };
 }
 

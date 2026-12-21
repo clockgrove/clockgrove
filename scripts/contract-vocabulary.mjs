@@ -102,7 +102,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       archetypeId: "string",
       pose: "LivingPose",
       "physics?":
-        '{ readonly movable: boolean; readonly mass: number; readonly material: string; readonly shape: "box" | "sphere" | "capsule"; readonly breakable: boolean; }',
+        '{ readonly movable: boolean; readonly mass: number; readonly material: string; readonly shape: "box" | "sphere" | "capsule"; readonly breakable: boolean; readonly friction: number; readonly restitution: number; }',
       presentation: "PlaceholderPresentation",
     },
     LivingScene: {

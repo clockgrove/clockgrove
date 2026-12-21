@@ -39,6 +39,8 @@ export type {
   CrisisReferralPolicy,
   CueBinding,
   DefinitionRef,
+  MaterialClassRecord,
+  MaterialDecisionPort,
   MaterialityPolicy,
   MigrationEntry,
   MigrationStep,
@@ -72,6 +74,7 @@ export {
   WORLD_PACK_ENGINE_VERSION,
   WORLD_PACK_SCHEMA_VERSION,
 } from "./manifest/types.js";
+export { applyMaterialClasses } from "./materials.js";
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";

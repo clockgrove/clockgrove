@@ -12,7 +12,11 @@ import {
 } from "@clockgrove/domain";
 import { sha256Hex, worldRegistryIdentity } from "@clockgrove/kernel";
 import type { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import {
+  applyMaterialClasses,
+  decodeResource,
+  type MaterialClassRecord,
+} from "@clockgrove/world-pack-sdk";
 
 function installedSchedules(
   resources: Awaited<
@@ -114,8 +118,14 @@ export function installedAuthoringDefinitions(
     installed.resources
       .filter((r) => r.kind === kind)
       .map((r) => decodeResource(r.content, r.path));
-  const archetypes = definitions("archetypes") as ArchetypeDefinition[];
-  const traits = definitions("traits") as TraitDefinition[];
+  // The build's recorded material classes fill the physics surface the resource bytes leave free text.
+  const materialClasses = (installed.authoringDeclarations?.materialClasses ??
+    []) as readonly MaterialClassRecord[];
+  const archetypes = applyMaterialClasses(
+    definitions("archetypes") as ArchetypeDefinition[],
+    materialClasses,
+  );
+  const traits = applyMaterialClasses(definitions("traits") as TraitDefinition[], materialClasses);
   const traitByPin = new Map(traits.map((t) => [`${t.id}@${t.version}`, t]));
   const traitPortal = new Map<string, boolean>();
   const declaresPortal = (def: Pick<ArchetypeDefinition, "traits" | "components">): boolean =>
