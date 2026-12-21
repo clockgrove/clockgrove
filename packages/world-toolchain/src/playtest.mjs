@@ -30,6 +30,25 @@ function options(args) {
   }
 }
 
+/**
+ * @param {{origin:string, owner:{credential:string}}} ready
+ * @param {string} gameId
+ * @param {AbortSignal} signal
+ */
+async function gameTotal(ready, gameId, signal) {
+  const response = await fetch(
+    new URL(`/v1/private-games/${encodeURIComponent(gameId)}/costs`, ready.origin),
+    {
+      headers: { authorization: `Bearer ${ready.owner.credential}` },
+      signal,
+      redirect: "error",
+    },
+  );
+  if (!response.ok) return null;
+  const costs = await response.json();
+  return costs && typeof costs === "object" && "total" in costs ? (costs.total ?? null) : null;
+}
+
 /** @param {string} pack @param {AbortSignal} signal */
 async function attempt(pack, signal) {
   // world dev normally retains private games between launches.
@@ -62,14 +81,21 @@ async function attempt(pack, signal) {
       ]);
       if (!line) throw new Error("World exited before ready");
       const ready = JSON.parse(line);
-      const result = await playClaude({
+      const { agent, ...result } = await playClaude({
         url: ready.mcpUrl,
         signal,
         secrets: [ready.owner.credential, ready.player.credential, ready.author?.credential].filter(
           Boolean,
         ),
       });
-      return { ...result, pack: { id: ready.pack.id, version: ready.pack.version } };
+      const worldCost = result.gameId
+        ? await gameTotal(ready, result.gameId, signal).catch(() => null)
+        : null;
+      return {
+        ...result,
+        costs: { agent, world: worldCost, judges: [] },
+        pack: { id: ready.pack.id, version: ready.pack.version },
+      };
     } finally {
       signal.removeEventListener("abort", stop);
       stop();
@@ -82,6 +108,7 @@ async function attempt(pack, signal) {
 
 /** @param {string[]} args */
 export async function playtest(args) {
+  if (args[0] === "cost") return (await import("./playtest-cost.mjs")).playtestCost(args.slice(1));
   const config = options(args);
   if (!config) {
     console.error(
@@ -99,6 +126,7 @@ export async function playtest(args) {
     ).version;
     const { id, version } = JSON.parse(await readFile(join(config.pack, "manifest.json"), "utf8"));
     await mkdir("playtests", { recursive: true });
+    const setId = randomUUID();
     let wins = 0;
     for (let run = 1; run <= config.runs && !interrupt.signal.aborted; run++) {
       // Limit unattended model spend on a small adventure to ten minutes per attempt.
@@ -108,6 +136,8 @@ export async function playtest(args) {
         return {
           pack: { id, version },
           model: null,
+          gameId: null,
+          costs: { agent: null, world: null, judges: [] },
           calls: [],
           harnessCompleted: false,
           won: false,
@@ -117,7 +147,7 @@ export async function playtest(args) {
         };
       });
       const runId = randomUUID();
-      const record = { runId, app: config.app, toolchainVersion, ...result };
+      const record = { setId, runId, app: config.app, toolchainVersion, ...result };
       await writeFile(join("playtests", `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, {
         flag: "wx",
         mode: 0o600,

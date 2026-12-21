@@ -58,8 +58,10 @@ export async function playClaude({ url, signal, secrets }) {
     });
     const calls = new Map();
     let model = null;
+    let agent = null;
     for await (const line of createInterface({ input: child.stdout })) {
       const event = parse(line);
+      if (event?.type === "result") agent = agentTotal(event);
       if (event?.type === "assistant" && typeof event.message?.model === "string")
         model = event.message.model;
       if (!Array.isArray(event?.message?.content)) continue;
@@ -85,15 +87,19 @@ export async function playClaude({ url, signal, secrets }) {
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
     let last;
+    let gameId = null;
     for (const call of calls.values()) {
-      if (call.name === "start_game" && typeof call.answer?.token === "string")
+      if (call.name === "start_game" && typeof call.answer?.token === "string") {
         credentials.add(call.answer.token);
+        if (typeof call.answer.gameId === "string") gameId ??= call.answer.gameId;
+      }
       if (call.name === "act") actions++;
       const answer = call.answer?.answer ?? call.answer;
       if (answer?.outcome === "playing" || answer?.outcome === "won") last = answer;
     }
     return {
-      ...redact({ model, calls: [...calls.values()] }, credentials),
+      agent,
+      ...redact({ model, gameId, calls: [...calls.values()] }, credentials),
       harnessCompleted: completed,
       actions,
       won: last?.outcome === "won",
@@ -103,6 +109,29 @@ export async function playClaude({ url, signal, secrets }) {
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+/** @param {number} value */
+function count(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** @param {{total_cost_usd:number, usage?:Record<string,number>}} result */
+function agentTotal({ total_cost_usd: usd, usage }) {
+  const price = Number.isFinite(usd) && usd >= 0 ? count(Math.round(usd * 1_000_000)) : null;
+  const input = count(usage?.input_tokens ?? NaN);
+  const cached = count(usage?.cache_read_input_tokens ?? 0);
+  const written = count(usage?.cache_creation_input_tokens ?? 0);
+  return {
+    calls: 1,
+    knownCostMicrousd: price ?? 0,
+    unknownCalls: price === null ? 1 : 0,
+    inputTokens:
+      input === null || cached === null || written === null
+        ? null
+        : count(input + cached + written),
+    outputTokens: count(usage?.output_tokens ?? NaN),
+  };
 }
 
 /** @param {string} text */
