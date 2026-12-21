@@ -1,4 +1,5 @@
 import {
+  encodeCanonicalNode,
   openConsolidation,
   type RuntimeAuthorizationContext,
   runConsolidation,
@@ -117,12 +118,79 @@ it.skipIf(isNativeWorldOwnerChild())(
   120_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
+// Two orthogonal recorded directions. Each episode fits the configured 512-token
+// window alone, but the combined list of witnesses exceeds it.
+const vector = (axis: number) => Array.from({ length: 1536 }, (_, i) => Number(i === axis));
+async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "social.told") {
+  const food = type === "resource.offered";
+  const id = food ? "episode-a" : "episode-b";
+  const event = encodeCanonicalNode({
+    type,
+    payload: food
+      ? { objectId: "fixture.snack-dish", kind: "food", quantity: 1 }
+      : { recipientId: COMPANION, subjectId: "fixture.sky", relation: "storm" },
+  });
+  const participants = [food ? "visitor-7" : KEEPER, COMPANION, ...(food ? ["fixture.snack-dish"] : []),
+    ...Array.from({length: 54}, (_,i) => `witness-number-${1000+i}`)];
+  // As in the readable projection journey, install the historical event and
+  // its cognitive evidence together. New offers are closed-world refusals.
+  await owner.sql(`INSERT INTO clockgrove.events
+      (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
+       partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+       principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+    SELECT '${id}',tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,
+      stream_sequence+1,partition_sequence+1,'${type}',2,simulation_time,command_id,
+      correlation_id,principal_id,'public_scene','fixture',attribution,policy_versions,
+      jsonb_build_object('kernelEvent','${JSON.stringify(event)}'::jsonb),event_bytes
+    FROM clockgrove.events WHERE space_id='fixture.neighborhood'
+    ORDER BY partition_sequence DESC LIMIT 1;
+    INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
+      actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,
+      payload,payload_hash,principal_id,command_id,authority_decision_id)
+    SELECT tenant_id,world_id,timeline_id,'${COMPANION}', (SELECT coalesce(max(actor_sequence),0)+1
+      FROM clockgrove.cognitive_events WHERE actor_id='${COMPANION}'),'${id}','EpisodeRecorded',2,
+      simulation_time,'private_cognition',jsonb_build_object('episodeId','${id}',
+      'sourceEventType',event_type,'sourceEventId',event_id,'place',jsonb_build_object('spaceId',space_id),
+      'participants','${JSON.stringify(participants)}'::jsonb,
+      'provenance',jsonb_build_object('epistemic','${food ? "direct" : "hearsay"}','ownerActorId','${COMPANION}',
+        'acquisition','${food ? "direct-perception" : "testimony"}','policyVersion','fixture','modelVersion','none',
+        'sources',jsonb_build_array(jsonb_build_object('kind','event','id',event_id,'revision',1)))),
+      'test-only','system:world:'||world_id,command_id,attribution->>'authorityDecisionId'
+    FROM clockgrove.events WHERE event_id='${id}';
+    INSERT INTO clockgrove.cognitive_search (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,
+      source_kind,source_id,revision,epistemic,content,byte_length,source_hash,principal_id)
+    SELECT * FROM clockgrove.cognitive_search_journal WHERE event_id='${id}';
+    INSERT INTO clockgrove.embedding_routes
+    SELECT tenant_id,world_id,'memory.embedding','google/gemini-embedding-001/1536/truncate-l2-v1/readable-v1',
+      'google/gemini-embedding-001',1536 FROM clockgrove.cognitive_search WHERE event_id='${id}'
+    ON CONFLICT DO NOTHING;
+    INSERT INTO clockgrove.cognitive_embeddings
+    SELECT i.tenant_id,i.world_id,i.timeline_id,i.event_id,i.source_kind,i.source_id,i.revision,0,i.source_hash,
+      jsonb_build_object('byteStart',0,'byteEnd',i.byte_length),r.alias,r.version,r.model,r.dimension,
+      '${JSON.stringify(vector(food ? 0 : 1))}'::public.vector,i.principal_id
+    FROM clockgrove.cognitive_search i JOIN clockgrove.embedding_routes r USING (tenant_id,world_id)
+    WHERE i.event_id='${id}' AND r.model='google/gemini-embedding-001'`);
+}
+
+it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
   `${MEMORY_CASE} (offline embedding route %s)`,
   async (configured) => {
     let gatewayCalls = 0;
+    let recorded: number | undefined;
+    let choice = "m0";
+    let decisions = 0;
     const embeddingGateway = (request: { url: string }) => {
-      if (new URL(request.url).pathname.endsWith("/embedding-model")) gatewayCalls++;
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/embedding-model")) {
+        gatewayCalls++;
+        if (recorded !== undefined)
+          return Response.json({ embeddings: [vector(recorded)], usage: { tokens: 7 } });
+      }
+      if (path.endsWith("/decision-model") && recorded !== undefined) {
+        decisions++;
+        return Response.json({ answers: { q: { type: "choice", choice, probabilities: { [choice]: 1 } } },
+          usage: { inputTokens: 20, outputTokens: 2 } });
+      }
       return new Response(null, { status: 503 });
     };
     const checkTurn = async (owner: NativeWorldOwner) => {
@@ -195,6 +263,41 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
         return inspection.manifest;
       };
+
+      if (configured === "recorded") {
+        let turn = 0;
+        const recall = async (text: string, id: string | undefined, calls: number, embeds = 1) => {
+          const session = await open(COMPANION);
+          const before = [gatewayCalls, decisions];
+          await ask(session, `recall-${++turn}`, text);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          const result = await inspect(session);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          expect(result.entries.filter(e => e.source === "episode" && e.decision === "included")
+            .map(e => e.sourceId)).toEqual(id ? [id] : []);
+          return result.entries.find(e => e.sourceId === "memory_selection")?.rule;
+        };
+        await seedEpisode(owner, "resource.offered");
+        recorded = 0;
+        const question = "Do you remember when I gave you something to eat?";
+        expect(await recall(question,"episode-a",0)).toBeUndefined();
+        await seedEpisode(owner, "social.told");
+        expect(await recall(question,"episode-a",1)).toBe("selection_recorded");
+        recorded = 1;
+        expect(await recall("Who told you about the storm?", "episode-b",1)).toBe("selection_recorded");
+        expect(await recall("¿Quién te habló de la tormenta?", "episode-b",1)).toBe("selection_recorded");
+        choice = "m1";
+        expect(await recall("Quel souvenir?", "episode-a",1)).toBe("selection_recorded");
+        choice = "invented";
+        expect(await recall(question,undefined,1)).toBe("vector_unavailable");
+        expect(await recall("visitor-7", "episode-a",0,0)).toBeUndefined();
+        await owner.sql(`INSERT INTO clockgrove_birth.pack_artifact_resources
+          SELECT tenant_id,pack_id,pack_version,'policies','fixture.visitors',1,'resources/policies/visitors.json',
+            encode(sha256(content),'hex'),content FROM clockgrove_birth.pack_installations
+          CROSS JOIN (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[{"id":"visitor-7","name":"Pilot"}],"spaces":[]}', 'UTF8') AS content) policy LIMIT 1`);
+        expect(await recall("Pilot", "episode-a",0,0)).toBeUndefined();
+        return;
+      }
 
       const keeper = await open(KEEPER);
       // Both private summaries are valid for the actor; only the first may reach this participant.
@@ -296,12 +399,10 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
-      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(
-        configured,
-      );
+      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(true);
       expect(gatewayCalls > 0).toBe(configured);
       const episode = manifest.entries.find((entry) => entry.source === "episode");
-      expect(typeof episode?.rank?.semantic).toBe(configured ? "undefined" : "string");
+      expect(episode?.rank?.semantic).toBeUndefined();
       expect(
         manifest.entries.filter(({ source }) => source === "belief" || source === "episode"),
       ).toEqual([
@@ -358,6 +459,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         "input",
         "retrieval",
         "retrieval",
+        "retrieval",
       ]);
       if (configured) {
         // The public retrievals have settled. Only the native indexing Queue runs during this next gateway attempt.
@@ -391,7 +493,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         );
       }
     };
-    await withNativeWorldOwner(checkTurn, configured ? { embeddingGateway } : {});
+    await withNativeWorldOwner(checkTurn, configured === "recorded" ? { embeddingGateway, context: { tokenBudget: 512 } } : configured ? { embeddingGateway } : {});
   },
   90_000,
 );
