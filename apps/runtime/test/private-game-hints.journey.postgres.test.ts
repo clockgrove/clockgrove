@@ -174,16 +174,21 @@ it("shows an authored hint unless a recorded decision says it reveals something 
         assists: true,
         hint: { level, text, cost: 0 },
       });
+      // Assists that are off refuse the hint before any decision is paid for.
+      expect(await ask()).toEqual({
+        refusal: { code: "hints-off", reason: "Assists are off." },
+      });
+      expect(bodies).toHaveLength(0);
       expect(await client.setAssists(id, token, true)).toEqual({ assists: true });
-      expect(await ask()).toEqual(shown("nudge", lantern));
-      expect(bodies).toHaveLength(1);
+      // Overlapping requests take turns, so each question is asked once.
+      const both = await Promise.all([ask(), ask()]);
+      expect(both).toContainEqual(shown("nudge", lantern));
+      expect(both).toContainEqual(shown("pointer", unseen));
+      expect(bodies.map((body) => state(body)?.hint)).toEqual([lantern, painting]);
       const asked = state(bodies[0]!);
       if (!asked) throw new Error("missing decision state");
-      expect(asked.hint).toBe(lantern);
       expect(asked.unseen).toContain("up");
       expect(asked.seen).toContain("Lighthouse hall");
-      expect(await ask()).toEqual(shown("pointer", unseen));
-      expect(bodies).toHaveLength(2);
       // The same hint in the same discovery state reuses the recorded verdict.
       expect(await ask()).toEqual(shown("answer", lantern));
       expect(bodies).toHaveLength(2);

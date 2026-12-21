@@ -339,6 +339,8 @@ export function openPrivateGames(options: {
   const pending = new Set<Promise<unknown>>();
   // Referee calls in flight by game and action ID, so a retried action never pays twice.
   const asking = new Set<string>();
+  // Hint decisions in flight by game; a later hint request on the game waits for its turn.
+  const hinting = new Map<string, Promise<void>>();
   const host: EngineHost = {
     environment: options.telemetry,
     retain(work) {
@@ -755,14 +757,36 @@ export function openPrivateGames(options: {
     // Ask whether a hint reveals something unseen outside the store's transaction too. The game
     // ignores a verdict whose hint or discovery state no longer matches.
     let verdict: HintVerdict | undefined;
+    let release: (() => void) | undefined;
     if (hints && operation === "hint" && write && id && !error) {
-      const journal = store.peek(id, owner);
-      const screen =
-        journal &&
-        createPrivateGameWorld(options.definition, issuer).resume(issuer, journal).hintScreen?.();
-      if (screen) {
-        const reveals = await hints(screen).catch(() => undefined);
-        if (reveals !== undefined) verdict = { key: screen.key, reveals };
+      // One hint decision per game at a time: an overlapping request waits until the first has
+      // committed, then reads the game it left, so the same question is never paid for twice.
+      for (let turn = hinting.get(id); turn; turn = hinting.get(id)) await turn;
+      const gameId = id;
+      hinting.set(
+        gameId,
+        new Promise<void>((resolve) => {
+          release = () => {
+            hinting.delete(gameId);
+            resolve();
+          };
+        }),
+      );
+      try {
+        const saved = store.peekRecord(id, owner);
+        // Assists that are off refuse the hint in the transaction below; never pay for it first.
+        const screen =
+          saved?.assists &&
+          createPrivateGameWorld(options.definition, issuer)
+            .resume(issuer, saved.journal)
+            .hintScreen?.();
+        if (screen) {
+          const reveals = await hints(screen).catch(() => undefined);
+          if (reveals !== undefined) verdict = { key: screen.key, reveals };
+        }
+      } catch (error) {
+        release?.();
+        throw error;
       }
     }
     let rejected = false;
@@ -1052,6 +1076,7 @@ export function openPrivateGames(options: {
       return traced();
     } finally {
       if (reserved) inflight.delete(reserved);
+      release?.();
     }
 
     function traced(): Response {
