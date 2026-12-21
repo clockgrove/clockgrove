@@ -11,7 +11,7 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
-import { stagingRecreatedNotice } from "../database/migrate.mjs";
+import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
@@ -660,10 +660,15 @@ export async function applyStage(stage, context) {
 // project's latest operation before each create, so serial creates each start after the previous
 // one finished, where parallel ones all start at once and all but one get 423 Locked. Retries cover
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
-// The database step's command. Only staging, whose data is test data, recreates a database that
-// holds another clockgrove schema; every other environment refuses it (scripts/database/migrate.mjs).
-export function migrationArguments(target) {
-  return [path.join(root, "scripts/database/migrate.mjs"), `--environment=${target}`];
+// The database step's command. Staging, whose data is test data, and an environment whose
+// configuration marks it `disposableData` recreate a database that holds another clockgrove schema;
+// every other environment refuses it (scripts/database/migrate.mjs).
+export function migrationArguments(target, config) {
+  return [
+    path.join(root, "scripts/database/migrate.mjs"),
+    `--environment=${target}`,
+    ...(config?.disposableData === true ? ["--disposable"] : []),
+  ];
 }
 
 export function provisionOptions(store, scope, readInventory) {
@@ -715,6 +720,121 @@ export function failedDeploymentStatus(phases, started) {
     : started
       ? "failed"
       : "held";
+}
+// The deploy's database step, exported so a test runs it against local PostgreSQL: role grants,
+// migrations, isolation checks and the world's provisioning; returns "provisioned" or "present".
+export async function deployDatabase({
+  phase,
+  log,
+  config,
+  target,
+  world,
+  fixture,
+  connections,
+  rolePasswords,
+  migrationEnv,
+}) {
+  // Creates or updates the restricted roles with SQL. Their passwords reach psql only on
+  // standard input; a failed role check is reported by role name, the rest of psql's output
+  // is withheld.
+  await phase(
+    "reviewed database-role grants",
+    "psql",
+    ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"],
+    {
+      env: migrationEnv,
+      input: await deploymentRolesInput(rolePasswords),
+      explain: (_stdout, stderr) => roleCheckFailures(stderr),
+    },
+  );
+  const migrated = await phase("database migrations", "node", migrationArguments(target, config), {
+    env: migrationEnv,
+    // Migration SQL carries no secrets; the first error line names why it stopped.
+    explain: (_stdout, stderr) => roleCheckFailures(stderr),
+  });
+  // The one migration line shown: a fixed text, never output the script did not write.
+  const notice = recreatedNotice(target, config?.disposableData === true);
+  if (migrated.split("\n").includes(notice)) log(notice);
+  if (fixture)
+    await phase(
+      "research executor grants",
+      "psql",
+      [
+        "--no-psqlrc",
+        "--set=ON_ERROR_STOP=1",
+        "--single-transaction",
+        "--file",
+        path.join(root, "scripts/database/research-grants.sql"),
+      ],
+      { env: migrationEnv, explain: (_stdout, stderr) => roleCheckFailures(stderr) },
+    );
+  await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL, Boolean(fixture));
+  const runtime = new Client({ connectionString: connections.DATABASE_URL });
+  runtime.on("error", () => {});
+  try {
+    await runtime.connect();
+    const result = await runtime.query(runtimeRoleIsolationQuery);
+    assert.equal(
+      result.rows[0]?.isolated,
+      true,
+      "DATABASE_URL effective runtime-role isolation failed",
+    );
+  } catch {
+    throw new Error("DATABASE_URL effective runtime-role isolation failed");
+  } finally {
+    await runtime.end().catch(() => {});
+  }
+  // Authenticate each generated connection independently before protected publication.
+  for (const [name, role] of [
+    ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
+    ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
+    ...(fixture
+      ? [
+          ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],
+          ["RESEARCH_EXECUTOR_DATABASE_URL", "clockgrove_research_executor"],
+        ]
+      : []),
+  ]) {
+    const reader = new Client({ connectionString: connections[name] });
+    let failed = false;
+    reader.on("error", () => {
+      failed = true;
+    });
+    try {
+      await reader.connect();
+      const identity = await reader.query(
+        "SELECT current_user = $1 AND current_database() = $2 AS isolated",
+        [role, config.resources.database.database],
+      );
+      if (identity.rows[0]?.isolated !== true) failed = true;
+    } catch {
+      failed = true;
+    } finally {
+      await reader.end().catch(() => {
+        failed = true;
+      });
+    }
+    assert(!failed, `${name} generated reader identity verification failed`);
+  }
+  // The world, from its repository's pack, and its test owner's access when the environment
+  // declares one, created with the engine's own provisioning code
+  // (apps/runtime/local/hosted-fixture.ts), including staging fixture author reconciliation.
+  let outcome;
+  try {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { provisionHostedWorld } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    outcome = await provisionHostedWorld(
+      world.directory,
+      connections.MIGRATION_DATABASE_URL,
+      config.authentication.testOwner,
+      target,
+    );
+  } catch (error) {
+    throw new assert.AssertionError({
+      message: `world provisioning failed; ${worldFailureReason(error)}; other sensitive details withheld`,
+    });
+  }
+  return outcome;
 }
 /** Deploys DEPLOY_WORLD's DEPLOY_ENVIRONMENT; returns the deployment record and the environment. */
 export async function runDeployment() {
@@ -894,105 +1014,17 @@ export async function runDeployment() {
         // as node-postgres already does for the deploy's other database checks.
         PGSSLROOTCERT: "system",
       };
-      // Creates or updates the restricted roles with SQL. Their passwords reach psql only on
-      // standard input; a failed role check is reported by role name, the rest of psql's output
-      // is withheld.
-      await phase(
-        "reviewed database-role grants",
-        "psql",
-        ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"],
-        {
-          env: migrationEnv,
-          input: await deploymentRolesInput(rolePasswords),
-          explain: (_stdout, stderr) => roleCheckFailures(stderr),
-        },
-      );
-      const migrated = await phase("database migrations", "node", migrationArguments(target), {
-        env: migrationEnv,
-        // Migration SQL carries no secrets; the first error line names why it stopped.
-        explain: (_stdout, stderr) => roleCheckFailures(stderr),
+      const outcome = await deployDatabase({
+        phase,
+        log: (line) => output.log(line),
+        config,
+        target,
+        world,
+        fixture,
+        connections,
+        rolePasswords,
+        migrationEnv,
       });
-      // The one migration line shown: a fixed text, never output the script did not write.
-      if (migrated.split("\n").includes(stagingRecreatedNotice)) output.log(stagingRecreatedNotice);
-      if (fixture)
-        await phase(
-          "research executor grants",
-          "psql",
-          [
-            "--no-psqlrc",
-            "--set=ON_ERROR_STOP=1",
-            "--single-transaction",
-            "--file",
-            path.join(root, "scripts/database/research-grants.sql"),
-          ],
-          { env: migrationEnv, explain: (_stdout, stderr) => roleCheckFailures(stderr) },
-        );
-      await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL, Boolean(fixture));
-      const runtime = new Client({ connectionString: connections.DATABASE_URL });
-      runtime.on("error", () => {});
-      try {
-        await runtime.connect();
-        const result = await runtime.query(runtimeRoleIsolationQuery);
-        assert.equal(
-          result.rows[0]?.isolated,
-          true,
-          "DATABASE_URL effective runtime-role isolation failed",
-        );
-      } catch {
-        throw new Error("DATABASE_URL effective runtime-role isolation failed");
-      } finally {
-        await runtime.end().catch(() => {});
-      }
-      // Authenticate each generated connection independently before protected publication.
-      for (const [name, role] of [
-        ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
-        ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
-        ...(fixture
-          ? [
-              ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],
-              ["RESEARCH_EXECUTOR_DATABASE_URL", "clockgrove_research_executor"],
-            ]
-          : []),
-      ]) {
-        const reader = new Client({ connectionString: connections[name] });
-        let failed = false;
-        reader.on("error", () => {
-          failed = true;
-        });
-        try {
-          await reader.connect();
-          const identity = await reader.query(
-            "SELECT current_user = $1 AND current_database() = $2 AS isolated",
-            [role, config.resources.database.database],
-          );
-          if (identity.rows[0]?.isolated !== true) failed = true;
-        } catch {
-          failed = true;
-        } finally {
-          await reader.end().catch(() => {
-            failed = true;
-          });
-        }
-        assert(!failed, `${name} generated reader identity verification failed`);
-      }
-      // The world, from its repository's pack, and its test owner's access when the environment
-      // declares one, created with the engine's own provisioning code
-      // (apps/runtime/local/hosted-fixture.ts), including staging fixture author reconciliation.
-      let outcome;
-      try {
-        await import("../../packages/simulator/cli/typescript-hooks.mjs");
-        const { provisionHostedWorld } = await import("../../apps/runtime/local/hosted-fixture.ts");
-        outcome = await provisionHostedWorld(
-          world.directory,
-          connections.MIGRATION_DATABASE_URL,
-          config.authentication.testOwner,
-          target,
-        );
-      } catch (error) {
-        throw new assert.AssertionError({
-          message: `world provisioning failed; ${worldFailureReason(error)}; other sensitive details withheld`,
-        });
-      }
       output.log(`world: ${outcome}`);
       await apply("bindings");
       const hyperdrive = JSON.parse(

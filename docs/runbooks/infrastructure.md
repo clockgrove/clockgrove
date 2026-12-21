@@ -54,6 +54,10 @@ A caller's workflow token cannot read Clockgrove's runs: the world repository's 
 
 To serve [private games](../protocols/private-games.md#deploy-files), a world's Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
 
+### Disposable data
+
+With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does; unmarked environments refuse. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
+
 ## Secrets
 
 The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:
@@ -140,7 +144,7 @@ The deploy prints the cause, never secrets:
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` recreates it, logging `staging database recreated: …` ([database runbook](database.md)) | Delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
+| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` or a [`disposableData`](#disposable-data) environment recreates it, logging `<environment> database recreated: …` | Mark the environment if its data is disposable; else delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |

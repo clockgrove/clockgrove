@@ -9,7 +9,7 @@ import {
   scramVerifier,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
-import { stagingRecreatedNotice } from "../../scripts/database/migrate.mjs";
+import { recreatedNotice, stagingRecreatedNotice } from "../../scripts/database/migrate.mjs";
 
 needsOwnDatabaseServer("logs in as clockgrove_migrator, a cluster-wide role");
 
@@ -28,8 +28,8 @@ it("recreates a staging database holding another schema; development still refus
        INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('tenant-staging', 'x');`,
     );
     const migrator = { ...environment, PGUSER: "clockgrove_migrator" };
-    const deploy = (target) => {
-      const [script, ...args] = migrationArguments(target);
+    const deploy = (target, config) => {
+      const [script, ...args] = migrationArguments(target, config);
       return spawnSync(process.execPath, [script, ...args], { env: migrator, encoding: "utf8" });
     };
     const state = async () =>
@@ -70,5 +70,18 @@ it("recreates a staging database holding another schema; development still refus
     const again = deploy("staging");
     expect(again.status, again.stderr).toBe(0);
     expect(again.stdout).not.toContain(stagingRecreatedNotice);
+
+    // Staging marked disposableData says so too: its line names the disposable data.
+    await psql(
+      tools,
+      environment,
+      "COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier';",
+    );
+    const marked = deploy("staging", { disposableData: true });
+    expect(marked.status, marked.stderr).toBe(0);
+    expect(marked.stdout.split("\n")).toContain(recreatedNotice("staging", true));
+    expect(recreatedNotice("staging", true)).toContain(
+      "the staging environment's data is disposable",
+    );
   });
 });
