@@ -187,7 +187,7 @@ material lacking a `surface`, on traits, archetypes and actors' physics override
 
 `WorldPackBuild.materialClasses` (`MaterialClassRecord[]`, sorted by material) is hashed into the
 content when nonempty. `WorldPackBuild.source` is the input with that record as the manifest's
-`materialClasses`: store and seed it. Rebuilding it reuses every entry without calls, keeping the
+`materialClasses`: store and seed it (`clockgrove pack build` writes it into the pack's `manifest.json`). Rebuilding it reuses every entry without calls, keeping the
 hash. Validation fills classified entries' `surface` into definitions and overrides, and exposes the
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).

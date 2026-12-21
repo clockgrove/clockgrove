@@ -146,7 +146,6 @@ async function assemble(
   });
 }
 
-/** Validates complete source and builds the immutable, content-addressed artifact reference. */
 /** `source` with its manifest's `materialClasses` replaced by `record`; as it is when `record` is empty. */
 function recordedSource(source: unknown, record: readonly MaterialClassRecord[]): unknown {
   if (record.length === 0) return source;
@@ -157,6 +156,7 @@ function recordedSource(source: unknown, record: readonly MaterialClassRecord[])
   };
 }
 
+/** Validates complete source and builds the immutable, content-addressed artifact reference. */
 export async function buildWorldPack(
   source: unknown,
   ports: WorldPackPorts,

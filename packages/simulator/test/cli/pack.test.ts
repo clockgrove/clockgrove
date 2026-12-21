@@ -1,8 +1,15 @@
 import { access, cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
-import { WORLD_PACK_BUILD_TOOL_VERSION } from "@clockgrove/world-pack-sdk";
+import {
+  decodeResource,
+  encodeResource,
+  type MaterialDecisionPort,
+  WORLD_PACK_BUILD_TOOL_VERSION,
+} from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { packBuildCommand } from "../../cli/commands/pack.js";
+import { packPorts } from "../../cli/ports.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import {
   type ArtifactDocument,
@@ -112,6 +119,100 @@ describe("pack build", () => {
       path: "manifest.archetypes[0].sha256",
     });
     await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+/** A copy of the fixture pack whose keeper archetype declares physics with a free-text material. */
+async function physicalPack(name: string): Promise<string> {
+  const directory = join(scratch.path, name);
+  await cp(join(REPO_ROOT, "worlds/fixture"), directory, { recursive: true });
+  const path = "archetypes/keeper.json";
+  const resource = join(directory, "resources", path);
+  const archetype = decodeResource(await readFile(resource), path) as {
+    components: Record<string, unknown>;
+  };
+  const type = "clockgrove.physics";
+  archetype.components[type] = {
+    type,
+    version: 1,
+    state: {
+      movable: true,
+      mass: 70,
+      material: "icy pond surface",
+      shape: "capsule",
+      breakable: false,
+    },
+  };
+  const bytes = encodeResource(archetype);
+  await writeFile(resource, bytes);
+  const manifestPath = join(directory, "manifest.json");
+  const manifest = decodeResource(await readFile(manifestPath), "manifest.json") as {
+    archetypes: { path: string; sha256: string }[];
+    components: { type: string; version: number }[];
+  };
+  manifest.components.push({ type, version: 1 });
+  for (const entry of manifest.archetypes) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
+  await writeFile(manifestPath, encodeResource(manifest));
+  return directory;
+}
+
+const manifestOf = async (directory: string) =>
+  decodeResource(await readFile(join(directory, "manifest.json")), "manifest.json") as {
+    materialClasses?: unknown;
+  };
+
+describe("pack build records material classes in the pack", () => {
+  it("writes the record into manifest.json; a second CLI build changes nothing and gives the same file", async () => {
+    const pack = await physicalPack("physical");
+    const first = await build(pack, join(scratch.path, "physical-1.artifact"));
+    expect(first.run.exitCode).toBe(0);
+    const recorded = await readFile(join(pack, "manifest.json"));
+    expect((await manifestOf(pack)).materialClasses).toEqual([
+      { material: "icy pond surface", class: "generic", classified: false },
+    ]);
+    const second = await build(pack, join(scratch.path, "physical-2.artifact"));
+    expect(second.run.exitCode).toBe(0);
+    expect(Buffer.compare(await readFile(join(pack, "manifest.json")), recorded)).toBe(0);
+    expect(
+      Buffer.compare(
+        await readFile(join(scratch.path, "physical-2.artifact")),
+        await readFile(join(scratch.path, "physical-1.artifact")),
+      ),
+    ).toBe(0);
+    expect(Buffer.compare(stableBytes(second.envelope), stableBytes(first.envelope))).toBe(0);
+  });
+
+  it("decides once with a decision model; the rebuild of the written pack makes no call", async () => {
+    const pack = await physicalPack("decided");
+    const asked: string[] = [];
+    const decision: MaterialDecisionPort = {
+      budget: 4,
+      async decide({ material }) {
+        asked.push(material);
+        return { kind: "chosen", label: "ice" };
+      },
+    };
+    const command = packBuildCommand({ ...packPorts, materialDecision: decision });
+    const run = (out: string) => command.run({ "--pack": pack, "--out": join(scratch.path, out) });
+    const first = await run("decided-1.artifact");
+    expect(first.refusal).toBeNull();
+    expect(asked).toEqual(["icy pond surface"]);
+    expect((await manifestOf(pack)).materialClasses).toEqual([
+      { material: "icy pond surface", class: "ice", classified: true },
+    ]);
+    const second = await run("decided-2.artifact");
+    expect(asked).toEqual(["icy pond surface"]);
+    expect(second.result).toEqual(first.result);
+    // A fresh port on the written pack makes no call either: the record is in the pack's files.
+    const fresh = packBuildCommand({
+      ...packPorts,
+      materialDecision: { ...decision, decide: () => Promise.reject(new Error("called")) },
+    });
+    const third = await fresh.run({
+      "--pack": pack,
+      "--out": join(scratch.path, "decided-3.artifact"),
+    });
+    expect(third.result).toEqual(first.result);
   });
 });
 
