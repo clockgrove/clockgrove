@@ -11,7 +11,6 @@ export type {
   ExpeditionTurn,
 } from "./expedition.js";
 export type { ExpeditionCommand, ExpeditionRecord, ExpeditionView } from "./expedition-session.js";
-export type { Hint, HintResult, HintScreen, HintVerdict } from "./hints.js";
 export type {
   GenesisBundle,
   SeedFailure,
@@ -26,6 +25,7 @@ export {
   previewSeedProjection,
   seedGenesis,
 } from "./genesis.js";
+export type { Hint, HintResult, HintScreen, HintVerdict } from "./hints.js";
 export {
   createInMemoryWorldHost,
   type InMemoryWorldHost,
