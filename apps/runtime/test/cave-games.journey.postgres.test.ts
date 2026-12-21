@@ -293,10 +293,19 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         expect(answer.mode).toBe("shared");
         expect(howTo?.trim().split(/\s+/u).length).toBeLessThan(80);
         expect(suggestions).toEqual([
-          { kind: "move", exit: "mouth" },
-          { kind: "talk", characterId: "bellwater.hermit" },
-          { kind: "pickup", objectId: "bellwater.lantern" },
+          { kind: "status", characterId: answer.guestId },
+          { kind: "inventory", characterId: answer.guestId },
+          { kind: "examine", objectId: answer.look.ok && answer.look.entities[0]?.id },
         ]);
+        for (const suggestion of suggestions!)
+          expect(await call(origin, `/${answer.gameId}/act`, token, suggestion)).toEqual(answer);
+        await call(
+          origin,
+          `/${answer.gameId}/act`,
+          token,
+          { kind: "status", characterId: "someone-else" },
+          400,
+        );
         board ||= answer.gameId;
         expect(answer.gameId).toBe(board);
         for (const exit of ["mouth", "seep", "choir"])

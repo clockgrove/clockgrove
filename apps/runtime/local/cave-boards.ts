@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import type { VerifiedExternalIdentity } from "@clockgrove/application";
 import type { Narrator } from "@clockgrove/contracts";
 import {
@@ -246,6 +247,7 @@ export function openCaveBoard(options: {
         const stillAuthorized = async () => (await authorize(identity)) === principal;
 
         let input: GameAction | undefined;
+        let observation: unknown;
         const actionId = operation === "act" ? url.searchParams.get("actionId") : null;
         if (actionId !== null && !ACTION_ID.test(actionId))
           return reply({ error: "invalid-action-id" }, 400);
@@ -253,11 +255,13 @@ export function openCaveBoard(options: {
           const text = await readBody(request).catch(() => null);
           if (text === undefined) return reply({ error: "request-too-large" }, 413);
           try {
-            input = text ? action(JSON.parse(text)) : undefined;
+            const value = text ? JSON.parse(text) : undefined;
+            if (["inventory", "status", "examine"].includes(value?.kind)) observation = value;
+            else input = action(value);
           } catch {
             return reply({ error: "invalid-body" }, 400);
           }
-          if (!input) return reply({ error: "invalid-action" }, 400);
+          if (!input && !observation) return reply({ error: "invalid-action" }, 400);
         } else if (operation === "perceptions" && !feedQuery(url.searchParams))
           return reply({ error: "invalid-query" }, 400);
 
@@ -278,15 +282,17 @@ export function openCaveBoard(options: {
             mode: "shared",
           });
           switch (operation) {
-            case "start":
+            case "start": {
               if (!saved && save(gameId, [], undefined) !== "saved")
                 return reply({ error: "board-changed" }, 409);
               if (!saved) enrol(gameId, board.members());
+              const answer = shown(visitor.read());
               return reply({
-                answer: shown(visitor.read()),
-                ...firstMoves(visitor.scene()),
+                answer,
+                ...firstMoves(answer),
                 identity: { issuer: token.issuer, subject: token.subject },
               });
+            }
             case "answer":
               return reply(shown(visitor.read()));
             case "perceptions": {
@@ -305,6 +311,16 @@ export function openCaveBoard(options: {
           }
           // A used action ID is refused before any billable choice.
           if (actionId && used(gameId, actionId)) return reply({ error: "duplicate-action" }, 409);
+          if (observation) {
+            const current = shown(visitor.read());
+            if (
+              !firstMoves(current).suggestions.some((move) => isDeepStrictEqual(move, observation))
+            )
+              return reply({ error: "invalid-action" }, 400);
+            if (actionId && claim(gameId, actionId) === "duplicate")
+              return reply({ error: "duplicate-action" }, 409);
+            return reply(current);
+          }
           const answer = choose
             ? await visitor.actLive(input!, choose(principal))
             : visitor.act(input!);

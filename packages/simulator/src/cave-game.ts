@@ -415,15 +415,6 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       : [walk];
   }
 
-  /** Probe a typed move without spending a turn or consulting a live character. */
-  function acceptsMove(s: CaveState, actor: string, input: GameAction) {
-    const planned = plan(input, s, actor);
-    if ("code" in planned) return false;
-    return run(cave.typedSteps(s, planned.key, actor), (point) =>
-      resolveLiveDecision(point, undefined),
-    ).result.ok;
-  }
-
   /** The cave's own words for a turn the player hears: its listening guidance. */
   const heard = (planned: Plan, message: string) =>
     planned.action.kind === "listen" && message ? { sounds: [message] } : {};
@@ -577,7 +568,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     /** Whether the cave would accept `input` now, its characters choosing their fallbacks. */
     function accepts(input: GameAction) {
       const { state: s } = current();
-      return !blocked(s) && acceptsMove(s, actor, input);
+      if (blocked(s)) return false;
+      const planned = plan(input, s, actor);
+      if ("code" in planned) return false;
+      return run(cave.typedSteps(s, planned.key, actor), (point) =>
+        resolveLiveDecision(point, undefined),
+      ).result.ok;
     }
     return {
       read: () => read(),
@@ -752,10 +748,6 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       }
       return {
         read: () => read(),
-        accepts(input: GameAction) {
-          const state = board.visitor(id).state();
-          return !state.won && input.kind !== "say" && acceptsMove(state, subject, input);
-        },
         act(input: GameAction): GameAnswer {
           const prepared = prepare(input);
           if ("code" in prepared) return read(prepared);
