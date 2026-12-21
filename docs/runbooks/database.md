@@ -4,14 +4,20 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 ## Schema upgrades
 
-Update [db/schema](../../db/schema) in dependency order. Add data-preserving `db/migrations/N.sql`. Append `{"baseline":"…","upgrade":"…"}` to `db/migrations/releases.json` at index N using these SHA-256 digests (upgrade null at zero).
+Update [db/schema](../../db/schema) in dependency order for new databases. In the same change, write `db/migrations/N.sql` to take existing databases from release N−1 to that same state while preserving rows. For example, populate a new column for existing rows before adding a required constraint. Include any policy, ownership or grant changes. Use SQL that can run inside the migrator's transaction. Leave transaction control, release tracking and the schema comment to the deploy script.
+
+Set `N` to the length of the [release array](../../db/migrations/releases.json). Append `{"baseline":"…","upgrade":"…"}` at that index using the two SHA-256 digests below, in order. Release zero records the original baseline with a null upgrade. Correct a released upgrade with a new forward change.
 
 ```bash
 (export LC_ALL=C; for f in db/schema/*.sql; do printf '%s\0' "${f##*/}"; cat "$f"; done) | sha256sum
 sha256sum "db/migrations/$N.sql"
 ```
 
-`pnpm check` requires Git history (`origin/main` or set `CONTRACT_BASE_COMMIT`), verifies digests, freezes released entries and parses at least one PostgreSQL statement per upgrade without executing SQL.
+`pnpm check` requires Git history (`origin/main` or set `CONTRACT_BASE_COMMIT`), verifies digests, freezes released entries and parses at least one PostgreSQL statement per upgrade without executing SQL. It rejects a changed baseline without its upgrade and any edit to a released upgrade.
+
+Run `pnpm run db:verify` with full Git history. It applies the forward chain from the preceding released baseline and compares the result to a fresh baseline on PostgreSQL 18. The comparison covers tables, columns, types, constraints, indexes, functions, triggers, policies, roles, memberships and grants using schema dumps and role metadata. Schema equality alone cannot prove that an upgrade preserves player data.
+
+A [deploy](infrastructure.md#database-upgrades) identifies the installed release by the `clockgrove baseline sha256:<digest>` comment on schema `clockgrove`. The migrator applies pending SQL in ascending order and records each file's number and SHA-256 digest in `clockgrove.schema_upgrades`. The upgrade SQL, records and new comment commit together. Fresh installs start at the current baseline with no upgrade rows. A matching stamp needs no work.
 
 ## Local prerequisites and isolation
 
@@ -25,13 +31,13 @@ The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump`
 - It builds [pgvector 1.0.0](https://github.com/pgvector/pgvector/tree/v1.0.0) from commit `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc`. It verifies the archive's SHA-256 (`da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
-`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port, and on success or failure stop it and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
+`pnpm run test:db` and `pnpm run db:verify` create isolated clusters below the OS temporary directory on free ports. On success or failure they stop each cluster and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
 
 ### One shared server per test run
 
 A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every `test:*` script on that config) starts one cluster in its global setup (`packages/testkit/src/postgres.mjs`). It applies the baseline once as database `clockgrove_baseline` and passes the address to workers in `CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
 
-- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` on the copy returns at once; a second call is refused. The fixture's `database` and `environment.PGDATABASE` name the copy. No test names a fixed database on the shared server.
+- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` on the copy returns at once; a second call sees the matching baseline. The fixture's `database` and `environment.PGDATABASE` name the copy. No test names a fixed database on the shared server.
 - **a template of its own state**, when it passes `template: { name, build }`. The first caller to create `clockgrove_template_<digest>_build` builds it and renames it `clockgrove_template_<digest>`; later callers wait for that name and copy it. The native harness keeps one per pack.
 
 Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs. A write transaction open in another file holds back `pg_snapshot_xmin` in every copy, so tests wait on activation events with `expect.poll`.
@@ -61,7 +67,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | Role | Purpose |
 | --- | --- |
 | `clockgrove_admin` | Initializes the cluster and enables pgvector |
-| `clockgrove_migrator` | Owns the schema and applies the baseline; has RLS bypass, never granted to runtime |
+| `clockgrove_migrator` | Owns the schema and applies the baseline and upgrades; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
 | `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
@@ -69,7 +75,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
-[`applyMigrations`](../../scripts/database/lib.mjs) checks pgvector availability, creates and verifies `vector` as admin, then applies `db/schema/*.sql` alphabetically in one `psql` transaction as `clockgrove_migrator`. Matching schemas stay. Only staging and [disposable](infrastructure.md#disposable-data) environments recreate mismatched schemas, losing all data. Others refuse.
+[`applyMigrations`](../../scripts/database/lib.mjs) checks pgvector availability, creates and verifies `vector` as admin, then on a new database applies `db/schema/*.sql` alphabetically in one `psql` transaction as `clockgrove_migrator`. Only `staging` and [disposable](infrastructure.md#disposable-data) environments recreate mismatched schemas, losing all data. Others [upgrade known releases](#schema-upgrades) and refuse unrecognized stamps.
 
 Deploy, `pnpm db:verify`, `pnpm test:db` and [`pnpm db:migrate`](../../scripts/database/migrate.mjs) share this path. Supply administrative `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER` for migration. No embedded credentials.
 
@@ -313,7 +319,7 @@ From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts
 | --- | --- |
 | `pnpm run test:db` | RLS, roles, receipt immutability, atomic append, concurrency, retry, fault injection, decisions and the runtime gateway over PostgreSQL |
 | `pnpm run test:replay` | The accepted goldens and deterministic state evidence |
-| `pnpm run db:verify` | Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
+| `pnpm run db:verify` | Checks [upgrade equivalence](#schema-upgrades). Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
 
 ## Owned local backup/restore integrity
 

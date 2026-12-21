@@ -54,9 +54,15 @@ A caller's workflow token cannot read Clockgrove's runs: the world repository's 
 
 To serve [private games](../protocols/private-games.md#deploy-files), a world's Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
 
+### Database upgrades
+
+Ship each baseline change with a numbered, data-preserving SQL file and append both digests to the [release registry](database.md#schema-upgrades). `pnpm check` enforces the pairing and freezes released files. `pnpm run db:verify` compares the upgraded PostgreSQL schema, roles and grants to a fresh install.
+
+After reviewed role grants and before isolation checks, world provisioning and publication, `database migrations` runs as `clockgrove_migrator`. A new database gets the baseline. Outside [disposable environments](#disposable-data), an older registered schema gets all pending files in order. One transaction commits the SQL, a row per file in `clockgrove.schema_upgrades` and the new schema comment. Redeploying the same baseline leaves data in place. A missing or unrecognized stamp on an existing schema stops publication, including when the database is newer than the candidate. There is no downgrade.
+
 ### Disposable data
 
-With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does; unmarked environments refuse. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
+With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does even without that setting. This applies even to a known older release. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
 
 ## Secrets
 
@@ -148,8 +154,8 @@ The deploy prints the cause, never secrets:
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` or a [`disposableData`](#disposable-data) environment recreates it, logging `<environment> database recreated: …` | Mark the environment if its data is disposable; else delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
-| `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
+| `database migrations` fails with `the database already holds another clockgrove schema: …` | The candidate cannot upgrade the reported schema | Compare the stamp to the [release registry](database.md#schema-upgrades). Select a qualified candidate that recognizes it. For an unregistered stamp, investigate the database and deployment history before proceeding. Never relabel the schema or discard player data |
+| `database migrations` refuses the `database locale` | Another locale | Confirm the target and [required locale](database.md#text-search-locale). Only recreate [disposable data](#disposable-data) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
@@ -268,7 +274,7 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 A timeout here leaves the deployment `unknown`; the remote operation may have completed. Before dispatching again:
 
 - **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
-- **`database migrations`:** check for a surviving session. Outside `staging`, if the `clockgrove` schema exists, recreate the database as above.
+- **`database migrations`:** wait for any surviving session to end. As the migrator, read `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` and compare the digest with the [release registry](database.md#schema-upgrades). Where the ledger exists, inspect `SELECT version, digest FROM clockgrove.schema_upgrades ORDER BY version;`. A committed upgrade survives a later publication failure. Dispatch the same candidate again after confirming the previous or target stamp and resolving the cause. Stop on an unexpected stamp.
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
 Migration, apply or publication failures yield `unknown`. Failed migrations preserve the schema. Read the first error.
