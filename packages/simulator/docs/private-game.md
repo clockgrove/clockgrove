@@ -204,7 +204,8 @@ when no further hint is available.
 A player can describe an action in free text. `game.referee({ action, toolId?, targetId? })`
 returns the menu without a turn: `{ ok: true, request: { action, tool?, target?, conditions,
 offers } }`. With words alone, the menu lists discoveries and legal marks using things
-the player sees or carries. Either public handle can constrain the marks. Each mark then
+the player sees or carries, plus discoveries still within reach, including objects found
+by touch in the dark. Either public handle can constrain the marks. Each mark then
 includes `toolId`, `targetId` and their `tool` and `target` descriptions. With both handles,
 the descriptions appear on the request and each mark needs only its grade. Private games
 exclude strikes requiring confirmation. Validate action text first, since blank, malformed,

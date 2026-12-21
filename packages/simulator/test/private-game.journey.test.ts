@@ -1022,3 +1022,27 @@ it("settles a words-only mark with a carried public handle and replays the selec
   const snapshot = game.snapshot();
   expect(world.replay(snapshot.journal)).toStrictEqual(snapshot);
 });
+
+it("offers only the personally discovered hammer and desk after touch in darkness", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.desk" ? { ...item, discoverBy: "touch" } : item,
+    ),
+  }));
+  const game = world.start(issuer);
+  const action = "Scratch the desk with the hammer.";
+  expect(game.referee({ action })).toMatchObject({ ok: false, refusal: { code: "no-effect" } });
+  const toolId = "visitor-object-5";
+  const targetId = "visitor-object-6";
+  expect(game.act({ kind: "touch" }).found).toEqual([
+    { id: toolId, name: "Hammer" },
+    { id: targetId, name: "Desk" },
+  ]);
+  const menu = game.referee({ action });
+  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+  expect(menu.request.offers).toMatchObject(
+    [1, 2, 3].map((grade) => ({ kind: "mark", grade, toolId, targetId })),
+  );
+});

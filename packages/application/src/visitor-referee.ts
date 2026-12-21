@@ -46,7 +46,8 @@ function candidates({ policy, current, visitor }: Context) {
     const item = items.get(objectId);
     if (!item) return [];
     const view = visitorItem(policy, visitor, item, !!lit);
-    return view && (visible.has(view.id) || held.has(objectId))
+    // visitorItem only exposes a discoverable individual after this visitor found it.
+    return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
       ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
       : [];
   });

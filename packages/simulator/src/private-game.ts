@@ -768,8 +768,18 @@ export function createPrivateGameWorld(
         };
       } else {
         menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
-        const { look, inventory } = read();
-        const things = [...(look.ok ? look.entities : []), ...inventory].flatMap((item) => {
+        const { look, inventory, light } = read();
+        const views = new Map<ObjectId, GameAnswer["inventory"][number]>();
+        for (const item of [...(look.ok ? look.entities : []), ...inventory])
+          views.set(item.id, item);
+        for (const discovery of visitor.senses.discoveries) {
+          if (discovery.personaId !== personaId) continue;
+          const rule = policy.entities.find((entity) => entity.id === discovery.objectId);
+          if (!rule) continue;
+          const view = visitorItem(policy, visitor, rule, light !== "dark");
+          if (view && !views.has(view.id)) views.set(view.id, view);
+        }
+        const things = [...views.values()].flatMap((item) => {
           const resolved = resolve(item.id);
           if (!resolved.ok) return [];
           const rule = policy.entities.find((entity) => entity.id === resolved.objectId);

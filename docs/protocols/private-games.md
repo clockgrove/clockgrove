@@ -314,7 +314,9 @@ know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The
 
 A player can send `{"kind":"referee","action":"Scratch the desk with the hammer."}`.
 The text must be 1 to 512 UTF-16 units, nonblank, well formed and free of NUL.
-The referee can choose a tool and target from the public IDs the player sees or carries.
+The referee can choose a tool and target by public ID from things the player sees or
+carries. The menu also includes objects the player has discovered, even by touch in
+the dark, while they remain within reach.
 Supply either `toolId` or `targetId` to constrain that choice, or both to specify the pair.
 The kernel offers discoveries and legal marks. Private games exclude destruction, killing
 and strikes that require confirmation. An empty menu refuses `no-effect` without a model call.
