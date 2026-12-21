@@ -51,11 +51,12 @@ describe("the world's model gateway", () => {
       return new Response("{}", { status: 401 });
     });
     const turnAndDecision = async (MODEL_GATEWAY: string | undefined) => {
+      const [openrouter, vercel, anthropic] = ["openrouter-key", "vercel-key", "anthropic-key"];
       const keys = {
         ...(MODEL_GATEWAY === undefined ? {} : { MODEL_GATEWAY }),
-        OPENROUTER_API_KEY: "openrouter-key",
-        VERCEL_AI_GATEWAY_API_KEY: "vercel-key",
-        ANTHROPIC_API_KEY: "anthropic-key",
+        OPENROUTER_API_KEY: openrouter,
+        VERCEL_AI_GATEWAY_API_KEY: vercel,
+        ANTHROPIC_API_KEY: anthropic,
         RUNTIME_SIGNING_SECRET: "gateway-choice-secret",
       };
       sent.length = 0;
