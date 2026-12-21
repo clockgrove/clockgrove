@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { baseCommit } from "../check-test-budget.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import {
   applyMigrations,
@@ -18,30 +19,36 @@ const releases = JSON.parse(
 const git = (...args) => execFileSync("git", args, { cwd: repositoryRoot });
 
 function releaseTree(version) {
-  if (version === 0)
-    return {
-      tree: "8dc71950fcbaba8f6e2e316a91a0926e727315a7:db/schema",
-      baseline: releases[0].baseline,
-    };
-  // A commit can ship multiple files. Start at the last baseline that actually shipped.
-  for (const commit of git("log", "--format=%H", "--", registry).toString().trim().split("\n")) {
+  const base = baseCommit(repositoryRoot);
+  assert(base, "missing schema comparison base");
+  // Only first-parent history of the accepted base represents shipped releases.
+  const commits = git("log", "--first-parent", "--format=%H", base, "--", registry)
+    .toString()
+    .trim()
+    .split("\n");
+  for (const commit of new Set([base, ...commits])) {
+    if (!commit || !git("ls-tree", commit, "--", registry).length) continue;
     const history = JSON.parse(git("show", `${commit}:${registry}`).toString());
-    if (
-      history.length <= version + 1 &&
-      history.at(-1).baseline === releases[history.length - 1].baseline
-    )
-      return { tree: `${commit}:db/schema`, baseline: history.at(-1).baseline };
+    if (history.length <= version + 1) {
+      const baseline = releases[history.length - 1].baseline;
+      assert.equal(history.at(-1).baseline, baseline, "released baseline changed");
+      return { tree: `${commit}:db/schema`, baseline };
+    }
   }
+  // In shallow infra checkouts release zero survives as the exact prefix before
+  // the tracking schema. The digest check below still covers every original byte.
+  if (version === 0 && git("rev-parse", "--is-shallow-repository").toString().trim() === "true")
+    return { tree: `${base}:db/schema`, baseline: releases[0].baseline, prefix: true };
   throw new Error("previous schema release unavailable, db:verify needs full Git history");
 }
 
 export async function installReleasedSchema(tools, environment, version = 0) {
-  const { tree, baseline } = releaseTree(version);
+  const { tree, baseline, prefix = false } = releaseTree(version);
   const hash = createHash("sha256");
   const files = git("ls-tree", "-z", "--name-only", tree)
     .toString()
     .split("\0")
-    .filter(Boolean)
+    .filter((name) => name && (!prefix || name < "23_releases.sql"))
     .sort();
   const statements = files.map((name) => {
     const sql = git("show", `${tree}/${name}`);
