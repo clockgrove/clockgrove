@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
 import {
+  nameReading,
   type VisitorSenses,
   visitorConditionDenial,
   visitorDiscoveryCandidates,
@@ -297,6 +298,7 @@ export function decideVisitorRefereeFound(
   const found = {
     id: decodeOpaqueId(visitorHandle(policy, candidate.item), "ObjectId"),
     name: candidate.item.name,
+    ...nameReading(candidate.item),
   };
   return { changed: true, fact: candidate.fact, found } as const;
 }

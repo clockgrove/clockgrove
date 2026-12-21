@@ -252,7 +252,12 @@ it("rechecks a discovery against the sound source even when the visitor room sta
       { ...label(spaceId), dark: true, exits: [] },
       { ...label("hall"), exits: [] },
     ],
-    entities: [tool, desk, { ...label("chime"), discoverBy: "listen" }, label("bell")],
+    entities: [
+      tool,
+      desk,
+      { ...label("chime"), article: "a", discoverBy: "listen" },
+      label("bell"),
+    ],
     standingSounds: [
       {
         id: "ring",
@@ -284,7 +289,7 @@ it("rechecks a discovery against the sound source even when the visitor room sta
   expect(decideVisitorRefereeFound(map, current, visitor, proposal)).toEqual({
     changed: true,
     fact,
-    found: { id: "visitor-object-2", name: "chime" },
+    found: { id: "visitor-object-2", name: "chime", article: "a" },
   });
   expect(decideVisitorSense(map, current, visitor, { kind: "listen" })).toEqual({
     ok: false,
