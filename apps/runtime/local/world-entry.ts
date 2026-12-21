@@ -17,6 +17,7 @@ import { type DecisionAdapter, installLocalSpend } from "@clockgrove/model-gatew
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  guestMcpCharge,
   injectRuntimeComposition,
   ActorAgentDO as ProductionActorAgentDO,
   McpOperatorDO as ProductionMcpOperatorDO,
@@ -228,8 +229,8 @@ export default {
     }
     if (isWorldMcpRoute(pathname)) {
       const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();
+      // A world with no private games still answers a guest's shared_* call with its refusal.
       if (
-        games &&
         pathname === "/mcp" &&
         request.method !== "OPTIONS" &&
         !request.headers.has("authorization")
@@ -238,8 +239,14 @@ export default {
         const origins = clientOrigins(env.CLIENT_ORIGINS);
         let owner: Request | undefined;
         const answer = await withCors(request, origins, async () => {
+          const runtimeEnv = { ...env, RUNTIME_ORIGIN: origin };
           const guest = await handleGuestMcpRequest(request, {
-            games: (inner) => games.fetch(inner),
+            ...(games && {
+              games: (inner: Request) => games.fetch(inner),
+              runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
+              retrySecret: env.RUNTIME_SIGNING_SECRET,
+              charge: guestMcpCharge(runtimeEnv),
+            }),
             ownOrigin: origin,
             clientOrigins: origins,
           });

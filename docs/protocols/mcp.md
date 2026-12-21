@@ -7,10 +7,9 @@
 [guest play](#guest-play) for private games. Clockgrove issues no MCP credentials
 and provides neither OAuth authorization nor consent screens.
 
-`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, reserves principal capacity
-durably and dispatches to `RuntimeWorker`. Each request gets a fresh `agents/mcp/server`
-`createMcpHandler` server (`world-mcp-server.ts`). Sessions, credentials, subscriptions
-and actor memory never persist.
+`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
+and dispatches to `RuntimeWorker`, with a fresh `createMcpHandler` server per request
+(`world-mcp-server.ts`). Nothing persists: no sessions, credentials, subscriptions or actor memory.
 
 | Protocol | Behavior |
 | --- | --- |
@@ -43,9 +42,8 @@ under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
 `world_directory` and refusals carry no `debugger`.
 
-Talk stays session-only. MCP adapters neither query SQL nor grant access. Each exchange
-reauthenticates. Dispatch rechecks identity, membership, grants and privacy.
-Tenant/world/timeline IDs specify untrusted scope.
+Talk stays session-only. Adapters neither query SQL nor grant access. Each exchange
+reauthenticates; dispatch rechecks identity, membership, grants and privacy against the untrusted scope IDs.
 
 ### Owner events
 
@@ -54,23 +52,20 @@ Only authenticated current clients use SDK Events (`io.modelcontextprotocol/even
 `timelineId`, `spaceId` and exact journal `kind`. Matches return only scope IDs,
 `eventId` (`event_why`) and `commandId` (`command_receipt`).
 
-Opening and 15-second checks incur audited, rate-limited `world_journal`
-reads with the original credential until disconnect or revocation. Start at head
-or resume the same filter and scope by cursor. Each check scans the next 100
-partition positions in order.
+Opening and each 15-second check are audited, rate-limited `world_journal` reads with the original
+credential, until disconnect or revocation. A stream starts at head or resumes by cursor, and each
+check scans the next 100 partition positions.
 
 ### Command attribution and receipts
 
-`command_submit` accepts the strict `/v1/runtime/commands` v1 envelope and returns the ordinary
-receipt (committed, kernel-refused or denied). Boundary errors have fixed categories. Command
-identity binds receipts to the submitting MCP client. Hosted `command_receipt` returns the
-original `receipt.traceId` through the causal inspector.
+`command_submit` takes the strict `/v1/runtime/commands` v1 envelope and returns its receipt
+(committed, kernel-refused or denied), bound to the submitting client; boundary errors have fixed
+categories. Hosted `command_receipt` returns `receipt.traceId`.
 
 Client identity combines the verifying issuer and token's `azp` (fallback `client_id`, 1–128
-printable characters) as `<issuer>#<client>`. Commands require a world persona. The command owner
-seals `channel: mcp:<clientIdentity>` and the member's persona as initiator and effective actor.
-Neither headers nor MCP initialization metadata can override them. Why shows the recorded channel
-beside the receipt.
+printable characters) as `<issuer>#<client>`. Commands need a world persona. The command owner
+seals `channel: mcp:<clientIdentity>` and the persona as initiator and effective actor, which no
+header or initialization metadata overrides; Why shows the channel.
 
 ### Input and principal limits
 
@@ -82,17 +77,15 @@ beside the receipt.
 | Input work per principal | 240 units per minute: 1 per exchange plus 1 per started 4 KiB of body |
 
 `clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges every authenticated
-exchange before body reads, including initialization, listing and refusals. Canonical
-principals share budgets across credentials, worlds and connections. Oversized or
-invalid bodies cost 32 body units. No refunds. Storage failures deny access. Only fixed
-error categories escape. Tools never call models or billable actions.
+exchange before its body is read, refusals included. A principal's budgets span its credentials,
+worlds and connections. An oversized or invalid body costs 32 units; nothing is refunded; a storage
+failure denies. Only fixed error categories escape. Tools never call models or billable actions.
 
 ## Guest play
 
 [Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
 tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls use token authentication. Origin checks apply.
-Each request costs one IP-budget unit.
+Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
 
 - `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
@@ -111,8 +104,7 @@ string derived from the unchanged answer. Even in darkness, `status` and `invent
 target `you` in `people` (`characterId` = `answer.guestId`). For visible objects,
 `examine` uses `answer.look.entities[0].id` as `objectId`.
 
-Hosts exclude app-only tools (`_meta.ui.visibility` = `["app"]`) from model tool lists.
-App tools share the game credential.
+Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
 `act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
 [feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
@@ -123,6 +115,27 @@ Failures return tool errors `{ok: false, status, error}`. Winning `look` and `ac
 
 In Claude (including mobile), choose Settings → Connectors → Add custom connector,
 enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
+
+## Guest shared play
+
+Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
+`sharedGuests: true`. By default every shared tool refuses
+"This world does not let guests join its shared space."
+
+`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
+With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
+`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
+people and `actions` by id. Outcomes include `committed` with journaled `text`,
+`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
+With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
+otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
+since the last call, unread on `pending` or `refused`.
+
+Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
+persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
+identity-linked. It submits only visitor commands, with a visitor's grants,
+`public_scene` ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits)
+and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Token authentication
 
@@ -137,11 +150,9 @@ Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protecte
 world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
 The engine checks no OAuth scope; it authorizes the mapped principal itself.
 
-Tokens are never stored. To end access, the issuer stops issuing tokens, or the principal,
-membership or identity link is revoked; the next exchange is refused.
-
-A browser request is admitted only from the runtime's own origin or a `CLIENT_ORIGINS` entry. A
-native client that sends no `Origin` is admitted on its token.
+Tokens are never stored. Access ends when the issuer stops issuing, or the principal, membership or
+identity link is revoked: the next exchange is refused. A browser is admitted only from the
+runtime's own origin or a `CLIENT_ORIGINS` entry; a native client sending no `Origin`, on its token.
 
 ### Real path and attacks
 
@@ -150,30 +161,30 @@ native client that sends no `Origin` is admitted on its token.
 | `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
-| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker and a real SDK client with no token on both protocol versions: guest tool list, a dark cave and a sealed cave (`deposit`) won by ids from `look`, isolated guests, owner tool refusal. |
+| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker, no token, both protocol versions: guest tools, caves won by `look` ids, isolated guests, owner tools refused. |
+| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world, no token: guests see, hear and whisper, move and resume; limits, another actor and a world without the opt-in are refused. |
 
 ## Remote MCP installation
 
-Operators install servers, review tools and bind them to actors. See [local composition](#local-runtime-composition)
-and the [operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted MCP and research
-require fixture staging bindings and the Workers
+Operators install servers, review tools and bind them to actors ([local composition](#local-runtime-composition),
+[operator procedure](../runbooks/runtime.md#local-operator-lifecycle)). Hosted MCP and research
+need fixture staging bindings and the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-flag. Each fixture staging deploy publishes a separate MCP Worker. Wave 8 checks its live
-serving location (`request.cf.colo`) against a unique actor query in the recorded result.
-Other dictionary replies remain deterministic. Without the
-flag the hosted adapter refuses to compose. The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness)
-requires `X-Clockgrove-MCP-Strictly-Public: true` from the runtime and a successful public lookup through
-that adapter in a completed research turn. A local run cannot attest to Workers routing.
+flag, without which the hosted adapter refuses to compose. Each fixture staging deploy publishes a
+separate MCP Worker; Wave 8 checks its serving location (`request.cf.colo`) against a unique actor
+query, other dictionary replies staying deterministic. The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness)
+needs `X-Clockgrove-MCP-Strictly-Public: true` and a public lookup through that adapter in a
+completed research turn. A local run cannot attest to Workers routing.
 
 ## Transport and untrusted discovery
 
 `SafeMcpHttpClient` (`packages/application/src/mcp-network.ts`) requires `McpNetworkPort` adapters
 to verify the original HTTPS hostname and pin connections to admitted addresses.
 
-Only fixture staging's deployment-owned `apps/runtime/src/hosted-mcp.ts` may omit pinning for
-`https://mcp-staging.clockgrove.dev`. Workers cannot pin fetch or open TCP sockets to Cloudflare
+Only fixture staging's `apps/runtime/src/hosted-mcp.ts` may omit pinning, for
+`https://mcp-staging.clockgrove.dev`: Workers cannot pin fetch or open TCP sockets to Cloudflare
 fixture addresses. Strict public fetch blocks private, loopback and link-local connections without
-own-zone overrides or custom Host headers. DNS checks cannot identify the connected IP.
+own-zone overrides or custom Host headers; DNS checks cannot identify the connected IP.
 
 - Only HTTPS URLs without user info, fragment or query are accepted.
 - Private, loopback, link-local, metadata and special-purpose addresses are refused, literal or
@@ -190,9 +201,8 @@ own-zone overrides or custom Host headers. DNS checks cannot identify the connec
 ([transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
 [lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)). It
 initializes, accepts JSON or finite SSE, and lists tools, resources (with templates) and prompts
-with pagination. A persistent SSE stream hits the deadline and fails. Server identity, capabilities
-and instructions are untrusted metadata. Discovery has no
-`tools/call` or `resources/read`.
+with pagination; a persistent SSE stream fails at the deadline. Server identity, capabilities and
+instructions are untrusted. Discovery has no `tools/call` or `resources/read`.
 
 | Discovery limit | Value |
 | --- | --- |
@@ -202,8 +212,8 @@ and instructions are untrusted metadata. Discovery has no
 | Nodes per value | 16,384 |
 | Characters per string | 16,384 |
 
-Four listings plus initialization cap a discovery at 66 requests. A server that exceeds a limit
-needs a code change, never a server-supplied override.
+Four listings and initialization cap a discovery at 66 requests. Exceeding a limit needs a code
+change, never a server override.
 
 Every candidate starts `enabled: false` with `effectClass: external-write`, whatever the server
 hints. Tool schemas must use a bounded subset; remote references and executable or regex keywords
@@ -228,10 +238,9 @@ encrypted with scope-bound authenticated data, under a keyring separate from art
 - Errors never include provider bodies, caller inputs or causes.
 
 The storage port needs linearizable reads, atomic durable compare-and-swap and the irreversible
-fence. An adapter must never delete a tombstone or let a reference become active again. Keep older
-key versions until rows using them are retired or re-encrypted. Never compose a memory store in
-production. Never put plaintext in events, run evidence, logs, traces, prompts, R2 keys or Durable
-Object names.
+fence; an adapter never deletes a tombstone or reactivates a reference. Keep older key versions
+until their rows are retired or re-encrypted. Never compose a memory store in production, or put
+plaintext in events, run evidence, logs, traces, prompts, R2 keys or Durable Object names.
 
 ## PostgreSQL secret provider
 
@@ -241,9 +250,9 @@ binds each operation to tenant, world, timeline, installation and installing own
 clearing a fence, changing scope, deleting tombstones and reusing a revision. The adapter sees only
 sealed envelopes and opaque references and writes nothing to the Journal.
 
-The provider holds one pinned session and an exclusive scope lock. Opening it fences every existing
-reference in that scope, so operators reconnect credentials after any restart. Never open one per
-request. A competing provider fails while the lock is held. A connection error makes it unusable. Role
+The provider holds one pinned session and an exclusive scope lock; opening it fences every existing
+reference in that scope, so operators reconnect credentials after a restart. Never open one per
+request. A competing provider fails while the lock is held; a connection error makes it unusable. Role
 provisioning is in the [database runbook](../runbooks/database.md#mcp-secret-provider-prerequisite).
 
 ## Canonical installation governance
@@ -253,9 +262,9 @@ provisioning is in the [database runbook](../runbooks/database.md#mcp-secret-pro
 endpoint, server identity, protocol and schema hashes. It accepts no credential and makes no remote
 call.
 
-Only `runtime:mcp-install` may install, review, enable, bind, refresh or revoke; world owners hold it
-by default. Actors, models and `runtime:world-operate` alone cannot. Authority is checked from
-canonical membership inside the database transaction.
+Only `runtime:mcp-install` (world owners' by default) may install, review, enable, bind, refresh or
+revoke; actors, models and `runtime:world-operate` cannot. Authority is checked from canonical
+membership inside the transaction.
 
 An operator reviews an exact tool schema hash and assigns one effect class: `read`, `world-write`,
 `external-write`, `destructive`, `network` or `cost`. Resources and prompts stay disabled. Refresh
@@ -265,9 +274,8 @@ compares the new snapshot with the pins:
 - changed or removed tools lose enablement and are listed in `drifted` until re-reviewed;
 - a protocol change requires review of every tool.
 
-Revocation is terminal. Each change writes an attributed Journal event in the same transaction. The
-payload stores `operationJson` text so arbitrary schema numbers survive the Journal's integer-only
-encoding.
+Revocation is terminal. Each change writes an attributed Journal event in its transaction, storing
+`operationJson` text so schema numbers survive the Journal's integer-only encoding.
 
 ## Authorized discovery composition
 
@@ -277,9 +285,9 @@ caller supplies an installation ID and endpoint, never a snapshot. Authority is 
 Journal transaction, so a grant revoked during discovery cannot commit. No transaction spans a
 remote request.
 
-Refresh reads endpoint and space from canonical storage and refuses inactive installations. If
-discovery fails or the commit is rejected, refresh disables the whole installation and clears its
-reviews, under its own command ID. If that disable is uncertain, it returns
+Refresh reads endpoint and space from canonical storage and refuses inactive installations. A failed
+discovery or rejected commit disables the whole installation and clears its reviews, under its own
+command ID. If that disable is uncertain, it returns
 `installation_change_failed`; treat the installation as unavailable. A disabled installation is
 never reactivated: reconnect means a new installation. Network policy refusals stay readable codes;
 other failures are fixed codes.
@@ -377,12 +385,11 @@ and binding authority alone never authorize a call.
 
 ### Attempt persistence
 
-`PostgreSqlEffects` (`packages/persistence/src/postgres-effects.ts`) runs the attempt lifecycle. Its
-client needs ledger-write authority. Claiming locks the full effect identity. Only the transaction
-that moves an intent from pending to started gets the attempt; duplicates read state. A started
-attempt stays started until an outcome is written. Completion records the attempt and settles the
-intent together. Recovery settles a started intent from its terminal attempt. Accounting counts
-known cost and unknown-cost attempts separately.
+`PostgreSqlEffects` (`packages/persistence/src/postgres-effects.ts`, ledger-write authority) runs
+the attempt lifecycle. Claiming locks the full effect identity; only the transaction moving an intent
+from pending to started gets the attempt, and duplicates read state. An attempt stays started until
+an outcome settles it and its intent together; recovery settles a started intent from its terminal
+attempt. Known and unknown cost are counted apart.
 
 An operator retry of an uncertain effect opens a new session in the voice of the effect's session
 (`clockgrove.conversation-mode`). An effect with no session for its actor retries in the `cognitive`
@@ -417,9 +424,9 @@ atomically. An executable intent needs a conversation event in the exact scope; 
 partition comes from that event. The outbox allows one dispatch per event, so each call has its own
 event. Blocked, simulated and refused intents record a reason and no outbox row.
 
-An identical retry returns the recorded effect. A changed argument hash, identity, attribution,
-reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, since
-that could enqueue old work again.
+An identical retry returns the recorded effect; any changed hash, identity, attribution,
+reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, which
+could enqueue old work.
 
 ### Queue execution boundary
 
@@ -429,10 +436,9 @@ Scope, source event, correlation, partition and privacy must agree. The argument
 rechecked: lowercase SHA-256 of UTF-8 JSON with recursively sorted keys. Non-JSON values are refused.
 
 The consumer claims the attempt before calling the adapter; only the winner executes. A terminal
-duplicate reconciles without a call. A duplicate of a started attempt fails visibly. Results are
-saved as encrypted artifacts before success is recorded. Failures record fixed codes. A storage
-failure retries recovery, never the remote call. Dead-letter and exhausted-publication diagnostics
-settle unsent effects and resume waiting turns.
+duplicate reconciles without a call; a started one fails visibly. Results are encrypted artifacts
+before success is recorded; failures record fixed codes. A storage failure retries recovery, never
+the call. Dead-letter and exhausted-publication diagnostics settle unsent effects and resume turns.
 
 ### Canonical read admission
 
@@ -442,11 +448,10 @@ normalizes arguments through the pin's schema. A member turn also needs the exac
 capability in its current membership grants; a binding cannot supply it. A proactive turn uses the
 installing owner's current authority.
 
-Capacity belongs to the turn across retries and run segments. One transaction records the call,
-time, output and cost reservations with the intent and outbox. Identical retries reserve nothing
-more. A conflicting retry writes an immutable refusal receipt (`arguments_changed` or
-`retry_conflict`) without the presented arguments. Reservations are kept even when actual cost is
-unknown. Reserved money is not a price observation.
+Capacity belongs to the turn across retries and run segments. One transaction reserves call, time,
+output and cost with the intent and outbox; identical retries reserve nothing more. A conflicting
+retry writes an immutable refusal receipt (`arguments_changed` or `retry_conflict`) without its
+arguments. Reservations stay when actual cost is unknown, and are not price observations.
 
 `MCP_READ_TURN_DEFAULTS` (`packages/persistence/src/postgres-mcp-admission.ts`):
 
@@ -459,9 +464,9 @@ unknown. Reserved money is not a price observation.
 | Output | 192 KiB (64 KiB a call) |
 
 Less remaining capacity refuses a new call. Global, world and installation kill switches are checked
-at reservation and again before execution. A revocation or switch refuses the next admission; it
-never cancels a call already sent. Switches need a privileged operator connection; there is no actor
-capability or HTTP endpoint for them.
+at reservation and before execution; a revocation or switch refuses the next admission, never a
+call already sent. Switches need a privileged operator connection, with no actor capability or
+HTTP endpoint.
 
 ## Governed research
 
@@ -476,12 +481,11 @@ queue consumer. Order for each call:
 4. Before execution, recheck revocation and kill switches.
 5. The adapter resolves credentials through the installation owner.
 
-Only one attempt sends. Queue redelivery reads the stored result without contacting the server. The
-executor writes a heartbeat every 15 seconds. An attempt whose last heartbeat (or start) is over 60
-seconds old is lost; reconciliation uses a sealed result or records uncertainty. That write rechecks
-the lease under the intent lock, so a concurrent heartbeat keeps the attempt started. A late
-completion cannot overwrite a terminal disposition. A completed call wakes the same turn through
-`tool_completed`.
+Only one attempt sends; redelivery reads the stored result. The executor heartbeats every 15
+seconds. An attempt whose last heartbeat (or start) is over 60 seconds old is lost: reconciliation
+uses a sealed result or records uncertainty, rechecking the lease under the intent lock so a
+concurrent heartbeat keeps it started. A late completion cannot overwrite a terminal disposition. A
+completed call wakes the same turn through `tool_completed`.
 
 A labelled, bounded
 excerpt enters model context; the full sanitized result stays protected. `[tool:<callId>]` citations
@@ -552,8 +556,8 @@ uncertain intent for the world's lifetime. Authenticate and authorize the operat
 verification. Bind the full address, space, terminal uncertain attempt and resolver. PostgreSQL timestamps
 it. Exclude responses, arguments, free text and credentials.
 
-Identical submissions return the record. Changes conflict. Intent and attempt remain uncertain with
-unknown cost. Nothing is enqueued or retried. Proofs:
+Identical submissions return the record; changes conflict. Intent and attempt stay uncertain with
+unknown cost; nothing is enqueued or retried. Proofs:
 `apps/runtime/test/effect-resolutions.postgres.test.ts` and `tests/database/effect-resolutions.sql`.
 
 ## Governed writes and human controls
@@ -564,14 +568,13 @@ unknown cost. Nothing is enqueued or retried. Proofs:
 | `network` | Per the binding's approval policy |
 | `external-write`, `destructive`, `cost` | Always |
 
-Approval never creates a missing grant, and there are no standing approvals. Changed arguments need
-a new approval. Membership, pin, binding, kill switch, budget and live timeline are rechecked at
-reservation and dispatch. Repeated clicks cannot authorize another attempt.
+Approval never creates a missing grant; there are no standing approvals, and changed arguments need
+a new one. Membership, pin, binding, kill switch, budget and live timeline are rechecked at
+reservation and dispatch; repeated clicks authorize nothing more.
 
-With the trusted host hook installed, the actor checkpoints a call in `approval_waiting`, keeping the
-encrypted proposal and call/effect identity. Recovery reads approval state; no model authorizes the
-call. Denied, expired and revoked approvals become recorded tool refusals. A missing approval
-dependency fails closed.
+With the trusted host hook, the actor checkpoints a call in `approval_waiting` with its encrypted
+proposal and identity. Recovery reads approval state; no model authorizes the call. Denied, expired
+and revoked approvals become recorded tool refusals; a missing approval dependency fails closed.
 
 `apps/runtime/src/effect-controls.ts` rechecks scoped authority. Encrypted argument previews must match
 the argument hash. POST full scope and command identity to `/v1/runtime/effects/` with a verified
@@ -589,10 +592,10 @@ cannot access resolutions or update `decided_by`. Local controls follow this tab
 | `uncertain` with `sessionId` | A current session participant with conversation privacy; that session's proposals only |
 | `uncertain` without `sessionId`, `resolve`, `retry` | `runtime:world-operate` and conversation privacy |
 
-`RemoteHttpMcpWriteAdapter` shares the read adapter's credential handling and HTTP bounds and sends
-one `tools/call` with no retry. A failure before sending is `failed`. A missing, malformed, rejected
-or unpersisted reply after a possible send is `uncertain`. Queue redelivery, preview and replay never
-resend. Credential canaries are screened before a result is stored or shown to a model.
+`RemoteHttpMcpWriteAdapter` shares the read adapter's credential handling and bounds and sends one
+`tools/call`, never retried. A failure before sending is `failed`; a missing, malformed, rejected or
+unpersisted reply after a possible send is `uncertain`. Redelivery, preview and replay never resend.
+Credential canaries are screened before a result is stored or shown to a model.
 
 Retry of an uncertain write is a new call with fresh approval and admission; the old record stays.
 The binding's `idempotency` decides whether retry is allowed:
@@ -605,5 +608,5 @@ The binding's `idempotency` decides whether retry is allowed:
 
 Models and tool results cannot set this or decide approval or resolution. The conversation shows
 pending approvals with their preview and the session's unresolved uncertainty, even if the model
-fails. The operator view shows routed approvals and unresolved uncertainty. The actor's reply cites
-its tool call, including an uncertain outcome.
+fails; the operator view shows routed approvals and uncertainty. The actor's reply cites its tool
+call, uncertain or not.

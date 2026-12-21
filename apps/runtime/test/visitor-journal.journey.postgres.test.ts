@@ -38,6 +38,7 @@ import { perceptionReplayPorts } from "../src/perceptions.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import {
@@ -314,6 +315,28 @@ it("settles private hearings with the act and replays each listener at the reque
     const alice = await addAlice(world);
     await submit("join");
     await submit("alice-join", undefined, null, alice);
+    const guestLook = () =>
+      withClient(fixture.environment, (client) => {
+        const { tenantId, worldId, timelineId } = target;
+        const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+        return new PostgreSqlCommandOwner(client).look(
+          scope,
+          constructTrustedExecutionContext({
+            version: 1,
+            ...scope,
+            ...identity,
+            ...testPlayerCaller,
+            roles: ["world-guest"],
+            grants: ["runtime:world-command"],
+            privacyCeiling: authorization.privacyCeiling,
+            correlationId: "look",
+            requestId: "look",
+            codeVersion: "test",
+            protocolVersion: 1,
+          }),
+        );
+      });
+    expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
     });
@@ -380,6 +403,7 @@ it("settles private hearings with the act and replays each listener at the reque
     expect((await sense("snuff", { kind: "extinguish", target: lamp })).value).toMatchObject({
       soundChanges: [resume],
     });
+    expect(await guestLook()).toMatchObject({ exits: [], enterable: ["north"] });
     expect((await submit("remember", "north", 8n)).value).toMatchObject({
       visitorSpaceId: "beacon.gallery",
     });

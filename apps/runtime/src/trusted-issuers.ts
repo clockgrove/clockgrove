@@ -593,15 +593,24 @@ export function composeTrustedIssuers(
     readonly PROVIDER_ENVIRONMENT?: string | undefined;
   },
   identityLinks: IdentityLinkResolver | undefined,
-  options: IssuerOptions = {},
+  options: IssuerOptions & {
+    /** The world's own private-game guest issuer, when it lets guests into its shared space. */
+    readonly guest?: TrustedIssuerPort | undefined;
+  } = {},
 ): AuthProviderPort & TokenVerifierPort {
   try {
-    const issuers = trustedIssuersFromSettings(
-      env.TRUSTED_ISSUERS,
-      env.TRUSTED_ISSUER_KEYS,
-      env.PROVIDER_ENVIRONMENT,
-      options,
-    );
+    const { guest } = options;
+    const issuers = [
+      // The guest issuer's name is reserved, as in the private games: a configured issuer of that
+      // name is not trusted.
+      ...trustedIssuersFromSettings(
+        env.TRUSTED_ISSUERS,
+        env.TRUSTED_ISSUER_KEYS,
+        env.PROVIDER_ENVIRONMENT,
+        options,
+      ).filter(({ issuer }) => issuer !== guest?.issuer),
+      ...(guest ? [guest] : []),
+    ];
     if (issuers.length === 0 || typeof identityLinks !== "function")
       return refusingAuthenticationProvider;
     return new TrustedIssuers(issuers, identityLinks);

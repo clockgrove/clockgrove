@@ -280,6 +280,69 @@ it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
   }
 });
 
+it("charges ordinary guest bearer requests to the verified guest subject", async () => {
+  const issuer = "urn:clockgrove:private-games";
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(issuer)
+    .sign(randomBytes(32));
+  const limit = vi.fn(async () => ({ success: false }));
+  const env = {
+    RUNTIME_ORIGIN: "https://world.test",
+    REQUEST_LIMIT: { limit },
+    PRIVATE_GAMES: {
+      fetch: async () =>
+        Response.json({
+          issuer,
+          subject: "visitor",
+          audience: ["world"],
+          issuedAt: 1,
+          expiresAt: 2,
+          scope: { tenantId: "tenant", worldId: "world", timelineId: "timeline", spaceId: "space" },
+        }),
+    },
+  } as unknown as native.RuntimeEnvironment;
+  const response = await native.default.fetch(
+    new Request("https://world.test/v1/runtime/commands", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    env,
+  );
+  expect(response.status).toBe(429);
+  expect(limit).toHaveBeenCalledWith({
+    key: "https://world.test sub:urn:clockgrove:private-games visitor",
+  });
+});
+
+it("admits guests only over the guest admission role's own connection", () => {
+  const env = {
+    ...identityEnvironment("staging"),
+    HYPERDRIVE: { connectionString: placeholderBinding() },
+  };
+  const composed = (overrides: object) =>
+    native.composeRuntime({ ...env, ...overrides } as unknown as native.RuntimeEnvironment);
+  // Without its connection the Management reader links identities but admits no guest.
+  const without = composed({});
+  expect(without.identityLinking?.linkIdentity).toBeTypeOf("function");
+  expect(without.identityLinking?.admitGuest).toBeUndefined();
+  expect(
+    composed({ GUEST_ADMISSION_DATABASE_URL: direct("clockgrove_guest_admission") }).identityLinking
+      ?.admitGuest,
+  ).toBeTypeOf("function");
+  for (const refused of [
+    direct("clockgrove_management_reader"),
+    direct("clockgrove_guest_admission", "another_database"),
+    postgresUrl("elsewhere.example.test/world?sslmode=verify-full", "clockgrove_guest_admission"),
+    postgresUrl("authority.example.test/world?sslmode=require", "clockgrove_guest_admission"),
+  ]) {
+    const linking = composed({ GUEST_ADMISSION_DATABASE_URL: refused }).identityLinking;
+    expect(linking?.admitGuest).toBeUndefined();
+    // A bad guest connection turns off guest admission only.
+    expect(linking?.linkIdentity).toBeTypeOf("function");
+  }
+});
+
 it("holds a local or ci canonical connection to the runtime role on the authority's database", () => {
   for (const environment of ["local", "ci"]) {
     const env = identityEnvironment(environment);

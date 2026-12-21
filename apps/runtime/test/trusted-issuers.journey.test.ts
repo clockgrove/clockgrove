@@ -24,11 +24,13 @@ import entry, {
   type RuntimeCompositionFunction,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
+import { guestIssuerPort } from "../src/guest-shared.js";
 import {
   composeTrustedIssuers,
   oidcIssuer,
   oidcIssuers,
   refusingAuthenticationProvider,
+  type TrustedIssuerPort,
 } from "../src/trusted-issuers.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { WorldOwnerUnavailableError } from "../src/world-commands.js";
@@ -52,10 +54,12 @@ function runtime(
     claims = { ageVerified: "age_verified", role: "role" },
     safetyRules,
     service,
+    guest,
   }: {
     claims?: Record<string, string>;
     safetyRules?: RuntimeOwnerBindings["safetyRules"];
     service?: TestIssuer;
+    guest?: TrustedIssuerPort;
   } = {},
 ) {
   const links = new Map([
@@ -75,6 +79,7 @@ function runtime(
       PROVIDER_ENVIRONMENT: "ci",
     },
     async (iss, subject) => links.get(JSON.stringify([iss, subject])),
+    { guest },
   );
   const mapping: PrincipalMappingPort = {
     resolvePrincipal: async (id) => (id.externalIdentityId === identity ? principal : undefined),
@@ -662,6 +667,47 @@ describe("trusted issuers", () => {
     expect(await link(await issuer.mint("player"), await service.mint("backend-two"))).toEqual({
       status: 403,
       body: { error: "identity_link_service_token" },
+    });
+    expect(linkers.size).toBe(0);
+  });
+
+  it("a world guest's token is never linked to a member's principal", async () => {
+    const issuer = await createTestIssuer();
+    const GUEST = "urn:clockgrove:private-games";
+    // The world's guest issuer: its private games vouch for every token here.
+    const guest = guestIssuerPort(
+      GUEST,
+      async () =>
+        Response.json({
+          issuer: GUEST,
+          subject: "guest-1",
+          audience: ["guests"],
+          issuedAt: 1,
+          expiresAt: 2,
+          scope: SCOPE,
+        }),
+      "https://local",
+    );
+    const { fixture, worker, linkers } = runtime(issuer, { guest });
+    fixture.setWorldGrants([decodeOpaqueId("runtime:identity-link", "GrantRef")]);
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer(GUEST)
+      .setSubject("guest-1")
+      .sign(new TextEncoder().encode("a-guest-key-of-thirty-two-bytes!"));
+    const response = await worker.fetch(
+      new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await issuer.mint("player")}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...SCOPE, token }),
+      }),
+    );
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 403,
+      body: { error: "identity_link_guest_token" },
     });
     expect(linkers.size).toBe(0);
   });

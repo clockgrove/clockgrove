@@ -731,6 +731,11 @@ export async function runLocalWorld(
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
+                GUEST_ADMISSION_DATABASE_URL: connection(
+                  fixture.environment,
+                  port,
+                  "clockgrove_guest_admission",
+                ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
                 ...(games || testOwner

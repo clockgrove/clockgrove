@@ -502,10 +502,19 @@ A start without a credential returns a guest token as described in
 `<RUNTIME_ORIGIN>/private-games` and audience `RUNTIME_ORIGIN`. Locally the issuer is
 `urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
 random signing key and keeps it in the Durable Object's storage. A token from one deployed
-world is refused by another. The runtime's own trusted issuers never accept a guest token.
+world is refused by another. The runtime's own trusted issuers accept a guest token only in a
+world whose visitor policy sets `sharedGuests: true`, and then only as verified by the store
+that signed it ([guest shared play](mcp.md#guest-shared-play)); elsewhere they never do.
 The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
 `<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.
 A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.
+
+`/v1/private-games/guest` is the shared-space guest identity. `POST` with no credential returns
+201 `{token, scope}`, `scope` the `{tenantId, worldId, timelineId, spaceId}` of the world's shared
+space; `GET` with `Authorization: Bearer <guest token>` returns `{issuer, subject, audience,
+issuedAt, expiresAt, scope}` (times in ms), or 401 `invalid-token`. A world without
+`sharedGuests: true` answers both with 403 `{error: "guests-not-shared", reason: "This world does
+not let guests join its shared space."}`.
 
 Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route-not-hosted"}`:
 
