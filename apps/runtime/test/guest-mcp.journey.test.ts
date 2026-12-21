@@ -1,0 +1,380 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { bundleLocalWorker } from "../local/world.js";
+import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
+import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+
+const DARKNESS = {
+  ok: true,
+  name: "Darkness",
+  description: "It is too dark to see.",
+  entities: [],
+  exits: [],
+};
+
+const require = createRequire(import.meta.url);
+const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
+const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
+type World = InstanceType<typeof Miniflare>;
+type Pin = "2026-07-28" | "2025-11-25";
+
+const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
+const ORIGIN = "https://cave.example";
+const APP = "https://app.example";
+
+let owner: string;
+let script: string;
+interface Pack {
+  readonly definition: Uint8Array;
+  readonly digest: string;
+}
+let lighthouse: Pack;
+let sealedCave: Pack;
+const running = new Set<World>();
+
+beforeAll(async () => {
+  owner = await mkdtemp(path.join(tmpdir(), "guest-mcp-"));
+  // The cave: a dark hall whose hammer, found by touch, is a light. Three points win it: touching
+  // in the dark, taking the hammer and reaching the gallery.
+  const source = await lighthouseSource((policy) => ({
+    ...policy,
+    opening: "You wake in a dark cave.",
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.hammer" ? { ...item, discoverBy: "touch", light: true } : item,
+    ),
+    game: {
+      points: [
+        { id: "felt", when: { kind: "sensed", sense: "touch" } },
+        { id: "hammer", when: { kind: "pickup", objectId: "beacon.hammer" } },
+        { id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } },
+      ],
+      win: { points: ["felt", "hammer", "charts"] },
+    },
+  }));
+  const pack = async (from: unknown): Promise<Pack> => {
+    const published = await privateGameDefinition(from as never);
+    if (!published) throw new Error("the pack defines no private game");
+    const definition = serializePrivateGameDefinition(published.definition);
+    return { definition, digest: createHash("sha256").update(definition).digest("hex") };
+  };
+  [script, lighthouse, sealedCave] = await Promise.all([
+    bundleLocalWorker(owner, ENTRY),
+    pack(source),
+    caveFixture().then(({ source }) => pack(source)),
+  ]);
+}, 60_000);
+
+afterAll(async () => {
+  await Promise.all([...running].map((world) => world.dispose()));
+  await rm(owner, { recursive: true, force: true });
+});
+
+/** The hosted entry in workerd as a deployed world binds it; `games: false` serves no game. */
+async function start(
+  persistence: string,
+  games = true,
+  budget?: number,
+  { definition, digest }: Pack = lighthouse,
+): Promise<World> {
+  const world = new Miniflare(
+    convertV4MiniflareOptions({
+      name: "guest-mcp",
+      host: "127.0.0.1",
+      rootPath: owner,
+      modulesRoot: path.dirname(script),
+      modules: true,
+      scriptPath: script,
+      compatibilityDate: "2026-10-01",
+      compatibilityFlags: ["nodejs_compat"],
+      resourcePersistencePath: path.join(owner, persistence),
+      cf: false,
+      ...(games && {
+        durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+      }),
+      r2Buckets: ["ASSETS_BUCKET"],
+      ...(budget !== undefined && {
+        ratelimits: {
+          REQUEST_LIMIT: { namespace_id: "1001", simple: { limit: budget, period: 60 } },
+        },
+      }),
+      bindings: {
+        RUNTIME_ORIGIN: ORIGIN,
+        CLIENT_ORIGINS: JSON.stringify([APP]),
+        TRUSTED_ISSUERS: "[]",
+        PROVIDER_ENVIRONMENT: "local",
+        ...(games && { PRIVATE_GAME_DEFINITION: digest }),
+      },
+    }),
+  );
+  running.add(world);
+  await world.ready;
+  if (games)
+    await (await world.getR2Bucket("ASSETS_BUCKET")).put(
+      privateGameDefinitionKey(digest),
+      definition,
+    );
+  return world;
+}
+
+/** Every HTTP status the world answered and every challenge it sent, across all guests. */
+const statuses: number[] = [];
+const challenges: string[] = [];
+
+/** An SDK client pinned to `pin` with no auth provider, its HTTP routed into the world. */
+async function guest(world: World, pin: Pin) {
+  const client = new Client(
+    { name: "guest", version: "1.0.0" },
+    // 2025-11-25 has no pin: the plain legacy handshake negotiates it.
+    { versionNegotiation: { mode: pin === "2025-11-25" ? "legacy" : { pin } } },
+  );
+  const transport = new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+    fetch: async (url, init) => {
+      const request = new Request(url, init);
+      const response = await world.dispatchFetch(request.url, {
+        method: request.method,
+        headers: Object.fromEntries(request.headers),
+        ...(request.method === "POST" && { body: await request.text() }),
+      });
+      statuses.push(response.status);
+      const challenge = response.headers.get("www-authenticate");
+      if (challenge !== null) challenges.push(challenge);
+      return new Response(await response.arrayBuffer(), {
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+      });
+    },
+  });
+  await client.connect(transport);
+  expect(client.getNegotiatedProtocolVersion()).toBe(pin);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    const texts = (result.content as { text: string }[]).map(({ text }) => text);
+    return { error: result.isError === true, value: JSON.parse(texts[0]!), texts };
+  };
+  const started = await call("start_game", {});
+  expect(started.error).toBe(false);
+  const { gameId, token } = started.value;
+  return {
+    client,
+    started: started.value,
+    gameId,
+    token,
+    look: async (as = { gameId, token }) => call("look", as),
+    act: async (action: object, as = { gameId, token }) => call("act", { ...as, action }),
+  };
+}
+type Guest = Awaited<ReturnType<typeof guest>>;
+
+const KINDS = ["touch", "pickup", "light", "move"];
+
+/** Plays by kind only, each action and its operands taken from the latest look. */
+async function playToWin(player: Guest) {
+  let last: Awaited<ReturnType<Guest["act"]>> | undefined;
+  for (const kind of KINDS) {
+    const { value: view } = await player.look();
+    const action = view.actions.find((candidate: { kind: string }) => candidate.kind === kind);
+    expect(action, `${kind} in ${JSON.stringify(view.actions)}`).toBeDefined();
+    const ids = view.things.map(({ id }: { id: string }) => id);
+    const exits = view.exits.map(({ id }: { id: string }) => id);
+    for (const [key, operand] of Object.entries(action))
+      if (key !== "kind") expect(key === "exit" ? exits : ids).toContain(operand);
+    last = await player.act(action);
+    expect(last.error).toBe(false);
+  }
+  return last!;
+}
+
+it("plays the cave as a guest over the world's /mcp on both protocol versions", async () => {
+  const [world, unbound] = await Promise.all([start("cave"), start("unbound", false)]);
+
+  // Both protocol versions initialize, list only the guest tools and start a game, unchallenged.
+  const a = await guest(world, "2026-07-28");
+  const b = await guest(world, "2025-11-25");
+  for (const player of [a, b]) {
+    const { tools } = await player.client.listTools();
+    expect(tools.map(({ name }) => name).sort()).toEqual(["act", "look", "start_game"]);
+    expect(player.started).toMatchObject({
+      opening: "You wake in a dark cave.",
+      answer: { gameId: player.gameId, turn: 0, outcome: "playing" },
+    });
+    expect(player.token).toEqual(expect.any(String));
+  }
+  expect(a.gameId).not.toBe(b.gameId);
+
+  // Too dark to move: refused with its reason, and the turn stays.
+  const refused = await a.act({ kind: "move", exit: "north" });
+  expect(refused.value).toMatchObject({
+    turn: 0,
+    refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+  });
+
+  // Touch finds the light in the dark; look names it though the hall stays dark.
+  expect((await a.act({ kind: "touch" })).value).toMatchObject({ turn: 1 });
+  const dark = (await a.look()).value;
+  expect(dark.answer.look).toEqual(DARKNESS);
+  expect(dark.things).toEqual([
+    {
+      id: "visitor-object-5",
+      name: "Hammer",
+      description: "A claw hammer with a worn ash handle.",
+      carried: false,
+    },
+  ]);
+  expect(dark.actions).toContainEqual({ kind: "pickup", objectId: "visitor-object-5" });
+  expect(dark.actions).toContainEqual({ kind: "touch" });
+  expect(dark.place).toEqual({
+    id: expect.stringMatching(/^visitor-place-\d+$/u),
+    name: "Darkness",
+    description: "It is too dark to see.",
+  });
+
+  // A name is never an operand: the hammer by its name is refused, and the turn stays.
+  const named = await a.act({ kind: "pickup", objectId: "Hammer" });
+  expect([named.error, named.value]).toEqual([
+    true,
+    {
+      ok: false,
+      status: 422,
+      error: "unknown-id",
+      reason: "Hammer is not an id the current look lists.",
+    },
+  ]);
+  expect((await a.look()).value.answer.turn).toBe(1);
+
+  // A's token reaches neither B's look nor B's act, and B's game is unchanged.
+  const bBefore = (await b.look()).value;
+  const foreign = { gameId: b.gameId, token: a.token };
+  const peek = await a.look(foreign);
+  expect([peek.error, peek.value]).toEqual([
+    true,
+    { ok: false, status: 403, error: "authorization_refused" },
+  ]);
+  const push = await a.act({ kind: "listen" }, foreign);
+  expect([push.error, push.value]).toEqual([
+    true,
+    { ok: false, status: 403, error: "authorization_refused" },
+  ]);
+  expect((await b.look()).value).toEqual(bBefore);
+
+  // Three guests reach the win by kind from look alone; B acts in between and keeps its own game.
+  const results = [];
+  for (const pin of ["2026-07-28", "2025-11-25", "2026-07-28"] as const) {
+    const player = await guest(world, pin);
+    expect((await b.act({ kind: "listen" })).error).toBe(false);
+    const won = await playToWin(player);
+    expect(won.value.outcome).toBe("won");
+    expect(won.value).toMatchObject({ score: 3, maximumScore: 3 });
+    results.push(won.texts.includes("You have won."));
+    await player.client.close();
+  }
+  expect(results).toEqual([true, true, true]);
+  const bAfter = (await b.look()).value;
+  expect(bAfter.answer).toMatchObject({ gameId: b.gameId, turn: 3, outcome: "playing" });
+  expect(bAfter.answer.look).toEqual(DARKNESS);
+  expect(bAfter.things).toEqual([]);
+
+  expect(statuses.length).toBeGreaterThan(0);
+  expect(statuses.filter((status) => status === 401)).toEqual([]);
+  expect(challenges).toEqual([]);
+  await Promise.all([a.client.close(), b.client.close()]);
+
+  // A browser client's preflight is answered, and a guest call carries its CORS headers.
+  const preflight = await world.dispatchFetch(`${ORIGIN}/mcp`, {
+    method: "OPTIONS",
+    headers: { origin: APP, "access-control-request-method": "POST" },
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(APP);
+  const listed = await world.dispatchFetch(`${ORIGIN}/mcp`, {
+    method: "POST",
+    headers: {
+      origin: APP,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-11-25",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+  expect(listed.status).toBe(200);
+  expect(listed.headers.get("access-control-allow-origin")).toBe(APP);
+  await listed.arrayBuffer();
+
+  // An owner tool without a credential takes today's path, as on a world serving no games.
+  const ownerCall = async (target: World) => {
+    const response = await target.dispatchFetch(`${ORIGIN}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "world_status", arguments: {} },
+      }),
+    });
+    return {
+      status: response.status,
+      challenge: response.headers.get("www-authenticate"),
+      body: await response.text(),
+    };
+  };
+  const [served, today] = await Promise.all([ownerCall(world), ownerCall(unbound)]);
+  expect(served).toEqual(today);
+  // Neither world binds the owner's MCP backend, so today's path answers that it is unavailable.
+  expect(served).toEqual({ status: 503, challenge: null, body: '{"error":"mcp_unavailable"}' });
+
+  // With one request left in the caller's budget, the owner call spends it once and still gets
+  // today's answer, not a 429 from charging the same request twice.
+  const last = await start("last", true, 1);
+  expect(await ownerCall(last)).toEqual(served);
+  expect((await ownerCall(last)).status).toBe(429);
+}, 60_000);
+
+it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
+  const world = await start("sealed", true, undefined, sealedCave);
+  const player = await guest(world, "2026-07-28");
+  const other = await guest(world, "2025-11-25");
+  const otherBefore = (await other.look()).value;
+  expect(otherBefore.things.length).toBeGreaterThan(0);
+  const visited = new Set<string>();
+  let last: Awaited<ReturnType<Guest["act"]>> | undefined;
+  for (let turn = 0; turn < 40 && last?.value.outcome !== "won"; turn++) {
+    const { value: view } = await player.look();
+    const ids = view.things.map(({ id }: { id: string }) => id);
+    const exits = view.exits.map(({ id }: { id: string }) => id);
+    const people = view.people.map(({ id }: { id: string }) => id);
+    const actions: { kind: string; exit?: string }[] = view.actions;
+    for (const action of actions)
+      for (const [key, operand] of Object.entries(action))
+        if (key !== "kind" && key !== "use")
+          expect(key === "exit" ? exits : key === "characterId" ? people : ids).toContain(operand);
+    const fresh = (action: { kind: string; exit?: string }) =>
+      action.kind !== "move" || !visited.has(`${view.place.id}:${action.exit}`);
+    const pick =
+      ["deposit", "pickup", "move"]
+        .flatMap((kind) => actions.filter((action) => action.kind === kind))
+        .find(fresh) ?? actions.find(({ kind }) => kind === "move");
+    expect(pick, JSON.stringify(view)).toBeDefined();
+    if (pick!.kind === "move") visited.add(`${view.place.id}:${pick!.exit}`);
+    last = await player.act(pick!);
+    expect(last.error).toBe(false);
+    expect(last.value.refusal).toBeUndefined();
+    // The world's own words for what the turn did.
+    if (pick!.kind === "deposit")
+      expect(last.value.sounds).toEqual([expect.stringMatching(/^You deposit the /u)]);
+  }
+  expect(last?.value).toMatchObject({ outcome: "won", score: 1, maximumScore: 1 });
+  expect(last?.texts).toContain("You have won.");
+  expect((await other.look()).value).toEqual(otherBefore);
+  await Promise.all([player.client.close(), other.client.close()]);
+}, 60_000);

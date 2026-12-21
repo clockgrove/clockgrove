@@ -37,9 +37,15 @@ interface Position {
 
 type Guest = ReturnType<GameIssuer["issue"]>;
 export function expeditionGames(
-  { initial, actions, turn: step, goal, dropName }: ReturnType<typeof bindExpedition>,
+  bound: ReturnType<typeof bindExpedition>,
   issuer: GameIssuer,
+  { typed = false }: { readonly typed?: boolean } = {},
 ) {
+  const { initial, turn: step, goal, dropName } = bound;
+  // Text commands take by name, so two things of one name have no text form; typed keys take by id.
+  if (!typed && bound.takeLamp === bound.takeTreasure)
+    throw new Error("Expedition items must have distinct names");
+  const actions = (state: ExpeditionState) => bound.actions(state, typed);
   /** Start one private game. Unavailable commands return undefined and leave no record. */
   function session({ gameId, guestId }: Guest) {
     decodeOpaqueId(gameId, "GameId");

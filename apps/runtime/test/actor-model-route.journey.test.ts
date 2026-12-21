@@ -1,13 +1,17 @@
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
-import type { ModelCallRecord } from "@clockgrove/model-gateway";
+import type { ModelCallRecord, ModelGateway } from "@clockgrove/model-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTOR_ALIAS,
+  actorGateway,
   actorPreparedResponder,
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
 } from "../src/actor-model.js";
+import type { QualificationOwner } from "../src/qualification.js";
+import { qualifyDemo } from "../src/qualification-demo.js";
+import { wakeTriageDecider, wakeTriagePolicy } from "../src/wake-triage.js";
 import { STRUCTURED_OUTPUTS } from "./structured-outputs.js";
 
 // Opt-in: the hosted actor's own request through the real gateway route. `pnpm test` never sets
@@ -38,6 +42,171 @@ const attribution = {
   actorId: null,
   audience: { kind: "world" as const, id: "world-live-check" },
 };
+
+describe("the world's model gateway", () => {
+  it("sends an actor turn and a decision only to the chosen gateway, with only its key", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      sent.push(`${url.origin} ${headers.get("authorization") ?? headers.get("x-api-key")}`);
+      return new Response("{}", { status: 401 });
+    });
+    const turnAndDecision = async (MODEL_GATEWAY: string | undefined) => {
+      const [openrouter, vercel, anthropic] = ["openrouter-key", "vercel-key", "anthropic-key"];
+      const keys = {
+        ...(MODEL_GATEWAY === undefined ? {} : { MODEL_GATEWAY }),
+        OPENROUTER_API_KEY: openrouter,
+        VERCEL_AI_GATEWAY_API_KEY: vercel,
+        ANTHROPIC_API_KEY: anthropic,
+        RUNTIME_SIGNING_SECRET: "gateway-choice-secret",
+      };
+      sent.length = 0;
+      const turn = await actorGateway(keys)!.generateObject({
+        alias: ACTOR_ALIAS,
+        callId: "gateway-choice-turn",
+        attribution,
+        system: "Answer.",
+        messages: [{ role: "user", text: "Hello." }],
+        schema: Object.values(STRUCTURED_OUTPUTS)[0]!,
+      });
+      const policy = wakeTriagePolicy("{}")!;
+      const fiber = {
+        scope: { tenantId: attribution.tenantId, worldId: attribution.worldId },
+        sessionId: "gateway-choice-session",
+        runId: null,
+        actorId: "gateway-choice-actor",
+        principalId: attribution.principalId,
+        personaId: "gateway-choice-persona",
+      } as unknown as Parameters<typeof wakeTriageDecider>[2];
+      const decider = wakeTriageDecider(keys, policy, fiber, (async () => undefined) as never)!;
+      await decider
+        .pick({
+          alias: policy.modelAlias,
+          callId: "gateway-choice-decision",
+          state: "{}",
+          options: { wake: "wake", rest: "rest" },
+          instructions: "Choose.",
+        } as Parameters<typeof decider.pick>[0])
+        .catch(() => undefined);
+      return { routes: turn.record.attempts.map((attempt) => attempt.routeId), sent: [...sent] };
+    };
+    expect(await turnAndDecision("openrouter")).toEqual({
+      routes: ["openrouter/claude-opus-5.5"],
+      sent: [
+        "https://openrouter.ai Bearer openrouter-key",
+        "https://openrouter.ai Bearer openrouter-key",
+      ],
+    });
+    expect(await turnAndDecision(undefined)).toEqual({
+      routes: ["vercel-ai-gateway/claude-opus-5.5", "anthropic/claude-opus-5-5"],
+      sent: [
+        "https://ai-gateway.vercel.sh Bearer vercel-key",
+        "https://api.anthropic.com anthropic-key",
+        "https://ai-gateway.vercel.sh Bearer vercel-key",
+      ],
+    });
+  });
+});
+
+describe("the qualification demo under the chosen gateway", () => {
+  it("never calls Vercel from a world naming openrouter, though the demo's Vercel key is bound", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      sent.push(new URL(input instanceof Request ? input.url : String(input)).origin);
+      return new Response("{}", { status: 401 });
+    });
+    const owner = {
+      scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" },
+      context: { principalId: "p" },
+    } as unknown as QualificationOwner;
+    const demo = (MODEL_GATEWAY?: string) =>
+      qualifyDemo(
+        owner,
+        {
+          ...(MODEL_GATEWAY === undefined ? {} : { MODEL_GATEWAY }),
+          QUALIFICATION_DEMO_GATEWAY_KEY: "demo-vercel-key",
+          RUNTIME_SIGNING_SECRET: "gateway-choice-secret",
+        },
+        (async () => {
+          throw new Error("no database in this test");
+        }) as never,
+      );
+    await expect(demo("openrouter")).rejects.toThrow("needs MODEL_GATEWAY vercel");
+    await expect(demo("unknown")).rejects.toThrow("needs MODEL_GATEWAY vercel");
+    expect(sent).toEqual([]);
+    // Under Vercel, as today, the demo still reaches its gateway.
+    await demo(undefined).catch(() => undefined);
+    expect(sent).toContain("https://ai-gateway.vercel.sh");
+  });
+});
+
+describe("an actor step under the chosen gateway", () => {
+  const pilotAlias = RUBRIC_PILOT_MODEL.aliases.find(
+    (alias) => alias.alias === RUBRIC_PILOT_MODEL.alias,
+  )!;
+  const direct = {
+    id: "anthropic/claude-opus-5-5",
+    provider: "anthropic" as const,
+    model: "claude-opus-5-5",
+    credential: "ANTHROPIC_API_KEY",
+    priceUsdPerMTok: { input: 1, output: 1 },
+  };
+  const hosted = {
+    id: "vercel-ai-gateway/claude-opus-5.5",
+    provider: "vercel-ai-gateway" as const,
+    model: "anthropic/claude-opus-5.5",
+    credential: "VERCEL_AI_GATEWAY_API_KEY",
+    priceUsdPerMTok: { input: 40, output: 200 },
+  };
+  const configured = (routes: (typeof direct | typeof hosted)[]) => ({
+    ...RUBRIC_PILOT_MODEL,
+    aliases: [{ ...pilotAlias, routes }],
+  });
+  const session = {
+    sessionId: "gateway-choice-session",
+    actorId: "beacon.pilot",
+    participants: [
+      { principalId: "principal-gateway-choice", personaId: "persona-gateway-choice" },
+    ],
+    scope: { tenantId: "tenant-gateway-choice", worldId: "world-gateway-choice" },
+  } as unknown as ConversationSession;
+  const reserve = async (
+    configuration: ReturnType<typeof configured>,
+    modelGateway: "vercel" | "openrouter",
+  ) => {
+    const prepare = actorPreparedResponder({
+      configuration,
+      modelGateway,
+      gateway: {} as ModelGateway,
+      grants: () =>
+        CAPABILITY_REGISTRY.grantsFor(["runtime:world-observe"], { commands: [], callsPerTurn: 1 }),
+      perceive: async () => undefined,
+    });
+    return (await prepare(session, 1, "Hello.", "Hello.")).reserveMicrousd;
+  };
+
+  it("reserves for the route the gateway sends first", async () => {
+    const both = configured([direct, hosted]);
+    const throughVercel = await reserve(both, "vercel");
+    const throughOpenRouter = await reserve(both, "openrouter");
+    // Under OpenRouter the direct route is dropped, so the dearer hosted route is reserved for.
+    expect(throughOpenRouter).toBe(await reserve(configured([hosted]), "vercel"));
+    expect(throughOpenRouter).toBeGreaterThan(throughVercel);
+  });
+
+  it("refuses an alias left with no route before anything is reserved", () => {
+    expect(() =>
+      actorPreparedResponder({
+        configuration: configured([direct]),
+        modelGateway: "openrouter",
+        gateway: {} as ModelGateway,
+        grants: () => undefined,
+        perceive: async () => undefined,
+      }),
+    ).toThrow("world model alias unavailable");
+  });
+});
 
 describe.skipIf(!live)("actor model route (live)", () => {
   it("answers the hosted actor's structured request and parses its proposed command", async () => {

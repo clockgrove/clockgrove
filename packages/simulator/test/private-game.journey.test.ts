@@ -189,7 +189,8 @@ it("scores resolved placement handles even when a name matches another handle", 
   const game = world.start(issuer);
   const guest = world.start(issuer);
   guest.act({ kind: "listen" });
-  const objectId = decodeOpaqueId("Hammer", "ObjectId");
+  // The hammer's id is the axe's name, so the world issues the hammer a handle, never its name.
+  const objectId = decodeOpaqueId("visitor-object-5", "ObjectId");
   expect(guest.availableActions()).toContainEqual({ kind: "pickup", objectId });
   expect(guest.act({ kind: "pickup", objectId }).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(guest.availableActions()).toContainEqual({ kind: "drop", objectId });
@@ -822,6 +823,72 @@ it("offers only accepted commands on perceived targets without playing them", as
   expect(game.snapshot()).toEqual(before);
   game.act(north);
   expect(game.availableActions()).toEqual([]);
+});
+
+it("issues a distinct handle to each of two same-named things and moves only the one named", async () => {
+  // The chair's id is the desk's name and the axe is called Chair too: neither the chair's id
+  // nor its name picks it out, so the world issues it a handle, as it does a hidden thing.
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === hammer
+        ? { ...item, discoverBy: "touch" }
+        : item.id === "beacon.axe-01"
+          ? { ...item, name: "Chair" }
+          : item.id === "beacon.desk"
+            ? { ...item, name: "beacon.chair" }
+            : item,
+    ),
+  }));
+  const game = world.start(issuer);
+  const chairs = game.scene().things.filter(({ name }) => name === "Chair");
+  expect(chairs.map(({ id }) => id)).toEqual([
+    expect.stringMatching(/^visitor-object-\d+$/u),
+    "beacon.axe-01",
+  ]);
+  const [chair, axe] = chairs.map(({ id }) => decodeOpaqueId(id, "ObjectId"));
+  expect(game.scene().actions).toContainEqual({ kind: "pickup", objectId: chair });
+  const held = (answer: ReturnType<typeof game.read>) => answer.inventory.map(({ id }) => id);
+  expect(held(game.act({ kind: "pickup", objectId: chair! }))).toEqual(["beacon.chair"]);
+  expect(game.scene().things).toContainEqual(expect.objectContaining({ id: axe, carried: false }));
+  expect(game.scene().things).toContainEqual(expect.objectContaining({ id: chair, carried: true }));
+  expect(held(game.act({ kind: "drop", objectId: chair! }))).toEqual([]);
+  expect(held(game.act({ kind: "pickup", objectId: axe! }))).toEqual(["beacon.axe-01"]);
+  expect(game.scene().things).toContainEqual(
+    expect.objectContaining({ id: chair, carried: false }),
+  );
+  // No listed handle is a name.
+  for (const { id, name } of game.scene().things) expect(id).not.toBe(name);
+});
+
+it("offers a lit exit of a dark room on first entry, with public place and exit handles", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: room.id === "beacon.hall",
+      exits: room.exits.map((exit) => ({ ...exit, lit: exit.name === "north" })),
+    })),
+  }));
+  const game = world.start(issuer);
+  const dark = game.scene();
+  expect(dark.place).toEqual({
+    id: expect.stringMatching(/^visitor-place-\d+$/u),
+    name: "Darkness",
+    description: "It is too dark to see.",
+  });
+  expect(dark.exits).toEqual([
+    { id: "north", name: "north", description: "You have not been this way yet." },
+  ]);
+  expect(dark.actions).toContainEqual(north);
+  expect(game.act(north).refusal).toBeUndefined();
+  const tower = game.scene();
+  expect(tower.place?.id).not.toBe(dark.place?.id);
+  expect(tower.exits).toContainEqual({
+    id: "south",
+    name: "south",
+    description: "It leads to Lighthouse hall.",
+  });
 });
 
 it("plays a cave through start, resume and replay, refusing one with non-cave rules", async () => {

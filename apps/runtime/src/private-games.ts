@@ -496,6 +496,7 @@ export function openPrivateGames(options: {
         "hint",
         "way-back",
         "actions",
+        "look",
         "calls",
         "costs",
         "perceptions",
@@ -850,6 +851,11 @@ export function openPrivateGames(options: {
             return result(inspect ? game.read() : playerAnswer(game.read(), narrator));
           case "actions":
             return result({ actions: game.availableActions() });
+          case "look":
+            return result({
+              answer: inspect ? game.read() : playerAnswer(game.read()),
+              ...game.scene(),
+            });
           case "way-back": {
             const place = searchParams.get("place");
             const value = searchParams.get("occurrence");

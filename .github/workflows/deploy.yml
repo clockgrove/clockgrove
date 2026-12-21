@@ -204,8 +204,12 @@ jobs:
           # publishes both with the other Worker secrets and refuses headers without an https endpoint.
           TELEMETRY_OTLP_ENDPOINT: ${{ secrets.TELEMETRY_OTLP_ENDPOINT }}
           TELEMETRY_OTLP_HEADERS: ${{ secrets.TELEMETRY_OTLP_HEADERS }}
-          # Optional: the organization's AI Gateway key, published only to fixture staging's Wave 8 demo.
+          # Optional: the organization's AI Gateway key, published to fixture staging's Wave 8 demo and
+          # to a world whose environment names modelGateway "vercel" (issue 1744).
           VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          # Optional: the OpenRouter key a world whose environment names modelGateway "openrouter"
+          # publishes as its Worker secret; the deploy stops before publishing when it is missing.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: pnpm world:deploy --world "$WORLD_DIR" --environment "$DEPLOY_ENVIRONMENT"

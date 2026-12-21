@@ -238,6 +238,7 @@ import {
 } from "./mailbox.js";
 import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -2251,7 +2252,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   #pilotActorId: string | undefined;
 
   private pilotKey(): string | undefined {
-    return this.environment.PROVIDER_ENVIRONMENT === "staging"
+    // The pilot's key is a Vercel AI Gateway key: a world naming another gateway never uses it.
+    const chosen = worldModelGateway(this.environment);
+    return this.environment.PROVIDER_ENVIRONMENT === "staging" &&
+      chosen.known &&
+      chosen.name === "vercel"
       ? this.environment.RUBRIC_PILOT_GATEWAY_KEY?.trim() || undefined
       : undefined;
   }
@@ -2269,7 +2274,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ) {
     if (
       !this.pilotKey() &&
-      !("VERCEL_AI_GATEWAY_API_KEY" in this.environment || "ANTHROPIC_API_KEY" in this.environment)
+      !(
+        "VERCEL_AI_GATEWAY_API_KEY" in this.environment ||
+        "OPENROUTER_API_KEY" in this.environment ||
+        "ANTHROPIC_API_KEY" in this.environment
+      )
     )
       return;
     const known = this.#providerTimeline;
@@ -3863,6 +3872,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     return {
       researchEnabled: this.research() !== undefined,
       configuration: actorModelConfiguration(this.environment.WORLD_MODEL_CONFIG),
+      modelGateway: worldModelGateway(this.environment).name,
       gateway,
       grants: (participant, session) =>
         this.grants(participant, session.scope, session.actorId, session.sessionId),
@@ -4667,7 +4677,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     this.#fibers = create({
       ...host,
       stores: this.stores(false, true),
-      prepare: actorPreparedResponder({ ...deps, configuration: RUBRIC_PILOT_MODEL }),
+      prepare: actorPreparedResponder({
+        ...deps,
+        configuration: RUBRIC_PILOT_MODEL,
+        modelGateway: "vercel",
+      }),
       reservePilotCall: (participant, fiber, ceiling) =>
         withActorCapabilityClient(this.environment, (client) =>
           reservePilotModelCall(client, participant, fiber, ceiling),
