@@ -1,13 +1,17 @@
 import {
+  admitRecallPick,
   type ConsolidationJobRecord,
   citedSummaryContent,
   type DocumentCandidate,
   type MemoryCandidate,
+  markRecallPick,
   memoryKey,
   operationRefusal,
+  type RecallDecider,
   type RetrievalPage,
   type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
+  recallMenu,
   type SkillValidationContext,
   tokensOfBytes,
 } from "@clockgrove/application";
@@ -46,7 +50,15 @@ import {
 } from "./retrieval-cursor.js";
 
 type Row = Record<string, unknown>;
+/** `clockgrove.visitor-policy` (`@clockgrove/world-pack-sdk`, not a dependency here). */
+const VISITOR_POLICY_TYPE = "clockgrove.visitor-policy";
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
+
+/** A turn's recall decision (issue 1753): asked only when memories found by meaning overflow. */
+export interface RecallHook {
+  overflows(candidates: readonly MemoryCandidate[]): boolean;
+  readonly decider: RecallDecider | undefined;
+}
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
 export type QueryEmbedding = (
@@ -639,11 +651,14 @@ export class PostgreSqlActorDocuments {
     disclosure?: ActorDisclosure,
     signal: AbortSignal = new AbortController().signal,
     principalId?: string,
+    recall?: RecallHook,
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
+        readonly recallDecision?: { readonly callId: string };
+        readonly recallUnavailable?: true;
       }
     | "unavailable"
   > {
@@ -680,13 +695,15 @@ export class PostgreSqlActorDocuments {
       }
       await bound();
       const ranked = async (embedding?: Awaited<ReturnType<QueryEmbedding>>) => {
+        const exactIds =
+          embedding === undefined ? [] : await this.exactIds(tenantId, sessionId, query);
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();
           const cached = await this.client.query(
             embedding === undefined
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
-              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
+              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::text[]) AS candidates",
             embedding === undefined
               ? [tenantId, sessionId, scope, query]
               : [
@@ -697,17 +714,17 @@ export class PostgreSqlActorDocuments {
                   embedding.alias,
                   embedding.version,
                   JSON.stringify(embedding.vector),
+                  exactIds,
                 ],
           );
           const scoped = (cached.rows[0] as Row).candidates as Row[];
-          // Stable sort retains the candidate SQL's final identity order and all earlier features.
-          scoped.sort(
-            (a, b) =>
-              Number(b.rank) - Number(a.rank) ||
-              Number(b.relationship) - Number(a.relationship) ||
-              (b.semantic == null ? -Infinity : Number(b.semantic)) -
-                (a.semantic == null ? -Infinity : Number(a.semantic)),
-          );
+          // The vector SQL returns its final order (exact, nearest, rank); lexical rows are ranked
+          // here, the stable sort retaining the candidate SQL's identity order.
+          if (embedding === undefined)
+            scoped.sort(
+              (a, b) =>
+                Number(b.rank) - Number(a.rank) || Number(b.relationship) - Number(a.relationship),
+            );
           rows.push(...scoped);
         }
         return rows;
@@ -724,31 +741,72 @@ export class PostgreSqlActorDocuments {
         }
         await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
+      const byMeaning = rows !== undefined;
       rows ??= await ranked();
-      const candidates: RankedMemoryCandidate[] = rows.map((row) => {
-        const kind = row.source_kind as MemoryCandidate["kind"];
-        const withheldBy =
-          disclosure?.retrievalScopes !== undefined &&
-          !disclosure.retrievalScopes.includes(row.scope as "actor" | "space" | "world")
-            ? "scope_policy"
-            : disclosure === undefined || kind === "source"
-              ? undefined
-              : withholdingRule(disclosure, kind, String(row.disclosure_text));
-        return {
-          kind,
-          scope: row.scope as "actor" | "space" | "world",
-          ...(row.chunk_ordinal === null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
-          sourceId: String(row.source_id),
-          revision: Number(row.revision),
-          indexVersion: RETRIEVAL_INDEX_VERSION,
-          sourceHash: String(row.source_hash),
-          tokens: tokensOfBytes(Number(row.byte_length)),
-          score: Number(row.rank),
-          relationship: Number(row.relationship),
-          ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
-          ...(withheldBy === undefined ? {} : { withheldBy }),
-        };
-      });
+      const candidatesOf = (rows: readonly Row[]): RankedMemoryCandidate[] =>
+        rows.map((row) => {
+          const kind = row.source_kind as MemoryCandidate["kind"];
+          const withheldBy =
+            disclosure?.retrievalScopes !== undefined &&
+            !disclosure.retrievalScopes.includes(row.scope as "actor" | "space" | "world")
+              ? "scope_policy"
+              : disclosure === undefined || kind === "source"
+                ? undefined
+                : withholdingRule(disclosure, kind, String(row.disclosure_text));
+          return {
+            kind,
+            scope: row.scope as "actor" | "space" | "world",
+            ...(row.chunk_ordinal === null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
+            sourceId: String(row.source_id),
+            revision: Number(row.revision),
+            indexVersion: RETRIEVAL_INDEX_VERSION,
+            sourceHash: String(row.source_hash),
+            tokens: tokensOfBytes(Number(row.byte_length)),
+            score: Number(row.rank),
+            relationship: Number(row.relationship),
+            ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
+            ...(withheldBy === undefined ? {} : { withheldBy }),
+            ...(row.exact === true ? { exact: true as const } : {}),
+          };
+        });
+      let candidates = candidatesOf(rows);
+      let outcome: { recallDecision?: { callId: string }; recallUnavailable?: true } = {};
+      if (byMeaning && recall?.overflows(candidates)) {
+        const menu = recallMenu(candidates);
+        await bound();
+        const menuTexts = await this.memories(
+          tenantId,
+          sessionId,
+          menu.map(({ memory }) => memory),
+        );
+        let decided: { callId: string; chosen: ReadonlySet<string> } | undefined;
+        try {
+          const pick = await recall.decider?.pick({
+            input: query,
+            menu: menu.map(({ key, memory }) => ({
+              key,
+              text: menuTexts.get(memoryKey(memory)) ?? "",
+            })),
+          });
+          if (pick?.status === "completed") {
+            const chosen = admitRecallPick(menu, pick);
+            if (chosen !== "refused") decided = { callId: pick.callId, chosen };
+          }
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof Error && error.name === "AbortError") throw error;
+        }
+        signal.throwIfAborted();
+        if (decided !== undefined) {
+          candidates = markRecallPick(candidates, menu, decided.chosen) as RankedMemoryCandidate[];
+          outcome = { recallDecision: { callId: decided.callId } };
+        } else {
+          // No decision: today's lexical search and rank-order budget.
+          await bound();
+          candidates = candidatesOf(await ranked());
+          outcome = { recallUnavailable: true };
+        }
+      }
       await bound();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
@@ -756,6 +814,7 @@ export class PostgreSqlActorDocuments {
         candidates,
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+        ...outcome,
       };
     } catch (error) {
       signal.throwIfAborted();
@@ -768,6 +827,40 @@ export class PostgreSqlActorDocuments {
         String((previousTimeout.rows[0] as Row).statement_timeout),
       ]);
     }
+  }
+
+  /**
+   * The ids a message names exactly (issue 1753): its words, stripped of leading and trailing
+   * punctuation, and the installed visitor policy's entities whose name is one of them, ignoring case.
+   */
+  private async exactIds(tenantId: string, sessionId: string, query: string): Promise<string[]> {
+    const tokens = [
+      ...new Set(
+        query
+          .split(/\s+/u)
+          .map((word) => word.replace(/^\p{P}+|\p{P}+$/gu, ""))
+          .filter((word) => word.length > 0),
+      ),
+    ];
+    if (tokens.length === 0) return [];
+    const found = await this.client.query(
+      `SELECT DISTINCT entity.value->>'id' AS id
+         FROM clockgrove.conversation_sessions AS session
+         JOIN clockgrove_birth.pack_installations AS installation
+           ON installation.tenant_id = session.tenant_id AND installation.world_id = session.world_id
+         JOIN clockgrove_birth.pack_artifact_resources AS resource
+           ON resource.tenant_id = installation.tenant_id AND resource.pack_id = installation.pack_id
+          AND resource.pack_version = installation.pack_version
+         CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+         CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(decoded.policy -> 'entities')
+           WHEN 'array' THEN decoded.policy -> 'entities' ELSE '[]'::jsonb END) AS entity
+        WHERE session.tenant_id = $1 AND session.session_id = $2
+          AND resource.resource_kind = 'policies' AND decoded.policy ->> 'type' = $3
+          AND jsonb_typeof(entity.value -> 'id') = 'string'
+          AND lower(entity.value ->> 'name') IN (SELECT lower(token) FROM unnest($4::text[]) AS token)`,
+      [tenantId, sessionId, VISITOR_POLICY_TYPE, tokens],
+    );
+    return [...new Set([...tokens, ...(found.rows as Row[]).map((row) => String(row.id))])];
   }
 
   /**

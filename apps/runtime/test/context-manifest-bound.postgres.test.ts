@@ -130,6 +130,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
           historyWindow: window,
           retrieved,
           vectorUnavailable: true,
+          recallUnavailable: true,
         },
         async (source) => (source.source === "message" ? `Line ${source.sequence}` : "Hello"),
         async (memory) => memoryText(memory),

@@ -297,7 +297,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           ...EMBEDDING_ROUTE,
         })).retrieve("tenant-a", "session-m1", "food", (items) => items),
       );
-      expect(otherVersion).toEqual(lexical);
+      if (otherVersion === "unavailable") throw new Error("retrieval failed");
+      expect(otherVersion.candidates.map(({ exact, ...item }) => item)).toEqual(lexical.candidates);
       const beforeClosed = calls;
       const noScopes = await new PostgreSqlActorDocuments(client, embed).retrieve(
         "tenant-a",
@@ -338,7 +339,11 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(semantic.candidates.map(({ sourceId }) => sourceId).sort()).toEqual(
         ["belief-x", "episode-x", "memory-x-branch"].sort(),
       );
-      expect(semantic.candidates.map(({ semantic, ...item }) => item)).toEqual(lexical.candidates);
+      // Every fixture memory names `food`, so the vector path also flags each one an exact match.
+      expect(semantic.candidates.map(({ semantic, exact, ...item }) => item)).toEqual(
+        lexical.candidates,
+      );
+      expect(semantic.candidates.every(({ exact }) => exact)).toBe(true);
       expect(semantic.candidates.map((item) => Number(item.semantic))).toEqual([
         expect.closeTo(0.8),
         expect.closeTo(0.6),

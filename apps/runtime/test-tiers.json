@@ -1358,6 +1358,11 @@
     "seconds": 6.5,
     "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
   },
+  "test/memory-recall.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Turns recall memories by meaning and exact names, ask one recall decision only on overflow, replay it without a call, and fall back lexically when it is unavailable"
+  },
   "test/vector-production.postgres.test.ts": {
     "tier": 0,
     "seconds": 3,

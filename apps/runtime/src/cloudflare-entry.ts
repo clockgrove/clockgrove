@@ -185,6 +185,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { recallDecider } from "./memory-recall.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
   PostgreSqlAwaySummaryReader,
@@ -780,6 +781,10 @@ export function composeConversations(
                 },
             pairedFixture?.providerBindingPresent,
             now,
+            undefined,
+            pairedFixture
+              ? undefined
+              : (fiber) => recallDecider(modelBindings, fiber, runtimeConnection(env)),
           ),
         );
       },

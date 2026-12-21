@@ -229,10 +229,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(walk.runs[0]?.prompt?.privacyClass).toBe("private_cognition");
 
       // Turn 2 has history: memories are decided against the budget less its reserve, so the
-      // second does not fit and is listed, never read, with its rule. History still follows.
+      // second does not fit and is listed, never read, with its rule. History still follows. The
+      // overflow would ask a recall decision; this world has no decision route, so the turn
+      // records it unavailable and keeps the lexical order (issue 1753).
       await talk(session, "s2", FOOD);
       const second = await inspect(session, 2);
       expect(retrieved(second)).toEqual([
+        expect.objectContaining({
+          source: "retrieval",
+          sourceId: "recall",
+          decision: "excluded",
+          rule: "recall_decision_unavailable",
+          tokens: 0,
+        }),
         {
           ...memory("belief", BELIEF, 1),
           decision: "included",
@@ -252,6 +261,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["personality", "personality/communication-style:warm", "included", null],
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
+        ["retrieval", "retrieval", "excluded", "recall_decision_unavailable"],
         ["belief", "belief", "included", null],
         ["episode", "episode", "excluded", "token_budget"],
         ["message", "actor", "included", null],
@@ -375,7 +385,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // Both candidate routes fail: the turn still answers and records the retrieval outage.
       const candidates = "clockgrove.turn_retrieval_candidates(text, text, text, text)";
       const vectorCandidates =
-        "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector)";
+        "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector, text[])";
       const routes = `${candidates}, ${vectorCandidates}`;
       await owner.sql(`REVOKE EXECUTE ON FUNCTION ${routes} FROM clockgrove_runtime`);
       try {

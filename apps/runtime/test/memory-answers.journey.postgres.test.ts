@@ -340,8 +340,19 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       const unrelated = await open(KEEPER);
       await ask(unrelated, "sky", "Telescopes?");
       const quiet = await inspect(unrelated);
-      expect(quiet.entries.some((e) => e.source === "belief" || e.source === "episode")).toBe(
-        false,
+      // Recalled by meaning when an embedding route answers (issue 1753), the withheld belief
+      // still withheld; lexically, an unrelated question recalls nothing.
+      expect(
+        quiet.entries
+          .filter((e) => e.source === "belief" || e.source === "episode")
+          .map((e) => [e.source, e.rule, e.policyRule]),
+      ).toEqual(
+        configured
+          ? []
+          : [
+              ["belief", "disclosure_withheld", "meal-beliefs"],
+              ["episode", null, undefined],
+            ],
       );
       const quietRun = await post("/v1/runtime/runs/inspect", { runId: quiet.runId });
       expect(quietRun.status).toBe(200);

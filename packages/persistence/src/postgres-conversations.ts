@@ -26,7 +26,9 @@ import {
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
   personalityCommunicationStyle,
+  type RecallDecider,
   type RuntimeAuthorizationContext,
+  recallOverflows,
   recordedInputs,
   renderPrompt,
   type SkillValidationContext,
@@ -318,6 +320,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   private readonly runs: PostgreSqlRunRecorder;
   private readonly documents: PostgreSqlActorDocuments;
   private readonly manifests: PostgreSqlContextManifests;
+  private readonly embeds: boolean;
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly artifacts: ArtifactStore,
@@ -339,8 +342,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
      * false for an operator's effect retry, whose turn then never delivers the warning.
      */
     private readonly conveysWarnings = true,
+    /** The turn's recall decider, asked when its memories overflow its budget (issue 1753). */
+    private readonly recall?: (fiber: TurnFiber) => RecallDecider | undefined,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
+    this.embeds = embedQuery !== undefined;
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
     this.manifests = new PostgreSqlContextManifests(client);
   }
@@ -2157,6 +2163,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
+        {
+          overflows: (found) =>
+            recallOverflows({ ...inputs, retrieved: found }, estimateTokens(text)),
+          decider: this.recall?.(request),
+        },
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
@@ -2164,7 +2175,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
             inputs: {
               ...inputs,
               retrieved: retrieval.candidates,
-              ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
+              // No embedding route reads as a failed embed (issue 1753).
+              ...(retrieval.vectorUnavailable || (!this.embeds && retrieval.candidates.length > 0)
+                ? { vectorUnavailable: true }
+                : {}),
+              ...(retrieval.recallDecision === undefined
+                ? {}
+                : { recallDecision: retrieval.recallDecision }),
+              ...(retrieval.recallUnavailable ? { recallUnavailable: true as const } : {}),
             },
             messages,
             texts,
