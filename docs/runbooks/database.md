@@ -11,7 +11,9 @@ Edit [db/schema](../../db/schema) by area, placing dependent objects after prere
 sha256sum "db/migrations/$N.sql"
 ```
 
-`pnpm check` matches baseline and upgrades against this list and freezes released history against Git. It doesn't execute SQL.
+`pnpm check` matches the baseline and upgrades against this list and refuses changes to released entries. It requires a Git comparison base. It uses a valid `CONTRACT_BASE_COMMIT`, then an ancestor supplied by `PENDULUM_BASE_SHA`, then the merge base of `HEAD` and `origin/main`, failing if none is available. For a checkout without `origin/main`, set `CONTRACT_BASE_COMMIT` to the full commit hash of the accepted base.
+
+The PostgreSQL 18 parser must find at least one statement in each upgrade. Comments alone fail. This check does not execute SQL or establish that an upgrade produces the same schema as a fresh install.
 
 ## Local prerequisites and isolation
 
