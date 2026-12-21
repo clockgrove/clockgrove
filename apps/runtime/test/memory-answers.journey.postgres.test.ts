@@ -283,6 +283,11 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
             result.entries
               .filter((e) => e.source === "episode" && e.decision === "included")
               .map((e) => e.sourceId),
+            JSON.stringify([
+              turn,
+              result.tokenBudget,
+              result.entries.map((e) => [e.sourceId, e.rule, e.tokens, e.rank?.semantic]),
+            ]),
           ).toEqual(id ? [id] : []);
           return result.entries.find((e) => e.sourceId === "memory_selection")?.rule;
         };
@@ -469,8 +474,8 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       const other = await inspect(companion);
       expect(other.entries.map(({ source }) => source)).toEqual([
         "personality",
-        "input",
         "retrieval",
+        "input",
         "retrieval",
         "retrieval",
       ]);
