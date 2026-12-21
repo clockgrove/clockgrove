@@ -112,52 +112,6 @@ it("lets guests with no account play beside each other in a shared world that al
     }
   }
 
-  /** A guest's own visitor commands, submitted straight to the runtime as a client builds them. */
-  const visitorCommands = async (token: string) => {
-    const post = (path: string, body: unknown) =>
-      fetch(`${world.origin}${path}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    const issued = await fetch(`${world.origin}/v1/private-games/guest`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
-    const { scope } = (await issued.json()) as { scope: Record<string, string> };
-    const context = (await (
-      await post("/v1/runtime/visitors/context", { version: 1, ...scope })
-    ).json()) as Record<string, string>;
-    const { tenantId, worldId, timelineId } = scope;
-    return async (kind: string, payload: Record<string, unknown>) => {
-      const commandId = crypto.randomUUID();
-      const response = await post("/v1/runtime/commands", {
-        schemaVersion: 1,
-        ...scope,
-        requireVisitorIdentity: true,
-        routingEpoch: context.routingEpoch,
-        authorityEpoch: context.authorityEpoch,
-        command: encodeCanonicalNode({
-          schemaVersion: 1,
-          commandId,
-          type: `visitor.${kind}`,
-          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-          expected: {},
-          issuedAt: new Date().toISOString(),
-          context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
-          attribution: {
-            worldMembershipId: context.worldMembershipId,
-            personaId: context.personaId,
-            effectiveActorId: context.personaId,
-            causalRootActionId: `action-${commandId}`,
-          },
-          payload: { schemaVersion: 1, ...payload },
-        }),
-      });
-      await response.body?.cancel();
-      return response.status;
-    };
-  };
-
   const a = (await call("shared_join")).value;
   const b = (await call("shared_join")).value;
   const c = (await call("shared_join")).value;
@@ -205,19 +159,6 @@ it("lets guests with no account play beside each other in a shared world that al
   // Read once: the next call reports only what happened since.
   expect((await call("shared_wait", { token: b.token })).value.perceived).toEqual([]);
 
-  // However much the world does between two calls (here more than a scene feed's replay window of
-  // speech, submitted straight to the runtime as C), speech is perceived on the listener's next call.
-  await call("shared_say", { token: a.token, text: "Before the crowd." });
-  const crowd = await visitorCommands(c.token);
-  const lines = Array.from({ length: 130 }, (_, n) => `Crowd ${n}.`);
-  for (let n = 0; n < lines.length; n += 10) {
-    const batch = lines.slice(n, n + 10).map((text) => crowd("say", { text }));
-    expect(await Promise.all(batch)).toEqual(batch.map(() => 200));
-  }
-  const after = (await call("shared_wait", { token: b.token })).value.perceived;
-  expect(after[0]).toBe(`${a.personaId} said: Before the crowd.`);
-  expect(after.slice(1).sort()).toEqual(lines.map((text) => `${c.personaId} said: ${text}`).sort());
-
   const whisper = await call("shared_whisper", {
     token: a.token,
     personId: b.personaId,
@@ -227,8 +168,6 @@ it("lets guests with no account play beside each other in a shared world that al
   const whispered = `${a.personaId} whispered: Psst.`;
   expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(whispered);
   const third = (await call("shared_wait", { token: c.token })).value.perceived;
-  // C's own crowd of speech is its own act, never something it perceived.
-  expect(third).not.toContain(`${c.personaId} said: Crowd 0.`);
   expect(third).toContain(`${a.personaId} said: Hello there.`);
   expect(third).not.toContain(whispered);
 

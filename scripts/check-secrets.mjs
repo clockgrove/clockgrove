@@ -112,6 +112,18 @@ function syntaxObservation(source, location, match, rule) {
     (ts.isVoidExpression(node) &&
       ts.isNumericLiteral(node.expression) &&
       node.expression.text === "0");
+  // A comparison of two references binds nothing (`secret === record.secret`, a line the MCP
+  // SDK's events extension starts with). One side a literal or other expression still refuses.
+  if (
+    rule === 8 &&
+    ts.isBinaryExpression(containing) &&
+    [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+      containing.operatorToken.kind,
+    ) &&
+    reference(containing.left) &&
+    reference(containing.right)
+  )
+    return true;
   // Classify the whole assignment, never just a matching reference prefix.
   if (
     rule === 8 &&

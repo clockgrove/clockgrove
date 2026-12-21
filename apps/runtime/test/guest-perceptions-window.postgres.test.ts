@@ -1,0 +1,79 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { SCENE_FEED_WINDOW } from "../src/scene-feed.js";
+import { readScenePerceptions } from "../src/scene-perceptions.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import { visitorFixture } from "./visitor-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+
+// A shared guest's MCP read (`after`, issue 1761) reports everything since its last call, however
+// far the partition moved; a socket's cursor read keeps the scene feed's replay window.
+it("reads a guest's speech past the scene feed's replay window", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "sound");
+    const { submit, sql, identity, target, route, authorization } = world;
+    const alice = {
+      principalId: decodeOpaqueId("alice", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+    };
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader';
+      UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE principal_id='reader'`);
+    await submit("join");
+    await submit("alice-join", undefined, null, alice);
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const context = constructTrustedExecutionContext({
+      version: 1,
+      ...scope,
+      ...identity,
+      ...testPlayerCaller,
+      roles: ["member"],
+      grants: ["runtime:world-command", "runtime:world-observe"],
+      privacyCeiling: authorization.privacyCeiling,
+      correlationId: "speech",
+      requestId: "speech",
+      codeVersion: "test",
+      protocolVersion: 1,
+    });
+    const read = (position: { after: bigint } | { cursor: string }) =>
+      withClient(fixture.environment, (client) =>
+        readScenePerceptions(
+          client,
+          new PostgreSqlWorldOwnerReader(client),
+          context,
+          {
+            principalId: identity.principalId,
+            acknowledgedRevision: null,
+            connectionVersion: 1,
+            audience: {
+              ...scope,
+              privacyClass: "public_scene",
+              interest: { selection: null, conversation: false, operator: false },
+            },
+          },
+          { describe: false, cues: [], ...position },
+        ),
+      );
+    const cursor = (await read({ cursor: "" })).cursor ?? "";
+    const start = BigInt(cursor.split(".")[0]!);
+    await submit("before", { text: "Before" }, null, alice, "visitor.say");
+    // Move the partition a replay window and more past the speech without committing that many acts.
+    const head = start + BigInt(SCENE_FEED_WINDOW) + 2n;
+    await sql(`UPDATE clockgrove.timeline_partitions SET head_sequence=${head};
+      UPDATE clockgrove.partition_states SET covered_head_sequence=${head}`);
+    await submit("after", { text: "After" }, null, alice, "visitor.say");
+    const speech = ({ frames }: Awaited<ReturnType<typeof read>>) =>
+      frames.flatMap((frame) => ("speech" in frame && frame.speech ? [frame.speech.text] : []));
+    expect(speech(await read({ after: start }))).toEqual(["Before", "After"]);
+    const windowed = await read({ cursor });
+    expect(windowed.frames[0]).toMatchObject({ type: "perception_gap" });
+    expect(speech(windowed)).toEqual(["After"]);
+  });
+});
