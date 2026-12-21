@@ -425,9 +425,16 @@ class PreviewKernelProbe extends Error {
   }
 }
 
+const GUEST_PERSONA = /^persona-guest-([0-9a-f]{6})/u;
+
+/** A persona `admit_world_guest` made: a guest of the world's shared space. */
+function isGuestPersona(personaId: string) {
+  return GUEST_PERSONA.test(personaId);
+}
+
 /** A visitor as others see them: no account name, only the persona's public id. */
 function publicVisitor(personaId: string) {
-  const guest = /^persona-guest-([0-9a-f]{6})/u.exec(personaId)?.[1];
+  const guest = GUEST_PERSONA.exec(personaId)?.[1];
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor" };
 }
 
@@ -509,7 +516,7 @@ export class PostgreSqlCommandOwner {
       readonly inventory?: readonly string[];
       readonly sounds?: readonly string[];
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
-      /** The other visitors here, when the looker can see: guests and signed-in visitors alike. */
+      /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
       readonly people?: readonly { readonly id: string; readonly name: string }[];
     }
   > {
@@ -529,15 +536,19 @@ export class PostgreSqlCommandOwner {
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
-    const people = visitorDark(policy, view.spaceId, state.document.state, observer.senses)
-      ? []
-      : await presentVisitors(
-          this.client,
-          authorization,
-          visitor,
-          state.coveredHeadSequence,
-          view.spaceId,
-        );
+    // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
+    // existing shape and never names another visitor's persona.
+    const people =
+      !isGuestPersona(personaId) ||
+      visitorDark(policy, view.spaceId, state.document.state, observer.senses)
+        ? []
+        : await presentVisitors(
+            this.client,
+            authorization,
+            visitor,
+            state.coveredHeadSequence,
+            view.spaceId,
+          );
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
