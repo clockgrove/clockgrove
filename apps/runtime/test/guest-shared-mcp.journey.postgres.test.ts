@@ -313,15 +313,20 @@ it("lets guests with no account play beside each other in a shared world that al
     },
   });
   const invalid = await call("shared_attempt", { token: a.token, text: "Mark the moon." });
-  expect(invalid.structured?.outcome).toEqual({
-    status: "refused",
-    code: "invalid_output",
-    reason: "The referee could not decide this action.",
+  expect(invalid.structured).toMatchObject({
+    outcome: {
+      status: "refused",
+      code: "invalid_output",
+      reason: "The referee could not decide this action.",
+    },
   });
+  expect(invalid.structured).not.toHaveProperty("outcome.ruling");
   const none = await call("shared_attempt", { token: a.token, text: gold });
-  expect(none.structured?.outcome).toMatchObject({
-    status: "committed",
-    ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
+  expect(none.structured).toMatchObject({
+    outcome: {
+      status: "committed",
+      ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
+    },
   });
   const shared = await call("shared_attempt", { token: a.token, text: scratch });
   expect(shared.structured).toMatchObject({ outcome: { status: "committed", ruling: mark } });
