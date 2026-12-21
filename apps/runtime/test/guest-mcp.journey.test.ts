@@ -10,6 +10,7 @@ import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { guestAct, mountPlayView, sceneText } from "../../../templates/play-view/index.js";
 import { bundleLocalWorker } from "../local/world.js";
 import {
   localWorldSource,
@@ -245,8 +246,25 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       answer: { gameId: player.gameId, turn: 0, outcome: "playing" },
     });
     expect(player.token).toEqual(expect.any(String));
+    const { answer, suggestions, howTo } = player.started;
+    const { value } = await player.look();
+    expect(howTo.trim().split(/\s+/u).length).toBeLessThan(80);
+    expect(value.people).toContainEqual({ id: answer.guestId, name: "you" });
+    expect(suggestions).toEqual([
+      { kind: "status", characterId: answer.guestId },
+      { kind: "inventory", characterId: answer.guestId },
+    ]);
+    for (const action of suggestions) {
+      expect(value.actions).toContainEqual(action);
+      expect((await player.act(action)).value).toMatchObject({
+        observation: expect.any(String),
+        turn: 0,
+        score: 0,
+      });
+    }
   }
   expect(a.gameId).not.toBe(b.gameId);
+  expect((await a.act(b.started.suggestions[0])).value.error).toBe("unknown-id");
 
   // Too dark to move: refused with its reason, and the turn stays.
   const refused = await a.act({ kind: "move", exit: "north" });
@@ -486,6 +504,26 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   const other = await guest(world, "2025-11-25");
   const otherBefore = (await other.look()).value;
   expect(otherBefore.things.length).toBeGreaterThan(0);
+  expect(other.client.getInstructions()).toContain(
+    "In your first reply, pass on the howTo and suggestions to the player.",
+  );
+  const { howTo, suggestions } = other.started;
+  expect(howTo.trim()).not.toBe("");
+  expect(howTo.trim().split(/\s+/u).length).toBeLessThan(80);
+  expect(suggestions).toEqual([
+    { kind: "status", characterId: other.started.answer.guestId },
+    { kind: "inventory", characterId: other.started.answer.guestId },
+    { kind: "examine", objectId: "cave.lantern" },
+  ]);
+  for (const action of suggestions) {
+    expect(otherBefore.actions).toContainEqual(action);
+    const [list, operand] = action.exit
+      ? [otherBefore.exits, action.exit]
+      : action.objectId
+        ? [otherBefore.things, action.objectId]
+        : [otherBefore.people, action.characterId];
+    expect(list).toContainEqual(expect.objectContaining({ id: operand }));
+  }
   const visited = new Set<string>();
   let last: Awaited<ReturnType<Guest["act"]>> | undefined;
   for (let turn = 0; turn < 40 && last?.value.outcome !== "won"; turn++) {
@@ -515,6 +553,46 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   }
   expect(last?.value).toMatchObject({ outcome: "won", score: 1, maximumScore: 1 });
   expect(last?.texts).toContain("You have won.");
+  expect((await other.look()).value).toEqual(otherBefore);
+
+  // Node supplies native click events. Capture the document writes beside the real MCP action.
+  const createElement = (tag: string) =>
+    Object.assign(new EventTarget(), { tag, type: "", textContent: "" });
+  const buttons: ReturnType<typeof createElement>[] = [];
+  let help = "";
+  const selected = mountPlayView(
+    {
+      ownerDocument: { createElement },
+      replaceChildren(...nodes) {
+        help = nodes.join("");
+        buttons.length = 0;
+      },
+      append(button: ReturnType<typeof createElement>) {
+        buttons.push(button);
+      },
+    },
+    other.started,
+    guestAct(other.client, other.started),
+  );
+  expect(help).toBe(howTo);
+  expect(buttons.map(({ tag, type, textContent }) => [tag, type, textContent])).toEqual([
+    ["button", "button", "Check status"],
+    ["button", "button", "Check inventory"],
+    ["button", "button", "Examine lantern"],
+  ]);
+  buttons[2]!.dispatchEvent(new Event("click"));
+  buttons[0]!.dispatchEvent(new Event("click"));
+  const result = await selected;
+  expect(result).toBeDefined();
+  expect(result?.isError).not.toBe(true);
+  expect(buttons).toHaveLength(0);
+  const content = result?.content as { text: string }[];
+  const answer = JSON.parse(content[0]!.text);
+  const observation = otherBefore.things.find(
+    ({ id }: { id: string }) => id === "cave.lantern",
+  ).description;
+  expect(answer).toEqual({ ...otherBefore.answer, observation });
+  expect(sceneText(answer)).toBe(`${observation}\n${otherBefore.answer.look.description}`);
   expect((await other.look()).value).toEqual(otherBefore);
   await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);
