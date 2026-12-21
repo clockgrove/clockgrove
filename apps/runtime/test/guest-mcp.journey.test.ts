@@ -369,6 +369,9 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
     last = await player.act(pick!);
     expect(last.error).toBe(false);
     expect(last.value.refusal).toBeUndefined();
+    // The world's own words for what the turn did.
+    if (pick!.kind === "deposit")
+      expect(last.value.sounds).toEqual([expect.stringMatching(/^You deposit the /u)]);
   }
   expect(last?.value).toMatchObject({ outcome: "won", score: 1, maximumScore: 1 });
   expect(last?.texts).toContain("You have won.");

@@ -36,7 +36,10 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
 interface Plan {
   readonly action: GameAction;
   readonly event: ActionEntry["event"];
+  /** The shared board's recorded command text. */
   readonly command: string;
+  /** The typed move a solo game takes, by its ids: no name is ever matched. */
+  readonly key: string;
   readonly refused?: (reason: string) => Refusal;
   readonly said?: string;
 }
@@ -180,6 +183,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "move", exit: input.exit },
           event: { kind: "moved", spaceId: exit.to },
           command: `go ${exit.name}`,
+          key: `go:${exit.name}`,
           refused: (reason) =>
             rooms.get(exit.to)?.dark && reason.startsWith("Light your lantern")
               ? deny("too-dark", reason)
@@ -200,6 +204,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "pickup", objectId },
           event: { kind: "pickup", objectId },
           command: `take ${name(objectId)}`,
+          key: `take:${objectId}`,
         };
       }
       case "drop": {
@@ -211,6 +216,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "drop", objectId },
           event: { kind: "drop", objectId },
           command: `drop ${name(objectId)}`,
+          key: `drop:${objectId}`,
         };
       }
       case "deposit": {
@@ -224,6 +230,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "deposit", objectId },
           event: { kind: "drop", objectId },
           command: `deposit ${name(objectId)}`,
+          key: `deposit:${objectId}`,
         };
       }
       case "use": {
@@ -245,6 +252,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "use", toolId, targetId, use },
           event: { kind: "use", targetId, use },
           command: `use ${name(toolId)} on ${name(targetId)}`,
+          key: `use:${toolId}:${targetId}`,
           refused: (reason) => deny("target-unsupported", reason),
         };
       }
@@ -256,6 +264,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "light", target },
           event: { kind: "sensed", sense: "light" },
           command: "light",
+          key: "light",
           refused: (reason) => deny("unusable", reason),
         };
       }
@@ -264,14 +273,21 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "listen" },
           event: { kind: "sensed", sense: "listen" },
           command: "listen",
+          key: "listen",
         };
       case "wait":
-        return { action: { kind: "wait" }, event: { kind: "waited" }, command: "wait" };
+        return {
+          action: { kind: "wait" },
+          event: { kind: "waited" },
+          command: "wait",
+          key: "wait",
+        };
       case "say":
         return {
           action: { kind: "say", text: input.text },
           event: { kind: "said" },
           command: "wait",
+          key: "wait",
           said: input.text,
         };
       case "talk": {
@@ -284,6 +300,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
           event: { kind: "talked", characterId },
           command: characterId === hermit.actorId ? "talk" : "corner tinker",
+          key: characterId === hermit.actorId ? "talk" : "corner",
         };
       }
       case "give": {
@@ -300,6 +317,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "give", objectId, characterId },
           event: { kind: "gave", objectId, characterId },
           command: `return ${name(objectId)}`,
+          key: `return:${objectId}`,
         };
       }
       case "recall": {
@@ -312,6 +330,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "recall", objectId },
           event: { kind: "recalled", objectId },
           command: `recall ${name(objectId)}`,
+          key: `recall:${objectId}`,
         };
       }
       case "extinguish": {
@@ -322,6 +341,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           action: { kind: "extinguish", target },
           event: { kind: "sensed", sense: "extinguish" },
           command: "extinguish",
+          key: "extinguish",
           refused: (reason) => deny("unusable", reason),
         };
       }
@@ -387,12 +407,21 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const heard = (planned: Plan, message: string) =>
     planned.action.kind === "listen" && message ? { sounds: [message] } : {};
 
+  /**
+   * A solo turn's own words from the cave: what the action did (`You deposit the singing stone.`),
+   * or for `listen` its guidance. Talk and give answer in `speech`, and `say` in the player's words.
+   */
+  const told = (planned: Plan, message: string) =>
+    message && !["talk", "give", "say"].includes(planned.action.kind) ? { sounds: [message] } : {};
+
   const spoken = (perceptions: readonly PrivateGamePerception[]) =>
     perceptions.flatMap((p) => (p.kind === "speech" ? [{ speaker: p.speaker, text: p.text }] : []));
 
   /** Ask `choose` for each choice a command meets in `s`. A failed call falls back. */
-  async function choices(s: CaveState, command: string, actor: string, choose: CaveChooser) {
-    const steps = cave.steps(s, command, actor);
+  async function choices(
+    steps: Generator<LiveDecisionPoint, CaveTurn, string>,
+    choose: CaveChooser,
+  ) {
     const decisions: LiveDecisionRecord[] = [];
     let step = steps.next();
     while (!step.done) {
@@ -461,7 +490,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       const planned = plan(input, before.state, actor);
       if ("code" in planned) return read(planned);
       const { result, decisions } = run(
-        cave.steps(before.state, planned.command, actor),
+        cave.typedSteps(before.state, planned.key, actor),
         (point, i) => {
           if (!live) return resolveLiveDecision(point, undefined);
           const saved = live[i];
@@ -502,7 +531,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         cause,
         read(undefined, {
           ...(speech.length ? { speech } : {}),
-          ...heard(planned, result.message),
+          ...told(planned, result.message),
           ...(explanations.length ? { explanations } : {}),
         }),
       );
@@ -512,7 +541,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       if (blocked(s)) return [];
       const planned = plan(input, s, actor);
       if ("code" in planned) return [];
-      return choices(s, planned.command, actor, choose);
+      return choices(cave.typedSteps(s, planned.key, actor), choose);
     }
     function undo() {
       const removed = turns.length > 1 ? turns.pop() : undefined;
@@ -530,7 +559,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       if (blocked(s)) return false;
       const planned = plan(input, s, actor);
       if ("code" in planned) return false;
-      return run(cave.steps(s, planned.command, actor), (point) =>
+      return run(cave.typedSteps(s, planned.key, actor), (point) =>
         resolveLiveDecision(point, undefined),
       ).result.ok;
     }

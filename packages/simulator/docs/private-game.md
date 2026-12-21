@@ -443,8 +443,10 @@ a thing down, only at home), `deposit` (banks a carried treasure at home), `use`
 `give { objectId, characterId }`. A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
-use with `target-unsupported`. `listen` adds the cave's guidance to the answer's
-`sounds`. Talking to the hermit asks her for help;
+use with `target-unsupported`. Each accepted action adds the cave's own sentence
+for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit the
+…"); talk and give answer in `speech`. A solo game takes each action as a typed move
+by its ids, never by matching a name. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
 fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an

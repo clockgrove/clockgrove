@@ -509,7 +509,11 @@ it("shows a private cave's place, things and accepted actions and wins it by the
         ) ?? scene.actions.find((action) => action.kind === "move");
     if (!pick) throw new Error("The cave offers nothing to do");
     if (pick.kind === "move") visited.add(`${scene.place?.id}:${pick.exit}`);
-    expect(game.act(pick).refusal).toBeUndefined();
+    const answer = game.act(pick);
+    expect(answer.refusal).toBeUndefined();
+    // The cave's own words for what the turn did.
+    if (pick.kind === "deposit")
+      expect(answer.sounds).toEqual([expect.stringMatching(/^You deposit the /u)]);
   }
   expect(game.read()).toMatchObject({ outcome: "won", score: 1 });
   expect(game.scene().actions).toEqual([]);

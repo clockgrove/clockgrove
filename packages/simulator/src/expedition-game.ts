@@ -35,6 +35,10 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   const lamp = room(home).entities.find((entity) => entity.id === rules.lightId)!;
   const treasure = room(hazard).entities.find((entity) => entity.id === rules.treasureId)!;
   const issued = (guest: Guest) => ({ issue: () => guest });
+  const takes = new Map<string, ExpeditionAction>([
+    [lamp.id, bound.takeLamp],
+    [treasure.id, bound.takeTreasure],
+  ]);
 
   function command(
     action: GameAction,
@@ -47,9 +51,10 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           ? `go ${action.exit}`
           : refused("no-exit", `There is no way ${action.exit} you can take now.`);
       case "pickup": {
-        const thing = [lamp, treasure].find((entity) => entity.id === action.objectId);
-        return thing && available.includes(`take ${thing.name}`)
-          ? `take ${thing.name}`
+        // By id: the lamp's and the treasure's own take commands, never a name matched.
+        const take = takes.get(action.objectId);
+        return take && available.includes(take)
+          ? take
           : refused("unavailable", "You cannot take that now.");
       }
       case "light":
@@ -211,11 +216,18 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       journal.push({ kind: "start-over" });
       return remember(read());
     }
-    /** Whether the expedition would take `action` now as a command, not a refusal. */
+    /**
+     * Whether the expedition would take `action` now as a turn: not a refusal, and not a fatal
+     * turn that would first answer `confirm` (repeating a pending warning confirms it).
+     */
     function accepts(action: GameAction) {
       const { state: s, prompt, commands } = game.view();
       if (s.won || turn >= SCENARIO_LIMITS.steps) return false;
-      return typeof command(action, prompt ? bound.actions(s) : commands) === "string";
+      const chosen = command(action, prompt ? bound.actions(s) : commands);
+      if (typeof chosen !== "string") return false;
+      if (prompt?.command === chosen) return true;
+      const next = bound.turn(s, chosen);
+      return next !== undefined && !next.events.some((event) => event.kind === "death");
     }
     return {
       read: () => read(),

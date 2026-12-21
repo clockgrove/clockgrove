@@ -48,6 +48,8 @@ type SharedProjection = { wait: boolean; recall: boolean };
 
 type Move = {
   action: string;
+  /** The move's typed key: its kind and the ids it names, never a name. */
+  key: string;
   message: string;
   reason?: string | undefined;
   move?: { actor: string; place: string };
@@ -167,9 +169,13 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       .map((item) => entities.get(item.id)!);
     const moves: Move[] = [];
     if (!s.won) {
-      if (!shared || shared.wait) moves.push({ action: "wait", message: "You wait." });
+      if (!shared || shared.wait) moves.push({ action: "wait", key: "wait", message: "You wait." });
       if (!shared)
-        moves.push({ action: "listen", message: hints.get(place) ?? "No choir is audible here." });
+        moves.push({
+          action: "listen",
+          key: "listen",
+          message: hints.get(place) ?? "No choir is audible here.",
+        });
       for (const exit of room.exits) {
         const i = guards.findIndex((g) => g.from === place && g.exit === exit.name);
         const guard = guards[i];
@@ -180,6 +186,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             (target.dark && !lit ? "Light your lantern before entering the dark." : undefined);
           moves.push({
             action: `go ${exit.name}`,
+            key: `go:${exit.name}`,
             move: { actor, place: exit.to },
             message: target.description,
             reason,
@@ -188,6 +195,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         if (guard && "toolId" in guard && !s.opened.includes(i)) {
           moves.push({
             action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
+            key: `use:${guard.toolId}:${guard.targetId}`,
             reason: held(guard.toolId)
               ? undefined
               : `You need to hold the ${name(guard.toolId)} first.`,
@@ -199,20 +207,22 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       for (const item of visible)
         moves.push({
           action: `take ${item.name}`,
+          key: `take:${item.id}`,
           item: { index: index.get(item.id)!, to: { holder: actor } },
           message: `You take the ${item.name}.`,
         });
       if ((!shared || place === home) && held(lightId))
         moves.push(
           lit
-            ? { action: "extinguish", message: "Your lantern goes out." }
-            : { action: "light", message: "Your lantern shines." },
+            ? { action: "extinguish", key: "extinguish", message: "Your lantern goes out." }
+            : { action: "light", key: "light", message: "Your lantern shines." },
         );
       if (place === home) {
         for (const { id } of inventory) {
           const i = index.get(id)!;
           moves.push({
             action: `drop ${name(id)}`,
+            key: `drop:${id}`,
             drop: true,
             item: { index: i, to: { room: home } },
             message: `You leave the ${name(id)} at home.`,
@@ -220,6 +230,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           if (treasures.includes(id))
             moves.push({
               action: `deposit ${name(id)}`,
+              key: `deposit:${id}`,
               item: { index: i, to: { credit: actor } },
               event: { kind: "deposit", actor, itemId: id },
               message: `You deposit the ${name(id)}.`,
@@ -232,6 +243,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             const exchanged = s.collected.includes(id);
             moves.push({
               action: `recall ${name(id)}`,
+              key: `recall:${id}`,
               move: { actor: loc.holder, place: home },
               item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
               event: { kind: "recall", holder: loc.holder, itemId: id },
@@ -240,16 +252,17 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           });
       }
       if (!shared && place === tinker.route[s.phase])
-        moves.push({ action: "corner tinker", message: "" });
+        moves.push({ action: "corner tinker", key: "corner", message: "" });
       if (place === hermitRoom) {
         if (!shared) {
           const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
-          moves.push({ action: "talk", event, message: event.message });
+          moves.push({ action: "talk", key: "talk", event, message: event.message });
         }
         if (held(hermit.forkId)) {
           const clue = answer(hermit, true);
           moves.push({
             action: `return ${name(hermit.forkId)}`,
+            key: `return:${hermit.forkId}`,
             item: { index: index.get(hermit.forkId)!, to: "hermit" },
             event: clue,
             message: clue.message,
@@ -356,7 +369,37 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const { visible, moves, place } = menu(state, actor);
     const parsed = yield* parseCommand(text, visible, actor);
     if ("reason" in parsed) return { ok: false, reason: parsed.reason };
-    const move = moves.find((m) => normalize(m.action) === parsed.command);
+    return yield* chosen(
+      state,
+      moves.find((m) => normalize(m.action) === parsed.command),
+      place,
+      actor,
+    );
+  }
+  /**
+   * One typed move by its key (`take:<id>`, `go:<exit>`, `use:<tool>:<target>`, ...): no text is
+   * parsed and no name is matched, so the move is exactly the one its ids name.
+   */
+  function* typedSteps(
+    state: CaveState,
+    key: string,
+    actor: string,
+  ): Generator<LiveDecisionPoint, CaveTurn, string> {
+    if (state.won) return { ok: false, reason: "All treasures are home." };
+    const { moves, place } = menu(state, actor);
+    return yield* chosen(
+      state,
+      moves.find((m) => m.key === key),
+      place,
+      actor,
+    );
+  }
+  function* chosen(
+    state: CaveState,
+    move: Move | undefined,
+    place: string,
+    actor: string,
+  ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
     if (move.action === "corner tinker") {
@@ -476,6 +519,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     initial,
     turn,
     steps,
+    typedSteps,
     actions,
     view,
     transitions,

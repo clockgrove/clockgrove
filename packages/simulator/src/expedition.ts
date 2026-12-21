@@ -167,5 +167,5 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     return { state: next, events };
   }
 
-  return { initial, actions, turn, goal, dropName };
+  return { initial, actions, turn, goal, dropName, takeLamp, takeTreasure };
 }

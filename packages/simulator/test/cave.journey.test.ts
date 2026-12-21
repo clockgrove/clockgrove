@@ -39,8 +39,13 @@ it("plays an expedition through the structured private-game protocol", () => {
   for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"])
     expect(game.act({ kind: "move", exit })).not.toHaveProperty("refusal");
   expect(game.act({ kind: "wait" }).sounds).toEqual([expect.stringContaining("Leave now")]);
+  // A look offers no fatal turn: it would only answer `confirm`. A way out stays offered.
+  expect(game.scene().actions).not.toContainEqual({ kind: "wait" });
+  expect(game.scene().actions).toContainEqual(expect.objectContaining({ kind: "move" }));
   // A fatal turn asks first: repeating it confirms; anything else would cancel it.
   const warned = game.act({ kind: "wait" });
+  // Once warned, repeating it is a turn the expedition takes.
+  expect(game.scene().actions).toContainEqual({ kind: "wait" });
   expect(warned.refusal).toMatchObject({ code: "confirm", reason: expect.stringContaining("die") });
   const journal = game.snapshot().journal;
   expect(world.resume(issuer, journal).read()).toEqual(game.read());
