@@ -26,18 +26,18 @@ its path (`changeset.<field>`, code `unknown_field`), a missing one with `missin
 | `compiler` | `{name, version}` |
 
 IDs are unique within each list. Other text is limited to 1,000 characters. Owner limits allow
-256 operations and 256 KiB of UTF-8 `canonicalSerialize` input.
+256 KiB of UTF-8 `canonicalSerialize` input.
 
 ### Operations
 
 Operations carry an `opId` and `action`. Create, update and remove name a target from the table.
-A create supplies its new `id` and a lower-kebab `symbol` or `null`. Update and remove use
-an ID reference. Creates and updates supply the listed fields.
+A create supplies its new `id`, a lower-kebab `symbol` or `null` and the listed fields; an update,
+an ID reference and those fields; a remove, an ID reference.
 
 | Target | Fields |
 | --- | --- |
 | `entity` | `archetypeId` (pack catalog), `spaceId` (space ref), `locationId` (entity ref or `null`) |
-| `component` | `entityId` (entity ref), `componentType`, `componentVersion` (`type@version` in the pack catalog), `value` (plain data, nesting ≤ 16) |
+| `component` | `entityId` (entity ref), `componentType`, `componentVersion` (`type@version` in the pack catalog), `value` (plain data per its registered schema, nesting ≤ 16) |
 | `relationship` | `kind` (pack catalog), `fromId`, `toId` (entity refs) |
 | `rule` | `rule`: a `RuleDefinition` v1, validated by `validateRuleDefinition` against the command catalog; the operation's ID is the rule's `id` |
 | `schedule` | `everyMs` (bigint 1..2^53), `offsetMs` (bigint, below `everyMs`), `commandType`, `commandVersion` ([signed schedule](rules.md#authored-schedules)); create clones one unambiguous installed signed template |
@@ -54,28 +54,31 @@ Two more actions take no target:
 
 A reference is `{id}`, an object in the base or created by this changeset, or `{symbol}`, a create in
 this changeset of the expected kind. Schedule references also resolve recorded branch-created
-identities; their latest signed declaration is rechecked during command execution.
+identities; their latest signed declaration is rechecked at execution.
 
 ### Never in a changeset
 
-Key checks lowercase and strip underscores, hyphens, periods and spaces at every depth.
-`sql`, `code`, `script`, `prompt` and `query` return `forbidden_content`. Keys `authorization`,
-`credential(s)`, `passwd` and suffixes `apikey`, `accesskey`, `privatekey`, `secretkey`,
-`password`, `secret`, `token` return `credential`. String rules return `prompt_rule`. Each
-refusal suppresses further errors under its path.
+A component value must match its registered schema exactly, refused once at its first issue
+(`unknown_component_type` if unregistered, else `unknown_field`, `invalid_type`, `out_of_range`
+or `missing_field`). Its keys are unchecked: a schema may declare `code` or `password`.
+
+Other keys are lowercased and stripped of `_-.` and spaces at every depth. `sql`, `code`,
+`script`, `prompt` and `query` return `forbidden_content`; `authorization`, `credential(s)`,
+`passwd` and suffixes `apikey`, `accesskey`, `privatekey`, `secretkey`, `password`, `secret`,
+`token` return `credential`; string rules, `prompt_rule`. A refusal suppresses errors under its path.
 
 Before validation, canonical data checks accept records, dense arrays, strings, booleans, bigints
 and safe integers. Nesting beyond 64 returns `out_of_range`; other types return `invalid_type`.
-Paths address fields with `.field` and entries with `[i]`.
+Paths use `.field` and `[i]`.
 
 ## Validation against a base
 
-Validation takes `{world, heads, pack, commands, commandEffects, recordedScheduleIds?}`: the base partition's
-`WorldState`, current timeline heads, `ChangesetPackCatalog`, the `{type, version}[]` command
-catalog shared with `validateRuleDefinition`, and `ChangesetCommandEffect[]`. The optional recorded
-schedule IDs come from scoped journal reads and supplement references without changing create
-checks against the frozen catalog. A head vector
-missing the world's partition and revision is a caller error and throws.
+Validation takes `{world, heads, pack, commands, commandEffects, recordedScheduleIds?, components?}`:
+the base partition's `WorldState`, current timeline heads, `ChangesetPackCatalog`, the
+`{type, version}[]` command catalog shared with `validateRuleDefinition`, and
+`ChangesetCommandEffect[]`; `components`, the `ComponentRegistry`, defaults to production's.
+Recorded schedule IDs (scoped journal reads) supplement references, not create checks. A
+head vector missing the world's partition and revision throws.
 
 - **Base.** The timeline and head vector must match exactly. A mismatch returns `base_mismatch`
   at `changeset.base.timelineId` or `changeset.base.heads`. Each validation uses its declared base.
@@ -92,7 +95,7 @@ missing the world's partition and revision is a caller error and throws.
   or a space still referenced by an entity, region parent or portal endpoint yields
   `still_referenced` at the remove's `.id`.
 - **Placement.** Occupancy uses `locationId` after applying creates, moves and removals. Moving an
-  occupied entity or moving into an occupied location requires an explicit `occupancy` choice
+  occupied entity or into an occupied location requires an explicit `occupancy` choice
   (`occupancy_required` at `.occupancy`). Creating into an occupied location returns
   `occupancy_required` at `.locationId`; create elsewhere, then move. Only moves can change
   `spaceId` or `locationId` (`placement_by_update` at the changed field). A second move of one
@@ -112,8 +115,8 @@ missing the world's partition and revision is a caller error and throws.
 - **Budgets.** The 256-operation (`too_many_operations`) and 256 KiB (`too_large`) limits, each
   rule's own `budget` and node and nesting bounds through `validateRuleDefinition`, and the bounds
   above (`out_of_range`).
-- **Questions.** An answer names one of the question's option IDs. A string answer or a note without
-  an option is `question_free_text`; an option not offered is `question_unknown_option`.
+- **Questions.** An answer names an offered option ID: a string answer or option-less note is
+  `question_free_text`, another option `question_unknown_option`.
 - `expectedEffects[].operationIds` must name operations (`unknown_reference`).
 
 Refusals: one per top-level field and operation (its first problem),
@@ -123,8 +126,7 @@ then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 
 `{status: "refused", refusals: [{code, path, message}]}`, or the normalized changeset with
 `status: "needs_answers"` (some question has `answer: null`; `unanswered` lists their IDs) or
-`"applicable"` (every question answered). Results are deeply frozen, including nested rules and
-regions.
+`"applicable"`. Results are deeply frozen.
 
 ## Normalization and hash
 
@@ -134,8 +136,8 @@ in table order, UTF-16 subject ID, then `opId`. Execution follows dependencies. 
 retain authored order.
 
 `changesetHash` is `sha256:` and the lowercase hex SHA-256 of the UTF-8 bytes of
-`canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset, using the pure
-SHA-256 in `packages/domain/src/sha256.ts`. Identical input gives identical output.
+`canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset (pure SHA-256 in
+`packages/domain/src/sha256.ts`).
 
 ## Fixtures
 
