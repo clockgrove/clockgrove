@@ -121,6 +121,7 @@ fixtureIt(
             fetch: (url, init) => exchange(new Request(url, init)),
           }),
         );
+        await events.list();
         // The opening exchange takes the final slot, so the first stream check must stop.
         await owner.sql(
           "UPDATE clockgrove.world_mcp_budgets SET calls=59, work_units=118 WHERE principal_id='principal-runtime'",
