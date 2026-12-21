@@ -46,6 +46,7 @@ import {
   assertWorkersDevSubdomain,
   awaitNeonOperations,
   duplicableResources,
+  priorDatabaseCredentials,
   resourceAddresses,
   restoresRetiredRoles,
   restrictedRolePasswords,
@@ -849,6 +850,40 @@ describe("restricted database roles", () => {
     await expect(
       restore(never, staging, backup("2026-11-09T10-00-00-000Z-provision-pre")),
     ).resolves.toMatch(/^restored/u);
+  });
+
+  it("recovers the migration connection after an interrupted provision without root outputs", async () => {
+    const config = await readJson(root, hosted("staging"));
+    const branch = { project_id: "project", branch_id: "branch" };
+    const prefix = generated();
+    const role = { ...branch, name: "clockgrove_migrator", password: `${prefix}/b` };
+    const resources = [
+      {
+        address: "neon_project.world[0]",
+        values: { id: "project", branch: { id: "branch", endpoint: { host: "db.example.test" } } },
+      },
+      { address: 'neon_role.database["migrations"]', values: role },
+      {
+        address: "neon_database.world[0]",
+        values: { ...branch, name: config.resources.database.database, owner_name: role.name },
+      },
+    ];
+    const state = { values: { root_module: { resources } } };
+    const connections = roleConnections(priorDatabaseCredentials(state), config, {
+      migrationsOnly: true,
+    });
+    expect(Object.keys(connections)).toEqual(["MIGRATION_DATABASE_URL"]);
+    expect(new URL(String(connections.MIGRATION_DATABASE_URL))).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_migrator",
+      password: `${prefix}%2Fb`,
+      host: "db.example.test:5432",
+      pathname: "/clockgrove-clockgrove-test-world--staging--world",
+      search: "?sslmode=verify-full",
+      hash: "",
+    });
+    role.branch_id = "another";
+    expect(() => priorDatabaseCredentials(state)).toThrow("owned database identity missing");
   });
 
   it("publishes dedicated direct TLS provider and executor logins only to the staging world Worker", async () => {

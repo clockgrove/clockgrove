@@ -1,0 +1,64 @@
+name: Cave playtest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cave-playtest
+  cancel-in-progress: false
+
+jobs:
+  play:
+    runs-on: ubuntu-26.04
+    # Allow ten minutes for setup and upload beyond the CLI's ten-minute attempt.
+    timeout-minutes: 20
+    steps:
+      - name: Check out the dispatched toolchain
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the local world prerequisites and pack this revision
+        run: |
+          scripts/ci/toolchain.sh postgresql pgvector
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+          node packages/world-toolchain/release/pack.mjs "$RUNNER_TEMP/dist"
+          mkdir "$RUNNER_TEMP/player"
+          npm install --prefix "$RUNNER_TEMP/player" --ignore-scripts \
+            "$RUNNER_TEMP"/dist/*.tgz "wrangler@$(node -p 'require("./package.json").devDependencies.wrangler')" \
+            @anthropic-ai/claude-code@2.1.353
+          echo "$RUNNER_TEMP/player/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Check out the cave pack
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: clockgrove/cave-crawl
+          path: cave-crawl
+          persist-credentials: false
+          lfs: true
+
+      - name: Play one cave game
+        working-directory: ${{ runner.temp }}/player
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          clockgrove world playtest --pack "$GITHUB_WORKSPACE/cave-crawl/worlds/cave" --app claude-code --runs 1
+
+      - name: Save the game record even on a loss
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cave-playtest
+          path: ${{ runner.temp }}/player/playtests/*.json
+          if-no-files-found: error

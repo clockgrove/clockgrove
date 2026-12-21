@@ -30,6 +30,8 @@ import {
 import {
   type ActorProcessBudget,
   type ActorProcessMode,
+  type BrowserScope,
+  type ConversationSessionParticipant,
   decodeBrowserScope,
   decodeOpaqueId,
   decodePrivacyCategory,
@@ -91,6 +93,7 @@ import worker, {
   type MessageBatch,
   type RuntimeEnvironment,
   reconcileWorldProvisioning,
+  runtimeConnection,
   sweepPartitionSnapshots,
   type WorldProvisioningEntrypoint,
   workersR2Bucket,
@@ -100,11 +103,14 @@ import { type DecisionRecorder, gatewayShadowDecider } from "../../src/decision-
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
+import { shadowAccountingConnection } from "../../src/model-accounting.js";
 import { seedProvisioningBirth } from "../../src/provisioning-birth.js";
 import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
+import { SCENE_REFERENCE_ALIAS, sceneReferenceDecider } from "../../src/scene-reference.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
+import type { AdmissionAnswer } from "../../src/usage-admission.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
 import {
   type NativeResearchEnvironment,
@@ -454,6 +460,18 @@ interface NativeEnvironment extends RuntimeEnvironment {
   readonly WORLD_DO: DurableObjectNamespace<WorldDO>;
   readonly ACTOR_AGENT_DO: DurableObjectNamespace<ActorAgentDO>;
 }
+
+/** A talk message → the entity its scripted `scene.reference` decision picks (issue 1754). */
+const SCENE_REFERENCES: Readonly<Record<string, string>> = {
+  "fixture:breaker Bring me the old tree's fruit": "fixture.cedar",
+  "fixture:breaker Bring me the forbidden fruit": "refused",
+};
+/** The `SCENE_REFERENCES` answer the scripted provider refuses. */
+const SCENE_REFERENCE_REFUSED = "refused";
+const SCENE_REFERENCE_ROUTE = decisionAlias({
+  alias: SCENE_REFERENCE_ALIAS,
+  model: "perplexity/pplx-decider-v1.3",
+}).route.id;
 
 /**
  * A real gateway on a scripted provider, so no model is called: an input `fixture:breaker overload`
@@ -1047,6 +1065,43 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       }),
       { tenantId: fiber.scope.tenantId, worldId: fiber.scope.worldId, actorId: fiber.actorId },
       recordDecision,
+    );
+  }
+  /**
+   * A message of `SCENE_REFERENCES` gets its scripted `scene.reference` answer through the real
+   * decider and accounting, under the production referrer; any other message keeps the production
+   * decider.
+   */
+  protected override sceneReferenceDecider(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string,
+    admit: () => Promise<AdmissionAnswer>,
+    message: string,
+  ): ShadowDecider | undefined {
+    const label = SCENE_REFERENCES[message];
+    if (label === undefined)
+      return super.sceneReferenceDecider(scope, participant, actorId, admit, message);
+    return sceneReferenceDecider(
+      {},
+      scope,
+      { actorId, principalId: participant.principalId, personaId: participant.personaId },
+      shadowAccountingConnection(
+        runtimeConnection(this.researchEnvironment as RuntimeEnvironment),
+        (work) => this.objectState.waitUntil(work),
+      ),
+      admit,
+      new ScriptedDecider({
+        [SCENE_REFERENCE_ROUTE]: [
+          label === SCENE_REFERENCE_REFUSED
+            ? { kind: "refusal", costUsd: 0.0001 }
+            : {
+                kind: "answer",
+                answer: { type: "choice", label, confidence: 0.9 },
+                costUsd: 0.0001,
+              },
+        ],
+      }),
     );
   }
   /** Keeps each telemetry record, as the production log line carries it, for the test to read. */

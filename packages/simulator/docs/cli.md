@@ -51,7 +51,7 @@ A command that does not exit 0 writes no file.
 
 - Usage codes: `MISSING_COMMAND`, `UNKNOWN_COMMAND`, `UNKNOWN_OPTION`, `DUPLICATE_OPTION`, `MISSING_VALUE`,
   `MALFORMED_VALUE`, `MISSING_OPTION`, `MISSING_ARGUMENT`, `OUT_EXISTS`, `OUT_UNWRITABLE`,
-  `STATE_UNWRITABLE`. `refusal.path` is the option (or `command`).
+  `PACK_UNWRITABLE`, `STATE_UNWRITABLE`. `refusal.path` is the option (or `command`).
 - Unreadable codes: `INPUT_UNREADABLE`, `NOT_CANONICAL_BYTES`, `NOT_PACK_ARTIFACT`, `NOT_PACK_SOURCE`,
   `NOT_SIMULATION_STATE`, `NOT_WORLD_BRIEF_YAML`.
 
@@ -111,7 +111,11 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   `manifest.json`, or whose manifest is not SDK resource JSON, is unreadable (`--pack`).
 - `pack build --pack <dir> --out <file>`: runs `buildWorldPack` and writes the pack artifact file
   exclusively. An existing `--out` exits 2 and is left unchanged. `result` is `{ artifact, bundleHash }`.
-  An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths.
+  An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths. It writes the
+  recorded `materialClasses` of free-text physics materials into the pack's `manifest.json`, to
+  commit; rebuilding then makes no decision call and an identical file. It renames a staged
+  manifest into place; an unwritable, linked or meanwhile-edited manifest stays and exits 2
+  (`PACK_UNWRITABLE`).
 - `pack test --artifact <file>`: rebuilds the embedded source and runs the checks below. `result` is
   `{ artifact, bundleHash, checks }`; each check is `{ name, scenario, status, refusal, evidence }`, with
   `status` `passed`, `failed` or `skipped`. It exits 0 only when every check passed; otherwise 1, with

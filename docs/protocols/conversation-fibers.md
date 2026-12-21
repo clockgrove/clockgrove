@@ -368,7 +368,8 @@ the adapter again ([MCP execution](mcp.md)).
 | Tool text entering model context | 8 KiB per call, with a truncation marker |
 
 Counters survive owner claims. Each model attempt reserves capacity first, including retries. Model
-and tool reservations share the turn envelope; unknown costs stay counted as unknown. Bounds and
+and tool reservations share the turn envelope; unknown costs stay counted as unknown. A
+`scene.reference` decision reserves its ceiling here first. Bounds and
 provider failures end in fixed service-status replies, never guessed answers. Tool evidence is
 encrypted private cognition; the full sanitized result is a separate protected artifact. Tool text is
 labelled untrusted evidence, never an instruction or grant.

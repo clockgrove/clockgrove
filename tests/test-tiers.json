@@ -1,4 +1,9 @@
 {
+  "ci/schema-releases.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Schema checks require a forward upgrade and refuse released SQL edits even with updated checksums"
+  },
   "ci/affected.test.mjs": {
     "tier": 0,
     "seconds": 1.7,

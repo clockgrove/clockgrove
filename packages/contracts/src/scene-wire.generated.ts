@@ -8354,7 +8354,7 @@ return errors === 0;
 }
 validate233.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
-const schema72 = {"type":"object","properties":{"objectId":{"$ref":"#/$defs/__schema31"},"archetypeId":{"$ref":"#/$defs/__schema36"},"pose":{"$ref":"#/$defs/__schema39"},"physics":{"type":"object","properties":{"movable":{"type":"boolean"},"mass":{"$ref":"#/$defs/__schema35"},"material":{"maxLength":512,"$ref":"#/$defs/__schema31"},"shape":{"type":"string","enum":["box","sphere","capsule"]},"breakable":{"type":"boolean"}},"required":["movable","mass","material","shape","breakable"],"additionalProperties":false},"presentation":{"type":"object","properties":{"kind":{"type":"string","const":"placeholder"},"label":{"$ref":"#/$defs/__schema36"}},"required":["kind","label"],"additionalProperties":false}},"required":["objectId","archetypeId","pose","presentation"],"additionalProperties":false};
+const schema72 = {"type":"object","properties":{"objectId":{"$ref":"#/$defs/__schema31"},"archetypeId":{"$ref":"#/$defs/__schema36"},"pose":{"$ref":"#/$defs/__schema39"},"physics":{"type":"object","properties":{"movable":{"type":"boolean"},"mass":{"$ref":"#/$defs/__schema35"},"material":{"maxLength":512,"$ref":"#/$defs/__schema31"},"shape":{"type":"string","enum":["box","sphere","capsule"]},"breakable":{"type":"boolean"},"friction":{"type":"number","minimum":0,"maximum":2},"restitution":{"type":"number","minimum":0,"maximum":1}},"required":["movable","mass","material","shape","breakable","friction","restitution"],"additionalProperties":false},"presentation":{"type":"object","properties":{"kind":{"type":"string","const":"placeholder"},"label":{"$ref":"#/$defs/__schema36"}},"required":["kind","label"],"additionalProperties":false}},"required":["objectId","archetypeId","pose","presentation"],"additionalProperties":false};
 const schema73 = {"type":"object","properties":{"frameId":{"$ref":"#/$defs/__schema31"},"frameVersion":{"$ref":"#/$defs/__schema35"},"coordinates":{"$ref":"#/$defs/__schema37"}},"required":["frameId","frameVersion","coordinates"],"additionalProperties":false};
 
 function validate253(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
@@ -8504,14 +8504,14 @@ const _errs5 = errors;
 if(errors === _errs5){
 if(data3 && typeof data3 == "object" && !Array.isArray(data3)){
 let missing1;
-if(((((((data3.movable === undefined) || (!(func0.call(data3, "movable")))) && (missing1 = "movable")) || (((data3.mass === undefined) || (!(func0.call(data3, "mass")))) && (missing1 = "mass"))) || (((data3.material === undefined) || (!(func0.call(data3, "material")))) && (missing1 = "material"))) || (((data3.shape === undefined) || (!(func0.call(data3, "shape")))) && (missing1 = "shape"))) || (((data3.breakable === undefined) || (!(func0.call(data3, "breakable")))) && (missing1 = "breakable"))){
+if(((((((((data3.movable === undefined) || (!(func0.call(data3, "movable")))) && (missing1 = "movable")) || (((data3.mass === undefined) || (!(func0.call(data3, "mass")))) && (missing1 = "mass"))) || (((data3.material === undefined) || (!(func0.call(data3, "material")))) && (missing1 = "material"))) || (((data3.shape === undefined) || (!(func0.call(data3, "shape")))) && (missing1 = "shape"))) || (((data3.breakable === undefined) || (!(func0.call(data3, "breakable")))) && (missing1 = "breakable"))) || (((data3.friction === undefined) || (!(func0.call(data3, "friction")))) && (missing1 = "friction"))) || (((data3.restitution === undefined) || (!(func0.call(data3, "restitution")))) && (missing1 = "restitution"))){
 validate250.errors = [{instancePath:instancePath+"/physics",schemaPath:"#/properties/physics/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"}];
 return false;
 }
 else {
 const _errs7 = errors;
 for(const key1 of Object.keys(data3)){
-if(!(((((key1 === "movable") || (key1 === "mass")) || (key1 === "material")) || (key1 === "shape")) || (key1 === "breakable"))){
+if(!(((((((key1 === "movable") || (key1 === "mass")) || (key1 === "material")) || (key1 === "shape")) || (key1 === "breakable")) || (key1 === "friction")) || (key1 === "restitution"))){
 validate250.errors = [{instancePath:instancePath+"/physics",schemaPath:"#/properties/physics/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key1},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -8591,6 +8591,62 @@ var valid1 = _errs14 === errors;
 else {
 var valid1 = true;
 }
+if(valid1){
+if(data3.friction !== undefined && func0.call(data3, "friction")){
+let data9 = data3.friction;
+const _errs16 = errors;
+if(errors === _errs16){
+if((typeof data9 == "number") && (isFinite(data9))){
+if(data9 > 2 || isNaN(data9)){
+validate250.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/maximum",keyword:"maximum",params:{comparison: "<=", limit: 2},message:"must be <= 2"}];
+return false;
+}
+else {
+if(data9 < 0 || isNaN(data9)){
+validate250.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+else {
+validate250.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/type",keyword:"type",params:{type: "number"},message:"must be number"}];
+return false;
+}
+}
+var valid1 = _errs16 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data3.restitution !== undefined && func0.call(data3, "restitution")){
+let data10 = data3.restitution;
+const _errs18 = errors;
+if(errors === _errs18){
+if((typeof data10 == "number") && (isFinite(data10))){
+if(data10 > 1 || isNaN(data10)){
+validate250.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/maximum",keyword:"maximum",params:{comparison: "<=", limit: 1},message:"must be <= 1"}];
+return false;
+}
+else {
+if(data10 < 0 || isNaN(data10)){
+validate250.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+else {
+validate250.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/type",keyword:"type",params:{type: "number"},message:"must be number"}];
+return false;
+}
+}
+var valid1 = _errs18 === errors;
+}
+else {
+var valid1 = true;
+}
+}
+}
 }
 }
 }
@@ -8610,49 +8666,49 @@ var valid0 = true;
 }
 if(valid0){
 if(data.presentation !== undefined && func0.call(data, "presentation")){
-let data9 = data.presentation;
-const _errs16 = errors;
-if(errors === _errs16){
-if(data9 && typeof data9 == "object" && !Array.isArray(data9)){
+let data11 = data.presentation;
+const _errs20 = errors;
+if(errors === _errs20){
+if(data11 && typeof data11 == "object" && !Array.isArray(data11)){
 let missing2;
-if((((data9.kind === undefined) || (!(func0.call(data9, "kind")))) && (missing2 = "kind")) || (((data9.label === undefined) || (!(func0.call(data9, "label")))) && (missing2 = "label"))){
+if((((data11.kind === undefined) || (!(func0.call(data11, "kind")))) && (missing2 = "kind")) || (((data11.label === undefined) || (!(func0.call(data11, "label")))) && (missing2 = "label"))){
 validate250.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/properties/presentation/required",keyword:"required",params:{missingProperty: missing2},message:"must have required property '"+missing2+"'"}];
 return false;
 }
 else {
-const _errs18 = errors;
-for(const key2 of Object.keys(data9)){
+const _errs22 = errors;
+for(const key2 of Object.keys(data11)){
 if(!((key2 === "kind") || (key2 === "label"))){
 validate250.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/properties/presentation/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key2},message:"must NOT have additional properties"}];
 return false;
 break;
 }
 }
-if(_errs18 === errors){
-if(data9.kind !== undefined && func0.call(data9, "kind")){
-let data10 = data9.kind;
-const _errs19 = errors;
-if(typeof data10 !== "string"){
+if(_errs22 === errors){
+if(data11.kind !== undefined && func0.call(data11, "kind")){
+let data12 = data11.kind;
+const _errs23 = errors;
+if(typeof data12 !== "string"){
 validate250.errors = [{instancePath:instancePath+"/presentation/kind",schemaPath:"#/properties/presentation/properties/kind/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if("placeholder" !== data10){
+if("placeholder" !== data12){
 validate250.errors = [{instancePath:instancePath+"/presentation/kind",schemaPath:"#/properties/presentation/properties/kind/const",keyword:"const",params:{allowedValue: "placeholder"},message:"must be equal to constant"}];
 return false;
 }
-var valid2 = _errs19 === errors;
+var valid2 = _errs23 === errors;
 }
 else {
 var valid2 = true;
 }
 if(valid2){
-if(data9.label !== undefined && func0.call(data9, "label")){
-const _errs21 = errors;
-if(!(validate239(data9.label, {instancePath:instancePath+"/presentation/label",parentData:data9,parentDataProperty:"label",rootData,dynamicAnchors}))){
+if(data11.label !== undefined && func0.call(data11, "label")){
+const _errs25 = errors;
+if(!(validate239(data11.label, {instancePath:instancePath+"/presentation/label",parentData:data11,parentDataProperty:"label",rootData,dynamicAnchors}))){
 vErrors = vErrors === null ? validate239.errors : vErrors.concat(validate239.errors);
 errors = vErrors.length;
 }
-var valid2 = _errs21 === errors;
+var valid2 = _errs25 === errors;
 }
 else {
 var valid2 = true;
@@ -8666,7 +8722,7 @@ validate250.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/p
 return false;
 }
 }
-var valid0 = _errs16 === errors;
+var valid0 = _errs20 === errors;
 }
 else {
 var valid0 = true;
@@ -22081,14 +22137,14 @@ const _errs5 = errors;
 if(errors === _errs5){
 if(data3 && typeof data3 == "object" && !Array.isArray(data3)){
 let missing1;
-if(((((((data3.movable === undefined) || (!(func0.call(data3, "movable")))) && (missing1 = "movable")) || (((data3.mass === undefined) || (!(func0.call(data3, "mass")))) && (missing1 = "mass"))) || (((data3.material === undefined) || (!(func0.call(data3, "material")))) && (missing1 = "material"))) || (((data3.shape === undefined) || (!(func0.call(data3, "shape")))) && (missing1 = "shape"))) || (((data3.breakable === undefined) || (!(func0.call(data3, "breakable")))) && (missing1 = "breakable"))){
+if(((((((((data3.movable === undefined) || (!(func0.call(data3, "movable")))) && (missing1 = "movable")) || (((data3.mass === undefined) || (!(func0.call(data3, "mass")))) && (missing1 = "mass"))) || (((data3.material === undefined) || (!(func0.call(data3, "material")))) && (missing1 = "material"))) || (((data3.shape === undefined) || (!(func0.call(data3, "shape")))) && (missing1 = "shape"))) || (((data3.breakable === undefined) || (!(func0.call(data3, "breakable")))) && (missing1 = "breakable"))) || (((data3.friction === undefined) || (!(func0.call(data3, "friction")))) && (missing1 = "friction"))) || (((data3.restitution === undefined) || (!(func0.call(data3, "restitution")))) && (missing1 = "restitution"))){
 validate1065.errors = [{instancePath:instancePath+"/physics",schemaPath:"#/properties/physics/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"}];
 return false;
 }
 else {
 const _errs7 = errors;
 for(const key1 of Object.keys(data3)){
-if(!(((((key1 === "movable") || (key1 === "mass")) || (key1 === "material")) || (key1 === "shape")) || (key1 === "breakable"))){
+if(!(((((((key1 === "movable") || (key1 === "mass")) || (key1 === "material")) || (key1 === "shape")) || (key1 === "breakable")) || (key1 === "friction")) || (key1 === "restitution"))){
 validate1065.errors = [{instancePath:instancePath+"/physics",schemaPath:"#/properties/physics/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key1},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -22168,6 +22224,62 @@ var valid1 = _errs14 === errors;
 else {
 var valid1 = true;
 }
+if(valid1){
+if(data3.friction !== undefined && func0.call(data3, "friction")){
+let data9 = data3.friction;
+const _errs16 = errors;
+if(errors === _errs16){
+if((typeof data9 == "number") && (isFinite(data9))){
+if(data9 > 2 || isNaN(data9)){
+validate1065.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/maximum",keyword:"maximum",params:{comparison: "<=", limit: 2},message:"must be <= 2"}];
+return false;
+}
+else {
+if(data9 < 0 || isNaN(data9)){
+validate1065.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+else {
+validate1065.errors = [{instancePath:instancePath+"/physics/friction",schemaPath:"#/properties/physics/properties/friction/type",keyword:"type",params:{type: "number"},message:"must be number"}];
+return false;
+}
+}
+var valid1 = _errs16 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data3.restitution !== undefined && func0.call(data3, "restitution")){
+let data10 = data3.restitution;
+const _errs18 = errors;
+if(errors === _errs18){
+if((typeof data10 == "number") && (isFinite(data10))){
+if(data10 > 1 || isNaN(data10)){
+validate1065.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/maximum",keyword:"maximum",params:{comparison: "<=", limit: 1},message:"must be <= 1"}];
+return false;
+}
+else {
+if(data10 < 0 || isNaN(data10)){
+validate1065.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+else {
+validate1065.errors = [{instancePath:instancePath+"/physics/restitution",schemaPath:"#/properties/physics/properties/restitution/type",keyword:"type",params:{type: "number"},message:"must be number"}];
+return false;
+}
+}
+var valid1 = _errs18 === errors;
+}
+else {
+var valid1 = true;
+}
+}
+}
 }
 }
 }
@@ -22187,49 +22299,49 @@ var valid0 = true;
 }
 if(valid0){
 if(data.presentation !== undefined && func0.call(data, "presentation")){
-let data9 = data.presentation;
-const _errs16 = errors;
-if(errors === _errs16){
-if(data9 && typeof data9 == "object" && !Array.isArray(data9)){
+let data11 = data.presentation;
+const _errs20 = errors;
+if(errors === _errs20){
+if(data11 && typeof data11 == "object" && !Array.isArray(data11)){
 let missing2;
-if((((data9.kind === undefined) || (!(func0.call(data9, "kind")))) && (missing2 = "kind")) || (((data9.label === undefined) || (!(func0.call(data9, "label")))) && (missing2 = "label"))){
+if((((data11.kind === undefined) || (!(func0.call(data11, "kind")))) && (missing2 = "kind")) || (((data11.label === undefined) || (!(func0.call(data11, "label")))) && (missing2 = "label"))){
 validate1065.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/properties/presentation/required",keyword:"required",params:{missingProperty: missing2},message:"must have required property '"+missing2+"'"}];
 return false;
 }
 else {
-const _errs18 = errors;
-for(const key2 of Object.keys(data9)){
+const _errs22 = errors;
+for(const key2 of Object.keys(data11)){
 if(!((key2 === "kind") || (key2 === "label"))){
 validate1065.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/properties/presentation/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key2},message:"must NOT have additional properties"}];
 return false;
 break;
 }
 }
-if(_errs18 === errors){
-if(data9.kind !== undefined && func0.call(data9, "kind")){
-let data10 = data9.kind;
-const _errs19 = errors;
-if(typeof data10 !== "string"){
+if(_errs22 === errors){
+if(data11.kind !== undefined && func0.call(data11, "kind")){
+let data12 = data11.kind;
+const _errs23 = errors;
+if(typeof data12 !== "string"){
 validate1065.errors = [{instancePath:instancePath+"/presentation/kind",schemaPath:"#/properties/presentation/properties/kind/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if("placeholder" !== data10){
+if("placeholder" !== data12){
 validate1065.errors = [{instancePath:instancePath+"/presentation/kind",schemaPath:"#/properties/presentation/properties/kind/const",keyword:"const",params:{allowedValue: "placeholder"},message:"must be equal to constant"}];
 return false;
 }
-var valid2 = _errs19 === errors;
+var valid2 = _errs23 === errors;
 }
 else {
 var valid2 = true;
 }
 if(valid2){
-if(data9.label !== undefined && func0.call(data9, "label")){
-const _errs21 = errors;
-if(!(validate239(data9.label, {instancePath:instancePath+"/presentation/label",parentData:data9,parentDataProperty:"label",rootData,dynamicAnchors}))){
+if(data11.label !== undefined && func0.call(data11, "label")){
+const _errs25 = errors;
+if(!(validate239(data11.label, {instancePath:instancePath+"/presentation/label",parentData:data11,parentDataProperty:"label",rootData,dynamicAnchors}))){
 vErrors = vErrors === null ? validate239.errors : vErrors.concat(validate239.errors);
 errors = vErrors.length;
 }
-var valid2 = _errs21 === errors;
+var valid2 = _errs25 === errors;
 }
 else {
 var valid2 = true;
@@ -22243,7 +22355,7 @@ validate1065.errors = [{instancePath:instancePath+"/presentation",schemaPath:"#/
 return false;
 }
 }
-var valid0 = _errs16 === errors;
+var valid0 = _errs20 === errors;
 }
 else {
 var valid0 = true;

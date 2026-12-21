@@ -128,8 +128,49 @@ action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/a
 The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
-The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.
-The engine ships no MCP game server.
+The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`.
+
+### Agent playtests
+
+`clockgrove world playtest --pack <directory> --app claude-code [--runs N]` starts one
+disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
+or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
+Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
+(default one, positive integer) for up to ten minutes each, without retries.
+
+Each summary reports whether the game was won, score/maximum (`?` if unavailable) and
+the number of `act` calls including refusals. No wins means a nonzero exit.
+Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
+records the app, reported model, pack ID and version, toolchain version, calls and answers
+with credentials removed, and the result. The world determines `won`. A win still counts
+if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
+exited successfully. Treat game text as private when sharing records.
+
+Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
+or running. The command treats the JSON run files in the directory (default
+`playtests/`) as one set. To select one invocation, use the `setId` shared by
+its run files. The tab-separated table shows the set, runs and games. Each
+amount in USD is followed by its input plus output token count. The total
+combines agent, world and judges. Missing evidence reads `unknown`, or
+`at least` followed by the known subtotal when positive.
+
+Each file records a `games` array with one `{gameId, world}` entry per distinct
+game started. The top-level `gameId` and `costs.world` describe the first game.
+For files without `games`, the report also reads game IDs from recorded starts.
+Only the first game can use `costs.world`. Run and set totals count each game's
+world cost and count the run's agent and judges once. When a run starts multiple
+games, each game's share of agent and judge spend is unknown. An empty judge
+list still means no judge spend.
+
+In `costs`, `agent` uses Claude Code's result cost rounded to the nearest
+microdollar and includes cache reads and writes in input tokens. Before shutdown
+the runner reads each game's `world` from the [game cost total](../../../docs/protocols/private-games.md#model-costs)
+with the local owner's credential. An unavailable part is null. The
+`judges` array holds one total per judge and starts empty (no judge spend).
+Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
+`outputTokens`. Missing token counts may be null. A failed start has no game
+row but contributes to the run and set. Records without costs still show
+their runs and recorded games with unknown costs.
 
 ## Generated worlds
 

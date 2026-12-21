@@ -45,6 +45,16 @@ export {
   type WeatherExposureState,
   weatherExposureSchema,
 } from "./components/catalog/index.js";
+export {
+  DEFAULT_MATERIAL_CLASS,
+  isMaterialClass,
+  livingPhysics,
+  MATERIAL_CLASS_NAMES,
+  MATERIAL_CLASSES,
+  type MaterialClass,
+  physicsSurface,
+  type SurfaceNumbers,
+} from "./components/catalog/surface.js";
 export * from "./components/registry/index.js";
 export * from "./confrontation.js";
 export * from "./ecology/index.js";
