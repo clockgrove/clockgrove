@@ -19,6 +19,12 @@ function label(
   { look, people }: Start<Suggestion>["answer"],
 ) {
   switch (kind) {
+    case "status":
+      return "Check status";
+    case "inventory":
+      return "Check inventory";
+    case "examine":
+      return `Examine ${(look.ok && look.entities.find((thing) => thing.id === objectId)?.name) || objectId}`;
     case "move":
       return `Go ${exit}`;
     case "talk":

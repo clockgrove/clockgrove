@@ -1,21 +1,15 @@
-# First turn in a world
+# Play a world on the web
 
-Copy [index.ts](index.ts) into the world's web client. Give it a dedicated container beside the opening
-and the first room description. With a connected MCP SDK client and the parsed first text block of
-`start_game`, display the how-to and tap targets, then render the returned tool result as usual.
+From the repository root with workspace dependencies installed, run
+`node templates/play-view/build.mjs dist/play`. Serve the generated directory at
+`/play/` on the same origin as the world's guest `/mcp` endpoint. Open `/play/`
+to start a guest game. Each reload starts a new game.
 
-```ts
-import { guestAct, mountPlayView } from "./play-view.js";
+[The page](index.html) loads [the entry point](main.ts), which uses the MCP client
+SDK to show the opening and suggestions. Tap a suggestion to send its typed action.
+After each answer the page offers the actions from a fresh look. The guest token
+stays in memory for this page.
 
-const choices = document.querySelector<HTMLElement>("#choices")!;
-const result = await mountPlayView(choices, start, guestAct(client, start));
-```
-
-For a signed-in shared join, pass its response as `start` and the member's existing `act` function
-as the third argument. Only one tap sends an action. A start with no suggestions returns
-`undefined`. Handle rejected calls in the host and refresh the look before offering another turn.
-
-```css
-#choices { display: grid; gap: 0.75rem; }
-#choices button { font: inherit; padding: 1rem; }
-```
+A signed-in shared host can also import `mountPlayView` from [index.ts](index.ts)
+and pass a dedicated container, the shared join response and the member's existing
+act function. The promise resolves with the result of the first tap.
