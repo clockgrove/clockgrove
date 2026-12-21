@@ -44,6 +44,13 @@ let lighthouse: Pack;
 let sealedCave: Pack;
 const running = new Set<World>();
 
+const pack = async (from: unknown): Promise<Pack> => {
+  const published = await privateGameDefinition(from as never);
+  if (!published) throw new Error("the pack defines no private game");
+  const definition = serializePrivateGameDefinition(published.definition);
+  return { definition, digest: createHash("sha256").update(definition).digest("hex") };
+};
+
 beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "guest-mcp-"));
   // The cave: a dark hall whose hammer, found by touch, is a light. Three points win it: touching
@@ -76,12 +83,6 @@ beforeAll(async () => {
       win: { points: ["felt", "hammer", "charts"] },
     },
   }));
-  const pack = async (from: unknown): Promise<Pack> => {
-    const published = await privateGameDefinition(from as never);
-    if (!published) throw new Error("the pack defines no private game");
-    const definition = serializePrivateGameDefinition(published.definition);
-    return { definition, digest: createHash("sha256").update(definition).digest("hex") };
-  };
   [script, lighthouse, sealedCave] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
     pack(source),
@@ -419,18 +420,52 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);
 
+const record = async (world: World, player: Guest, path = "journal", body?: object) => {
+  const response = await world.dispatchFetch(
+    `${ORIGIN}/v1/private-games/${player.gameId}/${path}`,
+    {
+      headers: { authorization: `Bearer ${player.token}` },
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+    },
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+};
+
+it("recaps the sense required to win without naming unseen things", async () => {
+  for (const sense of ["listen", "touch"]) {
+    const source = await lighthouseSource((policy) => ({
+      ...policy,
+      game: { win: { kind: "sensed", sense } },
+    }));
+    const world = await start(sense, true, undefined, await pack(source));
+    const player = await guest(world, "2026-07-28");
+    const { gameId, token } = player;
+    expect((await player.call("recap", { gameId, token })).value.goals).toEqual([
+      { kind: "sensed", sense },
+    ]);
+    await player.client.close();
+  }
+});
+
+it("previews the next pointer after a committed nudge without changing the journal", async () => {
+  const world = await start("resumed-hints");
+  const player = await guest(world, "2026-07-28");
+  const { gameId, token } = player;
+  await record(world, player, "assists", { enabled: true });
+  expect(await record(world, player, "hint", {})).toMatchObject({ hint: { level: "nudge" } });
+  const before = await record(world, player);
+  expect((await player.call("hint", { gameId, token })).value).toEqual({
+    hint: { level: "pointer", text: "What can you feel?" },
+  });
+  expect(await record(world, player)).toEqual(before);
+  await player.client.close();
+});
+
 it("explains only perceived cave events and previews escalating hints without writing a turn", async () => {
   const world = await start("read-cave", true, undefined, sealedCave);
   const cave = await guest(world, "2026-07-28");
   const session = { gameId: cave.gameId, token: cave.token };
-  const record = async (world: World, player: Guest, path = "journal") => {
-    const response = await world.dispatchFetch(
-      `${ORIGIN}/v1/private-games/${player.gameId}/${path}`,
-      { headers: { authorization: `Bearer ${player.token}` } },
-    );
-    expect(response.status).toBe(200);
-    return response.json();
-  };
   const talk = { kind: "talk", characterId: "cave.hermit" };
   await cave.act(talk);
   expect(await record(world, cave, "why?decisions=2")).toMatchObject({
