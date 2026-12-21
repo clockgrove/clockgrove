@@ -52,6 +52,10 @@ it("requires a forward upgrade and protects released SQL even when its checksum 
     const upgrade = "ALTER TABLE world ADD COLUMN name text;\n";
     await writeUpgrade(`-- ${upgrade}/* pending */ ;`);
     await expect(checkSchemaReleases(root)).rejects.toThrow("empty upgrade db/migrations/1.sql");
+    await writeUpgrade(`${upgrade}COMMIT;`);
+    await expect(checkSchemaReleases(root)).rejects.toThrow(
+      "transaction control in db/migrations/1.sql",
+    );
     await writeUpgrade(upgrade);
     await checkSchemaReleases(root);
     release();

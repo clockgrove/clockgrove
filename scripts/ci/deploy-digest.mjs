@@ -39,6 +39,7 @@ const data = new Set([
 ]);
 const configuration = [
   /^(?:packages\/[^/]+|apps\/runtime|templates\/game-target)\/package\.json$/u,
+  /^db\/migrations\/(?:releases\.json|[0-9]+\.sql)$/u,
   /^db\/schema\/[^/]+\.sql$/u,
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
   /^infra\/environments\/.*\.json$/u,

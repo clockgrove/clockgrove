@@ -160,20 +160,16 @@ documents, excluding other sessions’ summaries (RLS). Document text never ente
 Before opening a run, each attempt assembles participant-authorized context.
 
 1. **Candidates.**
-   - `actor_context_candidates(tenant, session)` returns a participant's actor-wide documents and
-     that session's own summary. Other sessions' summaries leave no candidate or exclusion entry.
-   - History: the session's newest messages at or before its input revision, up to the world's
-     history window. The turn's input is a candidate too.
-   - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
-     the session actor, timeline and fork ancestry
-     ([search projection](cognitive-events.md#the-search-projection)).
-   - The search runs in a savepoint under the runtime's statement bound
-     (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s), shared with step 4's read. Any failure or
-     cancellation (`57014`) records one excluded entry: `source: "retrieval"`,
-     `sourceId: "actor_memory"`, `version: 0`, rule `retrieval_unavailable`. The turn goes on without
-     memories.
-2. **Authorization, before any text is read.** An archived visible document records
-   `document_archived`; its text is never read.
+   - `actor_context_candidates(tenant, session)` returns actor-wide documents and this session's
+     summary. Other summaries leave no trace.
+   - Input and newest session messages through input revision, within the world's history window.
+   - Up to 20 current beliefs, direct episodes and attributed `social.told` episodes from the
+     [session actor's timeline and ancestry](cognitive-events.md#the-search-projection).
+   - Search shares step 4's savepoint and statement bound
+     (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s). Failure or cancellation (`57014`) excludes
+     memories, recording one `retrieval_unavailable` entry (`source: "retrieval"`,
+     `sourceId: "actor_memory"`, `version: 0`). The turn continues.
+2. **Authorization before reads.** Visible archived documents record `document_archived` without text reads.
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
    budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
    prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
@@ -264,13 +260,14 @@ Entry fields:
 
 Optional `semantic` encodes cosine similarity as round-trippable decimal text.
 Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
-Semantic follows lexical and relationship rank.
-Missing embeddings preserve lexical ranking. An unavailable embedding route retains
-lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
+Cosine distance ranks disclosed memories and published chunks before each 20-row cap.
+Lexical score breaks ties, then available lexical relationship rank, then identity.
+Spare slots record exclusions. Offline word counts preserve lexical order.
+Missing embeddings preserve lexical ranking. Route failure adds `vector_unavailable` and continues lexically.
 
-Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
-toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
-relationships score zero. Positive relationship ranks require `private_cognition` to read the manifest.
+Lexical `score` is `ts_rank` in millionths. Relationship sums familiarity and affection toward a
+belief’s subject or closest other episode participant in basis points, zero when unavailable or hidden.
+Positive ranks require `private_cognition` for manifest access.
 
 Indexed hashes and ranks can reveal cognition by enumeration. Manifest access requires access to
 the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_search_reader`).
@@ -327,7 +324,7 @@ Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
-Authorize before lexical ranking: session, actor-private, relationship/group, current authority
+Authorize before ranking: session, actor-private, relationship/group, current authority
 space and ancestors, neighbourhood, world. Current space is a partition root; scene regions grant
 no membership. Deferred relationship/neighbourhood writers yield `scope_empty` with context
 candidates. Bare inputs omit `scope_empty`.

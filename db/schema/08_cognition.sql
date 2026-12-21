@@ -234,7 +234,10 @@ CREATE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, 
       ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
      AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
      AND item.actor_sequence <= scope.through_sequence
-   WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
+   WHERE item.source_kind = 'episode' AND (item.epistemic = 'direct' OR (item.epistemic = 'hearsay' AND EXISTS (
+         SELECT 1 FROM clockgrove.cognitive_events testimony
+          WHERE testimony.tenant_id=item.tenant_id AND testimony.event_id=item.event_id
+            AND testimony.payload->>'sourceEventType'='social.told')))
      AND item.source_id = ANY(requested_episode_ids)
      AND NOT EXISTS (
        SELECT 1 FROM scope AS accessibility_scope
@@ -249,7 +252,8 @@ CREATE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, 
          AND accessibility.payload ->> 'accessibility' = 'inaccessible')
 $$;
 
-CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
+-- Only vector search may omit the lexical predicate. Testimony retains its hearsay provenance.
+CREATE FUNCTION clockgrove.actor_memory_matches_private(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -262,8 +266,11 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
       ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
      AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
      AND item.actor_sequence <= scope.through_sequence
-   WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
-     AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+   WHERE (row_query IS NULL OR item.search_vector @@ clockgrove.actor_memory_query(row_query))
+     AND (item.source_kind = 'episode' AND (item.epistemic = 'direct' OR (row_query IS NULL AND item.epistemic = 'hearsay' AND EXISTS (
+         SELECT 1 FROM clockgrove.cognitive_events testimony
+          WHERE testimony.tenant_id=item.tenant_id AND testimony.event_id=item.event_id
+            AND testimony.payload->>'sourceEventType'='social.told')))
           AND NOT EXISTS (
             SELECT 1 FROM scope AS accessibility_scope
             JOIN clockgrove.cognitive_events AS accessibility
@@ -286,6 +293,15 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
                   AND later.source_kind = 'belief' AND later.source_id = item.source_id
                   AND later.revision > item.revision
                   AND later.actor_sequence <= later_scope.through_sequence))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches_private(text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT event_id FROM clockgrove.actor_memory_matches_private(row_tenant_id,row_session_id,row_query)
+   WHERE row_query IS NOT NULL
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_query(row_query text) RETURNS tsquery

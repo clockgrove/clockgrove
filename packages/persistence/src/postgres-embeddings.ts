@@ -1,4 +1,5 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { PerceptionRecordedPayload } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 export type CognitiveEmbeddingItem = Pick<
@@ -44,9 +45,114 @@ export interface CognitiveEmbeddingWrite {
   vector: readonly number[];
 }
 
+type EmbeddingSentence = (
+  type: string,
+  payload: object | undefined,
+  fallback: string,
+  nameOf: (id: string) => string,
+  policy: unknown,
+  perception: PerceptionRecordedPayload | null,
+) => string;
+
+interface MemoryDetails {
+  actor_id: string;
+  payload: {
+    proposition: { subject: string; relation: string; object: string };
+    status: string;
+    confidence: number;
+    participants: string[];
+    sourceEventType: string;
+    place: { spaceId: string };
+  };
+  kernel_event: unknown;
+  perception: PerceptionRecordedPayload | null;
+  policy: {
+    entities: readonly { id: string; name: string; group?: string; discoverBy?: string }[];
+    spaces: readonly { id: string; name: string }[];
+  } | null;
+}
+
 /** The caller supplies the queue consumer's authorized transaction; this adapter never grants access. */
 export class PostgreSqlCognitiveEmbeddings {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly embeddingSentence?: EmbeddingSentence,
+  ) {}
+
+  private async memoryText(item: CognitiveEmbeddingItem): Promise<string> {
+    const result = await this.client.query(
+      `SELECT c.actor_id, c.payload, e.payload->'kernelEvent' AS kernel_event,
+        p.payload AS perception,
+        (SELECT policy
+           FROM clockgrove_birth.pack_installations installation
+           JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+           CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS policy) decoded
+          WHERE installation.tenant_id=i.tenant_id AND installation.world_id=i.world_id
+            AND resource.resource_kind='policies' AND policy->>'type'='clockgrove.visitor-policy') AS policy
+       FROM clockgrove.cognitive_search i
+       JOIN clockgrove.cognitive_events c USING (tenant_id,world_id,timeline_id,actor_id,event_id)
+       LEFT JOIN clockgrove.cognitive_events p ON p.tenant_id=c.tenant_id AND p.world_id=c.world_id
+         AND p.timeline_id=c.timeline_id AND p.actor_id=c.actor_id AND p.event_type='PerceptionRecorded'
+         AND p.event_id=c.payload->'perceptionIds'->>0 AND p.payload->>'sourceEventId'=c.payload->>'sourceEventId'
+       LEFT JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
+         AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
+         AND e.event_type=c.payload->>'sourceEventType' AND e.privacy_class='public_scene'
+       WHERE i.tenant_id=$1 AND i.world_id=$2 AND i.timeline_id=$3 AND i.source_kind=$4
+         AND i.source_id=$5 AND i.revision=$6 AND i.source_hash=$7`,
+      [
+        item.tenantId,
+        item.worldId,
+        item.timelineId,
+        item.sourceKind,
+        item.sourceId,
+        item.revision,
+        item.sourceHash,
+      ],
+    );
+    const row = result.rows[0] as MemoryDetails | undefined;
+    if (!row) throw new Error("embedding memory unavailable");
+    const { payload, policy } = row;
+    const labels = [...(policy?.entities ?? []), ...(policy?.spaces ?? [])].filter(
+      (item) => !("group" in item || "discoverBy" in item),
+    );
+    const nameOf = (id: string) => labels.find((item) => item.id === id)?.name ?? id;
+    const words = (value: string) => value.replace(/[._-]+/g, " ");
+    if (item.sourceKind === "belief") {
+      const { subject, relation, object } = payload.proposition;
+      return `belief: ${nameOf(subject)} ${words(relation)} ${nameOf(object)} (${payload.status}, confidence ${payload.confidence}).`;
+    }
+    const { sourceEventType: type, participants, place } = payload;
+    const event = row.kernel_event === null ? undefined : decodeCanonicalNode(row.kernel_event);
+    const fields =
+      event && typeof event === "object" && "payload" in event
+        ? (event.payload as Record<string, unknown>)
+        : undefined;
+    const names = participants.map(nameOf).join(" and ");
+    const fallback = `The event was ${words(type)}.`;
+    // A reduced perception may omit the event's participants. Never restore them from the journal.
+    let sentence = fallback;
+    if (fields && (participants.length > 0 || row.perception?.perceived)) {
+      if (
+        participants.length > 0 &&
+        type === "social.told" &&
+        fields.recipientId === row.actor_id &&
+        typeof fields.subjectId === "string" &&
+        typeof fields.relation === "string"
+      ) {
+        sentence = `${nameOf(row.actor_id)} heard testimony about ${nameOf(fields.subjectId)} (${words(fields.relation)}).`;
+      } else if (this.embeddingSentence) {
+        sentence = this.embeddingSentence(
+          type,
+          fields,
+          fallback,
+          (id) => (participants.includes(id) ? nameOf(id) : "something"),
+          policy,
+          row.perception,
+        );
+      }
+    }
+    return `episode: ${sentence} ${names || "Someone"} in ${nameOf(place.spaceId)}.`;
+  }
 
   async pending(
     authorization: RuntimeAuthorizationContext,
@@ -100,7 +206,8 @@ export class PostgreSqlCognitiveEmbeddings {
         found.rows[0] as { item: { content: string; sourceSpan: Record<string, unknown> } | null }
       ).item;
       if (input === null) return "duplicate";
-      const embedded = await route.embed({ text: input.content, signal });
+      const text = item.sourceKind === "source" ? input.content : await this.memoryText(item);
+      const embedded = await route.embed({ text, signal });
       signal.throwIfAborted();
       if (embedded.alias !== route.alias || embedded.version !== route.version)
         throw new Error("embedding route mismatch");

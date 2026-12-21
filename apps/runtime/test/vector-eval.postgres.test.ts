@@ -21,10 +21,10 @@ it("measures the fixed vector corpus through authorized PostgreSQL search", asyn
     { hnsw: process.env.CLOCKGROVE_VECTOR_HNSW === "1" },
   );
   expect(report.metrics.lexical.recallAtK).toBe(1 / 4);
-  expect(report.metrics.lexicalVector.recallAtK).toBe(1 / 2);
+  expect(report.metrics.lexicalVector.recallAtK).toBe(1);
   expect(
     report.queries.map((q: { lexicalVector: { returned: string[] } }) => q.lexicalVector.returned),
-  ).toEqual([["belief-x"], ["belief-x"], ["belief-x"], ["episode-x"]]);
+  ).toEqual([["belief-x"], ["episode-x"], ["memory-x-branch"], ["episode-x"]]);
   expect(report.costPer1000Items.value).toBe(0);
   expect(report.indexSize.embeddingTableBytes).toBeGreaterThan(0);
   expect(report.indexSize.embeddingIndexBytes).toBeGreaterThan(0);
