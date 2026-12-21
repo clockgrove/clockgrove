@@ -8,6 +8,7 @@ export const restrictedRoleKeys = [
   "backup",
   "management",
   "worldAuthorization",
+  "guestAdmission",
 ];
 
 // psql's standard input for deployment-grants.sql: one `\set password_<key>` line per restricted

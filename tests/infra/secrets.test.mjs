@@ -164,6 +164,25 @@ describe("derived values", () => {
         "bundle.js: secret-shaped value detected",
       );
   });
+
+  it("passes a comparison of two references and refuses one against material", () => {
+    const name = ["sec", "ret"].join("");
+    // The MCP SDK's events extension rotates a webhook secret this way.
+    expect(() =>
+      assertNoSecretValues(
+        `const rotated =\n  ${name} === record.${name} ? {} : { ${name} };\n`,
+        "../../../src/ext/events/webhookSubscriptions.ts",
+      ),
+    ).not.toThrow();
+    for (const refused of [
+      `const same =\n  ${name} === "private-material";\n`,
+      `const same =\n  ${name} === decode(other);\n`,
+      `${name} = other;\n${name} == "private-material";\n`,
+    ])
+      expect(() => assertNoSecretValues(refused, "bundle.ts"), refused).toThrow(
+        "bundle.ts: secret-shaped value detected",
+      );
+  });
 });
 
 describe("error-code catalogs", () => {

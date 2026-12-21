@@ -198,7 +198,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
  * @param {string} signingSecret
- * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, GUEST_ADMISSION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
@@ -235,6 +235,7 @@ export function workerSecrets(
         }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
+    GUEST_ADMISSION_DATABASE_URL: connections.GUEST_ADMISSION_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
     ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
     // Without it, private conversations answer 503 conversation_unavailable.
@@ -346,9 +347,29 @@ export function privateGameDefinitionArguments(bucket, digest, file) {
   ];
 }
 
+// A pack that lets guests into its shared space needs the Worker's `PRIVATE_GAME_DO`: its guest
+// issuer lives there, and without it every shared call would answer the opt-out refusal.
+export function assertSharedGuestsServed(sharedGuests, wrangler) {
+  const bound = (wrangler.durable_objects?.bindings ?? []).some(
+    ({ name }) => name === "PRIVATE_GAME_DO",
+  );
+  assert(
+    !sharedGuests || bound,
+    "the world pack sets sharedGuests but the Worker binds no PRIVATE_GAME_DO",
+  );
+}
+
 // Publishes the world pack's private game definition when it declares a visitor policy and answers
 // its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
-export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
+// A definition that lets guests in with no `PRIVATE_GAME_DO` in `wrangler` is refused first.
+export async function publishPrivateGameDefinition(
+  phase,
+  executable,
+  directory,
+  bucket,
+  work,
+  wrangler,
+) {
   let published;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
@@ -362,6 +383,7 @@ export async function publishPrivateGameDefinition(phase, executable, directory,
     });
   }
   if (!published) return undefined;
+  assertSharedGuestsServed(published.sharedGuests, wrangler);
   const file = path.join(work, "private-game-definition.json");
   await writeFile(file, published.bytes);
   await phase(
@@ -877,6 +899,7 @@ export async function deployDatabase({
   for (const [name, role] of [
     ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
     ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
+    ["GUEST_ADMISSION_DATABASE_URL", "clockgrove_guest_admission"],
     ...(fixture
       ? [
           ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],
@@ -1151,6 +1174,7 @@ export async function runDeployment() {
         world.directory,
         config.resources.buckets.assets,
         work,
+        wrangler,
       );
       if (definition) output.log(`private game definition: ${definition}`);
       wrangler.vars = privateGameVariables(wrangler.vars, definition);

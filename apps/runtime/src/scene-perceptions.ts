@@ -38,6 +38,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
+  type InstalledWorldResources,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   scenePossessions,
@@ -215,6 +216,30 @@ export function perceivesVisitor(
     senseSubject(state, policy, anchor, undefined, eventId, modality),
     anchor.observerId,
   );
+}
+
+/**
+ * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
+ * visitor without a perception policy, else only with its full sight (the roster's rule).
+ */
+export function seesVisitorsAt(
+  state: WorldState,
+  installed: Pick<InstalledWorldResources, "resources">,
+  spaceId: SpaceId,
+  personaId: string,
+) {
+  const policy = perceptionPolicyOf(
+    installed.resources
+      .filter((r) => r.kind === "policies")
+      .map(({ id, version, content, path }) => ({
+        id,
+        version,
+        value: decodeResource(content, path),
+      })),
+  );
+  if (!policy) return true;
+  const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
+  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");
 }
 
 // Visitors share the reader's room origin. Give the resolver a read-only target
@@ -511,12 +536,17 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
-  const finish = (spaceId: SpaceId) => ({ cursor, start: { cursor, spaceId, state }, frames });
-  if (!request.cursor || request.cursor === cursor) return finish(await anchorAt(head));
-  const floor = head > windowSize ? head - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  const finish = (spaceId: SpaceId) => ({
+    cursor,
+    start: { cursor, spaceId, state },
+    frames,
+  });
+  const requested = request.after === undefined ? request.cursor : position(request.after);
+  if (!requested || requested === cursor) return finish(await anchorAt(head));
+  const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
+  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
   const previous = parts ? BigInt(parts[1]!) : -1n;
-  if (previous < 0n || previous > head || position(previous) !== request.cursor) {
+  if (previous < 0n || previous > head || position(previous) !== requested) {
     frames.push(gap);
     return finish(await anchorAt(head));
   }
@@ -526,7 +556,7 @@ export async function readScenePerceptions(
     after = floor;
   }
   let spaceId =
-    after === previous && request.start?.cursor === request.cursor
+    after === previous && request.start?.cursor === requested
       ? request.start.spaceId
       : await anchorAt(after);
   const observerId = `scene:${personaId}`;
@@ -542,7 +572,9 @@ export async function readScenePerceptions(
     (sequence, simulationTime, change, spaceId) => {
       // Public replay may have a gap, but these hearings already belong to this listener.
       // One extra record tells the socket to resume after the page is acknowledged.
-      if (sequence <= previous || hearings.length > SCENE_FEED_WINDOW) return;
+      // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
+      if (sequence <= previous) return;
+      if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) return;
       const why = ` Why? ${change.act} (${change.cause}).`;
       const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
       const available = 4096 - suffix.length;
@@ -596,6 +628,14 @@ export async function readScenePerceptions(
       const { kind, text } = speech;
       const speakerPersonaId = event.attribution.personaId;
       if (
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        speakerPersonaId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId
+      ) {
+        continue;
+      }
+      if (
         !speakerPersonaId ||
         !visitorSpeechAt(speech, spaceId, { principalId, personaId, worldMembershipId })
       )
@@ -628,8 +668,33 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
-      )
+      ) {
         spaceId = decodeVisitorTransition(event).spaceId;
+      } else if (request.after !== undefined && event.attribution.personaId && !dark) {
+        const visit = decodeVisitorTransition(event);
+        const action =
+          visit.spaceId === spaceId
+            ? visit.kind === "joined"
+              ? "joined"
+              : "moved into"
+            : visit.kind === "moved" && visit.fromSpaceId === spaceId
+              ? "left"
+              : undefined;
+        if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+          frames.push({
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-transition@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: `${event.attribution.personaId} ${action} ${spaceId}.`,
+          });
+        }
+      }
       continue;
     }
     if (!policy) continue;

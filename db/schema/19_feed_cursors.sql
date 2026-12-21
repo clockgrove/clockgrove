@@ -7,6 +7,9 @@ CREATE TABLE clockgrove.member_feed_cursors (
   journal_position bigint NOT NULL CHECK (journal_position >= 0),
   transaction_id xid8 NOT NULL DEFAULT '0' CHECK (transaction_id <= pg_current_xact_id()),
   simulation_time bigint NOT NULL DEFAULT 0 CHECK (simulation_time >= 0),
+  guest_partition_id text,
+  guest_partition_sequence bigint CHECK (guest_partition_sequence >= 0),
+  CHECK ((guest_partition_id IS NULL) = (guest_partition_sequence IS NULL)),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
     REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id) ON DELETE CASCADE
