@@ -115,6 +115,7 @@ import {
 } from "../../src/scene-reference.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
+import type { AdmissionAnswer } from "../../src/usage-admission.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
 import {
   type NativeResearchEnvironment,
@@ -1075,10 +1076,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   protected override sceneReferrer(
     scope: BrowserScope,
     participant: ConversationSessionParticipant,
-    actorId: string | undefined,
+    actorId: string,
+    admit: () => Promise<AdmissionAnswer>,
   ): SceneReferrer | undefined {
-    const production = super.sceneReferrer(scope, participant, actorId);
-    if (actorId === undefined) return production;
+    const production = super.sceneReferrer(scope, participant, actorId, admit);
     return async (menu, message) => {
       const label = SCENE_REFERENCES[message];
       if (label === undefined) return production === undefined ? [] : production(menu, message);
@@ -1090,6 +1091,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           runtimeConnection(this.researchEnvironment as RuntimeEnvironment),
           (work) => this.objectState.waitUntil(work),
         ),
+        admit,
         new ScriptedDecider({
           [SCENE_REFERENCE_ROUTE]: [
             { kind: "answer", answer: { type: "choice", label, confidence: 0.9 }, costUsd: 0.0001 },

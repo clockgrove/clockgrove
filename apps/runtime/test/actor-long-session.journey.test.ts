@@ -589,6 +589,7 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
     kind: "answer" as const,
     answer: { type: "choice" as const, label, confidence: 0.9 },
   });
+  const admit = async () => ({ admitted: true as const });
   const referred = async (
     text: string,
     steps: readonly ScriptedDecisionStep[] | null,
@@ -609,7 +610,7 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
     // The production decider has its own $0.001 ceiling; a spent budget needs a gateway of its own.
     const shadow =
       budget > 0
-        ? sceneReferenceDecider({}, scope, { actorId: "keeper" }, async () => {}, decider)!
+        ? sceneReferenceDecider({}, scope, { actorId: "keeper" }, async () => {}, admit, decider)!
         : gatewayShadowDecider(gateway, { ...scope, actorId: "keeper" });
     const refer = steps === null ? undefined : sceneReferrer(shadow);
     const focus = { actorId: "keeper", message: text };
@@ -653,6 +654,30 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
     lines: physical,
     calls: 0,
   });
+  // A refused usage admission makes no call; an OpenRouter world's decision goes to OpenRouter.
+  const pick = (environment: object, refuse: boolean, provider = "vercel-ai-gateway") => {
+    const scripted = new ScriptedDecider({
+      [`${provider}/perplexity/pplx-decider-v1.3`]: [picking("stone-00")],
+    });
+    const decider = sceneReferenceDecider(
+      environment,
+      scope,
+      { actorId: "keeper" },
+      async () => {},
+      async () => (refuse ? { admitted: false, cause: "budget_exhausted" } : { admitted: true }),
+      scripted,
+    )!;
+    return describeReferredScene(scene, state, focus, undefined, sceneReferrer(decider)).then(
+      (listed) => ({ first: listed.digest.split("\n")[1], calls: scripted.calls.length }),
+    );
+  };
+  expect(await pick({}, true)).toEqual({ first: line("keeper"), calls: 0 });
+  const both = {
+    MODEL_GATEWAY: "openrouter",
+    VERCEL_AI_GATEWAY_API_KEY: "v",
+    OPENROUTER_API_KEY: "o",
+  };
+  expect(await pick(both, false, "openrouter")).toEqual({ first: line("stone-00"), calls: 1 });
   const small = new Set(["keeper", "stone-27", "stone-26", "stone-25", "stone-24"]);
   const fits = { ...scene, entities: scene.entities.filter(({ objectId }) => small.has(objectId)) };
   expect(await referred("wash the bowl", [picking("stone-24")], 1_000, fits)).toEqual({

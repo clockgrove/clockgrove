@@ -280,7 +280,7 @@ import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { collectSceneCues, type SceneCueHint } from "./scene-cues.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
-import { sceneReferenceDecider, sceneReferrer } from "./scene-reference.js";
+import { SCENE_REFERENCE_MODEL, sceneReferenceDecider, sceneReferrer } from "./scene-reference.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -2233,6 +2233,14 @@ export interface ActivationArming {
 /** Where one arming is: requested, inside the serialized arming section, or out of it again. */
 export type ActivationArmingStep = "requested" | "started" | "settled";
 
+/** One talk turn's `scene.reference` decision: its admission, and its picks once made. */
+interface SceneReferenceTurn {
+  readonly messageId: string;
+  readonly input: string;
+  readonly admit: () => Promise<AdmissionAnswer>;
+  picks?: Promise<readonly string[]>;
+}
+
 /**
  * The per-actor cognitive owner (Wave 5 §7, RW-0503 with RW-0307), on the pinned Agents SDK. It runs
  * each Caretaker message as a turn fiber checkpointed in PostgreSQL, streams its reply, and resumes
@@ -2317,6 +2325,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
   /** Trusted contexts by principal and persona: each member's grants bound only their own turns. */
   readonly #talkContexts = new TalkContexts();
+  /**
+   * Per session, the turn whose model steps share one `scene.reference` decision (issue 1754):
+   * remembered before each model step with the turn's usage admission, and its picks once made.
+   */
+  readonly #sceneReferences = new Map<string, SceneReferenceTurn>();
   /** Each member's read of the world's actor-command declaration (issue 359), by world and principal. */
   readonly #actorCommands = new Map<string, Promise<ActorCommandPolicy | undefined>>();
   /** Each member's read of the world's crisis-referral policy (issue 268), by world and principal. */
@@ -2458,20 +2471,72 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       recordDecision,
     );
   }
-  /** The `scene.reference` decision for a talk turn's digest (issue 1754); none without a key. */
+  /**
+   * The `scene.reference` decision for a talk turn's digest (issue 1754), asking `admit` before its
+   * call; none without the world gateway's key.
+   */
   protected sceneReferrer(
     scope: BrowserScope,
     participant: ConversationSessionParticipant,
-    actorId: string | undefined,
+    actorId: string,
+    admit: () => Promise<AdmissionAnswer>,
   ): SceneReferrer | undefined {
-    if (actorId === undefined) return undefined;
     const decider = sceneReferenceDecider(
       this.modelBindings(),
       scope,
       { actorId, principalId: participant.principalId, personaId: participant.personaId },
       this.shadowAccounting(),
+      admit,
     );
     return decider === undefined ? undefined : sceneReferrer(decider);
+  }
+
+  /** Before a model step: the turn its `scene.reference` decision belongs to (issue 1754). */
+  private rememberSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: string,
+  ): void {
+    const known = this.#sceneReferences.get(fiber.sessionId);
+    if (known?.messageId === fiber.messageId && known.input === input) return;
+    this.#sceneReferences.delete(fiber.sessionId);
+    // Decision: 256 sessions, as each holds one turn's few ids and a closure until its next turn.
+    if (this.#sceneReferences.size >= 256)
+      this.#sceneReferences.delete(this.#sceneReferences.keys().next().value as string);
+    this.#sceneReferences.set(fiber.sessionId, {
+      messageId: fiber.messageId,
+      input,
+      // The turn's own usage admission (`docs/protocols/usage.md`): a refusal makes no call. A
+      // preview's allowance is for the actor's own route, so the decision never draws on it.
+      admit: async () => {
+        const answer = await this.admit(participant, fiber, "model_call", SCENE_REFERENCE_MODEL);
+        return answer.admitted && answer.reservePreviewRoute !== undefined
+          ? { admitted: false, cause: "preview_model_budget_exhausted" }
+          : answer;
+      },
+    });
+  }
+
+  /**
+   * The referrer for a model step of the remembered turn: its first call decides, and every later
+   * step of the turn reuses those picks, so one turn makes at most one decision. A step of no
+   * remembered turn (no fiber to admit it) gets none and keeps the physical order.
+   */
+  private turnSceneReferrer(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    focus: PerceptionFocus | undefined,
+  ): SceneReferrer | undefined {
+    const turn =
+      focus?.sessionId === undefined ? undefined : this.#sceneReferences.get(focus.sessionId);
+    if (turn === undefined || focus?.actorId === undefined || turn.input !== focus.message)
+      return undefined;
+    const refer = this.sceneReferrer(scope, participant, focus.actorId, turn.admit);
+    if (refer === undefined) return undefined;
+    return (menu, message) => {
+      turn.picks ??= refer(menu, message).catch(() => []);
+      return turn.picks;
+    };
   }
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
@@ -3860,7 +3925,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           scope,
           context,
           focus,
-          this.sceneReferrer(scope, participant, focus?.actorId),
+          this.turnSceneReferrer(scope, participant, focus),
         );
   };
 
@@ -4570,6 +4635,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
+        this.rememberSceneReference(participant, fiber, input.input);
         let autonomous = false;
         if (fiber.messageId.startsWith("activation:")) {
           const result = await withActivations(this.environment, (store) =>

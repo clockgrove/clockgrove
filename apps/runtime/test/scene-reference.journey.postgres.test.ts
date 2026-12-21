@@ -94,6 +94,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ),
       ]);
       expect(perceived).toContain("(9 more perceived, not listed)");
+      // Reading the stored prompt re-perceives nothing: still the one decision and the one talk call;
+      // the inspector's own rerun sample of that prompt is its only dispatch.
+      expect([
+        await owner.sql(`SELECT count(*) FROM clockgrove.feature_model_calls
+          WHERE evidence->>'feature' = 'scene-reference'`),
+        await owner.sql(`SELECT count(*) FROM clockgrove.model_calls
+          WHERE evidence->>'feature' = 'talk'`),
+      ]).toEqual(["1", "1"]);
     });
   },
 );

@@ -108,6 +108,8 @@ export interface ActorScene {
 export interface PerceptionFocus {
   readonly actorId?: string;
   readonly message?: string;
+  /** The conversation the message is a turn of: its `scene.reference` decision's key (issue 1754). */
+  readonly sessionId?: string;
   /** Object ids a `scene.reference` decision judged the message to refer to (issue 1754). */
   readonly referred?: readonly string[];
 }
@@ -628,7 +630,11 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     if (participant === undefined || grants === undefined)
       throw new Error("capability context unavailable");
     const scene = await deps
-      .perceive(session.scope, participant, { actorId: session.actorId, message: input })
+      .perceive(session.scope, participant, {
+        actorId: session.actorId,
+        message: input,
+        sessionId: String(session.sessionId),
+      })
       .catch(() => undefined);
     const pilot = configuration === RUBRIC_PILOT_MODEL;
     const results = pilot ? [] : ((await deps.selfResults?.(participant, session)) ?? []);
