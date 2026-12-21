@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { parse } from "libpg-query";
 import { baseCommit } from "../check-test-budget.mjs";
 
 const registry = "db/migrations/releases.json";
@@ -28,7 +29,8 @@ async function baseline(names, read) {
 }
 
 async function released(root) {
-  const base = baseCommit(root) ?? "HEAD";
+  const base = baseCommit(root);
+  assert(base, "missing schema comparison base");
   const git = (...args) => execFileSync("git", args, { cwd: root });
   if (git("ls-tree", base, "--", registry).length)
     return JSON.parse(git("show", `${base}:${registry}`).toString());
@@ -74,7 +76,7 @@ export async function checkSchemaReleases(root) {
     const file = `${index}.sql`;
     expected.push(file);
     const sql = await readFile(path.join(migrations, file));
-    assert(sql.toString().trim(), `empty upgrade db/migrations/${file}`);
+    assert((await parse(sql.toString())).stmts.length, `empty upgrade db/migrations/${file}`);
     assert.equal(
       release.upgrade,
       createHash("sha256").update(sql).digest("hex"),

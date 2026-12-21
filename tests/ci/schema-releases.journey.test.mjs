@@ -21,7 +21,9 @@ it("requires a forward upgrade and protects released SQL even when its checksum 
     ).trim();
   const release = () => {
     git("add", "db");
-    vi.stubEnv("CONTRACT_BASE_COMMIT", git("commit-tree", git("write-tree"), "-m", "release"));
+    const commit = git("commit-tree", git("write-tree"), "-m", "release");
+    git("update-ref", "HEAD", commit);
+    vi.stubEnv("CONTRACT_BASE_COMMIT", commit);
   };
   try {
     for (const key of Object.keys(process.env)) {
@@ -48,6 +50,8 @@ it("requires a forward upgrade and protects released SQL even when its checksum 
       "db/schema changed without a matching upgrade in db/migrations/releases.json",
     );
     const upgrade = "ALTER TABLE world ADD COLUMN name text;\n";
+    await writeUpgrade(`-- ${upgrade}/* pending */ ;`);
+    await expect(checkSchemaReleases(root)).rejects.toThrow("empty upgrade db/migrations/1.sql");
     await writeUpgrade(upgrade);
     await checkSchemaReleases(root);
     release();
@@ -62,6 +66,10 @@ it("requires a forward upgrade and protects released SQL even when its checksum 
     await expect(checkSchemaReleases(root)).rejects.toThrow("db/migrations/1.sql checksum changed");
     await writeUpgrade(edited);
     await expect(checkSchemaReleases(root)).rejects.toThrow("released schema history changed");
+    git("add", "db");
+    git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "edit"));
+    vi.stubEnv("CONTRACT_BASE_COMMIT", undefined);
+    await expect(checkSchemaReleases(root)).rejects.toThrow("missing schema comparison base");
   } finally {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
