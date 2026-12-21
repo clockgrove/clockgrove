@@ -37,6 +37,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/player" --ignore-scripts \
             "$RUNNER_TEMP"/dist/*.tgz "wrangler@$(node -p 'require("./package.json").devDependencies.wrangler')" \
             @anthropic-ai/claude-code@2.1.353
+          # Install scripts are off above, and this one places Claude Code's native binary.
+          node "$RUNNER_TEMP/player/node_modules/@anthropic-ai/claude-code/install.cjs"
+          "$RUNNER_TEMP/player/node_modules/.bin/claude" --version
           echo "$RUNNER_TEMP/player/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Check out the cave pack
