@@ -82,22 +82,21 @@ export async function playClaude({ url, signal, secrets }) {
       }
     }
     const completed = await finished;
-    const transcript = redact({ model, calls: [...calls.values()] }, [
-      ...secrets,
-      CLAUDE_CODE_OAUTH_TOKEN,
-      ANTHROPIC_API_KEY,
-    ]);
+    const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
     let last;
     for (const call of calls.values()) {
+      if (call.name === "start_game" && typeof call.answer?.token === "string")
+        credentials.add(call.answer.token);
       if (call.name === "act") actions++;
       const answer = call.answer?.answer ?? call.answer;
       if (answer?.outcome === "playing" || answer?.outcome === "won") last = answer;
     }
     return {
-      ...transcript,
+      ...redact({ model, calls: [...calls.values()] }, credentials),
+      harnessCompleted: completed,
       actions,
-      won: completed && last?.outcome === "won",
+      won: last?.outcome === "won",
       score: Number.isFinite(last?.score) ? last.score : null,
       maximumScore: Number.isFinite(last?.maximumScore) ? last.maximumScore : null,
     };
@@ -124,15 +123,13 @@ function readAnswer(content) {
 }
 
 /**
- * Collect credentials before scrubbing echoes in other fields, including object keys.
+ * Only issued credentials can identify echoes. Rejected inputs can contain arbitrary tokens.
  * @param {unknown} record
- * @param {(string|undefined)[]} secrets
+ * @param {Set<string|undefined>} tokens
  */
-function redact(record, secrets) {
-  const tokens = new Set(secrets);
+function redact(record, tokens) {
   const json = JSON.stringify(record, (key, value) => {
     if (/token$/i.test(key) && typeof value === "string") {
-      tokens.add(value);
       return "[redacted]";
     }
     return value;
@@ -142,7 +139,7 @@ function redact(record, secrets) {
     for (const token of tokens) {
       if (token) text = text.replaceAll(token, "[redacted]");
     }
-    return JSON.stringify(text.replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]"));
+    return JSON.stringify(text);
   });
   return JSON.parse(cleaned);
 }

@@ -44,16 +44,18 @@ await client.connect(new StreamableHTTPClientTransport(url));
 let sequence = 0;
 async function call(name,input) {
   const id = String(++sequence);
-  console.log(JSON.stringify({type:"assistant",message:{model:"script", content:[{type:"tool_use",name:"mcp__world__"+name,id,input}]}}));
+  console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player", content:[{type:"tool_use",name:"mcp__world__"+name,id,input}]}}));
   const {content} = await client.callTool({name,arguments:input});
   console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:id,content}]}}));
   return JSON.parse(content[0].text);
 }
 const {gameId,token} = await call("start_game",{});
+await call("look",{gameId,token:"a"});
 await call("look",{gameId,token});
 if(win) for(const action of ${JSON.stringify(route)}) await call("act",{gameId,token,action});
 await client.close();
-console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!"}));
+if (win) process.exitCode = 1;
+else console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!"}));
 `;
 
 it("records isolated guest cave runs through the installed CLI and fails when none wins", async () => {
@@ -116,7 +118,8 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     games.set(record.calls[0].answer.gameId, record.won);
     expect(record).toMatchObject({
       app: "claude-code",
-      model: "script",
+      model: "scripted-player",
+      harnessCompleted: !record.won,
       pack: { id: manifest.id, version: manifest.version },
       toolchainVersion: version,
       maximumScore: 1,
@@ -124,6 +127,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
       score: record.won ? 1 : 0,
       calls: [
         { name: "start_game", answer: { answer: { outcome: "playing" } } },
+        { name: "look", input: { token: "[redacted]" }, answer: { ok: false } },
         { name: "look", answer: { place: { name: "hut" } } },
         ...(record.won
           ? route.map((action, i) => ({

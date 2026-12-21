@@ -142,7 +142,9 @@ Each summary reports whether the game was won, score/maximum (`?` if unavailable
 the number of `act` calls including refusals. No wins means a nonzero exit.
 Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
 records the app, reported model, pack ID and version, toolchain version, calls and answers
-with credentials removed, and the result. Treat game text as private when sharing records.
+with credentials removed, and the result. The world determines `won`. A win still counts
+if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
+exited successfully. Treat game text as private when sharing records.
 
 ## Generated worlds
 

@@ -109,6 +109,7 @@ export async function playtest(args) {
           pack: { id, version },
           model: null,
           calls: [],
+          harnessCompleted: false,
           won: false,
           score: null,
           maximumScore: null,
