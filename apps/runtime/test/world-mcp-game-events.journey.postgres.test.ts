@@ -45,7 +45,16 @@ it("streams only game ids for starts, inactivity and scripted wins to the inspec
         expect(listed).toContainEqual(
           expect.objectContaining({ name, delivery: expect.arrayContaining(["push"]) }),
         );
-        await expect(subscribe(name)).rejects.toMatchObject({ kind: "forbidden" });
+        await expect(subscribe(name)).rejects.toMatchObject({
+          data: {
+            status: 403,
+            text: JSON.stringify({
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32600, message: "authorization_refused" },
+            }),
+          },
+        });
       }
       credential = owner.credential;
       const checkpoint = async (name: Name) => {
