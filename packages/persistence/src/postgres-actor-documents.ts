@@ -696,6 +696,7 @@ export class PostgreSqlActorDocuments {
           signal.throwIfAborted();
         } catch (error) {
           signal.throwIfAborted();
+          if (!turn && error instanceof Error && error.name === "AbortError") throw error;
           vectorUnavailable = true;
         }
       }

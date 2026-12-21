@@ -102,24 +102,30 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(isNativeWorldOwnerChild())(
   "owns PostgreSQL and workerd for a world with a disclosure policy",
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      queues: true,
-      prepare: async (fixture) => {
-        await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships
+    for (const [pack, pattern] of [
+      ["fixture/reference", "offline embedding route (true|false)"],
+      ["fixture+perceptions", "offline embedding route recorded"],
+    ] as const)
+      await runNativeWorldOwnerProcess(FILE, pack, {
+        testNamePattern: pattern,
+        queues: true,
+        prepare: async (fixture) => {
+          await truthOf(fixture)(
+            `UPDATE clockgrove.world_memberships
                 SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY[
                       'runtime:world-observe', 'runtime:world-command', 'runtime:world-inspect'])),
                     privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation",
                       "private_cognition","operator_evidence"]}'`,
-        );
-      },
-    });
+          );
+        },
+      });
   },
   120_000,
 );
 
 // Two orthogonal recorded directions. Each episode fits the configured 512-token
 // window alone, but the combined list of witnesses exceeds it.
+const WITNESS = "beacon.master";
 const vector = (axis: number) => Array.from({ length: 1536 }, (_, i) => Number(i === axis));
 async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "social.told") {
   const food = type === "resource.offered";
@@ -127,13 +133,13 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
   const event = encodeCanonicalNode({
     type,
     payload: food
-      ? { objectId: "fixture.snack-dish", kind: "food", quantity: 1 }
-      : { recipientId: COMPANION, subjectId: "fixture.sky", relation: "storm" },
+      ? { objectId: "beacon.larder", kind: "food", quantity: 1 }
+      : { recipientId: WITNESS, subjectId: "beacon.lamp", relation: "storm" },
   });
   const participants = [
-    food ? "visitor-7" : KEEPER,
-    COMPANION,
-    ...(food ? ["fixture.snack-dish"] : []),
+    food ? "beacon.pilot" : "visitor-8",
+    WITNESS,
+    ...(food ? ["beacon.larder"] : []),
     ...Array.from({ length: 54 }, (_, i) => `witness-number-${1000 + i}`),
   ];
   // As in the readable projection journey, install the historical event and
@@ -146,17 +152,17 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
       stream_sequence+1,partition_sequence+1,'${type}',2,simulation_time,command_id,
       correlation_id,principal_id,'public_scene','fixture',attribution,policy_versions,
       jsonb_build_object('kernelEvent','${JSON.stringify(event)}'::jsonb),event_bytes
-    FROM clockgrove.events WHERE space_id='fixture.neighborhood'
+    FROM clockgrove.events WHERE space_id='beacon.gallery'
     ORDER BY partition_sequence DESC LIMIT 1;
     INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
       actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,
       payload,payload_hash,principal_id,command_id,authority_decision_id)
-    SELECT tenant_id,world_id,timeline_id,'${COMPANION}', (SELECT coalesce(max(actor_sequence),0)+1
-      FROM clockgrove.cognitive_events WHERE actor_id='${COMPANION}'),'${id}','EpisodeRecorded',2,
+    SELECT tenant_id,world_id,timeline_id,'${WITNESS}', (SELECT coalesce(max(actor_sequence),0)+1
+      FROM clockgrove.cognitive_events WHERE actor_id='${WITNESS}'),'${id}','EpisodeRecorded',2,
       simulation_time,'private_cognition',jsonb_build_object('episodeId','${id}',
       'sourceEventType',event_type,'sourceEventId',event_id,'place',jsonb_build_object('spaceId',space_id),
       'participants','${JSON.stringify(participants)}'::jsonb,
-      'provenance',jsonb_build_object('epistemic','${food ? "direct" : "hearsay"}','ownerActorId','${COMPANION}',
+      'provenance',jsonb_build_object('epistemic','${food ? "direct" : "hearsay"}','ownerActorId','${WITNESS}',
         'acquisition','${food ? "direct-perception" : "testimony"}','policyVersion','fixture','modelVersion','none',
         'sources',jsonb_build_array(jsonb_build_object('kind','event','id',event_id,'revision',1)))),
       'test-only','system:world:'||world_id,command_id,attribution->>'authorityDecisionId'
@@ -202,6 +208,66 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
     const checkTurn = async (owner: NativeWorldOwner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
+      const open = async (actorId: string) =>
+        decodeConversationSession(
+          (await post("/v1/runtime/conversations/create", { actorId })).body,
+        ).sessionId;
+      const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
+        const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
+        expect(result.status).toBe(200);
+        return (result.body as TalkReceipt).reply.text;
+      };
+      const inspect = async (sessionId: string) => {
+        const result = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
+        expect(result.status).toBe(200);
+        const inspection = result.body as ContextInspection;
+        expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
+        return inspection.manifest;
+      };
+
+      if (configured === "recorded") {
+        let turn = 0;
+        const recall = async (text: string, id: string | undefined, calls: number, embeds = 1) => {
+          const session = await open(WITNESS);
+          const before = [gatewayCalls, decisions];
+          await ask(session, `recall-${++turn}`, text);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          const result = await inspect(session);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          expect(
+            result.entries
+              .filter((e) => e.source === "episode" && e.decision === "included")
+              .map((e) => e.sourceId),
+            JSON.stringify([
+              turn,
+              result.tokenBudget,
+              result.entries.map((e) => [e.sourceId, e.rule, e.tokens, e.rank?.semantic]),
+            ]),
+          ).toEqual(id ? [id] : []);
+          return result.entries.find((e) => e.sourceId === "memory_selection")?.rule;
+        };
+        await seedEpisode(owner, "resource.offered");
+        recorded = 0;
+        const question = "Do you remember when I gave you something to eat?";
+        expect(await recall(question, "episode-a", 0)).toBeUndefined();
+        await seedEpisode(owner, "social.told");
+        expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
+        recorded = 1;
+        expect(await recall("Who told you about the storm?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
+        expect(await recall("¿Quién te habló de la tormenta?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
+        choice = "m1";
+        expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
+        choice = "invented";
+        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        expect(await recall("beacon.pilot", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("Pilot", "episode-a", 0, 0)).toBeUndefined();
+        return;
+      }
+
       // The reference memory-answers plan starts with this advance and a meal from the dish.
       const mealTime = 8_700_000_000n;
       const advance = await owner.submit(
@@ -251,70 +317,6 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
             AND e.principal_id='system:world:'||e.world_id`,
           "2",
         );
-      }
-
-      const open = async (actorId: string) =>
-        decodeConversationSession(
-          (await post("/v1/runtime/conversations/create", { actorId })).body,
-        ).sessionId;
-      const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
-        const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
-        expect(result.status).toBe(200);
-        return (result.body as TalkReceipt).reply.text;
-      };
-      const inspect = async (sessionId: string) => {
-        const result = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
-        expect(result.status).toBe(200);
-        const inspection = result.body as ContextInspection;
-        expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
-        return inspection.manifest;
-      };
-
-      if (configured === "recorded") {
-        let turn = 0;
-        const recall = async (text: string, id: string | undefined, calls: number, embeds = 1) => {
-          const session = await open(COMPANION);
-          const before = [gatewayCalls, decisions];
-          await ask(session, `recall-${++turn}`, text);
-          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
-          const result = await inspect(session);
-          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
-          expect(
-            result.entries
-              .filter((e) => e.source === "episode" && e.decision === "included")
-              .map((e) => e.sourceId),
-            JSON.stringify([
-              turn,
-              result.tokenBudget,
-              result.entries.map((e) => [e.sourceId, e.rule, e.tokens, e.rank?.semantic]),
-            ]),
-          ).toEqual(id ? [id] : []);
-          return result.entries.find((e) => e.sourceId === "memory_selection")?.rule;
-        };
-        await seedEpisode(owner, "resource.offered");
-        recorded = 0;
-        const question = "Do you remember when I gave you something to eat?";
-        expect(await recall(question, "episode-a", 0)).toBeUndefined();
-        await seedEpisode(owner, "social.told");
-        expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
-        recorded = 1;
-        expect(await recall("Who told you about the storm?", "episode-b", 1)).toBe(
-          "selection_recorded",
-        );
-        expect(await recall("¿Quién te habló de la tormenta?", "episode-b", 1)).toBe(
-          "selection_recorded",
-        );
-        choice = "m1";
-        expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
-        choice = "invented";
-        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
-        expect(await recall("visitor-7", "episode-a", 0, 0)).toBeUndefined();
-        await owner.sql(`INSERT INTO clockgrove_birth.pack_artifact_resources
-          SELECT tenant_id,pack_id,pack_version,'policies','fixture.visitors',1,'resources/policies/visitors.json',
-            encode(sha256(content),'hex'),content FROM clockgrove_birth.pack_installations
-          CROSS JOIN (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[{"id":"visitor-7","name":"Pilot"}],"spaces":[]}', 'UTF8') AS content) policy LIMIT 1`);
-        expect(await recall("Pilot", "episode-a", 0, 0)).toBeUndefined();
-        return;
       }
 
       const keeper = await open(KEEPER);

@@ -18,7 +18,7 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
     CROSS JOIN LATERAL jsonb_array_elements(
      coalesce(policy->'entities','[]'::jsonb) || coalesce(policy->'spaces','[]'::jsonb)) entity
    WHERE NOT (entity ?| ARRAY['group','discoverBy'])
-    AND strpos(' '||array_to_string(tokens,' ')||' ',' '||(entity->>'name')||' ')>0
+    AND entity->>'name'=ANY(tokens)
   ) AS ids
  ), hits AS (
   SELECT i.*,policy.rule_id
