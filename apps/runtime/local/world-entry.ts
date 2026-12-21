@@ -24,6 +24,7 @@ import worker, {
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
+import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
@@ -226,8 +227,30 @@ export default {
       return Response.json(totals, { headers });
     }
     if (isWorldMcpRoute(pathname)) {
-      const origin = await env.LOCAL_ORIGIN.fetch("https://local/origin");
-      return worker.fetch(request, { ...env, RUNTIME_ORIGIN: await origin.text() });
+      const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();
+      if (
+        games &&
+        pathname === "/mcp" &&
+        request.method !== "OPTIONS" &&
+        !request.headers.has("authorization")
+      ) {
+        // A preflight goes on to the worker, whose CORS answers it.
+        const origins = clientOrigins(env.CLIENT_ORIGINS);
+        let owner: Request | undefined;
+        const answer = await withCors(request, origins, async () => {
+          const guest = await handleGuestMcpRequest(request, {
+            games: (inner) => games.fetch(inner),
+            ownOrigin: origin,
+            clientOrigins: origins,
+          });
+          if (guest instanceof Response) return guest;
+          owner = guest;
+          return new Response(null, { status: 204 });
+        });
+        if (owner === undefined) return answer;
+        request = owner;
+      }
+      return worker.fetch(request, { ...env, RUNTIME_ORIGIN: origin });
     }
     if (pathname === "/v1/runtime/model-calls/rerun") {
       const local = { ...env, rerunDecisionAdapter: scriptedDecision };

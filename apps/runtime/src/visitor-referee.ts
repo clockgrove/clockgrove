@@ -1,5 +1,6 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
+  aliasesThroughGateway,
   type ModelAliasDefinition,
   type ModelGateway,
   planVisitorRefereeCall,
@@ -11,6 +12,7 @@ import {
   reserveRefereeModelCall,
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 
 interface RefereeModel {
   readonly gateway: ModelGateway;
@@ -21,15 +23,19 @@ export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
   const gateway = actorGateway(keys);
   if (!gateway) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
-  const alias = configuration.aliases.find((item) => item.alias === configuration.alias);
+  const choice = worldModelGateway(keys);
+  const alias = aliasesThroughGateway(configuration.aliases, choice.name).find(
+    (item) => item.alias === configuration.alias,
+  );
   const primary = alias?.routes[0];
   if (!alias || !primary) return undefined;
   // A referee call cannot fall back to another route with a different credential.
   if (
-    (primary.provider === "vercel-ai-gateway" &&
-      primary.credential === "VERCEL_AI_GATEWAY_API_KEY" &&
-      keys.VERCEL_AI_GATEWAY_API_KEY) ||
-    (primary.provider === "anthropic" &&
+    (primary.provider === choice.provider &&
+      primary.credential === choice.credential &&
+      choice.key) ||
+    (choice.name === "vercel" &&
+      primary.provider === "anthropic" &&
       primary.credential === "ANTHROPIC_API_KEY" &&
       keys.ANTHROPIC_API_KEY)
   )

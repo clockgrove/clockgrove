@@ -256,3 +256,28 @@ it("journals chosen and fallback clarifications without advancing the cave", asy
     cave.resume(game, [...history.slice(0, -1), { ...last, decisions: [changed] }]),
   ).toThrow("Inconsistent decision journal");
 });
+
+it("takes exactly the thing a typed key names by id, and never matches text", async () => {
+  const { definition, home } = await caveFixture();
+  const cave = bindCave(definition, home);
+  function typed(state: ReturnType<typeof cave.initial>, key: string) {
+    const steps = cave.typedSteps(state, key, "solo");
+    let step = steps.next();
+    while (!step.done) step = steps.next(step.value.fallback);
+    return step.value;
+  }
+  function play(state: ReturnType<typeof cave.initial>, key: string) {
+    const result = typed(state, key);
+    if (!result.ok) throw new Error(`${key}: ${result.reason}`);
+    return result.state;
+  }
+  const mouth = play(play(cave.initial(), "take:cave.key"), "go:mouth");
+  // Two stones lie here; the typed key takes the one its id names, with no "Which one?".
+  expect(cave.view(play(mouth, "take:cave.stone")).inventory).toEqual(["key", "singing stone"]);
+  // A name is no key: text never resolves on the typed path.
+  expect(typed(mouth, "take grey stone")).toEqual({
+    ok: false,
+    reason: "You cannot do that here.",
+  });
+  expect(typed(mouth, "go mouth")).toEqual({ ok: false, reason: "You cannot do that here." });
+});

@@ -15,7 +15,7 @@ const calls = z.object({
       costMicrousd: count.nullable(),
       attempts: z.array(
         z.object({
-          provider: z.enum(["anthropic", "vercel-ai-gateway"]),
+          provider: z.enum(["anthropic", "vercel-ai-gateway", "openrouter"]),
           model: name,
           outcome: name,
           inputTokens: count.nullable(),

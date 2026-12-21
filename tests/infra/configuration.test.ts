@@ -6,19 +6,29 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   checkInfrastructure,
+  declaredSecrets,
   deploymentSurface,
   readJson,
+  requiredSecrets,
   verifyWrangler,
 } from "../../infra/check-configuration.mjs";
-import { environmentSchema, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
+import {
+  environmentSchema,
+  modelGatewayCredentials,
+  secretSchema,
+  worldEnvironmentSchema,
+} from "../../infra/environment-schema.ts";
+import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
   boundedDeploymentPhase,
   cloudflareAccountEnv,
+  demoGatewayKey,
   deploymentBounds,
   failedDeploymentStatus,
   mcpFixtureWorker,
+  modelGatewaySecrets,
   privateGameVariables,
   providerMessage,
   provisionOptions,
@@ -59,6 +69,7 @@ import {
 } from "../../scripts/database/deployment-roles.mjs";
 import { restore } from "../../scripts/infra-state.mjs";
 import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
+import { modelGatewayRefusal } from "../../scripts/world-deploy.mjs";
 
 // infra:validate proves the committed manifests pass; these prove the validator still refuses drift.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -119,6 +130,77 @@ it("publishes only the demo and pilot gateway bindings and only on fixture stagi
   expect(await gateway(root, "staging", key)).toEqual({});
   expect(await gateway(directory, "staging")).toEqual({});
   expect(await gateway(directory, "staging", "  ")).toEqual({});
+});
+
+it("publishes a named model gateway and its key, refusing an unknown gateway or a missing key", async () => {
+  const base = await fixture();
+  expect(() => fixtureSchema.parse({ ...base, modelGateway: "foo" })).toThrow(
+    "modelGateway foo is no model gateway: choose vercel or openrouter",
+  );
+  expect(
+    Object.fromEntries(
+      Object.entries(MODEL_GATEWAYS).map(([name, { credential }]) => [name, credential]),
+    ),
+  ).toEqual(modelGatewayCredentials);
+  const declared = secretSchema.parse({
+    environment: base.environment,
+    secrets: [{ name: "OPENROUTER_API_KEY", consumer: "runtime/model-gateway" }],
+  });
+  const openrouter = fixtureSchema.parse({ ...base, modelGateway: "openrouter" });
+  const key = "test-openrouter-key";
+  const missing = "modelGateway openrouter needs OPENROUTER_API_KEY in the deploy environment";
+  expect(() =>
+    modelGatewaySecrets(openrouter, { ...declared, secrets: [] }, { OPENROUTER_API_KEY: key }),
+  ).toThrow(
+    "modelGateway openrouter needs OPENROUTER_API_KEY declared in development.secrets.json",
+  );
+  expect(() => modelGatewaySecrets(openrouter, declared, {})).toThrow(missing);
+  expect(() => modelGatewaySecrets(openrouter, declared, { OPENROUTER_API_KEY: " " })).toThrow(
+    missing,
+  );
+  expect(modelGatewaySecrets(openrouter, declared, { OPENROUTER_API_KEY: key })).toEqual({
+    vars: { MODEL_GATEWAY: "openrouter" },
+    secrets: { OPENROUTER_API_KEY: key },
+  });
+  // A world naming none publishes nothing more than before, whatever keys the deploy holds.
+  const keys = { OPENROUTER_API_KEY: key, VERCEL_AI_GATEWAY_API_KEY: key };
+  expect(modelGatewaySecrets(fixtureSchema.parse(base), declared, keys)).toEqual({
+    vars: {},
+    secrets: {},
+  });
+});
+
+it("declares a named gateway's key beside the catalog and keeps the Vercel demo keys off another gateway", async () => {
+  const base = await fixture();
+  expect(declaredSecrets(fixtureSchema.parse(base))).toEqual(requiredSecrets);
+  for (const [name, credential] of Object.entries(modelGatewayCredentials))
+    expect(declaredSecrets(fixtureSchema.parse({ ...base, modelGateway: name }))).toEqual({
+      ...requiredSecrets,
+      [credential]: "runtime/model-gateway",
+    });
+  const vercelKey = "test-vercel-key";
+  const env = { VERCEL_AI_GATEWAY_API_KEY: vercelKey };
+  expect(demoGatewayKey(fixtureSchema.parse(base), env)).toBe("test-vercel-key");
+  expect(demoGatewayKey(fixtureSchema.parse({ ...base, modelGateway: "vercel" }), env)).toBe(
+    "test-vercel-key",
+  );
+  expect(
+    demoGatewayKey(fixtureSchema.parse({ ...base, modelGateway: "openrouter" }), env),
+  ).toBeUndefined();
+});
+
+it("keeps an unknown gateway's refusal through the world deploy's error boundary", async () => {
+  const base = await fixture();
+  let refused: unknown;
+  try {
+    fixtureSchema.parse({ ...base, modelGateway: "foo" });
+  } catch (error) {
+    refused = error;
+  }
+  expect(modelGatewayRefusal(refused)?.message).toBe(
+    "deployment refused: modelGateway foo is no model gateway: choose vercel or openrouter",
+  );
+  expect(modelGatewayRefusal(new Error("modelGateway foo"))).toBeUndefined();
 });
 
 it("always writes the private game definition, empty when the pack declares no visitor policy", () => {

@@ -483,3 +483,40 @@ it("opens a gate with whichever of its guards' tools the visitor uses", async ()
   expect(game.act({ ...use, toolId: id("key") })).not.toHaveProperty("refusal");
   expect(game.act({ ...use, toolId: id("stone") }).refusal?.code).toBe("not-held");
 });
+
+it("shows a private cave's place, things and accepted actions and wins it by their ids", () => {
+  const game = world.start(issuer);
+  const first = game.scene();
+  expect(first.place).toMatchObject({ id: expect.stringMatching(/^visitor-place-\d+$/u) });
+  expect(first.things.length).toBeGreaterThan(0);
+  expect(first.actions.length).toBeGreaterThan(0);
+  // Play only what a scene offers, by the ids it lists: take, then walk and deposit to win.
+  const ids = (scene: ReturnType<typeof game.scene>) => new Set(scene.things.map(({ id }) => id));
+  const order = ["deposit", "pickup", "move"] as const;
+  const visited = new Set<string>();
+  for (let turn = 0; turn < 40 && game.read().outcome !== "won"; turn++) {
+    const scene = game.scene();
+    const listed = ids(scene);
+    for (const action of scene.actions)
+      for (const [field, value] of Object.entries(action))
+        if (["objectId", "containerId", "toolId", "targetId", "target"].includes(field))
+          expect(listed.has(String(value))).toBe(true);
+    const pick =
+      order
+        .flatMap((kind) => scene.actions.filter((action) => action.kind === kind))
+        .find(
+          (action) => action.kind !== "move" || !visited.has(`${scene.place?.id}:${action.exit}`),
+        ) ?? scene.actions.find((action) => action.kind === "move");
+    if (!pick) throw new Error("The cave offers nothing to do");
+    if (pick.kind === "move") visited.add(`${scene.place?.id}:${pick.exit}`);
+    const answer = game.act(pick);
+    expect(answer.refusal).toBeUndefined();
+    // The cave's own words for what the turn did.
+    if (pick.kind === "deposit")
+      expect(answer.sounds).toEqual([expect.stringMatching(/^You deposit the /u)]);
+  }
+  expect(game.read()).toMatchObject({ outcome: "won", score: 1 });
+  expect(game.scene().actions).toEqual([]);
+  // Another guest's cave is untouched.
+  expect(world.start(issuer).read()).toMatchObject({ outcome: "playing", score: 0 });
+});

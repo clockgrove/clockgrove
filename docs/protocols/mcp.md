@@ -4,7 +4,8 @@
 
 The endpoint is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
 It is stateless and takes a bearer token from a trusted issuer
-([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)). The engine issues no
+([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)); on a world serving
+private games, a request without one reaches the [guest tools](#guest-play). The engine issues no
 MCP credential, runs no OAuth authorization server and shows no consent screen.
 
 `apps/runtime/src/world-mcp-endpoint.ts` composes credential verification, durable principal
@@ -78,12 +79,33 @@ or response text.
 
 These units bound request work, not money; no exposed tool calls a model or a billable action.
 
+## Guest play
+
+A world serving private games ([hosted](private-games.md#hosted) or `pnpm dev:world`) answers a no-bearer `/mcp` POST with a stateless guest server on
+both protocol versions, listing only the guest tools; no 401 or challenge. A no-bearer `tools/call`
+of an owner tool, and any request with a bearer, take the token path. A no-bearer non-POST answers
+405. The Origin rule and per-IP budget apply, charging a guest request once.
+
+| Tool | Returns |
+| --- | --- |
+| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
+| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
+| `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
+
+The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
+expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,
+error}`. On a `won` outcome, `look` and `act` add `You have won.`
+
+In Claude: Settings → Connectors → Add custom connector; paste `RUNTIME_ORIGIN` + `/mcp` and leave
+OAuth empty; the Claude phone app reaches it too. Claude calls `start_game`, `look` and `act` and
+writes prose or passes on the world's text.
+
 ## Token authentication
 
 `/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
-map to an existing identity link; nothing here enrolls, links or grants. A missing or refused token
-answers 401 with
+map to an existing identity link; nothing here enrolls, links or grants. A refused token, or a
+missing one outside [guest play](#guest-play), answers 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
 Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
@@ -104,6 +126,7 @@ native client that sends no `Origin` is admitted on its token.
 | `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
+| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker and a real SDK client with no token on both protocol versions: guest tool list, a dark cave and a sealed cave (`deposit`) won by ids from `look`, isolated guests, owner tool refusal. |
 
 ## Remote MCP installation
 

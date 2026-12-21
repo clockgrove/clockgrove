@@ -11,6 +11,7 @@ import type {
 } from "@clockgrove/model-gateway";
 import {
   AiSdkDecisionAdapter,
+  aliasesThroughGateway,
   type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
@@ -19,6 +20,7 @@ import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 
@@ -136,7 +138,8 @@ export function utilityDriver(
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
 ): UtilityDriver | undefined {
-  if (!keys.VERCEL_AI_GATEWAY_API_KEY && !adapter) return undefined;
+  const choice = worldModelGateway(keys);
+  if (!choice.key && !adapter) return undefined;
   return (scope, admit) => (policy) => {
     if (!policy.decisionPoints) return undefined;
     let configured: ReturnType<typeof actorModelConfiguration>;
@@ -149,14 +152,13 @@ export function utilityDriver(
       const name = policy.decisionPoints?.points.find(
         (p) => p.id === subject.record.pointId,
       )?.modelAlias;
-      const route = configured.aliases.find((entry) => entry.alias === name)?.routes[0];
-      if (
-        !name ||
-        route?.provider !== "vercel-ai-gateway" ||
-        route.credential !== "VERCEL_AI_GATEWAY_API_KEY"
-      )
+      const route = aliasesThroughGateway(configured.aliases, choice.name).find(
+        (entry) => entry.alias === name,
+      )?.routes[0];
+      if (!name || route?.provider !== choice.provider || route.credential !== choice.credential)
         return undefined;
       const alias = decisionAlias({
+        provider: choice.provider,
         alias: name,
         model: route.model,
         priceUsdPerMTok: route.priceUsdPerMTok,
@@ -167,8 +169,7 @@ export function utilityDriver(
         adapters: {},
         decisionAliases: [alias],
         decisionAdapters: {
-          "vercel-ai-gateway":
-            adapter ?? new AiSdkDecisionAdapter(() => keys.VERCEL_AI_GATEWAY_API_KEY),
+          [choice.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
         },
         budget: new InMemoryModelBudget(() => remaining),
         accounting: featureAccounting(connect, scope, "utility"),

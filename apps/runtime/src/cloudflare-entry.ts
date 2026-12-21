@@ -162,10 +162,12 @@ import {
   runSourceGraphExtraction,
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
+import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
   type PrivateGameBucket,
+  type PrivateGameEnvironment,
   PrivateGameHost,
   servePrivateGames,
 } from "./hosted-private-games.js";
@@ -186,6 +188,7 @@ import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspec
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { recallDecider } from "./memory-recall.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
   PostgreSqlAwaySummaryReader,
@@ -241,6 +244,7 @@ import {
   TypedQueueConsumer,
 } from "./queues.js";
 import {
+  ADMITTED_HEADER,
   admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
@@ -733,16 +737,13 @@ export function composeConversations(
     | "METRICS"
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
-    | "VERCEL_AI_GATEWAY_API_KEY"
+    | ModelGatewayBinding
     | "RUNTIME_SIGNING_SECRET"
   >,
   model?: string,
   contextTokenBudget?: number,
   historyWindow?: number,
-  modelBindings: Pick<
-    RuntimeEnvironment,
-    "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET"
-  > = env,
+  modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
@@ -1192,7 +1193,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
-    | "VERCEL_AI_GATEWAY_API_KEY"
+    | ModelGatewayBinding
     | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
@@ -1201,6 +1202,7 @@ export function withIngestionPorts<T>(
 ): Promise<T> {
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
+  const choice = worldModelGateway(env);
   return session((client, artifacts) =>
     operation({
       store: new PostgreSqlIngestionStore(client),
@@ -1211,23 +1213,21 @@ export function withIngestionPorts<T>(
           client,
           record,
           pages,
-          env.VERCEL_AI_GATEWAY_API_KEY,
+          choice.key,
           undefined,
           env.RUNTIME_SIGNING_SECRET,
+          undefined,
+          choice.name,
         ),
       graphRefusal: (record, policyVersion, pending) =>
         recordSourceGraphRefusal(client, record, policyVersion, pending),
       audioDuration: validateIngestionAudio,
       transcription: {
         transcribe: (request) =>
-          env.VERCEL_AI_GATEWAY_API_KEY
+          choice.key
             ? observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
                 principalTranscription(
-                  new AiSdkTranscriptionAdapter((reference) =>
-                    reference === "VERCEL_AI_GATEWAY_API_KEY"
-                      ? env.VERCEL_AI_GATEWAY_API_KEY
-                      : undefined,
-                  ),
+                  new AiSdkTranscriptionAdapter(choice.credentials, undefined, choice.name),
                   env.RUNTIME_SIGNING_SECRET,
                 ).transcribe(request),
               )
@@ -1717,6 +1717,10 @@ export interface RuntimeEnvironment {
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+  /** The gateway serving every runtime model call: `vercel` (unset or blank) or `openrouter`. */
+  readonly MODEL_GATEWAY?: string;
+  /** OpenRouter's key, read only when `MODEL_GATEWAY` is `openrouter`. */
+  readonly OPENROUTER_API_KEY?: string;
   /** Fixture staging only, for member Talk with the installed command policy's named actor. */
   readonly RUBRIC_PILOT_GATEWAY_KEY?: string;
   /** Fixture staging only: the Wave 8 demo's AI Gateway key, never an actor's. */
@@ -3365,12 +3369,20 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    const url = new URL(request.url);
+    const games = env.PRIVATE_GAME_DO;
+    // A caller with no credential plays as a guest; a preflight is answered by CORS below.
+    const guestMcp =
+      url.pathname === "/mcp" &&
+      request.method !== "OPTIONS" &&
+      !request.headers.has("authorization") &&
+      games !== undefined &&
+      Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
-    if (isPrivateGamesRoute(new URL(request.url).pathname)) {
-      const games = env.PRIVATE_GAME_DO;
+    if (isPrivateGamesRoute(url.pathname)) {
       return (async () => {
         const refused = refusePlainHttp(request, env);
         if (refused !== undefined) return refused;
@@ -3387,13 +3399,32 @@ export default {
       request,
       async () =>
         refusePlainHttp(request, env) ??
-        withCors(
-          request,
-          clientOrigins(env.CLIENT_ORIGINS),
-          async () =>
-            (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
-            runtimeFetch(request, env),
-        ),
+        withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
+          if (!guestMcp || games === undefined)
+            return (
+              (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
+              runtimeFetch(request, env)
+            );
+          // Charged here once for the whole exchange, an owner tool's fallback included.
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          if (admitted instanceof Response) return admitted;
+          const guest = await handleGuestMcpRequest(admitted, {
+            games: (inner) => {
+              const headers = new Headers(inner.headers);
+              headers.set(ADMITTED_HEADER, "1");
+              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+                durableObject(env, games, digest),
+              );
+            },
+            ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+            clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+          });
+          if (guest instanceof Response) return guest;
+          // Not a guest call: today's path answers it (its challenge), already admitted above.
+          const headers = new Headers(guest.headers);
+          headers.delete(ADMITTED_HEADER);
+          return runtimeFetch(new Request(guest, { headers }), env);
+        }),
     );
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
@@ -4191,14 +4222,15 @@ function embeddingSystemAuthorization(
   };
 }
 
+type ModelGatewayBinding = "MODEL_GATEWAY" | "VERCEL_AI_GATEWAY_API_KEY" | "OPENROUTER_API_KEY";
+
 function memoryEmbeddingRoute(
-  env: Pick<RuntimeEnvironment, "VERCEL_AI_GATEWAY_API_KEY">,
+  env: Pick<RuntimeEnvironment, ModelGatewayBinding>,
   worldId?: string,
 ): CognitiveEmbeddingRoute {
-  const adapter = env.VERCEL_AI_GATEWAY_API_KEY
-    ? new AiSdkEmbeddingAdapter((reference) =>
-        reference === "VERCEL_AI_GATEWAY_API_KEY" ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
-      )
+  const choice = worldModelGateway(env);
+  const adapter = choice.key
+    ? new AiSdkEmbeddingAdapter(choice.credentials, undefined, choice.name)
     : offlineEmbeddings;
   return {
     ...adapter.route,

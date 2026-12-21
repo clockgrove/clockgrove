@@ -18,7 +18,8 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
     if (!dark) room.name = look.name;
     const source = policy.spaces.find(({ id }) => id === look.spaceId)!;
     for (const exit of source.exits) {
-      if (!dark || remembersVisitorExit(policy, visitor, source, exit))
+      // A lit exit shows even in the dark, and the kernel lets a visitor take it there.
+      if (!dark || exit.lit || remembersVisitorExit(policy, visitor, source, exit))
         room.exits.set(exit.name, decodeOpaqueId(exit.to, "SpaceId"));
     }
     rooms.set(look.spaceId, room);
@@ -57,24 +58,38 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
   function exits(id: SpaceId) {
     return new Set(rooms.get(id)?.exits.keys());
   }
-  return { record, wayBack, exits };
+  /** The place an exit leads to, by the name it was last seen under, once the visitor has been. */
+  function leadsTo(id: SpaceId, exit: string) {
+    const to = rooms.get(id)?.exits.get(exit);
+    return to === undefined ? undefined : rooms.get(to)?.name;
+  }
+  return { record, wayBack, exits, leadsTo };
 }
 
-export function availableActions(
+export type SceneThing = { id: string; name: string; description: string; carried: boolean };
+
+export function availableActions(...args: Parameters<typeof actionScene>) {
+  return actionScene(...args).actions;
+}
+
+export function actionScene(
   { look, inventory, outcome }: GameAnswer,
   exits: Set<string>,
   perceived: ReadonlyMap<string, string>,
   policy: PrivateGameDefinition["policy"],
   state: PrivateGameDefinition["state"],
   visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
-  resolves: (target: string, itemId: string) => boolean,
+  /** The handle the world issued a thing whose public handle does not resolve to exactly it. */
+  issued: (itemId: string) => string | null | undefined,
   protectedItems: boolean,
   accepts: (action: GameAction) => boolean,
 ) {
   const actions: GameAction[] = [];
-  if (!look.ok || outcome === "won") return actions;
+  const things: SceneThing[] = [];
+  if (!look.ok) return { actions, things };
+  const won = outcome === "won";
   function offer(action: GameAction) {
-    if (accepts(action)) actions.push(action);
+    if (!won && accepts(action)) actions.push(action);
   }
   for (const exit of exits) offer({ kind: "move", exit });
   offer({ kind: "listen" });
@@ -94,18 +109,17 @@ export function availableActions(
     if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
       return [];
     const held = carried.has(view.id);
-    const operand = () => {
-      if (resolves(view.id, item.id)) return view.id;
-      if (view.name.trim() === view.name && resolves(view.name, item.id))
-        return decodeOpaqueId(view.name, "ObjectId");
-      return undefined;
-    };
+    // One handle per thing, resolving to exactly it: its public id, else the one the world issued;
+    // a thing with neither (`null`) is out of reach.
+    const handle = issued(item.id);
+    if (handle === null) return [];
+    const id = decodeOpaqueId(handle ?? view.id, "ObjectId");
     // Light commands always use visitor resolution, even in worlds with no hidden items.
-    const target = protectedItems || item.light ? operand() : undefined;
-    const id = protectedItems ? target : view.id;
-    return id ? [{ item, id, held, target }] : [];
+    const target = protectedItems || item.light ? id : undefined;
+    return [{ item, id, held, target, view }];
   });
-  for (const { item, id: objectId, held, target } of items) {
+  for (const { item, id: objectId, held, target, view } of items) {
+    things.push({ id: objectId, name: view.name, description: view.description, carried: held });
     offer({ kind: held ? "drop" : "pickup", objectId });
     if (item.light && target) {
       offer({ kind: "light", target });
@@ -122,5 +136,5 @@ export function availableActions(
       }
     }
   }
-  return actions;
+  return { actions, things };
 }

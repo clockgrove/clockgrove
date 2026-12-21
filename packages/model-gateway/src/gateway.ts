@@ -431,6 +431,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
   ): Promise<ModelOutcome<T>> {
     const alias = aliases.get(request.alias);
     if (alias === undefined) throw new Error(`unknown model alias: ${request.alias}`);
+    // No route has no cost ceiling: refuse it before anything is reserved.
+    if (alias.routes.length === 0) throw new Error(`model alias ${alias.alias} has no route`);
     const safetyIdentifier = await safetyIdentifierOf(request.attribution);
     const jsonSchema =
       structured === undefined
