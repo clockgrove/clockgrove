@@ -105,10 +105,26 @@ async function main() {
     assert(response.ok, "candidate selection: authenticated CI metadata unavailable");
     return response.json();
   };
+  // A page boundary must never hide another matching upload or the quality job.
+  const list = async (read, path, key) => {
+    const items = [];
+    let total;
+    for (let page = 1; ; page++) {
+      const body = await read(`${path}/${key}?per_page=100&page=${page}`);
+      total ??= body.total_count;
+      assert(
+        Number.isSafeInteger(total) && total === body.total_count && Array.isArray(body[key]),
+        `invalid or changing Quality ${key} list`,
+      );
+      items.push(...body[key]);
+      if (items.length === total) return items;
+      assert(body[key].length && items.length < total, `incomplete Quality ${key} list`);
+    }
+  };
   // A qualified candidate, read from Clockgrove's repository through the API: a successful dispatched
   // Quality run on main (a cut release candidate) whose commit is on main, its quality job passed, and
-  // its one unexpired quality-evidence artifact. Returns the run and that artifact.
-  const qualifiedRun = async (repository, token, runId) => {
+  // its selected unexpired quality-evidence artifact. Returns the run and that artifact.
+  const qualifiedRun = async (repository, token, runId, artifactId) => {
     assert(/^\d+$/u.test(runId ?? ""), "missing qualified Quality run ID");
     const read = api(repository, token);
     const run = await read(`actions/runs/${runId}`);
@@ -126,18 +142,46 @@ async function main() {
     assert.equal(run.status, "completed", "candidate Quality run incomplete");
     assert(/^[a-f0-9]{40}$/u.test(run.head_sha), "invalid candidate commit");
     await assertCommitOnMain(read, run.head_sha);
-    const jobs = await read(`actions/runs/${runId}/jobs`);
+    assert(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0, "invalid Quality attempt");
+    const path = `actions/runs/${runId}`;
+    const jobs = await list(read, `${path}/attempts/${run.run_attempt}`, "jobs");
+    const quality = jobs.find((job) => job.name === "quality" && job.conclusion === "success");
+    assert(quality, "required quality job did not pass");
+
+    // GitHub lists artifacts across attempts without their attempt number. Only the quality
+    // job uploads quality-evidence, and it can do so before a failed final gate.
+    const start = Date.parse(quality.started_at);
+    const end = Date.parse(quality.completed_at);
+    assert(start <= end, "invalid quality job timestamps");
+    const artifacts = await list(read, path, "artifacts");
+    const candidates = artifactId
+      ? artifacts.filter((artifact) => String(artifact.id) === artifactId)
+      : artifacts.filter((artifact) => artifact.name === "quality-evidence");
     assert(
-      jobs.jobs.some((job) => job.name === "quality" && job.conclusion === "success"),
-      "required quality job did not pass",
+      candidates.length,
+      artifactId ? "named artifact missing from Quality run" : "quality-evidence artifact missing",
     );
-    const artifacts = await read(`actions/runs/${runId}/artifacts`);
-    const matches = artifacts.artifacts.filter(
-      (artifact) => artifact.name === "quality-evidence" && !artifact.expired,
+    const matches = candidates.filter((artifact) => {
+      assert.equal(artifact.name, "quality-evidence", "named artifact is not quality-evidence");
+      const created = Date.parse(artifact.created_at);
+      assert(Number.isFinite(created), "invalid quality-evidence creation time");
+      return start <= created && created <= end;
+    });
+    assert(matches.length, "quality-evidence artifact is not from the latest successful attempt");
+    const available = matches.filter((artifact) => artifact.expired === false);
+    assert(available.length, "quality-evidence artifact expired or expiry unknown");
+    assert.equal(
+      available.length,
+      1,
+      "ambiguous quality-evidence artifacts in latest successful attempt",
     );
-    assert.equal(matches.length, 1, "qualified candidate evidence artifact missing or ambiguous");
-    assert.equal(matches[0].workflow_run.head_sha, run.head_sha, "artifact candidate mismatch");
-    return { run, artifact: matches[0] };
+    const [artifact] = available;
+    assert(
+      Number.isSafeInteger(artifact.id) && artifact.id > 0,
+      "invalid quality-evidence artifact ID",
+    );
+    assert.equal(artifact.workflow_run?.head_sha, run.head_sha, "artifact candidate mismatch");
+    return { run, artifact };
   };
   // Retiring a deployment releases no candidate: retire.yml admits only the environment, which the
   // world must declare behind one required reviewer.
@@ -178,11 +222,10 @@ async function main() {
       !values.world ||
       !values["world-root"] ||
       !values.candidate ||
-      !values["quality-run"] ||
-      !values.artifact
+      !values["quality-run"]
     ) {
       console.error(
-        "usage: select-candidate.mjs --admit-environment <name> --world <dir> --world-root <checkout> --candidate <commit> --quality-run <id> --artifact <id>",
+        "usage: select-candidate.mjs --admit-environment <name> --world <dir> --world-root <checkout> --candidate <commit> --quality-run <id> [--artifact <id>]",
       );
       process.exit(2);
     }
@@ -198,17 +241,20 @@ async function main() {
       CLOCKGROVE_REPOSITORY,
       evidenceToken,
       values["quality-run"],
+      values.artifact,
     );
     assert.equal(
       values.candidate,
       run.head_sha,
       "admission requires the exact qualified candidate",
     );
-    assert.equal(String(artifact.id), values.artifact, "admission requires the qualified artifact");
     // The world directory is checked before it is read: one spelling, inside the caller's checkout.
     const directory = await admittedWorldDirectory(values.world, values["world-root"]);
     await admitEnvironment(await readWorld(directory, { commit: run.head_sha }), target);
-    await appendFile(environment.GITHUB_OUTPUT, `environment=${target}\nworld=${directory}\n`);
+    await appendFile(
+      environment.GITHUB_OUTPUT,
+      `environment=${target}\nworld=${directory}\nartifact_id=${artifact.id}\n`,
+    );
     process.exit(0);
   }
 }
