@@ -4,6 +4,7 @@ import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { readGuestPerceptions } from "../src/guest-perceptions.js";
 import { SCENE_FEED_WINDOW } from "../src/scene-feed.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
@@ -64,6 +65,15 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
     const cursor = (await read({ cursor: "" })).cursor ?? "";
     const start = BigInt(cursor.split(".")[0]!);
     await submit("before", { text: "Before" }, null, alice, "visitor.say");
+    // A lost join reply leaves no checkpoint. The first successful read still includes later speech.
+    const guest = constructTrustedExecutionContext({
+      ...context,
+      roles: ["member", "world-guest"],
+    });
+    const recovered = await withClient(fixture.environment, (client) =>
+      readGuestPerceptions(client, new PostgreSqlWorldOwnerReader(client), undefined, scope, guest),
+    );
+    expect(recovered.perceived).toContain("alice-persona said: Before");
     // Move the partition a replay window and more past the speech without committing that many acts.
     const head = start + BigInt(SCENE_FEED_WINDOW) + 2n;
     await sql(`UPDATE clockgrove.timeline_partitions SET head_sequence=${head};
@@ -75,5 +85,53 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
     const windowed = await read({ cursor });
     expect(windowed.frames[0]).toMatchObject({ type: "perception_gap" });
     expect(speech(windowed)).toEqual(["After"]);
+  });
+});
+
+it("consumes a listener-only hearing even when no public event follows it", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, sql, identity, target, route, authorization } = await visitorFixture(
+      fixture,
+      "dark",
+    );
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE principal_id='reader'",
+    );
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const guest = constructTrustedExecutionContext({
+      version: 1,
+      ...scope,
+      ...identity,
+      ...testPlayerCaller,
+      roles: ["member", "world-guest"],
+      grants: ["runtime:world-command", "runtime:world-observe"],
+      privacyCeiling: authorization.privacyCeiling,
+      correlationId: "hearing",
+      requestId: "hearing",
+      codeVersion: "test",
+      protocolVersion: 1,
+    });
+    const read = () =>
+      withClient(fixture.environment, (client) =>
+        readGuestPerceptions(
+          client,
+          new PostgreSqlWorldOwnerReader(client),
+          undefined,
+          scope,
+          guest,
+        ),
+      );
+    await submit("join");
+    await read();
+    await submit(
+      "ignite",
+      { action: { kind: "light", target: "beacon.hammer" } },
+      null,
+      identity,
+      "visitor.sense",
+    );
+    expect((await read()).perceived).toEqual(["The hum stops. Why? light (ignite)."]);
+    expect((await read()).perceived).toEqual([]);
   });
 });

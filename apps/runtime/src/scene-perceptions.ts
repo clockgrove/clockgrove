@@ -536,13 +536,10 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
-  // A shared guest's read (`after`) also reports its own acts, from the journal, as its outcome.
-  const acts: string[] = [];
   const finish = (spaceId: SpaceId) => ({
     cursor,
     start: { cursor, spaceId, state },
     frames,
-    ...(request.after !== undefined && { acts }),
   });
   const requested = request.after === undefined ? request.cursor : position(request.after);
   if (!requested || requested === cursor) return finish(await anchorAt(head));
@@ -636,13 +633,6 @@ export async function readScenePerceptions(
         speakerPersonaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
       ) {
-        acts.push(
-          speech.kind === "whisper"
-            ? `You whispered to ${speech.recipientPersonaId}: ${text}`
-            : speech.kind === "emote"
-              ? `You ${text}`
-              : `You said: ${text}`,
-        );
         continue;
       }
       if (
@@ -680,9 +670,29 @@ export async function readScenePerceptions(
         event.attribution.worldMembershipId === worldMembershipId
       ) {
         spaceId = decodeVisitorTransition(event).spaceId;
-        if (request.after !== undefined) {
-          const place = visitors?.spaces.find(({ id }) => id === spaceId);
-          acts.push(`You arrive in ${place?.name ?? spaceId}.`);
+      } else if (request.after !== undefined && event.attribution.personaId && !dark) {
+        const visit = decodeVisitorTransition(event);
+        const action =
+          visit.spaceId === spaceId
+            ? visit.kind === "joined"
+              ? "joined"
+              : "moved into"
+            : visit.kind === "moved" && visit.fromSpaceId === spaceId
+              ? "left"
+              : undefined;
+        if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+          frames.push({
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-transition@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: `${event.attribution.personaId} ${action} ${spaceId}.`,
+          });
         }
       }
       continue;

@@ -204,6 +204,14 @@ it("lets guests with no account play beside each other in a shared world that al
     { id: c.personaId, name: expect.stringMatching(/^Guest /u) },
   ]);
 
+  await call("shared_go", { token: a.token, exit: "south" });
+  expect((await call("shared_wait", { token: c.token })).value.perceived).toEqual(
+    expect.arrayContaining([
+      `${a.personaId} left beacon.hall.`,
+      `${a.personaId} moved into beacon.hall.`,
+    ]),
+  );
+
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
   const post = (path: string, body: unknown) =>

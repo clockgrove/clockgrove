@@ -88,3 +88,8 @@ GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_guest_admission;
 
 REVOKE ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) TO clockgrove_guest_admission;
+
+ALTER TABLE clockgrove.member_feed_cursors
+  ADD COLUMN guest_partition_id text,
+  ADD COLUMN guest_partition_sequence bigint CHECK (guest_partition_sequence >= 0),
+  ADD CHECK ((guest_partition_id IS NULL) = (guest_partition_sequence IS NULL));

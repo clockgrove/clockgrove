@@ -1,8 +1,6 @@
 // What a shared guest perceived since its last MCP call (issue 1761): the world's own scene
 // perceptions, as a live scene delivers them, read from the guest's last reported place through the
-// partition's head. The server keeps that place (the guest's feed checkpoint, naming the last public
-// event reported), so a stateless MCP caller never holds a cursor; the first read (at joining)
-// starts at the head, so earlier history is never replayed.
+// partition's head. The server stores the last consumed sequence, including private hearings.
 
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -19,10 +17,7 @@ import { isWorldGuest, worldAuthorization } from "./world-commands.js";
 
 const verbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
 
-/**
- * The world's text for each perception, oldest first, and the guest's own acts (`acted`: its speech
- * and arrivals, as the journal recorded them), which the guest's MCP call answers as its outcome.
- */
+/** The world's text for each perception, oldest first. */
 export async function readGuestPerceptions(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
@@ -32,20 +27,18 @@ export async function readGuestPerceptions(
 ): Promise<{
   readonly version: 1;
   readonly perceived: readonly string[];
-  readonly acted: readonly string[];
 }> {
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || !isWorldGuest(context))
     throw new AuthorizationRefusedError("only a shared guest reads its perceptions here");
   const authorization = worldAuthorization(context);
   const stored = await reader.hydrate(authorization, scope);
-  const place = { ...scope, partitionId: stored.partitionId };
+  const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
   const after = await guestScenePosition(client, authorization, place);
   const perceived: string[] = [];
-  const acted: string[] = [];
   if (after !== null && after < head) {
-    const { frames, acts = [] } = await readScenePerceptions(
+    const { frames } = await readScenePerceptions(
       client,
       reader,
       context,
@@ -57,7 +50,6 @@ export async function readGuestPerceptions(
       },
       { after, stored, describe: false, cues: [], ...(artifacts && { artifacts }) },
     );
-    acted.push(...acts);
     for (const frame of frames) {
       if (frame.type === "perception_gap") {
         perceived.push("Some of what happened here passed you by.");
@@ -68,8 +60,7 @@ export async function readGuestPerceptions(
       if (speech === undefined) perceived.push(frame.description);
       else perceived.push(`${speech.speakerPersonaId} ${verbs[speech.kind]}: ${speech.text}`);
     }
-  }
-  if (after === null || after < head)
     await advanceGuestScenePosition(client, authorization, place, head);
-  return { version: 1, perceived, acted };
+  }
+  return { version: 1, perceived };
 }
