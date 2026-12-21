@@ -159,13 +159,15 @@ BEGIN
   -- The subject of testimony is not necessarily a participant. Read only the
   -- public source event for this episode, never changing its indexed text/hash.
   LEFT JOIN LATERAL (
-   SELECT jsonb_path_query_first(e.payload->'kernelEvent',
-     'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "subjectId")[1][1]') #>> '{}' AS subject
+   SELECT field #>> '{1,1}' AS subject
    FROM clockgrove.cognitive_events c
    JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
     AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
     AND e.event_type='social.told' AND e.privacy_class='public_scene'
-   WHERE rules<>'[]'::jsonb AND candidate->>'source_kind'='episode'
+   CROSS JOIN LATERAL jsonb_array_elements(e.payload #> '{kernelEvent,1}') member
+   CROSS JOIN LATERAL jsonb_array_elements(
+     CASE WHEN member->>0='payload' THEN member #> '{1,1}' END) field
+   WHERE field->>0='subjectId' AND rules<>'[]'::jsonb AND candidate->>'source_kind'='episode'
     AND c.tenant_id=t AND c.event_id=matched.source_event_id AND c.actor_id=session_row.actor_id
     AND c.payload->>'sourceEventType'='social.told'
   ) testimony ON true
