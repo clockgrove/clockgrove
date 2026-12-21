@@ -6,6 +6,7 @@ import {
   type RecordWorldPerceptionsPorts,
   type RuntimeAuthorizationContext,
   recordWorldPerceptions,
+  type SalienceScoringCandidate,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -78,10 +79,12 @@ export async function recordCommittedPerceptions(
   artifacts: PostgreSqlArtifactStore,
   result: JournalExecuteResult,
   observeBeliefChecks = false,
+  observeSalience = false,
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
   readonly beliefChecks?: readonly BeliefCheckSubject[];
+  readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
   const declared = result.perceptions;
   const first = result.events[0];
@@ -110,12 +113,16 @@ export async function recordCommittedPerceptions(
       ...(declared.beliefs === undefined ? {} : { beliefs: declared.beliefs }),
       ...(declared.relationships === undefined ? {} : { relationships: declared.relationships }),
       observeBeliefChecks,
+      observeSalience,
     },
   );
   return {
     continue: pass.trailing && pass.progressed,
     recorded: pass.recorded > 0,
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
+    ...(pass.salienceCandidates === undefined
+      ? {}
+      : { salienceCandidates: pass.salienceCandidates }),
   };
 }
 
