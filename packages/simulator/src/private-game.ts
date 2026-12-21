@@ -1139,6 +1139,8 @@ export function createPrivateGameWorld(
       why,
       hint,
       hintScreen() {
+        // A hint the score range refuses is never put to a decision.
+        if (!Number.isSafeInteger(charges + (policy.game?.hints?.cost ?? 0))) return undefined;
         const screen = hintScreen(policy, seen, read(), current().earned, level);
         return screen && !verdicts.has(screen.key) ? screen : undefined;
       },

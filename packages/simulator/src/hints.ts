@@ -140,7 +140,9 @@ function screen(policy: Policy, seen: Seen, text: string): boolean | HintScreen 
       .split(" ")
       .every((word) => !word || words.has(word))
   )
-    return true;
+    // Seen words can still spell an unseen name, such as an exit "hut mouth"; the name screen
+    // settles these without a call.
+    return !unseen.some((name) => ` ${normalized(text)} `.includes(` ${normalized(name)} `));
   return {
     key: sha256Hex(canonicalBytes({ text, seen: seenNames, unseen })),
     text,

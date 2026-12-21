@@ -43,14 +43,19 @@ it("lets a recorded judgement show an authored hint the name screen would withho
   const { bind, issuer, policy } = await loadExpedition();
   const lantern = "Pick up the lantern.";
   const unseen = "Explore further.";
-  const world = (nudge: string, pointer = nudge, hints: "authored" | "walkthrough" = "authored") =>
+  const world = (
+    nudge: string,
+    pointer = nudge,
+    hints: "authored" | "walkthrough" = "authored",
+    { exit = "up", cost }: { exit?: string; cost?: number } = {},
+  ) =>
     bind({
       ...policy,
       spaces: policy.spaces.map((room) => ({
         ...room,
-        exits: room.exits.map((exit) => ({
-          ...exit,
-          name: exit.name === "seep" ? "up" : exit.name,
+        exits: room.exits.map((path) => ({
+          ...path,
+          name: path.name === "seep" ? exit : path.name,
         })),
       })),
       game: {
@@ -60,6 +65,7 @@ it("lets a recorded judgement show an authored hint the name screen would withho
             ? {
                 policy: "authored",
                 unseen,
+                ...(cost !== undefined && { cost }),
                 points: [{ point: "hear", nudge, pointer, answer: "Listen." }],
               }
             : { policy: "walkthrough", unseen },
@@ -115,4 +121,22 @@ it("lets a recorded judgement show an authored hint the name screen would withho
   expect(plain.hintScreen?.()).toBeUndefined();
   expect(plain.hint()).toEqual({ hint: { level: "nudge", text: "Hut mouth.", cost: 0 } });
   expect(world(lantern, lantern, "walkthrough").start(issuer).hintScreen?.()).toBeUndefined();
+
+  // Seen words that spell an unseen exit make no call, and the name screen withholds them.
+  const spelled = world("Hut mouth.", "Hut mouth.", "authored", { exit: "hut mouth" });
+  const spelling = spelled.start(issuer);
+  expect(spelling.hintScreen?.()).toBeUndefined();
+  expect(spelling.hint()).toEqual({ hint: { level: "nudge", text: unseen, cost: 0 } });
+
+  // A hint the score range refuses is never put to a decision.
+  const max = Number.MAX_SAFE_INTEGER;
+  const costly = world(lantern, above, "authored", { cost: max }).start(issuer);
+  const first = costly.hintScreen?.();
+  expect(costly.hint({ key: first!.key, reveals: false })).toEqual({
+    hint: { level: "nudge", text: lantern, cost: max },
+  });
+  expect(costly.hintScreen?.()).toBeUndefined();
+  expect(costly.hint()).toEqual({
+    refusal: { code: "no-hint", reason: "The hint cost exceeds the score range." },
+  });
 });
