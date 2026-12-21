@@ -14,19 +14,17 @@ Both stateless versions share tools, grants and envelopes. `2026-07-28` returns 
 except Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
 refusing server-to-client requests and GET streaming.
 
-| Tool | Use and authority |
-| --- | --- |
-| `world_directory` | Lists observable world/timeline/space scopes. Requires current membership and `runtime:world-observe`. |
-| `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
-| `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
-| `model_call_search` | [Audited Talk and background model call search](runs.md#inspector-api). |
-| `run_receipt`, `run_search` | [Run inspection](runs.md#inspector-api), participant-only payloads, audited and rate-limited. |
-| `world_journal` | Audited, rate-limited journal under `runtime:world-inspect` and `operator_evidence`. |
-| `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
-| `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
-| `runtime_state` | Requires `runtime:world-inspect` and `operator_evidence`. Privacy redaction and RLS apply. |
-| `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
-| `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
+- `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
+- `world_status`, `entity_inspect` provide authorized observation and inspection within tenant/world/timeline/space.
+- `command_receipt` requires `runtime:world-inspect` and respects the causal inspector's privacy ceiling.
+- `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
+- `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
+- `world_journal` and `runtime_state` require `runtime:world-inspect` and `operator_evidence`.
+  Journal reads are audited and rate-limited. State applies privacy redaction and RLS.
+- `event_why` explains recorded events, commands or schedules using only public decision evidence.
+- `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or the clock grant for clock controls.
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
+- `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
 Successful single-world reads include an owner-only, same-origin `debugger` path under
 `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
@@ -72,34 +70,30 @@ override either. Why shows the channel.
 
 ### Input and principal limits
 
-| Limit | Value |
-| --- | --- |
-| Tool arguments | 64 KiB UTF-8 JSON |
-| Raw request | 128 KiB (`WORLD_MCP_MAX_REQUEST_BYTES`), checked before parsing |
-| Exchanges per principal | 60 per UTC database minute |
-| Input work per principal | 240 units per minute: 1 per exchange plus 1 per started 4 KiB of body |
+Tool arguments allow 64 KiB UTF-8 JSON. Raw requests allow 128 KiB
+(`WORLD_MCP_MAX_REQUEST_BYTES`, checked before parsing).
 
-`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges every authenticated
-exchange before its body is read, refusals included. A principal's budgets span its credentials,
-worlds and connections. An oversized or invalid body costs 32 units; nothing is refunded; a storage
-failure denies. Only fixed error categories escape. Tools never call models or billable actions.
+Each principal has 60 exchanges and 240 input units per UTC database minute across
+credentials, worlds and connections. Before reading any authenticated body,
+`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges one unit per exchange
+plus one per started 4 KiB. Oversized or invalid bodies cost 32 units.
+Refusals count. No refunds. Storage failure denies. Errors use fixed categories.
+Tools never call models or billable actions.
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games expose stateless guest-only
-tools on both versions. Bearerless `POST /mcp` skips the 401 challenge.
-Other bearerless methods return 405. Owner `tools/call` requests and all bearer requests
-require token verification. Origin checks apply. Requests cost one IP-budget unit.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games support stateless guest play
+on both versions. Bearerless `POST /mcp` skips authentication challenges (other methods 405).
+Owner calls and bearer requests require verification. Origin checks and one IP-budget unit apply.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
+- `start_game {}` posts to `/v1/private-games` for `{gameId,token,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` extends `GET .../{gameId}/look` to return
-  `{answer, place, exits, things, people, actions}`. Place and exits have `{id, name, description}`
-  (move by exit id), reachable things add `carried` and retain unique ids even in darkness,
-  and people have `{id, name}`. Actions reflect availability regardless of assists.
-- `act {gameId, token, action}` requires current thing/person ids (`unknown-id` otherwise).
+- `look {gameId,token}` extends `GET .../{gameId}/look` to return `{answer,place,exits,things,people,actions}`.
+  Place/exits have `{id,name,description}` (move by exit id). Reachable things add `carried`
+  and keep unique ids in darkness. People have `{id,name}`. Available actions ignore assists.
+- `act {gameId,token,action}` requires current thing/person ids (`unknown-id` otherwise).
   Cave supports `deposit`, `talk`, `give`, excluding `say`, `referee`.
-  Answers include world text or `refusal:{code, reason}`.
+  Answers include world text or `refusal:{code,reason}`.
 
 Read with `{gameId,token}` without changing turn or journal.
 
@@ -227,16 +221,9 @@ initializes, accepts JSON or finite SSE, and lists tools, resources (with templa
 with pagination; a persistent SSE stream fails at the deadline. Server identity, capabilities and
 instructions are untrusted. Discovery has no `tools/call` or `resources/read`.
 
-| Discovery limit | Value |
-| --- | --- |
-| Candidates | 256 |
-| Pages per listing | 16 |
-| Nesting depth | 16 |
-| Nodes per value | 16,384 |
-| Characters per string | 16,384 |
-
-Four listings and initialization cap a discovery at 66 requests. Exceeding a limit needs a code
-change, never a server override.
+Discovery limits are 256 candidates, 16 pages per listing, depth 16,
+16,384 nodes per value and 16,384 characters per string. Initialization plus four listings
+allow 66 requests total. Only code changes can raise limits.
 
 Every candidate starts `enabled: false` with `effectClass: external-write`, whatever the server
 hints. Tool schemas must use a bounded subset; remote references and executable or regex keywords
