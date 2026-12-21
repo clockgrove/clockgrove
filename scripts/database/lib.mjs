@@ -414,6 +414,19 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
   await psql(tools, environment, `CREATE DATABASE clockgrove ${databaseCreateOptions};`);
 }
 
+export async function schemaBaseline() {
+  const schemaDirectory = path.join(repositoryRoot, "db/schema");
+  const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
+  if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
+  // The baseline's digest, kept as the schema's comment: a database already holding this exact
+  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
+  const hash = createHash("sha256");
+  for (const name of files)
+    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
+  const stamp = `clockgrove baseline sha256:${hash.digest("hex")}`;
+  return { schemaDirectory, files, stamp };
+}
+
 /**
  * Creates the schema from the baseline in `db/schema/` (docs/runbooks/database.md): every
  * `*.sql` file there, in file-name order, in one `psql` invocation and one transaction, as
@@ -428,9 +441,7 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
  */
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
-  const schemaDirectory = path.join(repositoryRoot, "db/schema");
-  const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
-  if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
+  const { schemaDirectory, files, stamp } = await schemaBaseline();
   const availableVersion = (
     await psqlQuery(
       tools,
@@ -439,12 +450,6 @@ export async function applyMigrations(tools, environment, options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
-  // The baseline's digest, kept as the schema's comment: a database already holding this exact
-  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
-  const hash = createHash("sha256");
-  for (const name of files)
-    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
-  const stamp = `clockgrove baseline sha256:${hash.digest("hex")}`;
   const [schema, unclaimed, same, locale] = (
     await psqlQuery(
       tools,
