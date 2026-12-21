@@ -180,6 +180,18 @@ export type TurnModelStepReservation =
  * Canonical private conversations. Every call is scoped to the participant: a session of another
  * principal, tenant, world or timeline, or a deleted one, is not found.
  */
+/**
+ * A claimed `scene.reference` decision's usage, sent or not (zero calls), metered as its own
+ * `scene_reference` event.
+ */
+export interface SceneReferenceUsage {
+  readonly status: "succeeded" | "failed";
+  readonly calls: number | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly costMicrousd: number | null;
+}
+
 export interface ConversationStore {
   open(participant: ConversationParticipant, input: OpenConversation): Promise<ConversationSession>;
   list(
@@ -281,6 +293,41 @@ export interface ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
   ): Promise<ConversationReferral | null | undefined>;
+  /**
+   * The turn's `scene.reference` state (issue 1754): its recorded picks, undefined while none are
+   * recorded, and whether a decision was claimed. A storage failure throws, never reads as undecided.
+   */
+  readTurnSceneReference?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly picks?: readonly string[]; readonly claimed: boolean }>;
+  /**
+   * Claims the turn's one `scene.reference` decision before its call, fenced by the lease epoch,
+   * with its dispatch identity (the claiming lease, its run and the model `resource`): `taken`
+   * once any owner claimed it. With `maxCostMicrousd` (a research turn) it reserves
+   * `reserveMicrousd` against the turn's cost cap, or answers `cost_budget_exhausted`.
+   */
+  claimTurnSceneReference?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: {
+      readonly maxCostMicrousd?: number;
+      readonly reserveMicrousd: number;
+      readonly resource: string;
+    },
+  ): Promise<"claimed" | "taken" | "cost_budget_exhausted" | "fenced">;
+  /**
+   * Records the decision the fiber's lease claimed, once: its own `scene_reference` usage event
+   * (one call at most, a sent call only under its admission), which settles that admission, and,
+   * while the lease still holds the turn's model step, its picks and its cost against the turn's
+   * reservation. Returns the turn's recorded picks: an earlier record wins.
+   */
+  recordTurnSceneReference?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    picks: readonly string[],
+    usage: SceneReferenceUsage,
+  ): Promise<readonly string[]>;
   /** Reads the admission of a completed declared turn in the participant's session. */
   fixtureAdmission?(
     participant: ConversationParticipant,

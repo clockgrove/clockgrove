@@ -48,7 +48,7 @@ secrets: inherit
 
 The pinned commit's latest Quality attempt must pass. Deployment downloads that attempt's sole unexpired `quality-evidence` artifact unless `artifact_id` selects among eligible artifacts.
 
-World workflow tokens cannot read Clockgrove's runs. Grant the world secret `CLOCKGROVE_EVIDENCE_TOKEN` read access to `clockgrove/clockgrove` Actions runs and artifacts. `scripts/ci/world-release.mjs` deploys only qualified candidates and records world `id`, pack version and Clockgrove commit in uploaded evidence. Credential holders deploy directly with `pnpm world:deploy`. To enforce approval, store cloud and state credentials exclusively in the protected GitHub environment.
+The caller's workflow token cannot read Clockgrove runs. The world's `CLOCKGROVE_EVIDENCE_TOKEN` secret reads `clockgrove/clockgrove` Actions runs and artifacts for qualification (`scripts/ci/world-release.mjs`). Only qualified candidates deploy. Uploaded evidence identifies world `id`, pack version and Clockgrove commit. Credential holders can run `pnpm world:deploy` directly. To require approval, restrict cloud and state credentials to the guarded GitHub environment.
 
 Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
@@ -58,7 +58,9 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 ### Disposable data
 
-With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does; unmarked environments refuse. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
+Before applying, hosted deploys check pack id, version and content hash against the provisioning case. For changed content, bump the version or recreate disposable data. Offline `--plan` skips this check.
+
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` permits recreation on schema mismatch. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 

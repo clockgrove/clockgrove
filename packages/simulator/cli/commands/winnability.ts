@@ -35,7 +35,10 @@ export function privateGameCommand(
             continue;
           const built = await buildWorldPack(source, packPorts);
           if (!built.ok) return failed(built.error);
-          const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+          const seeded = await seedGenesis(
+            { artifact: built.value.artifact, source: built.value.source },
+            ports,
+          );
           if (!seeded.ok) return failed(seeded.error);
           return run({
             state: seeded.value.bundle.state,

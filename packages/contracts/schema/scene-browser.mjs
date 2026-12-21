@@ -31,6 +31,8 @@ const livingEntity = z.strictObject({
       material: id.max(512),
       shape: z.enum(["box", "sphere", "capsule"]),
       breakable: z.boolean(),
+      friction: z.number().min(0).max(2),
+      restitution: z.number().min(0).max(1),
     })
     .optional(),
   presentation: z.strictObject({ kind: z.literal("placeholder"), label: text }),

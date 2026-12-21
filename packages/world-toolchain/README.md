@@ -51,6 +51,16 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
+### Playtest a private game
+
+With Claude Code on PATH and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, run
+`npx clockgrove world playtest --pack pack --app claude-code --runs 2`.
+Each attempt uses your Claude account and saves a JSON record in `playtests/`.
+The command succeeds if at least one attempt wins.
+Run `npx clockgrove world playtest cost` to compare agent, world and judge costs
+and tokens offline. Use `--set ID` with a saved [setId](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#agent-playtests)
+to select one invocation.
+
 ### Test a client against the example worlds
 
 With the same Wrangler peer installed, run the bundled reference world to test scenes,

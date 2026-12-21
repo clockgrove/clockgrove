@@ -122,6 +122,26 @@ describe("derived values", () => {
     }
   });
 
+  it("distinguishes a strict reference comparison from embedded credentials in a source map", () => {
+    const name = ["sec", "ret"].join("");
+    const scan = (source) =>
+      assertNoSecretValues(
+        JSON.stringify({
+          version: 3,
+          sources: ["webhookSubscriptions.ts"],
+          sourcesContent: [source],
+        }),
+        "bundle.js.map",
+      );
+    expect(() =>
+      scan(`${name} === record.secret ? {} : { previous: record.secret }`),
+    ).not.toThrow();
+    for (const operator of ["===", "="])
+      expect(() => scan(`${name} ${operator} "private-material"`)).toThrow(
+        "webhookSubscriptions.ts: secret-shaped value detected",
+      );
+  });
+
   it("passes a secret derived from references by a method call and refuses one carrying material", () => {
     const name = ["sec", "ret"].join("");
     // The Standard Webhooks library strips its prefix this way.
