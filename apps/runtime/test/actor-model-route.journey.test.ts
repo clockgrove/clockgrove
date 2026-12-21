@@ -9,6 +9,8 @@ import {
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
 } from "../src/actor-model.js";
+import type { QualificationOwner } from "../src/qualification.js";
+import { qualifyDemo } from "../src/qualification-demo.js";
 import { wakeTriageDecider, wakeTriagePolicy } from "../src/wake-triage.js";
 import { STRUCTURED_OUTPUTS } from "./structured-outputs.js";
 
@@ -104,6 +106,38 @@ describe("the world's model gateway", () => {
         "https://ai-gateway.vercel.sh Bearer vercel-key",
       ],
     });
+  });
+});
+
+describe("the qualification demo under the chosen gateway", () => {
+  it("never calls Vercel from a world naming openrouter, though the demo's Vercel key is bound", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      sent.push(new URL(input instanceof Request ? input.url : String(input)).origin);
+      return new Response("{}", { status: 401 });
+    });
+    const owner = {
+      scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" },
+      context: { principalId: "p" },
+    } as unknown as QualificationOwner;
+    const demo = (MODEL_GATEWAY?: string) =>
+      qualifyDemo(
+        owner,
+        {
+          ...(MODEL_GATEWAY === undefined ? {} : { MODEL_GATEWAY }),
+          QUALIFICATION_DEMO_GATEWAY_KEY: "demo-vercel-key",
+          RUNTIME_SIGNING_SECRET: "gateway-choice-secret",
+        },
+        (async () => {
+          throw new Error("no database in this test");
+        }) as never,
+      );
+    await expect(demo("openrouter")).rejects.toThrow("needs MODEL_GATEWAY vercel");
+    await expect(demo("unknown")).rejects.toThrow("needs MODEL_GATEWAY vercel");
+    expect(sent).toEqual([]);
+    // Under Vercel, as today, the demo still reaches its gateway.
+    await demo(undefined).catch(() => undefined);
+    expect(sent).toContain("https://ai-gateway.vercel.sh");
   });
 });
 
