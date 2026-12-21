@@ -18,6 +18,7 @@ import {
   validateSpatialBinding,
 } from "../../spatial.js";
 import type { WorldNeeds } from "../../world.js";
+import { MATERIAL_CLASS_NAMES } from "./surface.js";
 
 export interface CanonicalCodec<T> {
   encode(value: T): string;
@@ -254,6 +255,15 @@ export const materialQuantitySchema = z
   .min(0)
   .max(Number.MAX_SAFE_INTEGER)
   .refine((value) => !Object.is(value, -0));
+/** Pack numbers are safe integers, so surface coefficients are thousandths. */
+function surfaceMilli(max: number) {
+  return z
+    .number()
+    .int()
+    .min(0)
+    .max(max)
+    .refine((value) => !Object.is(value, -0));
+}
 export const physicsSchema = dataSchema(
   z
     .strictObject({
@@ -262,6 +272,17 @@ export const physicsSchema = dataSchema(
       material: name,
       shape: z.enum(["box", "sphere", "capsule"]),
       breakable: z.boolean(),
+      surface: z
+        .union([
+          z.enum(MATERIAL_CLASS_NAMES),
+          z
+            .strictObject({
+              frictionMilli: surfaceMilli(2000),
+              restitutionMilli: surfaceMilli(1000),
+            })
+            .readonly(),
+        ])
+        .optional(),
     })
     .readonly(),
 );

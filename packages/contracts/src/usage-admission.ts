@@ -60,13 +60,15 @@ export interface UsageAdmissionHookRegistration {
 
 /**
  * What asks admission: a turn's model or tool step, or a shadow's model call beside the turn (the
- * wake triage and moderation shadows before the reply, the actor-reply shadow after it).
+ * wake triage and moderation shadows before the reply, the actor-reply shadow after it), or a
+ * crowded turn's `scene.reference` decision before its reply step (issue 1754).
  */
 export const USAGE_ADMISSION_SOURCES = [
   "run_step",
   "wake_triage",
   "moderation_shadow",
   "actor_reply_shadow",
+  "scene_reference",
 ] as const;
 export type UsageAdmissionSource = (typeof USAGE_ADMISSION_SOURCES)[number];
 

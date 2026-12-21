@@ -2,7 +2,15 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { firstMoves, observation } from "./first-moves.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
-export const GUEST_MCP_TOOLS = ["start_game", "look", "act"] as const;
+export const GUEST_MCP_TOOLS = [
+  "start_game",
+  "look",
+  "act",
+  "view_state",
+  "view_act",
+  "view_perceptions",
+] as const;
+const appOnly = { ui: { visibility: ["app"] } };
 
 export interface GuestMcp {
   /** Serves one `/v1/private-games*` request on this world. */
@@ -53,6 +61,27 @@ const message = (body: unknown) =>
   typeof body === "object" && body !== null && !Array.isArray(body)
     ? (body as Record<string, unknown>)
     : undefined;
+
+// Look actions are flat records of string operands. Key order is immaterial.
+function listedAction(action: Record<string, string>, actions: unknown) {
+  const entries = Object.entries(action);
+  return (
+    Array.isArray(actions) &&
+    actions.some((candidate) => {
+      const listed = message(candidate);
+      return (
+        listed &&
+        Object.keys(listed).length === entries.length &&
+        entries.every(([key, value]) => listed[key] === value)
+      );
+    })
+  );
+}
+
+function guestActions(body: Record<string, unknown>) {
+  const view = body.answer as Parameters<typeof firstMoves>[0];
+  return [...(body.actions as unknown[]), ...firstMoves(view).suggestions];
+}
 
 const ids = (list: unknown) =>
   new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
@@ -154,74 +183,119 @@ export async function handleGuestMcpRequest(
           })),
       );
       server.registerTool(
-        "look",
+        "view_perceptions",
         {
+          _meta: appOnly,
           description:
-            "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name) and the typed actions accepted now.",
-          inputSchema: fromJsonSchema(object(game)),
+            "Read perceptions after a journal position, optionally waiting for new ones.",
           annotations: { readOnlyHint: true },
+          inputSchema: fromJsonSchema({
+            ...object({
+              ...game,
+              after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+              // GET /perceptions in docs/protocols/private-games.md.
+              waitMs: { type: "integer", minimum: 0, maximum: 30_000 },
+            }),
+            required: [...Object.keys(game), "after"],
+          }),
         },
         async (args) => {
-          const { gameId, token } = args as { gameId: string; token: string };
-          return answer(await call(`/${gameId}/look`, token), (body) => {
-            const view = body.answer as Parameters<typeof firstMoves>[0];
-            return {
-              ...body,
-              people: [
-                ...(Array.isArray(body.people) ? body.people : []),
-                { id: view.guestId, name: "you" },
-              ],
-              actions: [...(body.actions as unknown[]), ...firstMoves(view).suggestions],
-            };
-          });
-        },
-      );
-      server.registerTool(
-        "act",
-        {
-          description:
-            "Take one typed action, naming things only by the ids `look` returned. Returns the next answer with the world's text, or its refusal with code and reason.",
-          inputSchema: fromJsonSchema(object({ ...game, action })),
-          annotations: { readOnlyHint: false },
-        },
-        async (args) => {
-          const { gameId, token, action } = args as {
+          const {
+            gameId,
+            token,
+            after,
+            waitMs = 0,
+          } = args as {
             gameId: string;
             token: string;
-            action: unknown;
+            after: number;
+            waitMs?: number;
           };
-          // Ids only: an operand must be one the current look lists, so no name ever resolves.
-          const seen = await call(`/${gameId}/look`, token);
-          if (!seen.ok) return answer(seen, (body) => body);
-          const scene = (await seen.json()) as Record<string, unknown>;
-          const input = message(action)!;
-          const read =
-            input.kind === "status" || input.kind === "inventory" || input.kind === "examine";
-          if (read) {
-            const view = scene.answer as Parameters<typeof observation>[0];
-            const detail = observation(view, input);
-            if (detail !== undefined) return success(scene, { ...view, observation: detail });
-          }
-          const unknown = read
-            ? String(input.characterId ?? input.objectId)
-            : unlistedOperand(action, scene);
-          if (unknown !== undefined) {
-            const text = JSON.stringify({
-              ok: false,
-              status: 422,
-              error: "unknown-id",
-              reason: `${unknown} is not an id the current look lists.`,
-            });
-            fail(text);
-            return { content: [{ type: "text" as const, text }], isError: true };
-          }
-          const response = await call(`/${gameId}/act`, token, {
-            method: "POST",
-            body: JSON.stringify(action),
-          });
-          return answer(response, (body) => body);
+          return answer(
+            await call(`/${gameId}/perceptions?after=${after}&waitMs=${waitMs}`, token),
+            (body) => body,
+          );
         },
       );
+      for (const name of ["look", "view_state"]) {
+        server.registerTool(
+          name,
+          {
+            ...(name === "view_state" && { _meta: appOnly }),
+            description:
+              "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name) and the typed actions accepted now.",
+            inputSchema: fromJsonSchema(object(game)),
+            annotations: { readOnlyHint: true },
+          },
+          async (args) => {
+            const { gameId, token } = args as { gameId: string; token: string };
+            return answer(await call(`/${gameId}/look`, token), (body) => {
+              const view = body.answer as Parameters<typeof firstMoves>[0];
+              return {
+                ...body,
+                people: [
+                  ...(Array.isArray(body.people) ? body.people : []),
+                  { id: view.guestId, name: "you" },
+                ],
+                actions: guestActions(body),
+              };
+            });
+          },
+        );
+      }
+      for (const name of ["act", "view_act"]) {
+        server.registerTool(
+          name,
+          {
+            ...(name === "view_act" && { _meta: appOnly }),
+            description:
+              "Take one typed action, naming things only by the ids `look` returned. Returns the next answer with the world's text, or its refusal with code and reason.",
+            inputSchema: fromJsonSchema(object({ ...game, action })),
+            annotations: { readOnlyHint: false },
+          },
+          async (args) => {
+            const { gameId, token, action } = args as {
+              gameId: string;
+              token: string;
+              action: Record<string, string>;
+            };
+            // Ids only: an operand must be one the current look lists, so no name ever resolves.
+            const seen = await call(`/${gameId}/look`, token);
+            if (!seen.ok) return answer(seen, (body) => body);
+            const look = (await seen.json()) as Record<string, unknown>;
+            if (name === "view_act" && !listedAction(action, guestActions(look))) {
+              const text = JSON.stringify({ ok: false, status: 422, error: "unlisted-action" });
+              fail(text);
+              return { content: [{ type: "text" as const, text }], isError: true };
+            }
+            const read =
+              action.kind === "status" || action.kind === "inventory" || action.kind === "examine";
+            if (read) {
+              const view = look.answer as Parameters<typeof observation>[0];
+              const detail = observation(view, action);
+              if (detail !== undefined) return success(look, { ...view, observation: detail });
+            }
+            const unknown = read
+              ? String(action.characterId ?? action.objectId)
+              : unlistedOperand(action, look);
+            if (unknown !== undefined) {
+              const text = JSON.stringify({
+                ok: false,
+                status: 422,
+                error: "unknown-id",
+                reason: `${unknown} is not an id the current look lists.`,
+              });
+              fail(text);
+              return { content: [{ type: "text" as const, text }], isError: true };
+            }
+            const response = await call(`/${gameId}/act`, token, {
+              method: "POST",
+              body: JSON.stringify(action),
+            });
+            return answer(response, (body) => body);
+          },
+        );
+      }
     },
     {
       name: "clockgrove-world-guest",

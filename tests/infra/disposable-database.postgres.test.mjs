@@ -5,7 +5,12 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { deployDatabase, recordDeploymentPhase } from "../../scripts/ci/deploy.mjs";
+import {
+  applyStage,
+  assertProvisionableWorld,
+  deployDatabase,
+  recordDeploymentPhase,
+} from "../../scripts/ci/deploy.mjs";
 import {
   needsOwnDatabaseServer,
   psql,
@@ -124,6 +129,40 @@ it("recreates a database holding an older schema for an environment marked dispo
       // An older deploy left a world and a schema of an earlier baseline.
       const older = generatedPasswords();
       expect(await deploy(unmarked, older)).toEqual({ outcome: "provisioned", logged: [] });
+      const applied = [];
+      const plan = async (config) =>
+        applyStage("provision", {
+          work: scratch,
+          planArgs: [],
+          existingDatabase: {
+            connectionString: url("clockgrove_migrator", environment.PGPASSWORD),
+            pack: await assertProvisionableWorld(world.directory),
+            target: "development",
+            config,
+          },
+          review: () => {},
+          phase: async (_name, _command, [action]) => {
+            if (action === "apply") applied.push(action);
+            return "{}";
+          },
+        });
+      await plan(unmarked);
+      expect(applied).toEqual(["apply"]);
+      const manifest = path.join(world.directory, "manifest.json");
+      const changed = JSON.parse(await readFile(manifest, "utf8"));
+      changed.engineCompatibility = ">=1.0.0 <3.0.0";
+      await writeFile(manifest, JSON.stringify(changed));
+      const conflict = `Pack ${world.id} version ${world.packVersion} differs from the recorded provisioning case. Bump the pack version or recreate the environment's data only if marked disposable.`;
+      await expect(plan(unmarked)).rejects.toThrow(conflict);
+      await expect(plan(marked)).rejects.toThrow(conflict);
+      expect(applied).toEqual(["apply"]);
+      await writeFile(manifest, JSON.stringify({ ...changed, version: "2.0.0" }));
+      const { localWorldSource } = await import("../../apps/runtime/local/world-pack.ts");
+      const bumped = await localWorldSource(world.directory, "version-bump");
+      await writeFile(manifest, JSON.stringify(bumped.manifest));
+      await plan(unmarked);
+      expect(applied).toEqual(["apply", "apply"]);
+      await writeFile(manifest, JSON.stringify(changed));
       await psql(
         tools,
         environment,
@@ -139,6 +178,8 @@ it("recreates a database holding an older schema for an environment marked dispo
 
       // Marked disposable, with the fresh role passwords a new deploy generates: recreated, logged
       // and the world provisioned again into the new schema.
+      await plan(marked);
+      expect(applied).toEqual(["apply", "apply", "apply"]);
       const fresh = generatedPasswords();
       const notice = recreatedNotice("development");
       expect(notice).toContain("database recreated");

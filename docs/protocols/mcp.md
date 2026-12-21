@@ -90,26 +90,38 @@ error categories escape. Tools never call models or billable actions.
 ## Guest play
 
 [Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
-tools on bearerless `POST /mcp` across both versions, without 401 or challenge. Owner tool
-calls and bearer requests use token authentication. Other bearerless methods return 405.
-Origin checks apply. Each guest request counts once against the per-IP budget.
+tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
+Bearer requests and owner calls follow token authentication. Origin checks apply.
+Each request spends one IP-budget unit.
 
-| Tool | Returns |
-| --- | --- |
-| `start_game` `{}` | `POST /v1/private-games` creates `{gameId,token,opening?,answer,howTo,suggestions}` with [player answer](private-games.md#play) and policy opening if present. |
-| `look` `{gameId,token}` | `GET .../{gameId}/look` with guest additions gives `{answer,place,exits,things,people,actions}`. Place and exits use `{id,name,description}`. Move by exit ID. Reachable things (even in darkness) use `{id,name,description,carried}` with unique IDs. People use `{id,name}`. Actions are currently accepted regardless of assists. |
-| `act` `{gameId,token,action}` | Typed actions include cave `deposit`, `talk`, `give`, excluding `say` and `referee`. Use current `look` IDs for things and people (else `unknown-id`). Returns world text in the next answer or `refusal: {code,reason}`. |
+- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
+  ([answer](private-games.md#play), policy-dependent opening).
+- `look {gameId, token}` reads `GET .../{gameId}/look` and adds guest details
+  to return `{answer, place, exits, things, people, actions}`.
+  Place and exits supply `{id, name, description}` (move by exit id), reachable things
+  `{id, name, description, carried}` with unique ids even in darkness, people `{id, name}`.
+  Actions reflect current availability regardless of assists.
+- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
+  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
+  Returns the next answer with world text or `refusal:{code, reason}`.
 
 Hosts relay `howTo` and `suggestions` in their first reply. Suggestions come from the opening answer and match actions in `look`. These puzzle-safe
 actions spend no turn and return the unchanged answer with an `observation` string drawn solely from it.
 Even in darkness, `status` and `inventory` target `you` in `people` by `characterId`
 (`answer.guestId`). If an object is visible, `examine` targets `answer.look.entities[0].id` by `objectId`.
 
-Secret tokens expire with their game after 14 idle days. Other games appear unknown.
-Failures return tool errors `{ok:false,status,error}`. When `won`, `look` and `act` append `You have won.`
+Hosts exclude app-only tools (`_meta.ui.visibility` = `["app"]`) from model tool lists.
+They require the same game credential.
+`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
+`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
+Pass the last received position on reconnect.
 
-In Claude, open Settings → Connectors → Add custom connector, enter
-`RUNTIME_ORIGIN` + `/mcp` and leave OAuth empty. The Claude phone app can use it too.
+Secret tokens cover one game (others unknown), expiring after 14 idle days.
+Failures return tool errors `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+
+In Claude (including mobile), choose Settings → Connectors → Add custom connector,
+enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
 
 ## Token authentication
 

@@ -1,12 +1,14 @@
 import { CompositionError } from "@clockgrove/domain";
 import { WorldPackError, type WorldPackIssue } from "./errors.js";
 import {
+  type MaterialClassRecord,
   type ResourceEntry,
   type ValidatedWorldPack,
   WORLD_PACK_BUILD_TOOL_VERSION,
   type WorldPackArtifactRef,
   type WorldPackPorts,
 } from "./manifest/types.js";
+import { classifyMaterials } from "./materials.js";
 import { migrationSetEntries } from "./migrations.js";
 import { validateWorldPackSource } from "./validation/validate.js";
 
@@ -16,6 +18,16 @@ export type WorldPackResult<T> =
 
 export interface WorldPackBuild {
   readonly artifact: WorldPackArtifactRef;
+  /**
+   * The class of each free-text physics material, sorted by material; `source` carries it as the
+   * manifest's `materialClasses`.
+   */
+  readonly materialClasses: readonly MaterialClassRecord[];
+  /**
+   * The source this artifact was built from: the input with `manifest.materialClasses` set to the
+   * recorded classes. Store and seed this one; rebuilding it decides nothing and gives this artifact.
+   */
+  readonly source: unknown;
   /** The exact canonical bytes whose SHA-256 values are recorded in the artifact. */
   readonly bytes: {
     readonly artifact: Uint8Array;
@@ -41,7 +53,7 @@ export async function validateWorldPack(
   ports: WorldPackPorts,
 ): Promise<WorldPackResult<ValidatedWorldPack>> {
   try {
-    return { ok: true, value: await validateWorldPackSource(source, ports) };
+    return { ok: true, value: (await validateWorldPackSource(source, ports)).pack };
   } catch (error) {
     return refusal(error);
   }
@@ -55,7 +67,12 @@ const resourceRow = (field: string) => (entry: ResourceEntry) => ({
   sha256: entry.sha256,
 });
 
-async function assemble(pack: ValidatedWorldPack, ports: WorldPackPorts): Promise<WorldPackBuild> {
+async function assemble(
+  pack: ValidatedWorldPack,
+  materialClasses: readonly MaterialClassRecord[],
+  source: unknown,
+  ports: WorldPackPorts,
+): Promise<WorldPackBuild> {
   const hashed = async (document: unknown) => {
     const bytes = ports.canonicalBytes(document);
     return { bytes, digest: await ports.sha256(bytes) };
@@ -103,6 +120,7 @@ async function assemble(pack: ValidatedWorldPack, ports: WorldPackPorts): Promis
     capabilities: pack.capabilities,
     seedCommands: pack.seedCommands,
     behaviorPolicy: pack.behaviorPolicy,
+    ...(materialClasses.length ? { materialClasses } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
@@ -116,6 +134,8 @@ async function assemble(pack: ValidatedWorldPack, ports: WorldPackPorts): Promis
   });
   return Object.freeze({
     artifact,
+    materialClasses: Object.freeze(materialClasses.map((entry) => Object.freeze({ ...entry }))),
+    source: recordedSource(source, materialClasses),
     bytes: Object.freeze({
       artifact: ports.canonicalBytes(artifact),
       content: content.bytes,
@@ -126,14 +146,29 @@ async function assemble(pack: ValidatedWorldPack, ports: WorldPackPorts): Promis
   });
 }
 
+/** `source` with its manifest's `materialClasses` replaced by `record`; as it is when `record` is empty. */
+function recordedSource(source: unknown, record: readonly MaterialClassRecord[]): unknown {
+  if (record.length === 0) return source;
+  const { manifest, ...rest } = source as { manifest: Record<string, unknown> };
+  return {
+    ...rest,
+    manifest: { ...manifest, materialClasses: record.map((entry) => ({ ...entry })) },
+  };
+}
+
 /** Validates complete source and builds the immutable, content-addressed artifact reference. */
 export async function buildWorldPack(
   source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackResult<WorldPackBuild>> {
   try {
-    const pack = await validateWorldPackSource(source, ports);
-    return { ok: true, value: await assemble(pack, ports) };
+    const validated = await validateWorldPackSource(source, ports);
+    const materialClasses = await classifyMaterials(
+      validated.freeTextMaterials,
+      validated.materialClasses,
+      ports.materialDecision,
+    );
+    return { ok: true, value: await assemble(validated.pack, materialClasses, source, ports) };
   } catch (error) {
     return refusal(error);
   }

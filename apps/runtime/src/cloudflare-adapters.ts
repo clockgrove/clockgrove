@@ -153,6 +153,7 @@ import {
   type PreparedResponder,
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
+  type SceneReferrer,
   standingOf,
 } from "./actor-model.js";
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
@@ -280,6 +281,12 @@ import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { collectSceneCues, type SceneCueHint } from "./scene-cues.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
+import {
+  SCENE_REFERENCE_MODEL,
+  SceneReferenceTurns,
+  sceneReferenceDecider,
+  sceneReferrer,
+} from "./scene-reference.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -2342,6 +2349,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
   /** Trusted contexts by principal and persona: each member's grants bound only their own turns. */
   readonly #talkContexts = new TalkContexts();
+  /** Per session, the turn whose model steps share one `scene.reference` decision (issue 1754). */
+  readonly #sceneReferences = new SceneReferenceTurns(async (operation) =>
+    this.stores()(operation),
+  );
   /** Each member's read of the world's actor-command declaration (issue 359), by world and principal. */
   readonly #actorCommands = new Map<string, Promise<ActorCommandPolicy | undefined>>();
   /** Each member's read of the world's crisis-referral policy (issue 268), by world and principal. */
@@ -2483,6 +2494,76 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       recordDecision,
     );
   }
+  /**
+   * The `scene.reference` decider for a talk turn's `message` (issue 1754), asking `admit` before
+   * its call; none without the world gateway's key.
+   */
+  protected sceneReferenceDecider(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string,
+    admit: () => Promise<AdmissionAnswer>,
+    _message: string,
+  ): ShadowDecider | undefined {
+    return sceneReferenceDecider(
+      this.modelBindings(),
+      scope,
+      { actorId, principalId: participant.principalId, personaId: participant.personaId },
+      this.shadowAccounting(),
+      admit,
+    );
+  }
+
+  /**
+   * The `scene.reference` decision for a talk turn's digest. A provider refusal of its
+   * principal-attributed call opens the owning turn's `provider_block` case, as every shadow's does.
+   */
+  private sceneReferrer(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string,
+    message: string,
+    admit: () => Promise<AdmissionAnswer>,
+    turn: { readonly participant: ConversationParticipant; readonly fiber: TurnFiber },
+  ): SceneReferrer | undefined {
+    const decider = this.refusalCases(
+      this.sceneReferenceDecider(scope, participant, actorId, admit, message),
+      turn.participant,
+      turn.fiber,
+      null,
+    );
+    return decider === undefined ? undefined : sceneReferrer(decider);
+  }
+
+  /** Before a model step: the turn its `scene.reference` decision belongs to (issue 1754). */
+  private rememberSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: string,
+  ): void {
+    // Its own `scene_reference` usage admission and reservation (`docs/protocols/usage.md`), so
+    // the reply step's admission sees it: a refusal makes no call. A preview's allowance is for the
+    // actor's own route, so the decision never draws on it. A research turn's cost cap bounds it.
+    this.#sceneReferences.remember(
+      participant,
+      fiber,
+      input,
+      async () => {
+        const answer = await this.admit(
+          participant,
+          fiber,
+          "model_call",
+          SCENE_REFERENCE_MODEL,
+          "scene_reference",
+        );
+        return answer.admitted && answer.reservePreviewRoute !== undefined
+          ? { admitted: false, cause: "preview_model_budget_exhausted" }
+          : answer;
+      },
+      this.research()?.policy.maxCostMicrousd,
+    );
+  }
+
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
    * never suppress a referral, and the policy's per-call ceiling bounds the cost.
@@ -3865,7 +3946,24 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const context = this.#talkContexts.get(participant);
     return context === undefined
       ? undefined
-      : perceiveScene(this.environment, scope, context, focus);
+      : perceiveScene(
+          this.environment,
+          scope,
+          context,
+          focus,
+          focus?.actorId === undefined
+            ? undefined
+            : this.#sceneReferences.referrer(focus.sessionId, focus.message, (admit, turn) =>
+                this.sceneReferrer(
+                  scope,
+                  participant,
+                  focus.actorId!,
+                  focus.message ?? "",
+                  admit,
+                  turn,
+                ),
+              ),
+        );
   };
 
   /** The production route when a key is bound, else the scripted fixture; both perceive the scene. */
@@ -4574,6 +4672,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
+        this.rememberSceneReference(participant, fiber, input.input);
         let autonomous = false;
         if (fiber.messageId.startsWith("activation:")) {
           const result = await withActivations(this.environment, (store) =>
