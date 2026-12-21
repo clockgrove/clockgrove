@@ -34,7 +34,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
@@ -91,7 +91,10 @@ const EXTERNAL_EFFECTS_RETRIES = 30;
 export interface LocalDatabaseFixture {
   tools: { psql: string };
   environment: Record<string, string>;
-  withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+  withLoopbackTransport<T>(
+    operation: (port: number) => Promise<T>,
+    options?: { readonly reuseSessions?: boolean },
+  ): Promise<T>;
 }
 
 export interface LocalWorldOptions {
@@ -533,7 +536,7 @@ export async function runLocalWorld(
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
-        await fixture.withLoopbackTransport(async (port) => {
+        const runWorker = async (port: number) => {
           const managementUrl = connection(
             fixture.environment,
             port,
@@ -858,7 +861,12 @@ export async function runLocalWorld(
           } finally {
             await runtime.dispose();
           }
-        });
+        };
+        if (!provided && process.env[sharedServerVariable]) {
+          await fixture.withLoopbackTransport(runWorker, { reuseSessions: true });
+        } else {
+          await fixture.withLoopbackTransport(runWorker);
+        }
       },
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
