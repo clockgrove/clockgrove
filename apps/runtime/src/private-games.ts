@@ -28,6 +28,7 @@ import {
   engineSpan,
   observePrivateCalls,
 } from "./engine-telemetry.js";
+import { guestRecap, guestWhy, previewHint } from "./guest-game-reads.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { type GameStore, microdollars } from "./private-game-store.js";
 import {
@@ -261,16 +262,19 @@ function expectedRefusal(event: Extract<GameEvent, { kind: "action" }>["event"],
 function replayPrefix(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
   journal: readonly GameEvent[],
+  turns?: Map<number, GameAnswer>,
 ) {
   // Replay inputs and choices. Each turn regenerates its hearings and awards for the new guest.
-  for (const entry of journal) {
+  for (const [index, entry] of journal.entries()) {
     switch (entry.kind) {
       case "hint-request":
         if ("refusal" in game.hint(entry.screen)) throw new Error("Inconsistent hint request");
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        const { refusal } = game.act(entry.action, entry.decisions, true);
+        const answer = game.act(entry.action, entry.decisions, !turns);
+        turns?.set(index + 1, answer);
+        const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
           throw new Error("Inconsistent game journal");
         break;
@@ -560,6 +564,7 @@ export function openPrivateGames(options: {
         "journal",
         "recap",
         "hint",
+        "guest-hint",
         "way-back",
         "actions",
         "look",
@@ -918,6 +923,45 @@ export function openPrivateGames(options: {
           );
           idle = perceptions.length === 0 && query.waitMs > 0;
           return result({ perceptions });
+        }
+        if (
+          operation === "guest-hint" ||
+          (read &&
+            searchParams.get("guest") === "1" &&
+            (operation === "recap" || operation === "why"))
+        ) {
+          if (inspect)
+            return result({ error: "authorization_refused" }, 403, "authorization_refused");
+          const badQuery = () => result({ error: "invalid-query" }, 400, "invalid-query");
+          if (operation === "recap") {
+            if (searchParams.size !== 1) return badQuery();
+            const game = world.resume(issuer, saved.journal.slice(0, 1));
+            const turns = new Map<number, GameAnswer>();
+            replayPrefix(game, saved.journal, turns);
+            return result(guestRecap(game, options.definition.policy.game, turns));
+          }
+          const game = world.resume(issuer, saved.journal);
+          if (operation === "guest-hint") {
+            const level = searchParams.get("level");
+            if (
+              searchParams.size !== 1 ||
+              !level ||
+              !["nudge", "pointer", "answer"].includes(level)
+            )
+              return badQuery();
+            return result(previewHint(game, level));
+          }
+          const topic = searchParams.get("topic");
+          const event = searchParams.get("event");
+          if (searchParams.size === 1 || (searchParams.size === 2 && topic === "refusal"))
+            return result({ refusal: saved.refusal && playerRefusal(saved.refusal) });
+          if (
+            searchParams.size !== 2 ||
+            (topic !== "score" && (!event || !/^[1-9]\d*$/u.test(event)))
+          )
+            return badQuery();
+          const why = guestWhy(game, Number(event), topic === "score");
+          return why ? result(why) : result({ error: "unknown-event" }, 404, "unknown-event");
         }
         const game = world.resume(issuer, saved.journal);
         if (enabled !== undefined) {

@@ -741,10 +741,18 @@ describe("native recoverable bounded scene delivery", () => {
         resume(lagging.socket, null);
         await lagging.received.snapshot();
         // Fill the bounded ledger, then coalesce two committed revisions until an ack frees it.
-        for (let index = 0; index < 5; index++) await commit(`scene-coalesce-${index}`);
+        // Each patch is read before the next commit: a commit during a delivery joins that patch, so
+        // unread commits could all fit in the ledger and leave nothing to coalesce.
         const delivered = [];
-        for (let index = 0; index < 3; index++)
+        for (let index = 0; index < 3; index++) {
+          await commit(`scene-coalesce-${index}`);
           delivered.push(decodeObserverSceneMessage(JSON.parse(await lagging.received.next())));
+        }
+        for (let index = 3; index < 5; index++) await commit(`scene-coalesce-${index}`);
+        // The stored stall shows that a held commit met the full ledger.
+        await expect
+          .poll(async () => (await attachments()).some(({ stalledSince: since }) => since))
+          .toBe(true);
         expect(lagging.received.frames).toEqual([]);
         const latest = delivered.at(-1);
         if (latest?.type !== "patch") throw new Error("expected final bounded patch");
@@ -765,7 +773,14 @@ describe("native recoverable bounded scene delivery", () => {
         expect(coalesced.payload.operations).toEqual(expectedOperations(coalescedCanonical));
         const closed = lagging.received.closed();
         const burstBegan = Date.now();
-        for (let index = 0; index < 8; index++) await commit(`scene-pressure-${index}`);
+        for (let index = 0; index < 8; index++) {
+          await commit(`scene-pressure-${index}`);
+          // The coalesced patch holds one of the four places; these three fill the rest.
+          if (index < 3) await lagging.received.next();
+        }
+        await expect
+          .poll(async () => (await attachments()).some(({ stalledSince: since }) => since))
+          .toBe(true);
         // A burst is not silence: the full ledger alone does not close the client.
         expect(lagging.received.frames.map((wire) => JSON.parse(wire).type)).not.toContain(
           "recovery",
