@@ -208,13 +208,16 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
 
   async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
-    return Array.isArray(read.perceived) ? read.perceived.map(String) : [];
+    return {
+      perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
+      speech: list(read.speech),
+    };
   }
 
   async function lookAt(token: string, scope: Fields) {
     const seen = await observe("/v1/runtime/visitors/look", token, scope);
     const exits = list(seen.exits);
-    const people = list(seen.people).map(({ id, name }) => ({ id, name }));
+    const people = list(seen.people).map(({ id, name, kind }) => ({ id, name, kind }));
     // Only the exits a move would be accepted through now: a visible way may still be closed.
     const enterable = new Set(Array.isArray(seen.enterable) ? seen.enterable : []);
     const visible = new Set(exits.map(({ name }) => name));
@@ -345,7 +348,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
-      const perceived = await perceptions(token, scope);
+      const observed = await perceptions(token, scope);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (outcome.status === "committed") {
@@ -363,7 +366,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
           outcome = { ...outcome, text: place ? `You arrive in ${place}.` : "You arrive." };
         }
       }
-      return { outcome, look, perceived };
+      return { outcome, look, ...observed };
     } catch (error) {
       return {
         outcome,
@@ -402,12 +405,12 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
             ...(joined.retry !== undefined && { retry: joined.retry }),
           });
         const look = await lookAt(token, scope);
-        const perceived = await perceptions(token, scope);
+        const observed = await perceptions(token, scope);
         return {
           token,
           personaId: admitted.personaId,
           look,
-          perceived,
+          ...observed,
         };
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
@@ -417,7 +420,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     async look(token: string) {
       const scope = await scopeOf(token);
       const seen = await lookAt(token, scope);
-      return { ...seen, perceived: await perceptions(token, scope) };
+      return { ...seen, ...(await perceptions(token, scope)) };
     },
     async act(token: string, kind?: string, payload: Fields = {}) {
       const scope = await scopeOf(token);
@@ -715,17 +718,17 @@ export async function handleGuestMcpRequest(
           },
         );
       const after =
-        " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look and `perceived`: the world's text for what you perceived since your last call.";
+        " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
       tool(
         "shared_join",
-        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, the first look and `perceived` (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, the first look, `perceived` and `speech` (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
         { token: text },
         ({ token }) => shared.join(token),
         ["token"],
       );
       tool(
         "shared_look",
-        "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name), the typed actions accepted now, and `perceived`: what you perceived since your last call.",
+        "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name, kind), the typed actions accepted now, descriptions in `perceived` and quoted `speech` since your last call.",
         { token: text },
         ({ token }) => shared.look(token!),
       );

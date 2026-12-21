@@ -13,9 +13,13 @@ import {
 } from "@clockgrove/persistence";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
-import { isWorldGuest, worldAuthorization } from "./world-commands.js";
+import { isWorldGuest, publicVisitor, worldAuthorization } from "./world-commands.js";
 
-const verbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
+interface GuestSpeech {
+  readonly speaker: ReturnType<typeof publicVisitor>;
+  readonly kind: "say" | "emote" | "whisper";
+  readonly text: string;
+}
 
 /** The world's text for each perception, oldest first. */
 export async function readGuestPerceptions(
@@ -27,6 +31,7 @@ export async function readGuestPerceptions(
 ): Promise<{
   readonly version: 1;
   readonly perceived: readonly string[];
+  readonly speech: readonly GuestSpeech[];
 }> {
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || !isWorldGuest(context))
@@ -37,6 +42,7 @@ export async function readGuestPerceptions(
   const head = stored.coveredHeadSequence;
   const after = await guestScenePosition(client, authorization, place);
   const perceived: string[] = [];
+  const heard: GuestSpeech[] = [];
   if (after !== null && after < head) {
     const { frames } = await readScenePerceptions(
       client,
@@ -58,9 +64,14 @@ export async function readGuestPerceptions(
       if (frame.type !== "perception") continue;
       const speech = "speech" in frame ? frame.speech : undefined;
       if (speech === undefined) perceived.push(frame.description);
-      else perceived.push(`${speech.speakerPersonaId} ${verbs[speech.kind]}: ${speech.text}`);
+      else
+        heard.push({
+          speaker: publicVisitor(speech.speakerPersonaId),
+          kind: speech.kind,
+          text: speech.text,
+        });
     }
     await advanceGuestScenePosition(client, authorization, place, head);
   }
-  return { version: 1, perceived };
+  return { version: 1, perceived, speech: heard };
 }
