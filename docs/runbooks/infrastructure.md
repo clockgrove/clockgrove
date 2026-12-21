@@ -46,11 +46,11 @@ with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_
 secrets: inherit
 ```
 
-The latest Quality attempt must have passed for the pinned commit. Omit `artifact_id` to select that attempt's only unexpired `quality-evidence` artifact. If several qualify, supply the ID of the one to deploy. Admission refuses IDs from earlier attempts and the deploy downloads only the admitted ID.
+The pinned commit's latest Quality attempt must pass. Deployment downloads that attempt's sole unexpired `quality-evidence` artifact unless `artifact_id` selects among eligible artifacts.
 
-A caller's workflow token cannot read Clockgrove's runs: the world repository's secret `CLOCKGROVE_EVIDENCE_TOKEN`, reading `clockgrove/clockgrove`'s Actions runs and artifacts, fetches the candidate's evidence. It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A direct `pnpm world:deploy` by a credential holder is the intended path; to require approval, keep the environment's cloud and state credentials only in its approval-guarded GitHub environment.
+World workflow tokens cannot read Clockgrove's runs. Grant the world secret `CLOCKGROVE_EVIDENCE_TOKEN` read access to `clockgrove/clockgrove` Actions runs and artifacts. `scripts/ci/world-release.mjs` deploys only qualified candidates and records world `id`, pack version and Clockgrove commit in uploaded evidence. Credential holders deploy directly with `pnpm world:deploy`. To enforce approval, store cloud and state credentials exclusively in the protected GitHub environment.
 
-**Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and an optional `artifact_id`. Clockgrove has no `production` deployment.
+Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
 ### Private games
 
@@ -135,7 +135,7 @@ Follow these steps in order.
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
-8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and an optional `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+8. **First deploy.** [Cut a release candidate](release.md#release-candidates), [dispatch the deploy](#deploying-a-world) and approve it. Deployment finishes with `pnpm infra:plan` and `pnpm test:cloud` against the published world.
 
 ### When a deploy fails
 
