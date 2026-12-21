@@ -52,7 +52,7 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
           correlation_id,principal_id,'public_scene','test-offer',attribution,policy_versions,
           jsonb_build_object('kernelEvent','${JSON.stringify(kernelEvent)}'::jsonb),
           convert_to('{"schemaVersion":2}', 'UTF8')
-        FROM clockgrove.events WHERE space_id='beacon.hall'
+        FROM clockgrove.events WHERE space_id='beacon.gallery'
         ORDER BY partition_sequence DESC LIMIT 1;
         INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
           actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,
@@ -105,8 +105,8 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
         ).toBe("written");
       }
       expect(inputs).toEqual([
-        "episode: Food was offered at Larder. Pilot and Larder in Lighthouse hall.",
-        "episode: Pilot drops Hammer. A claw hammer with a worn ash handle. Hammer and Pilot in Lighthouse hall.",
+        "episode: Food was offered at Larder. Pilot and Larder in Chart gallery.",
+        "episode: Pilot drops Hammer. A claw hammer with a worn ash handle. Hammer and Pilot in Chart gallery.",
       ]);
     });
   });
