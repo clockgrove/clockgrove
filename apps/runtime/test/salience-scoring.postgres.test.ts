@@ -405,12 +405,12 @@ it("scores the table's unremembered perceptions, records the accepted score and 
         "fixture.keeper",
       ),
       perception(
-        "event:salience-taken-2",
-        "resource.transferred",
+        "event:salience-meal",
+        "resource.consumed",
         "explicit-subscriber",
         "full",
         "fixture.companion",
-        "fixture.keeper",
+        "fixture.dish",
       ),
     ]);
     const later = fresh.salienceCandidates as readonly SalienceScoringCandidate[];
@@ -466,6 +466,28 @@ it("scores the table's unremembered perceptions, records the accepted score and 
         { status: "over-budget", detail: "calls", episodeId: null },
       ],
     });
+    const perceptionId = perceptionIdOf("event:salience-meal", PERCEIVER);
+    const expectedFallback = {
+      requestId: sha256Hex(canonicalBytes(["episode-salience", worldId, timelineId, perceptionId])),
+      perceptionId,
+      status: "over-budget",
+      score: null,
+      confidenceBp: null,
+      detail: "calls",
+      episodeId: null,
+    };
+    const evidence = await connected(async (client) =>
+      (await privateArtifacts(client)).get(cognition, {
+        ...scope,
+        spaceId,
+        artifactId: decodeOpaqueId(
+          `salience:${sha256Hex(canonicalBytes([scope, expectedFallback]))}`,
+          "ArtifactId",
+        ),
+      }),
+    );
+    expect(evidence.ref.privacyClass).toBe("private_cognition");
+    expect(JSON.parse(new TextDecoder().decode(evidence.bytes))).toEqual(expectedFallback);
     expect(
       await fallback({ SALIENCE_SCORING_CONFIG: config({ maxBatchMicrousd: 0 }) }, [
         answer("score:9"),

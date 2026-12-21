@@ -6,6 +6,7 @@ import {
   salienceScoringContext,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
@@ -130,7 +131,7 @@ export async function recordSalienceScores(
     now,
   });
   // Hold no PostgreSQL transaction or connection while awaiting a model response.
-  return runSalienceScoring(
+  const results = await runSalienceScoring(
     prepared.subjects,
     policy,
     (subject) => {
@@ -173,4 +174,26 @@ export async function recordSalienceScores(
       );
     },
   );
+  const fallbacks = results.filter((result) => result.episodeId === null);
+  if (fallbacks.length > 0) {
+    await withClient(async (client) => {
+      const artifacts = await privateArtifacts(client);
+      for (const result of fallbacks) {
+        // A call-limit fallback never reaches the gateway's decision evidence writer.
+        await artifacts.put(cognition, {
+          ...partition,
+          spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+          artifactId: decodeOpaqueId(
+            `salience:${sha256Hex(canonicalBytes([partition, result]))}`,
+            "ArtifactId",
+          ),
+          bytes: new TextEncoder().encode(JSON.stringify(result)),
+          mediaType: "application/json",
+          privacyClass: "private_cognition",
+          retentionClass: "durable",
+        });
+      }
+    });
+  }
+  return results;
 }

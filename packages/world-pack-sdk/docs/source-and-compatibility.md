@@ -71,43 +71,47 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
-**Perception policy** (schema version 1) declares which actors have cognition and how they perceive:
+**Perception policy** (schema version 1)
 
-- `actors`: a nonempty list of unique pack actor ids;
-- `modality`: the default, one of `sight`, `sound`, `smell`, `touch`, `social`, `system`,
-  `interpreted`;
-- `modalities`: event type to modality, possibly empty;
-- `policy`: an audience resolver policy, `version` 3, with `modalities`, `occlusions`, `attention`,
+- `actors` lists unique cognitive pack actors (nonempty).
+- `modality` defaults events to `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted`.
+- `modalities` maps event types to overrides (possibly empty).
+- `policy` requires audience resolver `version` 3, `modalities`, `occlusions`, `attention`,
   `access`, `subscribers` and `viewers`.
+- Optional `resourceModalities` lists unique senses (nonempty), e.g. `["smell", "sight"]`.
+  Any listed sense granting full detail at decision time adds food or water candidates beyond
+  utility `perceptionRange` without creating memories. Ranges come from `policy.modalities`.
+  Weather, occlusion, attention and access still apply. Omission preserves ordinary decisions.
 
-A wrong member set, schema version, unknown actor or bad modality is `INVALID_POLICY` at its path.
-So is a resolver policy that is not version 3, or that names a non-actor observer in `occlusions`,
-`attention`, `access` or `subscribers`. These checks are structural; the kernel resolver validates
-the policy in depth at use.
+With learning enabled, witnessing `resource.consumed` in full can make the remembered holder
+a later target. The [salience model](../../kernel/docs/salience.md) judges observations the table
+drops. Fallback keeps the table result.
 
-**Belief policy** (schema version 1) sets how actors learn beliefs from episodes:
+Invalid fields, versions, actors or modalities yield `INVALID_POLICY` at their path.
+Observers in `occlusions`, `attention`, `access` and `subscribers` must be pack actors.
+The kernel validates deeper resolver semantics at use.
 
-- `learning`: `on` or `off` for the whole world;
-- `optOutActors`: sorted, unique pack actor ids whose learning is off;
-- `initialConfidence`, `testimonyConfidence`, `reinforcement`, `weakening`, `contradictedBelow`, `episodeMemoryValue`,
-  `assumedFreshness`: integer basis points, 0 to 10000.
+**Belief policy** (schema version 1)
 
-A wrong member set, schema version or learning value, a bad actor list or an out-of-range number is
-`INVALID_POLICY` at its path.
+- `learning` sets world-wide `on` or `off`.
+- `optOutActors` lists exempt pack actor ids, sorted and unique.
+- `initialConfidence`, `testimonyConfidence`, `reinforcement`, `weakening`, `contradictedBelow`,
+  `episodeMemoryValue` and `assumedFreshness` take integer basis points, 0 to 10000.
 
-**Relationship policy** (schema version 1) sets how actors form relationships:
+Invalid fields, version, learning mode, actors or numbers yield `INVALID_POLICY` at their path.
 
-- `relationships`: `on` or `off` for the whole world;
-- `optOutActors`: sorted, unique pack actor ids whose relationships are off;
-- `decayIntervalMs`: a positive safe integer of simulation milliseconds;
-- `types`: exactly `trust`, `affection`, `familiarity` and `fear`, each exactly an integer `cap`
-  and `decay`, 0 to 10000;
-- `evidence`: exactly `presence` and `harm`, each exactly the four types with an integer delta,
-  -10000 to 10000.
+**Relationship policy** (schema version 1)
 
-An unknown or missing member is `UNKNOWN_FIELD` or `MISSING_FIELD`. A wrong schema version or
-relationships value, a bad actor list, a nonpositive interval or an out-of-range number is
-`INVALID_POLICY` at its path.
+- `relationships` sets world-wide `on` or `off`.
+- `optOutActors` lists exempt pack actor ids, sorted and unique.
+- `decayIntervalMs` takes positive safe integer simulation milliseconds.
+- `types` requires exactly `trust`, `affection`, `familiarity` and `fear`, each with only integer
+  `cap` and `decay`, 0 to 10000.
+- `evidence` requires exactly `presence` and `harm`, each mapping exactly those four types
+  to integer deltas from -10000 to 10000.
+
+Extra or missing fields yield `UNKNOWN_FIELD` or `MISSING_FIELD` respectively.
+Invalid version, mode, actors, interval or numbers yield `INVALID_POLICY` at their path.
 
 ## Size limits
 

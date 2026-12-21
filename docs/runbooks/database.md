@@ -2,11 +2,16 @@
 
 PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes, snapshots and artifact references are never authorities.
 
-## Schema changes before 1.0
+## Schema upgrades
 
-The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
+Update [db/schema](../../db/schema) in dependency order. Add data-preserving `db/migrations/N.sql`. Append `{"baseline":"…","upgrade":"…"}` to `db/migrations/releases.json` at index N using these SHA-256 digests (upgrade null at zero).
 
-Before 1.0, edit the owning baseline file; recreate deployed databases. A `staging` or [`disposableData`](infrastructure.md#disposable-data) deploy does it itself, wiping the data; others refuse. A world whose players keep data must not use the mark. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
+```bash
+(export LC_ALL=C; for f in db/schema/*.sql; do printf '%s\0' "${f##*/}"; cat "$f"; done) | sha256sum
+sha256sum "db/migrations/$N.sql"
+```
+
+`pnpm check` requires Git history (`origin/main` or set `CONTRACT_BASE_COMMIT`), verifies digests, freezes released entries and parses at least one PostgreSQL statement per upgrade without executing SQL.
 
 ## Local prerequisites and isolation
 
@@ -64,13 +69,9 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
-`applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema:
+[`applyMigrations`](../../scripts/database/lib.mjs) checks pgvector availability, creates and verifies `vector` as admin, then applies `db/schema/*.sql` alphabetically in one `psql` transaction as `clockgrove_migrator`. Matching schemas stay. Only staging and [disposable](infrastructure.md#disposable-data) environments recreate mismatched schemas, losing all data. Others refuse.
 
-1. checks pgvector’s version and rejects existing `clockgrove` schemas;
-2. creates the `vector` extension as the admin and verifies its installed version;
-3. applies every `db/schema/*.sql` file in name order in one `psql` transaction as `clockgrove_migrator`. Failures roll back everything.
-
-`pnpm db:migrate` (`scripts/database/migrate.mjs`, also used by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` all go through it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
+Deploy, `pnpm db:verify`, `pnpm test:db` and [`pnpm db:migrate`](../../scripts/database/migrate.mjs) share this path. Supply administrative `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER` for migration. No embedded credentials.
 
 Query-facing tables are declared in `packages/persistence/src/schema.ts`. The SQL baseline owns extensions, constraints, triggers, grants and RLS.
 

@@ -7,14 +7,14 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | Field | Value |
 | --- | --- |
 | `schemaVersion`, `scorer`, `scorerVersion` | `1`, `"clockgrove.routine-utility"`, `1` |
-| `thirstWeight`, `expectationWeight`, `travelWeight` | basis points, 0 to 10000 |
-| `scaleExpectationByNeed` | optional boolean, defaults to false |
+| `thirstWeight`, `expectationWeight`, `travelWeight` | 0–10000 basis points |
+| `scaleExpectationByNeed` | optional boolean, default false |
 | `unitsPerSecond` | positive fixed-point bigint |
 | `perceptionRange` | non-negative fixed-point bigint |
 | `biteQuantity` | positive safe integer |
-| `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1 to 10000 |
+| `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1–10000 |
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
-| `decisionPoints` | optional scope and trigger for a live selection ([domain contract](../../domain/docs/utility.md#decision-points)) |
+| `decisionPoints` | optional live-selection scope and trigger ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
 ## Cognition inputs
 
@@ -42,6 +42,9 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
+Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
+and water detection for this decision only. One local sense must provide full detail
+under the audience policy, regardless of subscriptions.
 With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
 discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
@@ -77,7 +80,7 @@ Features (bigints):
 | `uncomfortable` | 10000 or 0 |
 | `U` | 10000 when comfortable, else `20000 - health` |
 | `travelMs` (targeted action) | planned travel time |
-| `perceived` (targeted action) | 10000 when within `perceptionRange`, else 0 |
+| `perceived` (targeted action) | 10000 within `perceptionRange` or detected by a resource sense, else 0 |
 | `remembered` (targeted action) | 10000 when an effective entry for the target is a `memory`, else 0 |
 | `expectation` (targeted action) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
@@ -103,7 +106,7 @@ Personality traces `preferences`/`aversions`: matching target IDs contribute 100
 Without Personality, omit both inputs; they contribute 0.
 
 First applicable exclusion: `outside-current-space-or-frame`,
-`not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
+`not-perceived` (undetected and no effective entry), `believed-unavailable` (unseen food whose
 belief is contradicted, with no effective belief), `unavailable` (quantity 0), `no-rain-protection`,
 `unreachable` (no plan). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
@@ -115,23 +118,21 @@ rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` r
 Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (the world's belief policy
 learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets sharing actor space/frame.
 
-- **Believed**: an effective entry of kind `belief` (scripted or learned) names the target.
-  `freshness` and `need` use `assumedFreshness`. Omit `unavailable`: quantity is unknown.
-  Other exclusions and ref recording apply.
-- **Disbelieved**: no effective belief, but a `contradicted` entry for actor and target is effective.
-  `freshness` is `assumedFreshness` and the candidate is excluded as `believed-unavailable` (still
-  `not-perceived` when it has no effective entry at all). The contradicted refs join `beliefRefs`.
-- **Neither**, a perceived target, water, shelter, or judgement off: the rules above, unchanged.
+- **Believed.** An effective scripted/learned `belief` names the target. Use `assumedFreshness`
+  for `freshness` and `need`. Unknown quantity prevents `unavailable`. Keep other exclusions and refs.
+- **Disbelieved.** An effective actor-target `contradicted` entry without effective belief sets
+  `freshness` to `assumedFreshness`. Exclude as `believed-unavailable` (`not-perceived` without
+  any effective entry). Include contradicted refs in `beliefRefs`.
+- Otherwise (including perceived targets, water, shelter or disabled judgement), apply ordinary rules.
 
-**Trace.** `DecisionTrace` fields:
+**`DecisionTrace` fields**
 
-- `policyVersion` is `<policy.version>/clockgrove.routine-utility@1`;
-- every candidate carries its features, score and exclusion;
-- `perceptionRefs` are `perceived:<objectId>@<time>`;
-- `beliefRefs` and `memoryRefs` are the sorted effective refs;
-- `randomDraws` records repertoire choice and timing draws; otherwise empty;
-- `outcomeLinks` are `plan:<objectId>@<time>`, plus the movement id when a plan starts, replans or
-  completes at once.
+- `policyVersion` = `<policy.version>/clockgrove.routine-utility@1`
+- Per candidate, features, score and exclusion
+- `perceptionRefs` = `perceived:<objectId>@<time>`
+- `beliefRefs`, `memoryRefs` contain sorted effective refs
+- `randomDraws` contains repertoire choice and timing draws or stays empty
+- `outcomeLinks` contains `plan:<objectId>@<time>` plus movement ID on start, replan or immediate completion
 
 ## Planning requests
 
