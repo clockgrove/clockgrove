@@ -156,22 +156,20 @@ Exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints use
 | `wellbeing`, `utility`, `lifecycle` | [wellbeing](../../domain/docs/wellbeing.md), [utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md) |
 | `surfaces` | [surface authoring](#surface-authoring) |
 
-Genesis checks that a yielding plant has a food holder.
+Genesis requires food holders for yielding plants.
 
 ### Declared world processes
 
-`processes` is an ordered list of at most 64 off-screen processes: `{id, principalId, firstAtMs,
+`processes` lists up to 64 ordered off-screen processes: `{id, principalId, firstAtMs,
 periodMs, command: {type: "resource.transfer", payload}}`.
 
-- The payload is the ordinary `resource.transfer` payload with `schemaVersion: 1`; it debits an
-  existing holder. No process can offer new inventory.
+- Standard `resource.transfer` payloads (`schemaVersion: 1`) debit existing holders, never creating inventory.
 - `firstAtMs` and `periodMs` are positive bigint milliseconds, at most 2^53.
 - Ids are unique, 1–512 characters without outer whitespace. `principalId` is a validated principal.
 - Unknown fields, unsupported commands and malformed payloads are `INVALID_POLICY` at their path.
 
-Genesis seeds `{processId, nextAt}` at the first cadence instant at or after the world epoch,
-including the epoch itself. Each attempt and its refusal or transfer are journaled under the
-declared principal ([kernel ecology](../../kernel/docs/ecology.md)).
+Genesis seeds `{processId, nextAt}` at the first cadence instant on or after the world epoch.
+Each attempt and its refusal or transfer are journaled under the declared principal ([kernel ecology](../../kernel/docs/ecology.md)).
 
 ### Surface authoring
 
@@ -223,7 +221,7 @@ declared finite boundary imports ([domain ecology](../../domain/docs/ecology.md)
 
 ### Boundary exchange authoring
 
-`boundaryExchanges` is an ordered list of at most 64 off-map sources and sinks:
+`boundaryExchanges` lists up to 64 ordered off-map sources and sinks:
 
 ```json
 {
@@ -240,6 +238,14 @@ takes the boundary id, actor id, carried holder id, resource kind, `import` or `
 positive quantity. It journals the trip atomically. Omit the list for a tight world. See
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges) and
 [kernel containment](../../kernel/docs/containment.md#finite-boundary-trips).
+
+### Routine utility
+
+In `policy.utility` (`clockgrove.routine-utility`), `"scaleExpectationByNeed": true` changes only
+the [expectation term](../../kernel/docs/utility-decisions.md) from `expectation*expectationWeight`
+(default, `false`) to `floor(expectation*expectationWeight*needBps/10000)`. Use raw hunger for food,
+thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need removes the bonus.
+10000 preserves it.
 
 ### Routine repertoire
 
