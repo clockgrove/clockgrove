@@ -125,8 +125,12 @@ it("records isolated guest cave runs through the installed CLI and fails when no
       calls: 0,
       knownCostMicrousd: 0,
       unknownCalls: 0,
+      lowerBound: false,
       inputTokens: 0,
       outputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      reasoningTokens: 0,
     };
     const gameIds = [record.calls[0].answer.gameId];
     if (!record.won) {
