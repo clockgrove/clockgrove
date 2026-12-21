@@ -456,6 +456,7 @@ it("previews the next pointer after a committed nudge without changing the journ
   expect(await record(world, player, "hint", {})).toMatchObject({ hint: { level: "nudge" } });
   const before = await record(world, player);
   expect((await player.call("hint", { gameId, token })).value).toEqual({
+    assists: true,
     hint: { level: "pointer", text: "What can you feel?" },
   });
   expect(await record(world, player)).toEqual(before);
