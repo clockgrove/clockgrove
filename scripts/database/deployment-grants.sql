@@ -18,7 +18,7 @@ BEGIN
   END IF;
   -- An existing restricted role must be one this role created: no role membership, administered
   -- by this role. A Neon API role fails here, by name, before anything changes.
-  FOREACH restricted IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets','clockgrove_research_executor'] LOOP
+  FOREACH restricted IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets','clockgrove_research_executor'] LOOP
     CONTINUE WHEN NOT fixture AND restricted = 'clockgrove_research_executor';
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = restricted);
     SELECT string_agg(parent.rolname, ', ' ORDER BY parent.rolname) INTO parents
@@ -44,7 +44,7 @@ $preconditions$;
 SELECT pg_temp.check_existing_roles(:{?password_researchExecutor});
 
 SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', restricted)
-  FROM unnest(ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets']) AS restricted
+  FROM unnest(ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets']) AS restricted
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = restricted)
 \gexec
 
@@ -95,6 +95,7 @@ SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_support' :password_support
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_backup' :password_backup \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_management_reader' :password_management \g
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_world_reader' :password_worldAuthorization \g
+SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_guest_admission' :password_guestAdmission \g
 \if :{?password_researchExecutor}
 SELECT 'CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT'
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='clockgrove_research_executor')
@@ -122,7 +123,7 @@ BEGIN
               FROM pg_auth_members membership JOIN pg_roles parent ON parent.oid = membership.roleid
              WHERE membership.member = role.oid) AS parents
       FROM pg_roles role
-     WHERE role.rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_mcp_secrets')
+     WHERE role.rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')
         OR (provider_login AND role.rolname='clockgrove_research_executor')
   LOOP
     IF restricted.parents IS NOT NULL THEN

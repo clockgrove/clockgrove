@@ -88,6 +88,7 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
+  PostgreSqlGuestAdmission,
   PostgreSqlIngestionStore,
   PostgreSqlInspectorAudit,
   PostgreSqlJournal,
@@ -1678,6 +1679,11 @@ export interface RuntimeEnvironment {
   readonly RESEARCH_EXECUTOR_DATABASE_URL?: string;
   readonly MCP_CREDENTIAL_KEY?: string;
   readonly MANAGEMENT_DATABASE_URL?: string;
+  /**
+   * The `clockgrove_guest_admission` connection, beside the Management reader's storage: it only
+   * admits shared-play guests (`admit_world_guest`). Absent, guests never join a shared space.
+   */
+  readonly GUEST_ADMISSION_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
   /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
   readonly RUNTIME_ORIGIN?: string;
@@ -2445,6 +2451,37 @@ function composeOwnedMcpOperator(
   });
 }
 
+const GUEST_ADMISSION_ROLE = "clockgrove_guest_admission";
+
+/**
+ * Guest admission over its own role's connection, on the Management reader's storage and, deployed,
+ * its direct verified transport; with no such connection there is none, and guests are refused.
+ */
+function guestAdmission(
+  connection: string | undefined,
+  management: URL,
+  deployed: boolean,
+): Pick<IdentityLinkPort, "admitGuest"> {
+  if (connection === undefined) return {};
+  assertReaderConnection(connection, GUEST_ADMISSION_ROLE);
+  const storage = new URL(connection);
+  if (
+    storage.hostname !== management.hostname ||
+    storage.port !== management.port ||
+    storage.pathname !== management.pathname ||
+    storage.searchParams.get("host") !== management.searchParams.get("host") ||
+    (deployed &&
+      (storage.searchParams.get("sslmode") !== "verify-full" || storage.searchParams.has("host")))
+  )
+    throw new IdentityConfigurationError("mismatched authority storage");
+  return {
+    admitGuest: (issuer, subject, scope) =>
+      authenticationRead(connection, GUEST_ADMISSION_ROLE, (client) =>
+        new PostgreSqlGuestAdmission(client).admitGuest(issuer, subject, scope),
+      ),
+  };
+}
+
 /** Scalar bindings only; generated credentials use distinct least-privilege roles. */
 function defaultRuntimeComposition(
   env: RuntimeEnvironment,
@@ -2551,9 +2588,16 @@ function defaultRuntimeComposition(
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
-      admitGuest: (issuer, subject, scope) =>
-        management((reader) => reader.admitGuest(issuer, subject, scope)),
     };
+    try {
+      // A bad guest connection turns off guest admission only, never identity linking.
+      identityLinking = {
+        ...identityLinking,
+        ...guestAdmission(env.GUEST_ADMISSION_DATABASE_URL, managementStorage, deployed),
+      };
+    } catch (error) {
+      reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
+    }
   } catch (error) {
     // Invalid configuration leaves no identity links, so every token is refused: say why.
     reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);

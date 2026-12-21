@@ -511,7 +511,14 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
-  const finish = (spaceId: SpaceId) => ({ cursor, start: { cursor, spaceId, state }, frames });
+  // A shared guest's read (`after`) also reports its own acts, from the journal, as its outcome.
+  const acts: string[] = [];
+  const finish = (spaceId: SpaceId) => ({
+    cursor,
+    start: { cursor, spaceId, state },
+    frames,
+    ...(request.after !== undefined && { acts }),
+  });
   const requested = request.after === undefined ? request.cursor : position(request.after);
   if (!requested || requested === cursor) return finish(await anchorAt(head));
   const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
@@ -543,7 +550,9 @@ export async function readScenePerceptions(
     (sequence, simulationTime, change, spaceId) => {
       // Public replay may have a gap, but these hearings already belong to this listener.
       // One extra record tells the socket to resume after the page is acknowledged.
-      if (sequence <= previous || hearings.length > SCENE_FEED_WINDOW) return;
+      // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
+      if (sequence <= previous) return;
+      if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) return;
       const why = ` Why? ${change.act} (${change.cause}).`;
       const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
       const available = 4096 - suffix.length;
@@ -597,6 +606,21 @@ export async function readScenePerceptions(
       const { kind, text } = speech;
       const speakerPersonaId = event.attribution.personaId;
       if (
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        speakerPersonaId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId
+      ) {
+        acts.push(
+          speech.kind === "whisper"
+            ? `You whispered to ${speech.recipientPersonaId}: ${text}`
+            : speech.kind === "emote"
+              ? `You ${text}`
+              : `You said: ${text}`,
+        );
+        continue;
+      }
+      if (
         !speakerPersonaId ||
         !visitorSpeechAt(speech, spaceId, { principalId, personaId, worldMembershipId })
       )
@@ -629,8 +653,13 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
-      )
+      ) {
         spaceId = decodeVisitorTransition(event).spaceId;
+        if (request.after !== undefined) {
+          const place = visitors?.spaces.find(({ id }) => id === spaceId);
+          acts.push(`You arrive in ${place?.name ?? spaceId}.`);
+        }
+      }
       continue;
     }
     if (!policy) continue;

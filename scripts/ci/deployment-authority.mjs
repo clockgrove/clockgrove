@@ -554,6 +554,7 @@ export function roleConnections(credentials, config) {
     ["migrations", "MIGRATION_DATABASE_URL"],
     ["management", "MANAGEMENT_DATABASE_URL"],
     ["worldAuthorization", "WORLD_AUTHORIZATION_DATABASE_URL"],
+    ["guestAdmission", "GUEST_ADMISSION_DATABASE_URL"],
     ...(config.resources.database.roles.mcpSecrets
       ? [
           ["mcpSecrets", "MCP_SECRETS_DATABASE_URL"],

@@ -280,6 +280,34 @@ it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
   }
 });
 
+it("admits guests only over the guest admission role's own connection", () => {
+  const env = {
+    ...identityEnvironment("staging"),
+    HYPERDRIVE: { connectionString: placeholderBinding() },
+  };
+  const composed = (overrides: object) =>
+    native.composeRuntime({ ...env, ...overrides } as unknown as native.RuntimeEnvironment);
+  // Without its connection the Management reader links identities but admits no guest.
+  const without = composed({});
+  expect(without.identityLinking?.linkIdentity).toBeTypeOf("function");
+  expect(without.identityLinking?.admitGuest).toBeUndefined();
+  expect(
+    composed({ GUEST_ADMISSION_DATABASE_URL: direct("clockgrove_guest_admission") }).identityLinking
+      ?.admitGuest,
+  ).toBeTypeOf("function");
+  for (const refused of [
+    direct("clockgrove_management_reader"),
+    direct("clockgrove_guest_admission", "another_database"),
+    postgresUrl("elsewhere.example.test/world?sslmode=verify-full", "clockgrove_guest_admission"),
+    postgresUrl("authority.example.test/world?sslmode=require", "clockgrove_guest_admission"),
+  ]) {
+    const linking = composed({ GUEST_ADMISSION_DATABASE_URL: refused }).identityLinking;
+    expect(linking?.admitGuest).toBeUndefined();
+    // A bad guest connection turns off guest admission only.
+    expect(linking?.linkIdentity).toBeTypeOf("function");
+  }
+});
+
 it("holds a local or ci canonical connection to the runtime role on the authority's database", () => {
   for (const environment of ["local", "ci"]) {
     const env = identityEnvironment(environment);

@@ -172,13 +172,17 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
   const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
     required("runtime", path, token, { version: 1, ...scope, ...extra });
 
-  /** The world's text for what this guest perceived since its last call; the place is the server's. */
-  async function perceived(token: string, scope: Fields) {
+  /**
+   * The world's text for what this guest perceived since its last call, and for its own acts since
+   * then as the journal recorded them (`acted`); the place is the server's.
+   */
+  async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
-    return Array.isArray(read.perceived) ? read.perceived.map(String) : [];
+    const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+    return { perceived: strings(read.perceived), acted: strings(read.acted) };
   }
 
-  async function look(token: string, scope: Fields) {
+  async function lookAt(token: string, scope: Fields) {
     const seen = await observe("/v1/runtime/visitors/look", token, scope);
     const exits = list(seen.exits);
     const people = list(seen.people).map(({ id, name }) => ({ id, name }));
@@ -290,19 +294,24 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     if (refused !== undefined) throw new SharedRefusal({ ok: false, ...refused });
   }
 
-  /** The world's own words for what the guest just did, beside the receipt. */
-  function told(outcome: Fields, kind: string | undefined, payload: Fields, seen: Fields) {
-    if (outcome.status !== "committed") return outcome;
-    const place = message(seen.place);
-    const text =
-      kind === "say"
-        ? `You said: ${String(payload.text)}`
-        : kind === "whisper"
-          ? `You whispered to ${String(message(payload.recipient)?.personaId)}: ${String(payload.text)}`
-          : kind === "move"
-            ? `You go ${String(payload.exit)} to ${String(place?.name)}. ${String(place?.description)}`
-            : undefined;
-    return text === undefined ? outcome : { ...outcome, text };
+  /**
+   * The outcome, with the world's words for the guest's own acts the journal recorded (`text`), the
+   * new look and what it perceived. A failed observation never loses a decided or pending outcome
+   * (a pending one's `retry` above all): it is reported beside it as `unobserved`.
+   */
+  async function observed(token: string, scope: Fields, outcome: Fields) {
+    try {
+      const look = await lookAt(token, scope);
+      const { perceived, acted } = await perceptions(token, scope);
+      const text = outcome.status === "committed" && acted.length ? { text: acted.join(" ") } : {};
+      return { outcome: { ...outcome, ...text }, look, perceived };
+    } catch (error) {
+      return {
+        outcome,
+        unobserved:
+          error instanceof SharedRefusal ? error.body : { ok: false, error: "observation_failed" },
+      };
+    }
   }
 
   return {
@@ -334,8 +343,8 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
             ...(joined.retry !== undefined && { retry: joined.retry }),
           });
         // Later calls report only what happens after joining.
-        await perceived(token, scope);
-        return { token, personaId: admitted.personaId, look: await look(token, scope) };
+        await perceptions(token, scope);
+        return { token, personaId: admitted.personaId, look: await lookAt(token, scope) };
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
         throw error;
@@ -343,12 +352,13 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     },
     async look(token: string) {
       const scope = await scopeOf(token);
-      return { ...(await look(token, scope)), perceived: await perceived(token, scope) };
+      const seen = await lookAt(token, scope);
+      return { ...seen, perceived: (await perceptions(token, scope)).perceived };
     },
     async act(token: string, kind?: string, payload: Fields = {}) {
       const scope = await scopeOf(token);
       if (kind === "whisper") {
-        const present = ids((await look(token, scope)).people);
+        const present = ids((await lookAt(token, scope)).people);
         if (!present.has(payload.personId))
           throw new SharedRefusal({
             ok: false,
@@ -372,12 +382,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
           : kind
             ? await command(token, scope, kind, payload)
             : { status: "waited" };
-      const seen = await look(token, scope);
-      return {
-        outcome: told(outcome, kind, payload, seen),
-        look: seen,
-        perceived: await perceived(token, scope),
-      };
+      return observed(token, scope, outcome);
     },
     /** Resubmits a pending command's exact bytes; the runtime answers a decided one from its receipt. */
     async retry(token: string, retry: string) {
@@ -390,9 +395,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
       } catch {
         throw new SharedRefusal({ ok: false, status: 422, error: "invalid-retry" });
       }
-      const outcome = await submit(token, bytes);
-      const seen = await look(token, scope);
-      return { outcome, look: seen, perceived: await perceived(token, scope) };
+      return observed(token, scope, await submit(token, bytes));
     },
   };
 }

@@ -92,6 +92,7 @@ const manifestShape = z.strictObject({
           backup: z.literal("clockgrove_backup"),
           management: z.literal("clockgrove_management_reader"),
           worldAuthorization: z.literal("clockgrove_world_reader"),
+          guestAdmission: z.literal("clockgrove_guest_admission"),
           mcpSecrets: z.literal("clockgrove_mcp_secrets").optional(),
           researchExecutor: z.literal("clockgrove_research_executor").optional(),
         }),

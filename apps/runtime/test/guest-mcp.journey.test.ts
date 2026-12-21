@@ -3,12 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
+import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
 
 const DARKNESS = {
@@ -383,3 +385,94 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   expect((await other.look()).value).toEqual(otherBefore);
   await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);
+
+// Shared play's command recovery, against a runtime that leaves commands unanswered.
+const WORLD = "https://world.example";
+const SCOPE = { tenantId: "tenant-1", worldId: "world-1", timelineId: "timeline-1", spaceId: "s" };
+
+/**
+ * A world whose runtime answers each command with the next status in `commands` (a 5xx as the
+ * runtime's owner timeout does, then its receipt) and each perceptions read with `perceptions`.
+ */
+function sharedWorld(commands: number[], perceptions: number[]) {
+  const submitted: string[] = [];
+  const guest: GuestMcp = {
+    ownOrigin: WORLD,
+    games: async () => Response.json({ scope: SCOPE }),
+    runtime: async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/v1/runtime/visitors/context")
+        return Response.json({
+          personaId: "persona-guest-0123456789abcdef",
+          worldMembershipId: "membership-guest-1",
+          routingEpoch: "1",
+          authorityEpoch: "1",
+          partitionRevision: "4",
+        });
+      if (path === "/v1/runtime/commands") {
+        submitted.push(await request.text());
+        const status = commands.shift() ?? 200;
+        if (status >= 500) return Response.json({ error: "owner_mailbox_timeout" }, { status });
+        return Response.json(
+          encodeCanonicalNode({ value: { status: "committed", visitorSpaceId: "beacon.hall" } }),
+        );
+      }
+      if (path === "/v1/runtime/visitors/look")
+        return Response.json({ spaceId: "beacon.hall", name: "Lighthouse hall", exits: [] });
+      const status = perceptions.shift() ?? 200;
+      if (status >= 500) return Response.json({ error: "database_unavailable" }, { status });
+      return Response.json({ version: 1, perceived: [], acted: ["You said: Hello."] });
+    },
+  };
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const answer = await handleGuestMcpRequest(
+      new Request(`${WORLD}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }),
+      guest,
+    );
+    if (!(answer instanceof Response)) throw new Error("handed back");
+    const { result } = (await answer.json()) as { result: { content: { text: string }[] } };
+    return JSON.parse(result.content[0]!.text) as Record<string, any>;
+  };
+  return { submitted, call };
+}
+
+it("keeps an unanswered command's identity so asking again never applies it twice", async () => {
+  const { submitted, call } = sharedWorld([503, 503, 503, 200], []);
+  const said = await call("shared_say", { token: "guest-token", text: "Hello." });
+  // Three attempts of the very same bytes (one command id, one envelope), then pending, not refused.
+  expect(submitted).toHaveLength(3);
+  expect(new Set(submitted).size).toBe(1);
+  expect(said.outcome).toMatchObject({ status: "pending", code: "owner_mailbox_timeout" });
+  const again = await call("shared_retry", { token: "guest-token", retry: said.outcome.retry });
+  expect(submitted).toHaveLength(4);
+  expect(submitted[3]).toBe(submitted[0]);
+  expect(again.outcome).toEqual({
+    status: "committed",
+    placeId: "beacon.hall",
+    text: "You said: Hello.",
+  });
+});
+
+it("returns a command's outcome even when the observation after it fails", async () => {
+  const pending = sharedWorld([503, 503, 503], [503]);
+  const said = await pending.call("shared_say", { token: "guest-token", text: "Hello." });
+  expect(said.outcome).toMatchObject({ status: "pending", retry: expect.any(String) });
+  expect(said.unobserved).toMatchObject({ status: 503, error: "database_unavailable" });
+
+  const committed = sharedWorld([200], [503]);
+  const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
+  expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
+  expect(done.unobserved).toMatchObject({ status: 503 });
+});

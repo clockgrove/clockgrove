@@ -37,6 +37,7 @@
         "backup": "clockgrove_backup",
         "management": "clockgrove_management_reader",
         "worldAuthorization": "clockgrove_world_reader",
+        "guestAdmission": "clockgrove_guest_admission",
         "mcpSecrets": "clockgrove_mcp_secrets",
         "researchExecutor": "clockgrove_research_executor"
       },

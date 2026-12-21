@@ -516,6 +516,7 @@ END;
 $$;
 
 GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_management_reader;
+GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_guest_admission;
 
 REVOKE ALL ON FUNCTION clockgrove.inspector_access_admitted() FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.inspector_access_admitted() TO clockgrove_runtime;
@@ -541,7 +542,7 @@ REVOKE ALL ON FUNCTION clockgrove_management.link_identity(link_issuer text, lin
 GRANT ALL ON FUNCTION clockgrove_management.link_identity(link_issuer text, link_subject text, link_principal_id text, link_external_identity_id text, linker_issuer text, linker_subject text) TO clockgrove_management_reader;
 
 REVOKE ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) TO clockgrove_management_reader;
+GRANT ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) TO clockgrove_guest_admission;
 
 GRANT SELECT ON TABLE clockgrove_management.identity_links TO clockgrove_management_reader;
 

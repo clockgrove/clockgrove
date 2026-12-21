@@ -39,6 +39,8 @@ export interface SceneFeedResult {
   readonly cursor?: string;
   readonly start?: SceneFeedStart;
   readonly disabled?: true;
+  /** A shared guest's read (`after`): its own acts in the world's words, oldest first. */
+  readonly acts?: readonly string[];
   readonly frames: readonly (ScenePerception | ScenePerceptionGap | SceneSpaceDescription)[];
 }
 

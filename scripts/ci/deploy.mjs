@@ -196,7 +196,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
  * @param {string} signingSecret
- * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, GUEST_ADMISSION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
@@ -233,6 +233,7 @@ export function workerSecrets(
         }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
+    GUEST_ADMISSION_DATABASE_URL: connections.GUEST_ADMISSION_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
     ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
     // Without it, private conversations answer 503 conversation_unavailable.
@@ -824,6 +825,7 @@ export async function deployDatabase({
   for (const [name, role] of [
     ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
     ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
+    ["GUEST_ADMISSION_DATABASE_URL", "clockgrove_guest_admission"],
     ...(fixture
       ? [
           ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],

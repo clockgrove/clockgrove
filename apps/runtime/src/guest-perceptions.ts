@@ -19,14 +19,21 @@ import { isGuestPersona, worldAuthorization } from "./world-commands.js";
 
 const verbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
 
-/** The world's text for each perception, oldest first; the guest's own speech is its own outcome. */
+/**
+ * The world's text for each perception, oldest first, and the guest's own acts (`acted`: its speech
+ * and arrivals, as the journal recorded them), which the guest's MCP call answers as its outcome.
+ */
 export async function readGuestPerceptions(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
   artifacts: ArtifactStore | undefined,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-): Promise<{ readonly version: 1; readonly perceived: readonly string[] }> {
+): Promise<{
+  readonly version: 1;
+  readonly perceived: readonly string[];
+  readonly acted: readonly string[];
+}> {
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || !isGuestPersona(personaId))
     throw new AuthorizationRefusedError("only a shared guest reads its perceptions here");
@@ -36,8 +43,9 @@ export async function readGuestPerceptions(
   const head = stored.coveredHeadSequence;
   const after = await guestScenePosition(client, authorization, place);
   const perceived: string[] = [];
+  const acted: string[] = [];
   if (after !== null && after < head) {
-    const { frames } = await readScenePerceptions(
+    const { frames, acts = [] } = await readScenePerceptions(
       client,
       reader,
       context,
@@ -49,6 +57,7 @@ export async function readGuestPerceptions(
       },
       { after, stored, describe: false, cues: [], ...(artifacts && { artifacts }) },
     );
+    acted.push(...acts);
     for (const frame of frames) {
       if (frame.type === "perception_gap") {
         perceived.push("Some of what happened here passed you by.");
@@ -57,11 +66,10 @@ export async function readGuestPerceptions(
       if (frame.type !== "perception") continue;
       const speech = "speech" in frame ? frame.speech : undefined;
       if (speech === undefined) perceived.push(frame.description);
-      else if (speech.speakerPersonaId !== personaId)
-        perceived.push(`${speech.speakerPersonaId} ${verbs[speech.kind]}: ${speech.text}`);
+      else perceived.push(`${speech.speakerPersonaId} ${verbs[speech.kind]}: ${speech.text}`);
     }
   }
   if (after === null || after < head)
     await advanceGuestScenePosition(client, authorization, place, head);
-  return { version: 1, perceived };
+  return { version: 1, perceived, acted };
 }

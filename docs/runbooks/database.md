@@ -1,6 +1,6 @@
 # Database lifecycle and verification
 
-PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes, snapshots and artifact references are never authorities.
+PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapshots and artifact references never are.
 
 ## Schema changes before 1.0
 
@@ -10,7 +10,7 @@ Before 1.0, edit the owning baseline file; recreate deployed databases. A `stagi
 
 ## Local prerequisites and isolation
 
-Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+, or commands stop saying how to install it.
+Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+; otherwise commands say how to install them.
 
 The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Every executable must report PostgreSQL 18.
 
@@ -20,7 +20,7 @@ The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump`
 - It builds [pgvector 1.0.0](https://github.com/pgvector/pgvector/tree/v1.0.0) from commit `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc`. It verifies the archive's SHA-256 (`da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247`) and `vector.control` before `make`.
 - It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
 
-`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port, and on success or failure stop it and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
+`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster under the OS temporary directory on a free port, then stop it and remove only its root. They never contact an existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
 
 ### One shared server per test run
 
@@ -29,11 +29,11 @@ A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, eve
 - **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` on the copy returns at once; a second call is refused. The fixture's `database` and `environment.PGDATABASE` name the copy. No test names a fixed database on the shared server.
 - **a template of its own state**, when it passes `template: { name, build }`. The first caller to create `clockgrove_template_<digest>_build` builds it and renames it `clockgrove_template_<digest>`; later callers wait for that name and copy it. The native harness keeps one per pack.
 
-Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs. A write transaction open in another file holds back `pg_snapshot_xmin` in every copy, so tests wait on activation events with `expect.poll`.
+Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs are shared. A write transaction open in another file holds back `pg_snapshot_xmin` everywhere, so tests wait on activation events with `expect.poll`.
 
-A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level and gets databases from its own cluster, as does every call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` and builds its own cluster.
+A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level and gets databases from its own cluster, as does every call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) builds its own cluster.
 
-The shared cluster allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off.
+The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` and `full_page_writes` off.
 
 ### Fixture transport: `socket` or `loopback`
 
@@ -49,7 +49,7 @@ The shared cluster allows 500 connections and runs with `fsync`, `synchronous_co
 | Authentication | Trust, on that socket only | `--auth-host=scram-sha-256`, `--auth-local=reject` |
 | Why | Default | Sandboxes refuse every `AF_UNIX` socket with `EPERM` (owner decision, 2026-11-07) |
 
-In `loopback` mode each run draws a fresh 256-bit password. The admin password reaches `initdb` through a `0600` file deleted when `initdb` returns. Each login role gets it as a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It is handed out only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
+In `loopback` mode each run draws a fresh 256-bit password. The admin password reaches `initdb` through a `0600` file deleted when `initdb` returns; login roles get it as a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It is handed out only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
 
 ## Schema ownership and roles
 
@@ -59,7 +59,8 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_migrator` | Owns the schema and applies the baseline; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
-| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only two `SECURITY DEFINER` functions write: `clockgrove_management.link_identity`, linking identities to live principals with attribution and timestamp, and `clockgrove_management.admit_world_guest`, admitting a private-game guest only of a world whose installed visitor policy sets `sharedGuests` |
+| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
+| `clockgrove_guest_admission` | Only executes `clockgrove_management.admit_world_guest`, for worlds whose visitor policy sets `sharedGuests`; no table privileges |
 | `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |

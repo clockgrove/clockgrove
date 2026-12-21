@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { deployDatabase, recordDeploymentPhase } from "../../scripts/ci/deploy.mjs";
+import { restrictedRoleKeys } from "../../scripts/database/deployment-roles.mjs";
 import {
   needsOwnDatabaseServer,
   psql,
@@ -55,7 +56,8 @@ it("recreates a database holding an older schema for an environment marked dispo
       tools,
       environment,
       `DROP ROLE clockgrove_runtime, clockgrove_support, clockgrove_backup,
-         clockgrove_management_reader, clockgrove_world_reader, clockgrove_mcp_secrets;
+         clockgrove_management_reader, clockgrove_world_reader, clockgrove_guest_admission,
+         clockgrove_mcp_secrets;
        CREATE ROLE neon_superuser NOLOGIN;
        ALTER ROLE clockgrove_migrator LOGIN CREATEROLE CREATEDB;
        ${environment.PGPASSWORD === undefined ? "" : `ALTER ROLE clockgrove_migrator PASSWORD '${scramVerifier(environment.PGPASSWORD)}';`}
@@ -81,12 +83,7 @@ it("recreates a database holding an older schema for an environment marked dispo
     const phase = (name, executable, args, options = {}) =>
       recordDeploymentPhase(result, { commit, tree }, name, executable, args, options);
     const generatedPasswords = () =>
-      Object.fromEntries(
-        ["runtime", "support", "backup", "management", "worldAuthorization"].map((key) => [
-          key,
-          randomBytes(24).toString("hex"),
-        ]),
-      );
+      Object.fromEntries(restrictedRoleKeys.map((key) => [key, randomBytes(24).toString("hex")]));
 
     await withLoopbackTransport(async (port) => {
       const url = (role, password) =>
@@ -113,6 +110,10 @@ it("recreates a database holding an older schema for an environment marked dispo
             WORLD_AUTHORIZATION_DATABASE_URL: url(
               "clockgrove_world_reader",
               rolePasswords.worldAuthorization,
+            ),
+            GUEST_ADMISSION_DATABASE_URL: url(
+              "clockgrove_guest_admission",
+              rolePasswords.guestAdmission,
             ),
           },
           rolePasswords,
