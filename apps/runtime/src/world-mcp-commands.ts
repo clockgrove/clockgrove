@@ -8,6 +8,7 @@ import {
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly owner?: PrincipalId;
+  readonly waitUntil?: (work: Promise<unknown>) => void;
   readonly games?: WorldMcpReadApplication;
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */
   submitCommand?(request: Request): Promise<Response>;

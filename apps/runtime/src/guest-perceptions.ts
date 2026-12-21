@@ -5,15 +5,19 @@
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
   guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  presentVisitors,
 } from "@clockgrove/persistence";
+import { jwtVerify, SignJWT } from "jose";
+import { nowDate } from "./clock.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
-import { isWorldGuest, worldAuthorization } from "./world-commands.js";
+import { isWorldGuest, PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 const verbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
 
@@ -63,4 +67,149 @@ export async function readGuestPerceptions(
     await advanceGuestScenePosition(client, authorization, place, head);
   }
   return { version: 1, perceived };
+}
+
+export interface VisitorEventQuery {
+  name: string;
+  cursor: string | null;
+  maxEvents: number;
+}
+
+interface VisitorPosition {
+  scene: string;
+  place: string;
+  people: string[];
+}
+
+const cursorType = "clockgrove-visitor-events+jwt";
+const encoder = new TextEncoder();
+const digest = (value: unknown) => sha256Hex(encoder.encode(JSON.stringify(value)));
+
+export async function readVisitorPage(
+  client: PostgreSqlClient,
+  reader: PostgreSqlWorldOwnerReader,
+  artifacts: ArtifactStore | undefined,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  { name, cursor, maxEvents }: VisitorEventQuery,
+  secret: string | undefined,
+) {
+  const { personaId, worldMembershipId, principalId } = context;
+  if (
+    !secret ||
+    !personaId ||
+    !worldMembershipId ||
+    !["visitor.speech", "visitor.arrived", "visitor.left", "visitor.place"].includes(name) ||
+    !Number.isSafeInteger(maxEvents) ||
+    maxEvents < 1 ||
+    maxEvents > 1000
+  )
+    throw new AuthorizationRefusedError("visitor events refused");
+  const subject = digest([name, scope, principalId, worldMembershipId, personaId]);
+  const key = encoder.encode(secret);
+  let previous: VisitorPosition | undefined;
+  if (cursor !== null) {
+    try {
+      const { payload } = await jwtVerify<VisitorPosition>(cursor, key, {
+        algorithms: ["HS256"],
+        typ: cursorType,
+        subject,
+      });
+      previous = payload;
+    } catch {
+      throw new AuthorizationRefusedError("visitor cursor refused");
+    }
+  }
+  const look = await new PostgreSqlCommandOwner(client, undefined, undefined, reader).look(
+    scope,
+    context,
+  );
+  if (!look.ok) throw new AuthorizationRefusedError("visitor unavailable");
+  const authorization = worldAuthorization(context);
+  const stored = await reader.hydrate(authorization, scope);
+  const attachment = {
+    principalId,
+    acknowledgedRevision: null,
+    connectionVersion: 1 as const,
+    audience: { ...scope, privacyClass: "public_scene" as const, interest: NO_SCENE_INTEREST },
+  };
+  const request = { stored, describe: false, cues: [], ...(artifacts && { artifacts }) };
+  const feed = await readScenePerceptions(client, reader, context, attachment, {
+    ...request,
+    ...(previous && { cursor: previous.scene }),
+  });
+  if (!feed.cursor) throw new AuthorizationRefusedError("visitor perceptions unavailable");
+  const position: VisitorPosition = {
+    scene: feed.cursor,
+    place: digest([look.spaceId, look.name, look.description, look.exits, look.enterable]),
+    people: [],
+  };
+  const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
+  const timestamp = nowDate().toISOString();
+  const emit = (id: string, data: Record<string, unknown>) =>
+    events.push({ eventId: digest([name, id, data]), timestamp, data });
+  let hasMore = false;
+  const truncated = feed.frames.some((frame) => frame.type === "perception_gap");
+  if (name === "visitor.speech") {
+    for (const frame of feed.frames) {
+      if (frame.type !== "perception" || !("speech" in frame) || !frame.speech) continue;
+      if (events.length === maxEvents) {
+        hasMore = true;
+        break;
+      }
+      const { kind, text, speakerPersonaId } = frame.speech;
+      emit(frame.cursor, { kind, text, speakerId: speakerPersonaId });
+      position.scene = frame.cursor;
+    }
+    if (!hasMore) position.scene = feed.cursor;
+  } else if (name === "visitor.place") {
+    if (
+      previous &&
+      (previous.place !== position.place ||
+        feed.frames.some(
+          (frame) =>
+            frame.type === "perception" && !("speech" in frame) && frame.spaceId === look.spaceId,
+        ))
+    )
+      emit(feed.cursor, { placeId: look.spaceId });
+  } else {
+    const { room } = await readScenePerceptions(client, reader, context, attachment, {
+      ...request,
+      presence: true,
+    });
+    if (!room || room.spaceId !== look.spaceId)
+      throw new AuthorizationRefusedError("visitor room unavailable");
+    const visitors = room.canSeeVisitors
+      ? await presentVisitors(
+          client,
+          authorization,
+          { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId },
+          stored.coveredHeadSequence,
+          look.spaceId,
+        )
+      : [];
+    const people = [...visitors, ...room.inhabitants.map((person) => person.id)].sort();
+    position.people = people;
+    if (previous) {
+      const arriving = name === "visitor.arrived";
+      const before = new Set(previous.people);
+      const current = new Set(people);
+      const changes = arriving
+        ? people.filter((id) => !before.has(id))
+        : previous.people.filter((id) => !current.has(id));
+      for (const personId of changes.slice(0, maxEvents)) {
+        emit(feed.cursor, { personId });
+        if (arriving) before.add(personId);
+        else before.delete(personId);
+      }
+      hasMore = changes.length > maxEvents;
+      if (hasMore) position.people = [...before];
+    }
+  }
+  // Only the server may supply a previous roster or a scene position to replay.
+  const next = await new SignJWT({ ...position })
+    .setSubject(subject)
+    .setProtectedHeader({ alg: "HS256", typ: cursorType })
+    .sign(key);
+  return { events, cursor: next, truncated, hasMore };
 }

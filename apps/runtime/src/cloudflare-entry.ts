@@ -167,7 +167,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
-import { readGuestPerceptions } from "./guest-perceptions.js";
+import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
@@ -3393,6 +3393,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorMap(scope, context),
           );
         },
+        visitorEvents: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readVisitorPage(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              query,
+              env.RUNTIME_SIGNING_SECRET,
+            ),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -3482,6 +3497,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           },
         }),
       application: (clientId) => ({
+        waitUntil,
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),

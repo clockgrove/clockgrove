@@ -9,7 +9,7 @@ and provides neither OAuth authorization nor consent screens.
 
 `apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
 and dispatches to `RuntimeWorker`, with a fresh `createMcpHandler` server per request
-(`world-mcp-server.ts`). Nothing persists: no sessions, credentials, subscriptions or actor memory.
+(`world-mcp-server.ts`). No MCP sessions or actor memory persist. [Visitor Events](#visitor-events) use client cursors and temporary webhook leases.
 
 | Protocol | Behavior |
 | --- | --- |
@@ -47,7 +47,7 @@ reauthenticates; dispatch rechecks identity, membership, grants and privacy agai
 
 ### Owner events
 
-Only authenticated current clients use SDK Events (`io.modelcontextprotocol/events`, SEP-3415).
+Only authenticated current clients can stream the owner journal.
 `events/list` offers `world.journal` push via `events/stream`. Supply `tenantId`, `worldId`,
 `timelineId`, `spaceId` and exact journal `kind`. Matches return only scope IDs,
 `eventId` (`event_why`) and `commandId` (`command_receipt`).
@@ -129,6 +129,42 @@ persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgro
 identity-linked. It submits only visitor commands, with a visitor's grants,
 `public_scene` ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits)
 and per-subject request budget; a world takes 1,024 guests (`world-full`).
+
+## Visitor Events
+
+On protocol `2026-07-28`, discover `io.modelcontextprotocol/events` (SEP-3415) and call
+`events/list` for input and payload schemas. Use the following arguments with the SDK's
+Events client. Keep guest tokens private.
+
+- For a shared guest, pass `{token}` from `shared_join`.
+- For a private game, pass `{token, gameId}` from the same `start_game`.
+- For a signed-in visitor, send the bearer credential and pass
+  `{tenantId, worldId, timelineId, spaceId}` for the visitor's world scope.
+
+| Event | Payload |
+| --- | --- |
+| `visitor.speech` | `{speakerId, kind, text}` for speech the visitor hears. A whisper goes only to its recipient. |
+| `visitor.arrived` | `{personId}` for someone appearing where the visitor is. |
+| `visitor.left` | `{personId}` for someone leaving. |
+| `visitor.place` | `{placeId}` when the visible place changes. Look again for current conditions and usable exits. |
+| `visitor.outcome` | `{outcome}` for a private game's result. |
+
+Person and place ids match the corresponding look. Delivery checks the visitor's access
+on opening and on subsequent reads. Losing access or ending play ends delivery.
+Changes between snapshots can coalesce. Without a cursor, start from now. Save the SDK
+cursor to resume the same subscription. Events do not consume the tool's `perceived` feed.
+
+Choose `poll` (`events/poll`) or `push` (`events/stream` over SSE). Visitor streams check
+once per second and polls request the same cadence. Respect the
+[principal limits](#input-and-principal-limits) across subscriptions and tool calls.
+Only signed-in visitors can use `webhook`. Register a verified HTTPS callback at an
+exact configured `CLIENT_ORIGINS` origin. Redirects are refused. Renew with
+`events/subscribe` before the 25-second lease expires, or cancel with
+`events/unsubscribe`. The SDK keeps leases in the serving isolate. A new isolate may
+need to verify the callback again.
+
+Without Events, continue calling `shared_wait` for shared guests or `act` with
+`{kind: "wait"}` for private play. Apps can also use `view_perceptions`.
 
 ## Token authentication
 

@@ -5,6 +5,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "./guest-shared.js";
+import { guestEvents } from "./visitor-events.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
@@ -374,6 +375,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
   }
 
   return {
+    scopeOf,
     /**
      * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
      * carries the token, so the same guest (and its one place in the world's guest cap) can try again.
@@ -544,6 +546,7 @@ export async function handleGuestMcpRequest(
       return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
     return guest.games(new Request(`${base}${path}`, { ...init, headers }));
   };
+  const shared = sharedPlay(guest, new URL(request.url).origin, bodyBytes);
   const response = await answerStatelessMcp(
     request,
     body,
@@ -678,7 +681,7 @@ export async function handleGuestMcpRequest(
           },
         );
       }
-      const shared = sharedPlay(guest, new URL(request.url).origin, bodyBytes);
+
       const tool = (
         name: string,
         description: string,
@@ -759,6 +762,7 @@ export async function handleGuestMcpRequest(
     },
     {
       name: "clockgrove-world-guest",
+      events: () => guestEvents(call, guest.runtime, shared.scopeOf),
       instructions:
         "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper, shared_wait and shared_retry.",
     },

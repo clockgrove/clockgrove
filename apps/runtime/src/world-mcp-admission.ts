@@ -19,6 +19,7 @@ export async function handleAdmittedWorldMcpRequest(
   application: WorldMcpApplication,
   admission: WorldMcpAdmission,
   request: Request,
+  clientOrigins?: ReadonlySet<string>,
 ): Promise<Response> {
   try {
     const credential =
@@ -48,6 +49,7 @@ export async function handleAdmittedWorldMcpRequest(
         body: body.text,
         signal: request.signal,
       }),
+      { principalId, clientOrigins },
     );
   } catch (error) {
     if (error instanceof AuthenticationRefusedError) return refusal(401, "authentication_refused");

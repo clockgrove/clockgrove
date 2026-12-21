@@ -1,6 +1,12 @@
 import { MAX_RUN_SEARCH_PAGE, RUN_STATUSES } from "@clockgrove/contracts";
 import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
-import { EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD } from "@modelcontextprotocol/server/ext/events";
+import {
+  EVENTS_LIST_METHOD,
+  EVENTS_POLL_METHOD,
+  EVENTS_STREAM_METHOD,
+  EVENTS_SUBSCRIBE_METHOD,
+  EVENTS_UNSUBSCRIBE_METHOD,
+} from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
@@ -183,7 +189,7 @@ function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
 export async function boundedWorldMcpBody(
-  request: Request,
+  request: Pick<Request, "body">,
 ): Promise<{ readonly text: string; readonly byteLength: number }> {
   const reader = request.body?.getReader();
   if (!reader) return { text: "", byteLength: 0 };
@@ -215,6 +221,7 @@ export async function boundedWorldMcpBody(
 export async function handleWorldMcpRequest(
   application: WorldMcpApplication,
   request: Request,
+  subscriber?: { principalId: string; clientOrigins: ReadonlySet<string> | undefined },
 ): Promise<Response> {
   const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
   const authentication = await readWorldMcpTool(
@@ -324,7 +331,13 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: () => worldMcpEvents(application, credential),
+      events: (journal) =>
+        worldMcpEvents(
+          application,
+          credential,
+          journal,
+          subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
+        ),
       instructions:
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
@@ -344,7 +357,7 @@ export async function answerStatelessMcp(
   info: {
     readonly name: string;
     readonly instructions: string;
-    readonly events?: () => ReturnType<typeof worldMcpEvents>;
+    readonly events?: (journal: boolean) => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
   try {
@@ -352,6 +365,15 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
+    const eventMethods = info.events
+      ? [
+          EVENTS_LIST_METHOD,
+          EVENTS_STREAM_METHOD,
+          EVENTS_POLL_METHOD,
+          EVENTS_SUBSCRIBE_METHOD,
+          EVENTS_UNSUBSCRIBE_METHOD,
+        ]
+      : [];
     if (
       !("method" in input) ||
       ![
@@ -361,13 +383,13 @@ export async function answerStatelessMcp(
         "tools/list",
         "tools/call",
         "ping",
-        ...(info.events ? [EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD] : []),
+        ...eventMethods,
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
     const events =
-      stream || input.method === EVENTS_LIST_METHOD || input.method === "server/discover"
+      eventMethods.some((method) => input.method === method) || input.method === "server/discover"
         ? info.events
         : undefined;
     let applicationErrorText: string | undefined;
@@ -377,7 +399,14 @@ export async function answerStatelessMcp(
           { name: info.name, version: "1.0.0" },
           {
             instructions: info.instructions,
-            ...(events && { extensions: [events()] }),
+            ...(events && {
+              extensions: [
+                events(
+                  stream &&
+                    (input as { params?: { name?: unknown } }).params?.name === "world.journal",
+                ),
+              ],
+            }),
           },
         );
         build(server, (text) => {

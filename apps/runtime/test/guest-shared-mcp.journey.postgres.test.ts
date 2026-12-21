@@ -5,9 +5,30 @@ import { fileURLToPath } from "node:url";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+
+function eventClient(name: string) {
+  const feed = new EventsClientExtension();
+  const client = new Client(
+    { name, version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [feed] },
+  );
+  async function listen(name: string, args: Record<string, unknown>, delivery: "push" | "poll") {
+    const subscription = await feed.subscribe({ name, arguments: args, delivery });
+    expect(subscription.deliveryMode).toBe(delivery);
+    const iterator = subscription[Symbol.asyncIterator]();
+    return async (data: Record<string, unknown>, last = true) => {
+      const event = await iterator.next();
+      expect(event.done).toBe(false);
+      expect(event.value.data).toEqual(data);
+      if (last) await subscription.cancel();
+    };
+  }
+  return { client, feed, listen };
+}
 
 const REFUSED = "This world does not let guests join its shared space.";
 
@@ -41,7 +62,7 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
   // A guest has no credential: the SDK client speaks to the world's own /mcp with no auth at all.
   // A world with no private games answers its initialize with today's challenge, so its shared_*
   // calls go as bare (stateless) JSON-RPC.
-  const client = new Client({ name: "guest", version: "1.0.0" });
+  const { client, feed, listen } = eventClient("guest");
   if (!plain)
     await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   const callTool = async (name: string, args: Record<string, unknown>) => {
@@ -72,7 +93,7 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
     stop.resolve();
     await running;
   };
-  return { world, call, close };
+  return { world, call, close, feed, listen };
 }
 
 it("lets guests with no account play beside each other in a shared world that allows them", {
@@ -114,7 +135,19 @@ it("lets guests with no account play beside each other in a shared world that al
 
   const a = (await call("shared_join")).value;
   const b = (await call("shared_join")).value;
+  expect(open.feed.supported).toBe(true);
+  const catalog = (await open.feed.list()).events;
+  for (const type of ["speech", "arrived", "left", "place", "outcome"]) {
+    const descriptor = catalog.find(({ name }) => name === `visitor.${type}`);
+    expect(descriptor?.delivery.toSorted()).toEqual(["poll", "push"]);
+    expect(descriptor?.payloadSchema).toMatchObject({ type: "object" });
+  }
+  const [arrivalA, arrivalB] = await Promise.all([
+    open.listen("visitor.arrived", { token: a.token }, "poll"),
+    open.listen("visitor.arrived", { token: b.token }, "push"),
+  ]);
   const c = (await call("shared_join")).value;
+  await Promise.all([arrivalA({ personId: c.personaId }), arrivalB({ personId: c.personaId })]);
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
   expect(a.personaId).toMatch(/^persona-guest-/u);
   // A first join reports nothing from before it.
@@ -149,12 +182,19 @@ it("lets guests with no account play beside each other in a shared world that al
     name: `Guest ${a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`,
   });
 
+  const [poll, stream, bystander] = await Promise.all([
+    open.listen("visitor.speech", { token: b.token }, "poll"),
+    open.listen("visitor.speech", { token: b.token }, "push"),
+    open.listen("visitor.speech", { token: c.token }, "poll"),
+  ]);
   const said = await call("shared_say", { token: a.token, text: "Hello there." });
   expect(said.value.outcome).toMatchObject({
     status: "committed",
     placeId: "beacon.hall",
     text: "You said: Hello there.",
   });
+  const aloud = { kind: "say", speakerId: a.personaId, text: "Hello there." };
+  await Promise.all([poll(aloud, false), stream(aloud, false), bystander(aloud, false)]);
   // The speaker's own words are its outcome, not something it perceived.
   expect(said.value.perceived).not.toContain(`${a.personaId} said: Hello there.`);
   const heard = await call("shared_wait", { token: b.token });
@@ -168,6 +208,8 @@ it("lets guests with no account play beside each other in a shared world that al
     text: "Psst.",
   });
   expect(whisper.value.outcome.text).toBe(`You whispered to ${b.personaId}: Psst.`);
+  const secret = { kind: "whisper", speakerId: a.personaId, text: "Psst." };
+  await Promise.all([poll(secret), stream(secret)]);
   const whispered = `${a.personaId} whispered: Psst.`;
   expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(whispered);
   const third = (await call("shared_wait", { token: c.token })).value.perceived;
@@ -187,6 +229,8 @@ it("lets guests with no account play beside each other in a shared world that al
   const forged = await call("shared_say", { token: `${b.token}x`, text: "As someone." });
   expect(forged.error).toBe(true);
   await call("shared_say", { token: b.token, text: "From B." });
+  // The bystander's next event must skip the whisper, even when read after delivery.
+  await bystander({ kind: "say", speakerId: b.personaId, text: "From B." });
   expect((await call("shared_wait", { token: a.token })).value.perceived).toContain(
     `${b.personaId} said: From B.`,
   );
@@ -214,10 +258,10 @@ it("lets guests with no account play beside each other in a shared world that al
 
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
-  const post = (path: string, body: unknown) =>
+  const post = (path: string, body: unknown, token = a.token) =>
     fetch(`${world.origin}${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${a.token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   // The shared space's scope the guest token was issued for, as the world's guest route names it.
@@ -253,6 +297,71 @@ it("lets guests with no account play beside each other in a shared world that al
     }),
   });
   expect(spoofed.status).toBe(403);
+
+  const { gameId, token } = (await call("start_game")).value;
+  const other = (await call("start_game")).value;
+  await expect(
+    open.listen("visitor.outcome", { gameId, token: other.token }, "poll"),
+  ).rejects.toMatchObject({ kind: "forbidden" });
+  const [gamePoll, gameStream] = await Promise.all([
+    open.listen("visitor.outcome", { gameId, token }, "poll"),
+    open.listen("visitor.outcome", { gameId, token }, "push"),
+  ]);
+  const win = await call("act", { gameId, token, action: { kind: "move", exit: "north" } });
+  expect(win.value.outcome).toBe("won");
+  await Promise.all([gamePoll({ outcome: "won" }), gameStream({ outcome: "won" })]);
+
+  const signed = eventClient("signed");
+  const credential = world.owner.credential;
+  await signed.client.connect(
+    new StreamableHTTPClientTransport(new URL(world.mcpUrl), {
+      authProvider: { token: async () => credential },
+    }),
+  );
+  try {
+    const speech = (await signed.feed.list()).events.find(({ name }) => name === "visitor.speech");
+    expect(speech?.delivery.toSorted()).toEqual(["poll", "push", "webhook"]);
+    const member = (await (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, credential)
+    ).json()) as Record<string, string>;
+    const joinId = crypto.randomUUID();
+    const joined = await post(
+      "/v1/runtime/commands",
+      {
+        schemaVersion: 1,
+        ...scope,
+        routingEpoch: member.routingEpoch,
+        authorityEpoch: member.authorityEpoch,
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId: joinId,
+          type: "visitor.join",
+          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+          expected: {},
+          issuedAt: new Date().toISOString(),
+          context: { version: 1, correlationId: `correlation-${joinId}`, requestId: joinId },
+          attribution: {
+            worldMembershipId: member.worldMembershipId,
+            personaId: member.personaId,
+            effectiveActorId: member.personaId,
+            causalRootActionId: `action-${joinId}`,
+          },
+          payload: { schemaVersion: 1 },
+        }),
+      },
+      credential,
+    );
+    expect(joined.status).toBe(200);
+    const [memberPoll, memberStream] = await Promise.all([
+      signed.listen("visitor.speech", scope, "poll"),
+      signed.listen("visitor.speech", scope, "push"),
+    ]);
+    await call("shared_say", { token: b.token, text: "Welcome." });
+    const greeting = { kind: "say", speakerId: b.personaId, text: "Welcome." };
+    await Promise.all([memberPoll(greeting), memberStream(greeting)]);
+  } finally {
+    await signed.client.close();
+  }
 
   // The journal attributes each guest's speech and movement to that guest's own persona.
   const events: { type: string; effectiveActorId: string }[] = [];

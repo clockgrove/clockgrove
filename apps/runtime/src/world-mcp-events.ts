@@ -2,7 +2,11 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
-import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+import { readVisitorEvents } from "./visitor-event-read.js";
+import { registerVisitorEvents } from "./visitor-events.js";
+import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
+import type { WorldMcpApplication } from "./world-mcp-commands.js";
+import { readWorldMcpTool } from "./world-mcp-reads.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
   return fromJsonSchema<T>({
@@ -26,11 +30,20 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
 );
 
 export function worldMcpEvents(
-  application: WorldMcpReadApplication,
+  application: WorldMcpApplication,
   credential: string,
+  journal: boolean,
+  subscriber?: Subscriber,
 ): EventsExtension {
   // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
-  const extension = new EventsExtension({ checkIntervalMs: 15_000 });
+  const extension = new EventsExtension({
+    checkIntervalMs: journal ? 15_000 : 1000,
+    defaultNextPollMs: 1000,
+    ...(subscriber && visitorWebhooks(application, credential, subscriber)),
+  });
+  registerVisitorEvents(extension, (name, args, cursor, max) =>
+    readVisitorEvents((request) => application.fetch(request), credential, args, name, cursor, max),
+  );
   extension.registerEvent("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
