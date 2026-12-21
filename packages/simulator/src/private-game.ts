@@ -75,6 +75,8 @@ export type GameAction =
 export interface PrivateGamePerson {
   readonly id: string;
   readonly name: string;
+  readonly proper?: true;
+  readonly article?: string;
   readonly kind: "visitor" | "inhabitant";
 }
 
@@ -222,6 +224,8 @@ export interface GameAnswer extends Guest {
   readonly inventory: readonly {
     readonly id: ObjectId;
     readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
     readonly description: string;
   }[];
   readonly people: readonly PrivateGamePerson[];
@@ -229,7 +233,12 @@ export interface GameAnswer extends Guest {
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
-  readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
+  readonly found?: readonly {
+    readonly id: ObjectId;
+    readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
+  }[];
   /** The character choices and renewals behind this turn, recorded or fixed. */
   readonly explanations?: readonly string[];
   /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
@@ -537,7 +546,7 @@ export function createPrivateGameWorld(
           item.group && lit
             ? view.description
             : view.description + describeUseCondition(entity?.useCondition);
-        entries.push({ id: view.id, name: view.name, description });
+        entries.push({ ...view, description });
       }
       return entries;
     }

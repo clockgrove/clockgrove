@@ -123,6 +123,16 @@ export function visitorHandle(policy: VisitorMap, item: Item) {
     : item.id;
 }
 
+/** How a pack declared a name reads in a sentence; no keys when it declared nothing. */
+export function nameReading(x: { readonly proper?: true; readonly article?: string }): {
+  proper?: true;
+  article?: string;
+} {
+  if (x.proper) return { proper: true };
+  if (x.article !== undefined) return { article: x.article };
+  return {};
+}
+
 function groupView(policy: VisitorMap, name: string) {
   const first = policy.entities.findIndex((e) => e.group === name);
   return {
@@ -150,6 +160,7 @@ export function visitorItem(
   return {
     id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
     name: item.name,
+    ...nameReading(item),
     description: item.description,
   };
 }
@@ -311,7 +322,7 @@ export function decideVisitorSense(
 ) {
   const { personaId, spaceId, senses } = visitor;
   const facts: VisitorSenseFact[] = [];
-  const found: { id: ObjectId; name: string }[] = [];
+  const found: { id: ObjectId; name: string; proper?: true; article?: string }[] = [];
   if ("target" in action) {
     const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
     if (!resolved.ok) return resolved;
@@ -349,7 +360,11 @@ export function decideVisitorSense(
         if (denial) return denial;
       }
       facts.push(fact);
-      found.push({ id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"), name: item.name });
+      found.push({
+        id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
+        name: item.name,
+        ...nameReading(item),
+      });
     }
   }
   return { ok: true, facts, found } as const;
