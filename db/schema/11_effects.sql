@@ -491,6 +491,21 @@ GRANT SELECT ON TABLE clockgrove.effect_resolutions TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.model_breaker_transitions TO clockgrove_runtime;
 
+-- Hold the scope's counter lock until commit, so no later settlement can
+-- become visible first. Keep the counter even when moderation evidence expires.
+CREATE TABLE clockgrove.model_delivery_heads (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    head bigint NOT NULL CHECK (head > 0),
+    PRIMARY KEY (tenant_id, world_id, timeline_id, space_id),
+    FOREIGN KEY (tenant_id, world_id, timeline_id)
+        REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id)
+);
+ALTER TABLE clockgrove.model_delivery_heads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.model_delivery_heads FORCE ROW LEVEL SECURITY;
+
 -- A background job can reuse its gateway call ID on a later invocation.
 CREATE TABLE clockgrove.feature_model_calls (
     tenant_id text NOT NULL,
@@ -501,6 +516,7 @@ CREATE TABLE clockgrove.feature_model_calls (
     run_id text,
     actor_id text,
     call_id text NOT NULL CHECK (octet_length(call_id) BETWEEN 1 AND 1024),
+    delivery_position bigint NOT NULL,
     invocation_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     command_id text CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
@@ -513,6 +529,8 @@ CREATE TABLE clockgrove.feature_model_calls (
             jsonb_array_length(evidence->'attempts') BETWEEN 0 AND 8) IS TRUE)
 );
 
+CREATE INDEX feature_model_calls_delivery ON clockgrove.feature_model_calls
+    (tenant_id, world_id, timeline_id, space_id, delivery_position);
 CREATE INDEX feature_model_calls_time ON clockgrove.feature_model_calls
     (tenant_id, world_id, timeline_id, space_id, recorded_at DESC, call_id DESC, invocation_id DESC);
 CREATE INDEX feature_model_calls_trace ON clockgrove.feature_model_calls (tenant_id, trace_id);
@@ -568,6 +586,7 @@ CREATE TABLE clockgrove.model_calls (
     trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     command_id text CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
     recorded_at timestamptz DEFAULT clock_timestamp() NOT NULL CHECK (isfinite(recorded_at)),
+    delivery_position bigint,
     evidence jsonb,
     PRIMARY KEY (tenant_id, call_id),
     FOREIGN KEY (tenant_id, run_id) REFERENCES clockgrove.agent_runs(tenant_id, run_id),
@@ -576,6 +595,8 @@ CREATE TABLE clockgrove.model_calls (
             jsonb_array_length(evidence->'attempts') BETWEEN 0 AND 8) IS TRUE)
 );
 
+CREATE INDEX model_calls_delivery ON clockgrove.model_calls
+    (tenant_id, world_id, delivery_position) WHERE evidence IS NOT NULL;
 CREATE INDEX model_calls_time ON clockgrove.model_calls (tenant_id, world_id, recorded_at DESC, call_id DESC);
 CREATE INDEX model_calls_run ON clockgrove.model_calls (tenant_id, run_id, recorded_at DESC, call_id DESC);
 CREATE INDEX model_calls_trace ON clockgrove.model_calls (tenant_id, trace_id, recorded_at DESC, call_id DESC);
@@ -617,6 +638,41 @@ CREATE POLICY model_call_reader ON clockgrove.model_calls FOR SELECT
 CREATE POLICY model_call_writer ON clockgrove.model_calls FOR INSERT
     WITH CHECK (clockgrove.runtime_conversation_participant(tenant_id, session_id));
 GRANT SELECT,INSERT ON TABLE clockgrove.model_calls TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.assign_model_delivery_position() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  timeline text;
+  space text;
+BEGIN
+  IF NEW.evidence IS NULL THEN
+    NEW.delivery_position := NULL;
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME = 'model_calls' THEN
+    SELECT r.timeline_id, r.space_id INTO STRICT timeline, space
+      FROM clockgrove.agent_runs r
+     WHERE r.tenant_id = NEW.tenant_id AND r.world_id = NEW.world_id AND r.run_id = NEW.run_id;
+  ELSE
+    timeline := NEW.timeline_id;
+    space := NEW.space_id;
+  END IF;
+  INSERT INTO clockgrove.model_delivery_heads AS h (tenant_id, world_id, timeline_id, space_id, head)
+    VALUES (NEW.tenant_id, NEW.world_id, timeline, space, 1)
+    ON CONFLICT (tenant_id, world_id, timeline_id, space_id)
+    DO UPDATE SET head = h.head + 1
+    RETURNING head INTO NEW.delivery_position;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.assign_model_delivery_position() FROM PUBLIC;
+CREATE TRIGGER model_calls_position BEFORE INSERT OR UPDATE ON clockgrove.model_calls
+    FOR EACH ROW EXECUTE FUNCTION clockgrove.assign_model_delivery_position();
+CREATE TRIGGER feature_model_calls_position BEFORE INSERT ON clockgrove.feature_model_calls
+    FOR EACH ROW EXECUTE FUNCTION clockgrove.assign_model_delivery_position();
 
 -- Participants can finish a bound call without gaining SELECT on operator evidence.
 CREATE FUNCTION clockgrove.settle_model_call(t text, s text, r text, c text, result jsonb) RETURNS void

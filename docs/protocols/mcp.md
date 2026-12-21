@@ -57,7 +57,7 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
-- `model.failed` reports failures and refusals once per call, including failed
+- `model.failed` reports failures and refusals once per invocation, including failed
   attempts recovered by fallback.
 - `spend.crossed` reports the first call bringing visible spend since subscription
   to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
@@ -65,8 +65,7 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
 
 Both model events read one `model_call_search` page per check, returning only scope, `callId`,
 `traceId` (trace search), nullable `runId` (`run_receipt`) and nullable `commandId`
-(`command_receipt`). Failures arrive newest page first, chronologically within pages.
-Spend accumulates from the oldest unseen page.
+(`command_receipt`). Both follow settlement order via `eventAfter` (`head` or previous decimal `deliveryPosition`).
 
 ### Command attribution and receipts
 

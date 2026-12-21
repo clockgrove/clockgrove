@@ -30,13 +30,16 @@ fixtureIt(
         const names = ["model.failed", "spend.crossed"] as const;
         const listed = (await events.list()).events;
         const gaps: (string | null)[] = [];
-        const subscribe = (name: (typeof names)[number], cursor: string | null = null) =>
+        const budget = { capMicrousd: 52, fraction: 0.5 };
+        const subscribe = (
+          name: (typeof names)[number],
+          cursor: string | null = null,
+          threshold = budget,
+        ) =>
           events.subscribe({
             name,
             arguments:
-              name === "spend.crossed"
-                ? { ...owner.scope, capMicrousd: 52, fraction: 0.5 }
-                : { ...owner.scope },
+              name === "spend.crossed" ? { ...owner.scope, ...threshold } : { ...owner.scope },
             delivery: "push",
             cursor,
             onGap: (position) => gaps.push(position),
@@ -50,8 +53,8 @@ fixtureIt(
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
         );
-        const start = async (name: (typeof names)[number]) => {
-          const subscription = await subscribe(name);
+        const start = async (name: (typeof names)[number], threshold = budget) => {
+          const subscription = await subscribe(name, null, threshold);
           const cursor = subscription.cursor;
           await subscription.cancel();
           expect(cursor).not.toBeNull();
@@ -86,15 +89,19 @@ fixtureIt(
           name: (typeof names)[number],
           cursor: string | null,
           expected: unknown[],
+          threshold = budget,
         ) => {
-          const subscription = await subscribe(name, cursor);
+          const subscription = await subscribe(name, cursor, threshold);
           try {
             const stream = subscription[Symbol.asyncIterator]();
+            const ids = new Set<string>();
             for (const data of expected) {
               const event = await stream.next();
               expect(event.done).toBe(false);
               expect(event.value.data).toEqual(data);
+              ids.add(event.value.eventId);
             }
+            expect(ids.size).toBe(expected.length);
             expect(gaps).toEqual([]);
           } finally {
             await subscription.cancel();
@@ -102,6 +109,26 @@ fixtureIt(
         };
         await replay("model.failed", failures, [first, second, terminal]);
         await replay("spend.crossed", spend, [second]);
+
+        const exact = { capMicrousd: 100, fraction: 0.55 };
+        const laterFailures = await start("model.failed");
+        const laterSpend = await start("spend.crossed", exact);
+        // These invocations become visible after the checkpoint despite older recording times.
+        const background = async (digit: string, cost: number) => {
+          const traceId = digit.repeat(32);
+          await owner.sql(`INSERT INTO clockgrove.feature_model_calls
+            (tenant_id, world_id, timeline_id, space_id, call_id, trace_id, recorded_at, evidence)
+            SELECT tenant_id, world_id, '${scope.timelineId}', '${scope.spaceId}', 'repeated',
+              '${traceId}', '2020-01-01T00:00:00Z',
+              evidence || jsonb_build_object('feature','consolidation','costMicrousd',${cost})
+            FROM clockgrove.model_calls WHERE call_id='${first.callId}'`);
+          return { ...owner.scope, callId: "repeated", traceId, runId: null, commandId: null };
+        };
+        const before = await background("1", 54);
+        const crossing = await background("2", 1);
+        const after = await background("3", 1);
+        await replay("model.failed", laterFailures, [before, crossing, after]);
+        await replay("spend.crossed", laterSpend, [crossing], exact);
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-inspect')",
         );

@@ -111,6 +111,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
       runId: id,
       fromMs: { type: "integer", minimum: 0 },
       toMs: { type: "integer", minimum: 0 },
+      eventAfter: id,
       cursor: envelope({ recordedAt: id, callId: id, invocationId: id }, ["recordedAt", "callId"]),
       limit: { type: "integer", minimum: 1, maximum: MAX_RUN_SEARCH_PAGE },
     },
