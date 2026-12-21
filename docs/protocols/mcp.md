@@ -49,6 +49,15 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `runtime.intervention` watches the 20 oldest unresolved world reactions in
+  `runtime_state`. Without `public_scene` visibility it reports nothing. Opening
+  records the current set. Subsequent checks return scope, `messageId` and `action`
+  when a reaction becomes actionable, reappears, changes action or has a new attempt
+  or dead-letter time. Failed publications suggest `repair-publication`, delivered
+  messages with a dead letter suggest `replay-message`, and pending or leased
+  publications at least five minutes past their due time or lease expiry suggest
+  `reconcile-publication`. Recheck `runtime_state` before acting. Only executing
+  `runtime_action` requires `runtime:world-operate`.
 - `model.failed` reports failures and refusals once per invocation, including failed
   attempts recovered by fallback.
 - `spend.crossed` reports the first call bringing visible spend since subscription
