@@ -49,15 +49,13 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
-- `runtime.intervention` watches the 20 oldest unresolved world reactions in
-  `runtime_state`. Without `public_scene` visibility it reports nothing. Opening
-  records the current set. Subsequent checks return scope, `messageId` and `action`
-  when a reaction becomes actionable, reappears, changes action or has a new attempt
-  or dead-letter time. Failed publications suggest `repair-publication`, delivered
-  messages with a dead letter suggest `replay-message`, and pending or leased
-  publications at least five minutes past their due time or lease expiry suggest
-  `reconcile-publication`. Recheck `runtime_state` before acting. Only executing
-  `runtime_action` requires `runtime:world-operate`.
+- `runtime.intervention` tracks `runtime_state`’s 20 oldest unresolved reactions
+  with `public_scene` visibility. After opening, new or returning interventions
+  and changes in action, attempts or dead-letter time return scope, `messageId`, `action`.
+  Failed publications suggest `repair-publication`, dead-lettered deliveries
+  `replay-message`, pending/leased publications ≥5 minutes past due/lease expiry
+  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`, which
+  requires `runtime:world-operate`.
 - `model.failed` reports failures and refusals once per invocation, including failed
   attempts recovered by fallback.
 - `spend.crossed` reports the first call bringing visible spend since subscription
@@ -343,19 +341,17 @@ Missing destination or cost metadata refuses use.
 
 ## Owned credential-backed discovery
 
-`McpCredentialInstallation` owns one installation attempt and one credential provider. It checks
-installation authority before opening the provider and fixes operator and scope first. The provider
-stays open across OAuth begin/callback, refresh and discovery. The bearer reaches discovery only
-inside `McpCredentialVault.use`. OAuth metadata endpoints never receive it. Raw and decoded
-credential echoes are refused.
+`McpCredentialInstallation` owns one attempt and provider. It verifies installation authority
+and fixes operator and scope before opening the provider for OAuth begin/callback, refresh
+and discovery. Only `McpCredentialVault.use` supplies discovery’s bearer. OAuth metadata
+endpoints never receive it. Raw and decoded credential echoes are refused.
 
-- Installation commits only after credential connection and safe discovery.
-- A failed install, or a failed OAuth or discovery refresh, disables the installation and closes the
-  provider.
-- Revocation commits canonically before calling the remote OAuth revocation endpoint.
-- Cleanup accepts an installation already disabled or revoked.
-- Known network-policy refusal codes (private target, unsafe redirect, DNS change) pass through.
-  Other failures become a generic credential-unavailable error with no remote text.
+- Installation requires credential connection and safe discovery before commit.
+- Installation, OAuth refresh or discovery refresh failure disables installation and closes the provider.
+- Canonical revocation precedes remote OAuth revocation.
+- Cleanup accepts disabled or revoked installations.
+- Known network-policy refusals (private target, unsafe redirect, DNS change) retain their codes.
+  Other failures return generic credential-unavailable errors without remote text.
 
 ## Local runtime composition
 
@@ -434,14 +430,12 @@ sent. Results are untrusted evidence and never reach policy, catalog or grants.
 
 ### Intent and outbox persistence
 
-`PostgreSqlEffects.reserve` writes an admitted intent and its `external-effects` outbox row
-atomically. An executable intent needs a conversation event in the exact scope; the dispatch
-partition comes from that event. The outbox allows one dispatch per event, so each call has its own
-event. Blocked, simulated and refused intents record a reason and no outbox row.
+`PostgreSqlEffects.reserve` atomically writes admitted intents and `external-effects` outbox rows.
+Each executable call needs its own conversation event in scope, supplying the partition
+(one dispatch per event). Blocked, simulated and refused intents record a reason without dispatch.
 
-An identical retry returns the recorded effect; any changed hash, identity, attribution,
-reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, which
-could enqueue old work.
+Identical retries return recorded effects. Changed hashes, identities, attribution, reservations
+or dispatches fail closed. Missing or inconsistent dispatches stay unrepaired to avoid requeuing old work.
 
 ### Queue execution boundary
 
