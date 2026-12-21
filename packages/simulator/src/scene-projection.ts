@@ -20,6 +20,7 @@ import {
   type VisibleSpace,
 } from "@clockgrove/contracts";
 import {
+  livingPhysics,
   type RegionShape,
   surfaceBands,
   surfaceRainHold,
@@ -111,7 +112,7 @@ function livingSceneOf(
         frameVersion: entity.pose.frameVersion,
         coordinates: entity.pose.coordinates.map(String),
       },
-      ...(entity.physics === undefined ? {} : { physics: entity.physics }),
+      ...(entity.physics === undefined ? {} : { physics: livingPhysics(entity.physics) }),
       presentation: { kind: "placeholder", label: entity.objectId },
     })),
   };

@@ -175,3 +175,19 @@ memory access and knowledge remain restricted.
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
+
+## Physics materials
+
+A physics state may declare a [`surface`](../../domain/docs/component-catalog.md#physics-surface).
+A `material` equal to a class name uses that class. `buildWorldPack` classifies each other
+material lacking a `surface`, on traits, archetypes and actors' physics overrides: one
+`ports.materialDecision.decide` call (`MaterialDecisionPort`) offers the class list, within its call
+`budget`. A listed pick records `classified: true`; anything else, or no port or budget, records
+`generic`, `classified: false`. A port decides each material once.
+
+`WorldPackBuild.materialClasses` (`MaterialClassRecord[]`, sorted by material) is hashed into the
+content when nonempty. `WorldPackBuild.source` is the input with that record as the manifest's
+`materialClasses`: store and seed it (`clockgrove pack build` writes it into the pack's `manifest.json`). Rebuilding it reuses every entry without calls, keeping the
+hash. Validation fills classified entries' `surface` into definitions and overrides, and exposes the
+record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
+Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).

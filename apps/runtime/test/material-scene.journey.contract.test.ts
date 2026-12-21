@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
+import { livingPhysics, type PhysicsState } from "@clockgrove/domain";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { installedAuthoringDefinitions } from "../src/authoring-catalog.js";
 import { livingSceneOf, sceneActivities, sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
 
@@ -62,11 +65,13 @@ it("carries physics only for visible physical entities through the scene wire", 
     material: "stone",
     shape: "sphere",
     breakable: false,
+    friction: 0.6,
+    restitution: 0.15,
   });
   expect(() =>
     decodeSceneProjection({
       ...base,
-      entities: [keeper, { ...entities[1], physics: { ...physics, mass: 0 } }],
+      entities: [keeper, { ...entities[1], physics: { ...entities[1]?.physics, mass: 0 } }],
     }),
   ).toThrow("projection.entities/1/physics/mass: invalid scene wire value");
 });
@@ -156,5 +161,60 @@ it("tells each projected actor's activity and whether it stands on its target's 
     { objectId: "short", action: "seek-food" },
     { objectId: "seeks-hidden", action: "seek-water", atTarget: true },
     { objectId: "stays", action: "stay" },
+  ]);
+});
+
+it("reinstalls archetypes and traits with the built pack's recorded material classes", () => {
+  const physics = (material: string) => ({
+    "clockgrove.physics": {
+      type: "clockgrove.physics",
+      version: 1,
+      state: { movable: true, mass: 5, material, shape: "box", breakable: false },
+    },
+  });
+  const resource = (kind: string, id: string, document: unknown) => ({
+    kind,
+    id,
+    version: 1,
+    path: `${kind}/${id}.json`,
+    content: encodeResource(document),
+  });
+  const installed = {
+    resources: [
+      resource("archetypes", "unit.floe", {
+        id: "unit.floe",
+        version: 1,
+        traits: [],
+        components: physics("icy pond surface"),
+      }),
+      resource("traits", "unit.ball", {
+        id: "unit.ball",
+        version: 1,
+        traits: [],
+        components: physics("rubber-coated iron"),
+      }),
+    ],
+    authoringDeclarations: {
+      assets: [],
+      components: [],
+      materialClasses: [
+        { material: "icy pond surface", class: "ice", classified: true },
+        { material: "rubber-coated iron", class: "rubber", classified: true },
+      ],
+    },
+  };
+  const { archetypes, traits } = installedAuthoringDefinitions(
+    installed as never,
+    { assets: [], componentTypes: [], relationshipKinds: [] },
+    "unit.space",
+  );
+  const surface = (definition: { components: Record<string, unknown> }) => {
+    const state = (definition.components["clockgrove.physics"] as { state: PhysicsState }).state;
+    const { friction, restitution } = livingPhysics(state);
+    return [state.surface, friction, restitution];
+  };
+  expect([...archetypes, ...traits].map(surface)).toEqual([
+    ["ice", 0.03, 0.1],
+    ["rubber", 0.9, 0.8],
   ]);
 });

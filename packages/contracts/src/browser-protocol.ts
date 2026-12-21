@@ -382,6 +382,8 @@ export interface LivingEntity {
     readonly material: string;
     readonly shape: "box" | "sphere" | "capsule";
     readonly breakable: boolean;
+    readonly friction: number;
+    readonly restitution: number;
   };
   readonly presentation: PlaceholderPresentation;
 }
@@ -530,7 +532,12 @@ function parseLivingPose(value: unknown, path: string): LivingPose {
 }
 function parsePhysics(value: unknown, path: string): NonNullable<LivingEntity["physics"]> {
   const v = record(value, path);
-  exactKeys(v, ["movable", "mass", "material", "shape", "breakable"], [], path);
+  exactKeys(
+    v,
+    ["movable", "mass", "material", "shape", "breakable", "friction", "restitution"],
+    [],
+    path,
+  );
   if (typeof v.movable !== "boolean")
     throw new ContractDecodeError(`${path}.movable`, "expected a boolean");
   if (typeof v.breakable !== "boolean")
@@ -545,7 +552,14 @@ function parsePhysics(value: unknown, path: string): NonNullable<LivingEntity["p
     material,
     shape: literal(v.shape, ["box", "sphere", "capsule"], `${path}.shape`),
     breakable: v.breakable,
+    friction: boundedNumber(v.friction, 2, `${path}.friction`),
+    restitution: boundedNumber(v.restitution, 1, `${path}.restitution`),
   };
+}
+function boundedNumber(value: unknown, max: number, path: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max)
+    throw new ContractDecodeError(path, `expected a number from 0 to ${max}`);
+  return value;
 }
 function parseLivingEntity(value: unknown, path: string): LivingEntity {
   const v = record(value, path);

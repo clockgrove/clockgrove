@@ -164,7 +164,9 @@ Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name ki
 
 Snapshots, `upsert_entity` and selections include `physics` exactly when `clockgrove.physics` exists.
 It carries booleans `movable` and `breakable`, positive safe integer `mass` (grams), trimmed `material`
-(1–512 UTF-16 code units) and `shape` (`box`, `sphere` or `capsule`).
+(1–512 UTF-16 code units), `shape` (`box`, `sphere` or `capsule`), and numbers `friction` (0–2) and
+`restitution` (0–1). Those two are resolved from the pack's declared surface, else a `material` that
+names a class, else the default class ([physics surface](../../packages/domain/docs/component-catalog.md#physics-surface)).
 With `runtime:world-move-object`, submit movable objects’ settled current-frame poses via
 `WorldClient.moveObjectWithinSpace` ([`object.move_within_space`](runtime-world-commands.md), `POST /v1/runtime/commands`).
 Supply `expectedRevision` (observed partition revision). `world_mode_refused` preserves mode and reason.
