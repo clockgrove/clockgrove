@@ -949,7 +949,8 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 ## Actor model route
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
-`VERCEL_AI_GATEWAY_API_KEY` is bound, else the scripted fixture. Deploy step:
+`VERCEL_AI_GATEWAY_API_KEY` is bound (or the [chosen gateway](#choosing-the-model-gateway)'s key),
+else the scripted fixture. Deploy step:
 `pnpm exec wrangler secret put VERCEL_AI_GATEWAY_API_KEY --config <world>/deploy/wrangler/<environment>.json`.
 The model sees the actor's perceptions in the member's public scene
 ([context assembly](../protocols/context-assembly.md)) and answers `{reply, command}`.
@@ -957,6 +958,18 @@ The model sees the actor's perceptions in the member's public scene
 `clockgrove.actor-command-policy` before the owner decides
 ([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted
 context in memory only: a recovered turn lacking it abandons its attempt; the client's retry resumes.
+
+### Choosing the model gateway
+
+A world names `"modelGateway": "vercel"` or `"openrouter"` in `deploy/environments/<name>.json` and
+declares the key in `<name>.secrets.json` ([infrastructure](infrastructure.md#choosing-the-model-gateway));
+naming none keeps Vercel AI Gateway. The Worker reads `MODEL_GATEWAY` and that gateway's key
+(`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`); an unknown name resolves no key, so no call leaves.
+Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Vercel routes move with the
+same `vendor/model` id and price, direct Anthropic routes are dropped, and a capped decision (the
+[crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
+its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
+[model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
 ## Recoverable scene streams
 

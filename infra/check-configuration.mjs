@@ -10,7 +10,13 @@ import {
   reservedEnvironments,
   worldEnvironments,
 } from "../scripts/world/repository.mjs";
-import { environmentSchema, nameLimit, resourcePrefix, secretSchema } from "./environment-schema.ts";
+import {
+  environmentSchema,
+  modelGatewayCredentials,
+  nameLimit,
+  resourcePrefix,
+  secretSchema,
+} from "./environment-schema.ts";
 
 const rootDirectory = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -279,6 +285,17 @@ export const requiredSecrets = Object.fromEntries([
   ["ARTIFACT_KEYRING", "runtime/artifact-encryption"],
 ]);
 
+/**
+ * The secrets an environment declares: the catalog, plus the key of the model gateway its manifest
+ * names (consumer `runtime/model-gateway`). A manifest naming none declares no gateway key.
+ * @param {{ modelGateway?: keyof typeof modelGatewayCredentials }} manifest
+ */
+export function declaredSecrets(manifest) {
+  return manifest.modelGateway === undefined
+    ? requiredSecrets
+    : { ...requiredSecrets, [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" };
+}
+
 // Checks Clockgrove's no-account environments and every environment of one world (by default the
 // fixture world, Clockgrove's own).
 export async function checkInfrastructure(root, worldDirectory = path.join(root, "worlds/fixture")) {
@@ -331,7 +348,7 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
     assert.equal(declaration.environment, environment);
     assert.deepEqual(
       Object.fromEntries(declaration.secrets.map(({ name, consumer }) => [name, consumer])),
-      reservedEnvironments.includes(environment) ? {} : requiredSecrets,
+      reservedEnvironments.includes(environment) ? {} : declaredSecrets(manifest),
     );
     verifyWrangler(wrangler, manifest, surface, root, configPath);
     verifyWorkflowNames(
