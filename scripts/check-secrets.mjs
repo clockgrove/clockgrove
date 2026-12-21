@@ -112,14 +112,15 @@ function syntaxObservation(source, location, match, rule) {
     (ts.isVoidExpression(node) &&
       ts.isNumericLiteral(node.expression) &&
       node.expression.text === "0");
-  // The assignment pattern also catches the first equals sign of a strict comparison.
+  // The first "=" in a strict comparison also matches the assignment pattern.
   if (
     rule === 8 &&
     ts.isBinaryExpression(containing) &&
     containing.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-    containing.operatorToken.getStart(file) === match.index + match[0].indexOf("=") &&
-    ts.isIdentifier(containing.left) &&
-    containing.left.getStart(file) === start &&
+    start >= containing.left.getStart(file) &&
+    start < containing.left.end &&
+    match.index + match[0].indexOf("=") === containing.operatorToken.getStart(file) &&
+    reference(containing.left) &&
     reference(containing.right)
   )
     return true;

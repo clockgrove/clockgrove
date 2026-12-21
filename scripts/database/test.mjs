@@ -47,6 +47,7 @@ await withDisposableDatabase(
       "clockgrove_backup",
       "clockgrove_management_reader",
       "clockgrove_world_reader",
+      "clockgrove_guest_admission",
       "clockgrove_mcp_secrets",
     ];
     await psql(
@@ -117,7 +118,7 @@ await withDisposableDatabase(
            FROM pg_authid a WHERE rolname IN (${restricted.map((name) => `'${name}'`).join(", ")})`,
         )
       ).trim(),
-      "5|6",
+      "6|7",
     );
     // Each login role's stored SCRAM verifier is the one for its generated password.
     const verifiers = await psqlQuery(
@@ -162,6 +163,7 @@ await withDisposableDatabase(
     for (const [role, key] of [
       ["clockgrove_management_reader", "management"],
       ["clockgrove_world_reader", "worldAuthorization"],
+      ["clockgrove_guest_admission", "guestAdmission"],
     ])
       assertStrict.equal(
         (
@@ -174,6 +176,39 @@ await withDisposableDatabase(
         "t",
         `hosted-shape ${role} identity`,
       );
+    // Guest admission has its own login role: the Management reader cannot admit a guest, and the
+    // admission role can do nothing else.
+    const admitGuest =
+      "SELECT * FROM clockgrove_management.admit_world_guest('urn:clockgrove:private-games', 'guest', 't', 'w', 'l')";
+    await assertStrict.rejects(
+      psqlQuery(tools, as("clockgrove_management_reader", "management"), admitGuest),
+      /permission denied for function admit_world_guest/u,
+    );
+    const admission = as("clockgrove_guest_admission", "guestAdmission");
+    // Past the privilege check, the function itself refuses a world that does not exist.
+    await assertStrict.rejects(
+      psqlQuery(tools, admission, admitGuest),
+      /guest admission needs a ready world and a live timeline/u,
+    );
+    for (const sql of [
+      "SELECT * FROM clockgrove_management.principals",
+      "SELECT * FROM clockgrove_management.identity_links",
+      "INSERT INTO clockgrove_management.principals (principal_id) VALUES ('p')",
+      "UPDATE clockgrove_management.identity_links SET subject = subject",
+      "DELETE FROM clockgrove_management.workspace_memberships",
+      "SELECT * FROM clockgrove.world_memberships",
+      "INSERT INTO clockgrove.world_memberships DEFAULT VALUES",
+      "DELETE FROM clockgrove.world_memberships",
+      "SELECT * FROM clockgrove.events",
+      "INSERT INTO clockgrove.events DEFAULT VALUES",
+      "SELECT * FROM clockgrove_birth.pack_installations",
+      "SELECT * FROM clockgrove_mcp.credentials",
+      "SELECT clockgrove_management.link_identity('i', 's', 'p', 'x', 'i', 's')",
+      "SELECT clockgrove.execute_journal(''::bytea, '{}'::jsonb, '')",
+      "CREATE TABLE public.guest_scratch (id int)",
+      "SET ROLE clockgrove_management_reader",
+    ])
+      await assertStrict.rejects(psqlQuery(tools, admission, sql), /permission denied/u, sql);
     passwords.mcpSecrets = generated();
     passwords.researchExecutor = generated();
     assertStrict.equal(await provision(), "passed");

@@ -127,3 +127,70 @@ export class PostgreSqlFeedCursors {
     });
   }
 }
+
+type GuestSceneScope = {
+  readonly worldId: WorldId;
+  readonly timelineId: TimelineId;
+  readonly partitionId: string;
+};
+
+/** Start at the guest's own join even if its reply was lost before the first read. */
+export function guestScenePosition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope & {
+    readonly spaceId: string;
+    readonly personaId: string;
+    readonly worldMembershipId: string;
+  },
+): Promise<bigint | null> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT coalesce(
+        (SELECT guest_partition_sequence FROM clockgrove.member_feed_cursors
+         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+           AND principal_id=clockgrove.runtime_principal_id() AND guest_partition_id=$3),
+        (SELECT partition_sequence FROM clockgrove.events
+         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+           AND partition_id=$3 AND space_id=$4 AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'personaId'=$5 AND attribution->>'worldMembershipId'=$6
+           AND event_type='VisitorTransition' AND payload->>'kind'='joined'
+         ORDER BY partition_sequence LIMIT 1)
+      )::text AS sequence`,
+      [
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        scope.spaceId,
+        scope.personaId,
+        scope.worldMembershipId,
+      ],
+    );
+    const row = rows[0] as { sequence: string | null };
+    return row.sequence === null ? null : BigInt(row.sequence);
+  });
+}
+
+/** A private hearing can follow the last public event. Keep its position out of the public feed. */
+export async function advanceGuestScenePosition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope,
+  through: bigint,
+): Promise<void> {
+  await withClientTransaction(client, { authorization }, async () => {
+    await client.query(
+      `INSERT INTO clockgrove.member_feed_cursors
+        (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,
+         guest_partition_id,guest_partition_sequence)
+       VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4)
+       ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
+       SET guest_partition_id=excluded.guest_partition_id,
+           guest_partition_sequence=excluded.guest_partition_sequence
+       WHERE member_feed_cursors.guest_partition_id IS DISTINCT FROM excluded.guest_partition_id
+         OR member_feed_cursors.guest_partition_sequence < excluded.guest_partition_sequence`,
+      [scope.worldId, scope.timelineId, scope.partitionId, through.toString()],
+    );
+  });
+}

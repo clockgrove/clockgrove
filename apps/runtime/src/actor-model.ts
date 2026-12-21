@@ -12,6 +12,7 @@ import {
   minimumInputLimitTokens,
   PREVIEW_INSPECT_INPUT_SCHEMA,
   promptDisclosure,
+  type SceneReferenceUsage,
 } from "@clockgrove/application";
 import {
   BELIEF_RELATIONS,
@@ -108,6 +109,28 @@ export interface ActorScene {
 export interface PerceptionFocus {
   readonly actorId?: string;
   readonly message?: string;
+  /** The conversation the message is a turn of: its `scene.reference` decision's key (issue 1754). */
+  readonly sessionId?: string;
+  /** Object ids a `scene.reference` decision judged the message to refer to (issue 1754). */
+  readonly referred?: readonly string[];
+}
+
+/**
+ * Picks, by meaning, the entities of a closed perceived menu a message refers to (issue 1754). The
+ * caller keeps only ids on the menu, so a pick can reorder the digest but never add to it.
+ */
+export type SceneReferrer = (
+  menu: readonly { readonly objectId: string; readonly label: string }[],
+  message: string,
+) => Promise<SceneReference>;
+
+/**
+ * A `scene.reference` decision's picks and its usage (zero calls when none was sent), recorded
+ * with the turn as its own `scene_reference` usage event, never with the reply's step.
+ */
+export interface SceneReference {
+  readonly picks: readonly string[];
+  readonly usage?: SceneReferenceUsage;
 }
 
 /**
@@ -118,7 +141,7 @@ export interface PerceptionFocus {
  * the actor perceiving nothing by location, so the actor's space is its range until a world can
  * declare one. The member's authorized scene bounds them, so nothing outside it is ever shown; an actor
  * that is not an entity of the state has no space, and perceives that scene. Entities the message
- * names (by object id or label) come first, in the order of `rankedEntities`.
+ * names (by whole-word object id or full label) come first, in the order of `rankedEntities`.
  */
 export function perceivedEntities(
   scene: LivingScene,
@@ -141,8 +164,9 @@ export function perceivedEntities(
 
 /**
  * `entities` in the order an actor attends to them (issue 364): entities the turn's message names
- * (issue 354; a listing has no message), then the actor itself, then what it is involved with, then
- * the nearest to the actor in its frame, then by object id. Involved means a direct physical relation in the state, either way round: its
+ * (issue 354; a listing has no message) as a whole word, by object id or full label, then those a
+ * decision judged it refers to (`focus.referred`, issue 1754), then the actor itself, then what it
+ * is involved with, then the nearest to the actor in its frame, then by object id. Involved means a direct physical relation in the state, either way round: its
  * location (shelter), its container and contents, and its routine target (the food, water or
  * shelter it seeks or eats from). A pure order of the state, so replay reproduces it.
  */
@@ -172,14 +196,10 @@ export function rankedEntities<T extends { readonly objectId: string }>(
         involved.add(entity.objectId);
   }
   const message = focus.message?.toLowerCase() ?? "";
-  const named = (entity: T) => {
-    const text = label(entity).trim().toLowerCase();
-    return (
-      message !== "" &&
-      (message.includes(String(entity.objectId).toLowerCase()) ||
-        (text !== "" && message.includes(text)))
-    );
-  };
+  const named = (entity: T) =>
+    namesWholeWord(message, String(entity.objectId).toLowerCase()) ||
+    namesWholeWord(message, label(entity).trim().toLowerCase());
+  const referred = new Set(focus.referred ?? []);
   const distance = (objectId: string): bigint | undefined => {
     const pose = byId.get(objectId)?.pose;
     const from = actor?.pose;
@@ -196,9 +216,18 @@ export function rankedEntities<T extends { readonly objectId: string }>(
       return sum + delta * delta;
     }, 0n);
   };
-  // Rank 0 is what the message names, 1 the actor, 2 what it is involved with, 3 everything else.
+  // Rank 0 is what the message names, 1 what it refers to, 2 the actor, 3 what it is involved
+  // with, 4 everything else.
   const rank = (entity: T) =>
-    named(entity) ? 0 : entity.objectId === actorId ? 1 : involved.has(entity.objectId) ? 2 : 3;
+    named(entity)
+      ? 0
+      : referred.has(entity.objectId)
+        ? 1
+        : entity.objectId === actorId
+          ? 2
+          : involved.has(entity.objectId)
+            ? 3
+            : 4;
   return entities
     .map((entity) => ({ entity, rank: rank(entity), distance: distance(entity.objectId) }))
     .sort(
@@ -218,18 +247,91 @@ export function rankedEntities<T extends { readonly objectId: string }>(
     .map(({ entity }) => entity);
 }
 
+/**
+ * Whether `word` occurs in `text` with no letter or digit on either side (issue 1754): "ash" names
+ * nothing in "wash the bowl", but the second occurrence in "wash ash". Both are lower-cased.
+ */
+function namesWholeWord(text: string, word: string): boolean {
+  if (text === "" || word === "") return false;
+  const wordCharacter = /[\p{L}\p{N}]/u;
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    const before = Array.from(text.slice(0, at)).at(-1);
+    const after = Array.from(text.slice(at + word.length))[0];
+    if (
+      (before === undefined || !wordCharacter.test(before)) &&
+      (after === undefined || !wordCharacter.test(after))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** The arrivals, departures and witnessed acts of the visitor speaking to the actor. */
+type SceneVisit = {
+  readonly spaceId: string;
+  readonly arrivals: readonly string[];
+  readonly departures: readonly string[];
+  readonly quote?: ActorScene["quote"];
+  readonly witnessed?: "pickup" | "drop" | "give";
+} | null;
+
 export function describeScene(
   scene: LivingScene,
   state: WorldState,
   focus: PerceptionFocus = {},
-  visit?: {
-    readonly spaceId: string;
-    readonly arrivals: readonly string[];
-    readonly departures: readonly string[];
-    readonly quote?: ActorScene["quote"];
-    readonly witnessed?: "pickup" | "drop" | "give";
-  } | null,
+  visit?: SceneVisit,
 ): ActorScene {
+  return listScene(scene, state, focus, visit).scene;
+}
+
+/**
+ * The scene as `describeScene` lists it, reordered by one `scene.reference` decision when the
+ * digest would omit perceived entities and the message names none of them exactly (issue 1754).
+ * The decision only picks from the perceived menu, so it can reorder the digest, never add to it;
+ * no referrer, a failed call or no pick on the menu leaves the physical order.
+ */
+export async function describeReferredScene(
+  scene: LivingScene,
+  state: WorldState,
+  focus: PerceptionFocus,
+  visit?: SceneVisit,
+  refer?: SceneReferrer,
+): Promise<ActorScene> {
+  const base = listScene(scene, state, focus, visit);
+  const message = focus.message?.trim() ?? "";
+  if (refer === undefined || message === "" || base.complete) return base.scene;
+  const lower = message.toLowerCase();
+  if (
+    base.perceived.some(
+      (entity) =>
+        namesWholeWord(lower, String(entity.objectId).toLowerCase()) ||
+        namesWholeWord(lower, entity.presentation.label.trim().toLowerCase()),
+    )
+  )
+    return base.scene;
+  const menu = base.perceived.map((entity) => ({
+    objectId: String(entity.objectId),
+    label: entity.presentation.label,
+  }));
+  let reference: SceneReference;
+  try {
+    reference = await refer(menu, message);
+  } catch {
+    return base.scene;
+  }
+  const onMenu = new Set(menu.map((entry) => entry.objectId));
+  const kept = [...new Set(reference.picks)].filter((id) => onMenu.has(id));
+  return kept.length === 0
+    ? base.scene
+    : describeScene(scene, state, { ...focus, referred: kept }, visit);
+}
+
+function listScene(
+  scene: LivingScene,
+  state: WorldState,
+  focus: PerceptionFocus,
+  visit: SceneVisit | undefined,
+): { scene: ActorScene; perceived: LivingScene["entities"]; complete: boolean } {
   const resources = new Map(state.entities.map((entity) => [entity.objectId, entity.resource]));
   const perceived = perceivedEntities(scene, state, focus);
   let quote: ActorScene["quote"];
@@ -266,7 +368,11 @@ export function describeScene(
   }
   if (listed < perceived.length)
     digest += `\n(${perceived.length - listed} more perceived, not listed)`;
-  return { revision: scene.revision, digest, ...(quote && { quote }) };
+  return {
+    scene: { revision: scene.revision, digest, ...(quote && { quote }) },
+    perceived,
+    complete: listed === perceived.length,
+  };
 }
 
 // Decision: 4 KiB accommodates percent-encoded installation/candidate/version pins (256 bytes each).
@@ -535,7 +641,11 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     if (participant === undefined || grants === undefined)
       throw new Error("capability context unavailable");
     const scene = await deps
-      .perceive(session.scope, participant, { actorId: session.actorId, message: input })
+      .perceive(session.scope, participant, {
+        actorId: session.actorId,
+        message: input,
+        sessionId: String(session.sessionId),
+      })
       .catch(() => undefined);
     const pilot = configuration === RUBRIC_PILOT_MODEL;
     const results = pilot ? [] : ((await deps.selfResults?.(participant, session)) ?? []);

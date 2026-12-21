@@ -389,6 +389,7 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
     "clockgrove_backup",
     "clockgrove_management_reader",
     "clockgrove_world_reader",
+    "clockgrove_guest_admission",
   ];
   // Only a SCRAM verifier enters SQL, so no statement, error or log carries the password.
   const passwords = [];
@@ -408,6 +409,7 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
      CREATE ROLE clockgrove_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_management_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_world_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+     CREATE ROLE clockgrove_guest_admission LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      GRANT clockgrove_migrator TO clockgrove_admin;
      ${passwords.join("\n")}`,
   );
@@ -446,13 +448,24 @@ async function pendingUpgrades(found, stamp) {
   return Buffer.concat(input);
 }
 
+export async function schemaBaseline() {
+  const schemaDirectory = path.join(repositoryRoot, "db/schema");
+  const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
+  if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
+  // The baseline's digest, kept as the schema's comment: a database already holding this exact
+  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
+  const hash = createHash("sha256");
+  for (const name of files)
+    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
+  const stamp = schemaStamp(hash.digest("hex"));
+  return { schemaDirectory, files, stamp };
+}
+
 // Fresh installs (including local-world bundles) need only the baseline. A durable deploy
 // advances a released stamp, while staging and disposable worlds recreate a different schema.
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
-  const schemaDirectory = path.join(repositoryRoot, "db/schema");
-  const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
-  if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
+  const { schemaDirectory, files, stamp } = await schemaBaseline();
   const availableVersion = (
     await psqlQuery(
       tools,
@@ -461,12 +474,6 @@ export async function applyMigrations(tools, environment, options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
-  // The baseline's digest, kept as the schema's comment: a database already holding this exact
-  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
-  const hash = createHash("sha256");
-  for (const name of files)
-    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
-  const stamp = schemaStamp(hash.digest("hex"));
   const [schema, unclaimed, found, locale] = JSON.parse(
     await psqlQuery(
       tools,

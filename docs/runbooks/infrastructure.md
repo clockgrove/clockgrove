@@ -42,13 +42,15 @@ A world repository holds `manifest.json` (`id`, pack version), `CLOCKGROVE_COMMI
 
 ```yaml
 uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
-with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_run_id: <Quality run>, artifact_id: <its quality-evidence> }
+with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_run_id: <Quality run> }
 secrets: inherit
 ```
 
-Caller workflow tokens cannot read Clockgrove runs. The world’s `CLOCKGROVE_EVIDENCE_TOKEN` reads `clockgrove/clockgrove` Actions runs and artifacts. `scripts/ci/world-release.mjs` requires qualified candidates and records world `id`, pack version and Clockgrove commit in uploaded evidence. Credential holders deploy directly via `pnpm world:deploy`. Enforce approval by keeping cloud and state credentials exclusively in protected GitHub environments.
+The pinned commit's latest Quality attempt must pass. Deployment downloads that attempt's sole unexpired `quality-evidence` artifact unless `artifact_id` selects among eligible artifacts.
 
-**Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
+The caller's workflow token cannot read Clockgrove runs. The world's `CLOCKGROVE_EVIDENCE_TOKEN` secret reads `clockgrove/clockgrove` Actions runs and artifacts for qualification (`scripts/ci/world-release.mjs`). Only qualified candidates deploy. Uploaded evidence identifies world `id`, pack version and Clockgrove commit. Credential holders can run `pnpm world:deploy` directly. To require approval, restrict cloud and state credentials to the guarded GitHub environment.
+
+Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
 ### Private games
 
@@ -62,7 +64,9 @@ After role grants, `clockgrove_migrator` installs fresh baselines, leaves matchi
 
 ### Disposable data
 
-`staging` and environments declaring `"disposableData": true` in `deploy/environments/<name>.json` recreate mismatched schemas, even released ones. Deploy drops every `clockgrove` and `clockgrove_…` schema (worlds, games, accounts, journals), retains roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for retained player data.
+Before applying, hosted deploys check pack id, version and content hash against the provisioning case. For changed content, bump the version or recreate disposable data. Offline `--plan` skips this check.
+
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` permits recreation on schema mismatch, even for recognized releases. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 
@@ -139,7 +143,7 @@ Follow these steps in order.
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
-8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+8. **First deploy.** [Cut a release candidate](release.md#release-candidates), [dispatch the deploy](#deploying-a-world) and approve it. Deployment finishes with `pnpm infra:plan` and `pnpm test:cloud` against the published world.
 
 ### When a deploy fails
 
@@ -286,13 +290,13 @@ Database owner `clockgrove_migrator` is the sole Neon API role (`neon_role.datab
 After provisioning, deployment waits up to 180 seconds for Neon. `clockgrove_migrator` runs [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) atomically.
 
 1. It rejects restricted roles with memberships or outside `clockgrove_migrator` administration.
-2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader` and `clockgrove_mcp_secrets`, with no elevated attributes.
+2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader`, `clockgrove_guest_admission` and `clockgrove_mcp_secrets`, with no elevated attributes.
 3. It sets passwords from `random_password.database["<key>"]`. Only fixture staging enables `clockgrove_mcp_secrets` (`mcpSecrets`) and creates `clockgrove_research_executor` (`researchExecutor`) logins.
 4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
 Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
 
-After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Only fixture staging’s world Worker receives verified direct connections `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
+After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Every world Worker receives a verified direct `GUEST_ADMISSION_DATABASE_URL`; only fixture staging’s also receives `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
 
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
 

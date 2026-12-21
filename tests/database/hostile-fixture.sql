@@ -32,6 +32,7 @@ BEGIN
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
       VALUES (hostile, hostile, hostile);
+    INSERT INTO clockgrove.model_delivery_heads VALUES (hostile, hostile, hostile, hostile, 1);
     INSERT INTO clockgrove.preview_installation_denials (
       tenant_id, world_id, timeline_id, space_id, principal_id, installation_digest
     ) VALUES (hostile, hostile, hostile, hostile, 'principal-a', decode(repeat('a1', 32), 'hex'));

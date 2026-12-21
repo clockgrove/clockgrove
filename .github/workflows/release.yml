@@ -18,8 +18,8 @@ on:
         required: true
         type: string
       artifact_id:
-        description: That run's quality-evidence artifact id
-        required: true
+        description: Quality evidence artifact ID (leave blank to select the only eligible artifact)
+        required: false
         type: string
 
 permissions:

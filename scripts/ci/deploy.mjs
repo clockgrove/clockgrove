@@ -12,6 +12,7 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
+import { schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
@@ -23,6 +24,7 @@ import {
   deployScope,
   hostedTofuEnv,
   ownedInventory,
+  priorDatabaseCredentials,
   requestLimitBinding,
   resourceAddresses,
   restrictedRolePasswords,
@@ -196,7 +198,7 @@ export async function mcpFixtureWorker(directory, target, evidenceDirectory, acc
  * The secret bindings published with the Worker. The deploy passes only the input file's path to
  * Wrangler.
  * @param {string} signingSecret
- * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string, GUEST_ADMISSION_DATABASE_URL: string, MCP_SECRETS_DATABASE_URL?: string, RESEARCH_EXECUTOR_DATABASE_URL?: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
  * @param {string | undefined} keyring from `artifactKeyring`
  * @param {boolean} [fixtureStaging] whether this deploy publishes the separate MCP fixture
@@ -233,6 +235,7 @@ export function workerSecrets(
         }),
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
+    GUEST_ADMISSION_DATABASE_URL: connections.GUEST_ADMISSION_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
     ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
     // Without it, private conversations answer 503 conversation_unavailable.
@@ -344,9 +347,29 @@ export function privateGameDefinitionArguments(bucket, digest, file) {
   ];
 }
 
+// A pack that lets guests into its shared space needs the Worker's `PRIVATE_GAME_DO`: its guest
+// issuer lives there, and without it every shared call would answer the opt-out refusal.
+export function assertSharedGuestsServed(sharedGuests, wrangler) {
+  const bound = (wrangler.durable_objects?.bindings ?? []).some(
+    ({ name }) => name === "PRIVATE_GAME_DO",
+  );
+  assert(
+    !sharedGuests || bound,
+    "the world pack sets sharedGuests but the Worker binds no PRIVATE_GAME_DO",
+  );
+}
+
 // Publishes the world pack's private game definition when it declares a visitor policy and answers
 // its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
-export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
+// A definition that lets guests in with no `PRIVATE_GAME_DO` in `wrangler` is refused first.
+export async function publishPrivateGameDefinition(
+  phase,
+  executable,
+  directory,
+  bucket,
+  work,
+  wrangler,
+) {
   let published;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
@@ -360,6 +383,7 @@ export async function publishPrivateGameDefinition(phase, executable, directory,
     });
   }
   if (!published) return undefined;
+  assertSharedGuestsServed(published.sharedGuests, wrangler);
   const file = path.join(work, "private-game-definition.json");
   await writeFile(file, published.bytes);
   await phase(
@@ -645,6 +669,8 @@ export async function recordDeploymentPhase(
 // `beforeRetry` (which re-checks the lock and lost state). Every run is recorded as its own phases;
 // a stale plan is never applied, since each run writes and applies a new one.
 export async function applyStage(stage, context) {
+  if (stage === "provision" && context.existingDatabase)
+    await checkProvisioningCase(context.existingDatabase);
   const {
     work,
     planArgs,
@@ -751,14 +777,63 @@ export async function assertProvisionableWorld(directory) {
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
     // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
-    const { worldScope } = await import("../../apps/runtime/local/world-pack.ts");
-    await worldScope(directory);
+    const { packWorld } = await import("../../apps/runtime/local/world-pack.ts");
+    const { artifact, birth } = await packWorld(directory);
+    return { artifact, world: birth.world };
   } catch (error) {
     throw new assert.AssertionError({
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
 }
+
+async function checkProvisioningCase({ connectionString, pack, target, config }) {
+  const { artifact, world } = pack;
+  const client = new Client({ connectionString });
+  client.on("error", () => {});
+  try {
+    await client.connect();
+    // A database created by an interrupted deploy can still be empty. Only a schema
+    // that migration will actually replace can discard a conflicting case.
+    const {
+      rows: [schema],
+    } = await client.query(
+      `SELECT to_regnamespace('clockgrove') IS NOT NULL AS present,
+              obj_description(to_regnamespace('clockgrove'), 'pg_namespace') AS stamp,
+              shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM $1 AS unclaimed
+         FROM pg_database WHERE datname = current_database()`,
+      [unclaimedBaseline],
+    );
+    if (
+      !schema.present ||
+      ((target === "staging" || config.disposableData === true) &&
+        !schema.unclaimed &&
+        schema.stamp !== (await schemaBaseline()).stamp)
+    )
+      return;
+
+    const {
+      rows: [stored],
+    } = await client.query(
+      `SELECT pack_id, pack_version, content_hash FROM clockgrove_birth.provisioning_cases
+        WHERE tenant_id = $1 AND case_id = $2`,
+      [world.tenantId, `case-${world.worldId}`],
+    );
+    if (
+      stored &&
+      (stored.pack_id !== artifact.packId ||
+        stored.pack_version !== artifact.version ||
+        stored.content_hash !== artifact.contentHash)
+    ) {
+      assert.fail(
+        `Pack ${artifact.packId} version ${artifact.version} differs from the recorded provisioning case. Bump the pack version or recreate the environment's data only if marked disposable.`,
+      );
+    }
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 export function failedDeploymentStatus(phases, started) {
   return outstandingPhases(phases).some((phase) => phase.status === "unknown")
     ? "unknown"
@@ -832,6 +907,7 @@ export async function deployDatabase({
   for (const [name, role] of [
     ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
     ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
+    ["GUEST_ADMISSION_DATABASE_URL", "clockgrove_guest_admission"],
     ...(fixture
       ? [
           ["MCP_SECRETS_DATABASE_URL", "clockgrove_mcp_secrets"],
@@ -966,7 +1042,7 @@ export async function runDeployment() {
         env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
       "invalid RUNTIME_SIGNING_SECRET",
     );
-    await assertProvisionableWorld(world.directory);
+    const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const gateway = modelGatewaySecrets(config, declarations, env);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
@@ -992,22 +1068,24 @@ export async function runDeployment() {
       // before the first plan and again before a provision retry, since a failed apply can have
       // created a resource it did not record.
       const readInventory = async (attempt) => {
-        const owned = ownedInventory(
-          JSON.parse(
-            await phase("read owned persisted resource identities", "tofu", ["show", "-json"], {
-              attempt,
-            }),
-          ),
+        const state = JSON.parse(
+          await phase("read owned persisted resource identities", "tofu", ["show", "-json"], {
+            attempt,
+          }),
         );
+        const owned = ownedInventory(state);
         const allowed = resourceAddresses(config);
         assert(
           owned.length <= allowed.size && owned.every((resource) => allowed.has(resource.address)),
           "persisted resource ownership bounds exceeded",
         );
         await assertNoUnrecordedDuplicates(config, env, owned, target);
-        return owned;
+        return {
+          inventory: owned,
+          credentials: priorDatabaseCredentials(state),
+        };
       };
-      const inventory = await readInventory(1);
+      const { inventory, credentials: priorCredentials } = await readInventory(1);
       const preserveBindings = inventory.some(
         (resource) => resource.address === "cloudflare_hyperdrive_config.world[0]",
       );
@@ -1034,7 +1112,19 @@ export async function runDeployment() {
         const backup = await backupState(store, scope, `${stage}-${candidate.slice(0, 12)}`);
         output.log(`state backup: ${store.bucket}/${backup}`);
       };
-      await apply("provision", provisionOptions(store, scope, readInventory));
+      const existingDatabase = inventory.some(({ address }) => address === "neon_database.world[0]")
+        ? {
+            connectionString: roleConnections(priorCredentials, config, { migrationsOnly: true })
+              .MIGRATION_DATABASE_URL,
+            pack,
+            target,
+            config,
+          }
+        : undefined;
+      await apply("provision", {
+        ...provisionOptions(store, scope, readInventory),
+        existingDatabase,
+      });
       const credentials = JSON.parse(
         await phase("owned generated role credentials", "tofu", [
           "output",
@@ -1092,6 +1182,7 @@ export async function runDeployment() {
         world.directory,
         config.resources.buckets.assets,
         work,
+        wrangler,
       );
       if (definition) output.log(`private game definition: ${definition}`);
       wrangler.vars = privateGameVariables(wrangler.vars, definition);

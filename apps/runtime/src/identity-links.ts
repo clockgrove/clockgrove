@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 
+import { isGuestToken } from "./guest-shared.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 import { type IssuedToken, MAX_TOKEN_BYTES } from "./trusted-issuers.js";
 
@@ -138,6 +139,11 @@ export async function identityLink(
   if (token.callerKind === "service") {
     note.outcome = "refused";
     return answer(403, { error: "identity_link_service_token" });
+  }
+  // A world guest's token is admitted only as that guest, never linked to a member's principal.
+  if (isGuestToken(token)) {
+    note.outcome = "refused";
+    return answer(403, { error: "identity_link_guest_token" });
   }
   let linked: "linked" | "taken";
   try {

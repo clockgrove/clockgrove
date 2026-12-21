@@ -22,6 +22,7 @@ import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
+  assertSharedGuestsServed,
   boundedDeploymentPhase,
   cloudflareAccountEnv,
   demoGatewayKey,
@@ -46,6 +47,7 @@ import {
   assertWorkersDevSubdomain,
   awaitNeonOperations,
   duplicableResources,
+  priorDatabaseCredentials,
   resourceAddresses,
   restoresRetiredRoles,
   restrictedRolePasswords,
@@ -102,6 +104,7 @@ async function bindings(world: string, target: string, gatewayKey?: string) {
     "s".repeat(32),
     {
       MANAGEMENT_DATABASE_URL: url("management"),
+      GUEST_ADMISSION_DATABASE_URL: url("guest"),
       MCP_SECRETS_DATABASE_URL: url("mcp"),
       RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
       WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
@@ -214,6 +217,13 @@ it("always writes the private game definition, empty when the pack declares no v
   expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
     PRIVATE_GAME_DEFINITION: "",
   });
+});
+
+it("refuses a pack that lets guests into its shared space when the Worker binds no private games", () => {
+  const bound = { durable_objects: { bindings: [{ name: "PRIVATE_GAME_DO" }] } };
+  expect(() => assertSharedGuestsServed(true, {})).toThrow(/sharedGuests.*PRIVATE_GAME_DO/u);
+  expect(() => assertSharedGuestsServed(true, bound)).not.toThrow();
+  expect(() => assertSharedGuestsServed(false, {})).not.toThrow();
 });
 
 it("names the world's Cloudflare account to deployment phases once its configuration is read", () => {
@@ -851,6 +861,82 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
+  it("publishes a dedicated direct TLS guest admission login to every world Worker", async () => {
+    for (const environment of ["development", "staging"]) {
+      const config = await readJson(root, hosted(environment));
+      expect(config.resources.database.roles.guestAdmission).toBe("clockgrove_guest_admission");
+      expect(resourceAddresses(config).has('random_password.database["guestAdmission"]')).toBe(
+        true,
+      );
+      const owned = {
+        ...credentials(config),
+        project_id: "test",
+        branch_id: "branch",
+        host: "db.example.test",
+        database: config.resources.database.database,
+      };
+      const connections = roleConnections(owned, config);
+      const secrets = workerSecrets(
+        "s".repeat(32),
+        connections,
+        undefined,
+        undefined,
+        environment === "staging",
+      );
+      expect(new URL(String(secrets.GUEST_ADMISSION_DATABASE_URL))).toMatchObject({
+        protocol: "postgresql:",
+        username: "clockgrove_guest_admission",
+        password: owned.roles.guestAdmission.password,
+        host: "db.example.test:5432",
+        pathname: `/${owned.database}`,
+        search: "?sslmode=verify-full",
+        hash: "",
+      });
+      expect(secrets.GUEST_ADMISSION_DATABASE_URL).not.toBe(secrets.MANAGEMENT_DATABASE_URL);
+      const { guestAdmission: _, ...roles } = owned.roles;
+      expect(() => roleConnections({ ...owned, roles }, config)).toThrow(
+        /missing generated GUEST_ADMISSION_DATABASE_URL role credential/u,
+      );
+    }
+    const development = await readJson(root, hosted("development"));
+    delete development.resources.database.roles.guestAdmission;
+    expect(fixtureSchema.safeParse(development).success).toBe(false);
+  });
+
+  it("recovers the migration connection after an interrupted provision without root outputs", async () => {
+    const config = await readJson(root, hosted("staging"));
+    const branch = { project_id: "project", branch_id: "branch" };
+    const prefix = generated();
+    const role = { ...branch, name: "clockgrove_migrator", password: `${prefix}/b` };
+    const resources = [
+      {
+        address: "neon_project.world[0]",
+        values: { id: "project", branch: { id: "branch", endpoint: { host: "db.example.test" } } },
+      },
+      { address: 'neon_role.database["migrations"]', values: role },
+      {
+        address: "neon_database.world[0]",
+        values: { ...branch, name: config.resources.database.database, owner_name: role.name },
+      },
+    ];
+    const state = { values: { root_module: { resources } } };
+    const connections = roleConnections(priorDatabaseCredentials(state), config, {
+      migrationsOnly: true,
+    });
+    expect(Object.keys(connections)).toEqual(["MIGRATION_DATABASE_URL"]);
+    expect(new URL(String(connections.MIGRATION_DATABASE_URL))).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_migrator",
+      password: `${prefix}%2Fb`,
+      host: "db.example.test:5432",
+      pathname: "/clockgrove-clockgrove-test-world--staging--world",
+      search: "?sslmode=verify-full",
+      hash: "",
+    });
+    role.branch_id = "another";
+    expect(() => priorDatabaseCredentials(state)).toThrow("owned database identity missing");
+  });
+
   it("publishes dedicated direct TLS provider and executor logins only to the staging world Worker", async () => {
     const config = await readJson(root, hosted("staging"));
     expect(config.resources.database.roles.mcpSecrets).toBe("clockgrove_mcp_secrets");
@@ -930,6 +1016,7 @@ describe("restricted database roles", () => {
       Object.keys(passwords).map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
     expect(input).toContain("\\bind 'clockgrove_world_reader' :password_worldAuthorization \\g");
+    expect(input).toContain("\\bind 'clockgrove_guest_admission' :password_guestAdmission \\g");
     for (const unsafe of [`${generated()}'`, `${generated()}\n\\! id`, generated().slice(0, 20)])
       await expect(deploymentRolesInput({ ...passwords, backup: unsafe })).rejects.toThrow(
         /backup role password/u,
@@ -1198,6 +1285,7 @@ describe("trusted issuer keys", () => {
       {
         MANAGEMENT_DATABASE_URL: url("management"),
         WORLD_AUTHORIZATION_DATABASE_URL: url("authorization"),
+        GUEST_ADMISSION_DATABASE_URL: url("guest"),
       },
       trustedIssuerKeys(issuers, keys),
       undefined,
@@ -1262,6 +1350,7 @@ describe("artifact keyring", () => {
     const connections = {
       MANAGEMENT_DATABASE_URL: url("management"),
       WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+      GUEST_ADMISSION_DATABASE_URL: url("guest"),
     };
     expect(workerSecrets(signing, connections, undefined, artifactKeyring(valid))).toEqual({
       RUNTIME_SIGNING_SECRET: signing,

@@ -41,6 +41,7 @@ import {
   safeMcpNetworkRefusal,
   sweepDispatches,
   WorldMcpAdmission,
+  WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
 import {
   type ActorMuteRequest,
@@ -87,6 +88,7 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
+  PostgreSqlGuestAdmission,
   PostgreSqlIngestionStore,
   PostgreSqlInspectorAudit,
   PostgreSqlJournal,
@@ -121,9 +123,10 @@ import {
   actorContextSettings,
   actorGateway,
   actorModelConfiguration,
-  describeScene,
+  describeReferredScene,
   type PerceptionFocus,
   rankedEntities,
+  type SceneReferrer,
 } from "./actor-model.js";
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
@@ -164,6 +167,8 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { readGuestPerceptions } from "./guest-perceptions.js";
+import { guestIssuerPort } from "./guest-shared.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -284,6 +289,7 @@ import {
   type IdentityLinkResolver,
   oidcIssuers,
   refusingAuthenticationProvider,
+  type TrustedIssuerPort,
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
@@ -815,35 +821,41 @@ export class TalkContexts {
  * What the actor perceives (issue 354): the entities of the member's authorized public scene the
  * actor itself perceives, ordered for the turn's message, read over this invocation's connection.
  */
-export function perceiveScene(
+export async function perceiveScene(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
   scope: BrowserScope,
   context: TrustedContext,
   focus?: PerceptionFocus,
+  refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
-    const { scene, stored } = await new PostgreSqlLivingSceneReader(
-      new PostgreSqlWorldOwnerReader(client),
-    ).observeCanonical(scope, context);
-    const { worldMembershipId, personaId } = context;
-    const visit =
-      focus?.actorId &&
-      worldMembershipId &&
-      personaId &&
-      context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
-        ? await currentVisitorTransition(
-            client,
-            worldAuthorization(context),
-            { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
-            stored.coveredHeadSequence,
-            focus.actorId,
-          ).catch((error: unknown) => {
-            if (error instanceof AuthorizationRefusedError) return null;
-            throw error;
-          })
-        : null;
-    return describeScene(scene, stored.document.state, focus, visit);
-  });
+  const { scene, state, visit } = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE?.connectionString ?? "",
+    async (client) => {
+      const { scene, stored } = await new PostgreSqlLivingSceneReader(
+        new PostgreSqlWorldOwnerReader(client),
+      ).observeCanonical(scope, context);
+      const { worldMembershipId, personaId } = context;
+      const visit =
+        focus?.actorId &&
+        worldMembershipId &&
+        personaId &&
+        context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
+          ? await currentVisitorTransition(
+              client,
+              worldAuthorization(context),
+              { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              stored.coveredHeadSequence,
+              focus.actorId,
+            ).catch((error: unknown) => {
+              if (error instanceof AuthorizationRefusedError) return null;
+              throw error;
+            })
+          : null;
+      return { scene, state: stored.document.state, visit };
+    },
+  );
+  // After the connection is released: the reference decision never holds one across a model call.
+  return describeReferredScene(scene, state, focus ?? {}, visit, refer);
 }
 
 /**
@@ -1674,6 +1686,11 @@ export interface RuntimeEnvironment {
   readonly RESEARCH_EXECUTOR_DATABASE_URL?: string;
   readonly MCP_CREDENTIAL_KEY?: string;
   readonly MANAGEMENT_DATABASE_URL?: string;
+  /**
+   * The `clockgrove_guest_admission` connection, beside the Management reader's storage: it only
+   * admits shared-play guests (`admit_world_guest`). Absent, guests never join a shared space.
+   */
+  readonly GUEST_ADMISSION_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
   /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
   readonly RUNTIME_ORIGIN?: string;
@@ -1925,6 +1942,78 @@ export function runtimeLogger(env: RuntimeEnvironment): RuntimeLogger {
   return composedLogger(suppliedComposition(env), env);
 }
 
+/**
+ * The world's own private-game guest issuer, whose tokens its private games verify; they answer only
+ * in a world that lets guests into its shared space. Hosted, the definition's Durable Object (already
+ * admitted for the request); local, the local world's private games.
+ */
+function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
+  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
+    .PRIVATE_GAMES;
+  // The local private games' guest issuer (local/private-games.ts).
+  if (local)
+    return guestIssuerPort("urn:clockgrove:private-games", (r) => local.fetch(r), "https://local");
+  const games = env.PRIVATE_GAME_DO;
+  const origin = env.RUNTIME_ORIGIN;
+  if (!games || !origin || !(env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
+    return undefined;
+  return guestIssuerPort(
+    `${origin}/private-games`,
+    (request) => {
+      const headers = new Headers(request.headers);
+      headers.set(ADMITTED_HEADER, "1");
+      return servePrivateGames(new Request(request, { headers }), env, (digest) =>
+        durableObject(env, games, digest),
+      );
+    },
+    origin,
+  );
+}
+
+/**
+ * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
+ * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
+ * world-mcp-admission.ts), besides the request budget its address is charged. A refusal is returned.
+ */
+export function guestMcpCharge(env: RuntimeEnvironment) {
+  return async (
+    token: string,
+    bodyBytes: number,
+  ): Promise<{ readonly status: number; readonly error: string } | undefined> => {
+    const { authentication } = composeRuntime(env);
+    const connection = env.HYPERDRIVE?.connectionString ?? "";
+    const admission = new WorldMcpAdmission({
+      provider: authentication.provider,
+      mapping: authentication.mapping,
+      store: {
+        reserve: (principalId, phase, work) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
+          ),
+      },
+    });
+    try {
+      await admission.chargeBody(await admission.begin(token), bodyBytes);
+    } catch (error) {
+      if (error instanceof AuthenticationRefusedError)
+        return { status: 401, error: "authentication_refused" };
+      if (error instanceof WorldMcpAdmissionRefusedError && error.code === "mcp_rate_limited")
+        return { status: 429, error: "mcp_rate_limited" };
+      return { status: 503, error: "mcp_admission_unavailable" };
+    }
+    // The world's request budget too, keyed by the verified guest (issuer, subject) as a signed-in
+    // visitor's is: the exchange's own charge is by address, which a guest can change.
+    const refused = await admitRequest(
+      new Request(env.RUNTIME_ORIGIN ?? "https://runtime.invalid", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      env,
+      verifyCaller(env, guestIssuer(env)),
+    );
+    return refused === undefined ? undefined : { status: 429, error: "rate_limited" };
+  };
+}
+
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
@@ -1934,7 +2023,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     logger: composedLogger(supplied, env),
     authentication: {
       ...supplied.authentication,
-      provider: composeTrustedIssuers(env, supplied.identityLinks),
+      provider: composeTrustedIssuers(env, supplied.identityLinks, { guest: guestIssuer(env) }),
     },
   };
   // The world MCP server needs the runtime's own origin and identity links to admit anyone.
@@ -2378,6 +2467,37 @@ function composeOwnedMcpOperator(
   });
 }
 
+const GUEST_ADMISSION_ROLE = "clockgrove_guest_admission";
+
+/**
+ * Guest admission over its own role's connection, on the Management reader's storage and, deployed,
+ * its direct verified transport; with no such connection there is none, and guests are refused.
+ */
+function guestAdmission(
+  connection: string | undefined,
+  management: URL,
+  deployed: boolean,
+): Pick<IdentityLinkPort, "admitGuest"> {
+  if (connection === undefined) return {};
+  assertReaderConnection(connection, GUEST_ADMISSION_ROLE);
+  const storage = new URL(connection);
+  if (
+    storage.hostname !== management.hostname ||
+    storage.port !== management.port ||
+    storage.pathname !== management.pathname ||
+    storage.searchParams.get("host") !== management.searchParams.get("host") ||
+    (deployed &&
+      (storage.searchParams.get("sslmode") !== "verify-full" || storage.searchParams.has("host")))
+  )
+    throw new IdentityConfigurationError("mismatched authority storage");
+  return {
+    admitGuest: (issuer, subject, scope) =>
+      authenticationRead(connection, GUEST_ADMISSION_ROLE, (client) =>
+        new PostgreSqlGuestAdmission(client).admitGuest(issuer, subject, scope),
+      ),
+  };
+}
+
 /** Scalar bindings only; generated credentials use distinct least-privilege roles. */
 function defaultRuntimeComposition(
   env: RuntimeEnvironment,
@@ -2485,6 +2605,15 @@ function defaultRuntimeComposition(
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
     };
+    try {
+      // A bad guest connection turns off guest admission only, never identity linking.
+      identityLinking = {
+        ...identityLinking,
+        ...guestAdmission(env.GUEST_ADMISSION_DATABASE_URL, managementStorage, deployed),
+      };
+    } catch (error) {
+      reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
+    }
   } catch (error) {
     // Invalid configuration leaves no identity links, so every token is refused: say why.
     reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
@@ -3264,6 +3393,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorMap(scope, context),
           );
         },
+        // A shared guest plays only the live timeline it was admitted to.
+        guestPerceptions: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readGuestPerceptions(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+            ),
+          ),
         prepare: (input, principalId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
             const authorization = {
@@ -3357,9 +3497,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
  * does (signature, issuer, audience, expiry), with no identity link needed to count it.
  */
 const verifyCaller =
-  (env: RuntimeEnvironment): CallerVerifier =>
+  (env: RuntimeEnvironment, guest?: TrustedIssuerPort): CallerVerifier =>
   (credential) =>
-    composeTrustedIssuers(env, async () => undefined).verifyToken(credential);
+    composeTrustedIssuers(env, async () => undefined, { guest }).verifyToken(credential);
 
 /** A scene upgrade's caller check: its connection ticket, signed with the runtime's own secret. */
 const verifyTicketCaller =
@@ -3375,9 +3515,10 @@ export default {
     const guestMcp =
       url.pathname === "/mcp" &&
       request.method !== "OPTIONS" &&
-      !request.headers.has("authorization") &&
-      games !== undefined &&
-      Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
+      !request.headers.has("authorization");
+    // A world with no private games (no visitor policy) still refuses guest shared play plainly.
+    const guestGames =
+      games !== undefined && Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
@@ -3399,11 +3540,31 @@ export default {
       async () =>
         refusePlainHttp(request, env) ??
         withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
-          if (!guestMcp || games === undefined)
-            return (
-              (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
-              runtimeFetch(request, env)
+          const today = async (inner: Request) =>
+            (await admitRequest(
+              inner,
+              env,
+              verifyCaller(env, guestIssuer(env)),
+              verifyTicketCaller(env),
+            )) ?? runtimeFetch(inner, env);
+          if (!guestMcp) return today(request);
+          if (!guestGames || games === undefined) {
+            // Admitted first, as every request is, and charged once: only a shared_* call is
+            // answered here, with the world's refusal; anything else is handed back unchanged to
+            // today's path and its challenge.
+            const refused = await admitRequest(
+              request,
+              env,
+              verifyCaller(env),
+              verifyTicketCaller(env),
             );
+            if (refused !== undefined) return refused;
+            const guest = await handleGuestMcpRequest(request, {
+              ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+              clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+            });
+            return guest instanceof Response ? guest : runtimeFetch(guest, env);
+          }
           // Charged here once for the whole exchange, an owner tool's fallback included.
           const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
           if (admitted instanceof Response) return admitted;
@@ -3415,6 +3576,11 @@ export default {
                 durableObject(env, games, digest),
               );
             },
+            // Shared play's runtime calls, admitted above with the rest of the exchange; each
+            // shared call is charged to the guest's own MCP budgets too.
+            runtime: (inner) => runtimeFetch(inner, env),
+            retrySecret: env.RUNTIME_SIGNING_SECRET,
+            charge: guestMcpCharge(env),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

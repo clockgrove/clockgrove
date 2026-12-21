@@ -107,6 +107,56 @@ describe("derived values", () => {
       );
   });
 
+  it("distinguishes reference comparisons from credential material in source maps", () => {
+    const scan = (expression) =>
+      assertNoSecretValues(
+        JSON.stringify({
+          version: 3,
+          sources: ["subscriptions.ts"],
+          sourcesContent: [`const rotated =\n    secret ${expression} ? {} : { secret };`],
+        }),
+        "worker.js.map",
+      );
+    expect(() => scan("=== record.secret")).not.toThrow();
+    for (const expression of ['=== "private-material"', '= "private-material"']) {
+      expect(() => scan(expression)).toThrow("subscriptions.ts: secret-shaped value detected");
+    }
+  });
+
+  it("refuses credentials in comparison comments in source and source maps", () => {
+    const key = ["API", "KEY"].join("_");
+    const source = `const valid = provided === /*\n${key}=private-material\n*/ expected;`;
+    const map = JSON.stringify({ version: 3, sources: ["valid.ts"], sourcesContent: [source] });
+    for (const [content, location] of [
+      [source, "valid.ts"],
+      [map, "worker.js.map"],
+    ]) {
+      expect
+        .soft(() => assertNoSecretValues(content, location))
+        .toThrow("valid.ts: secret-shaped value detected");
+    }
+  });
+
+  it("distinguishes a strict reference comparison from embedded credentials in a source map", () => {
+    const name = ["sec", "ret"].join("");
+    const scan = (source) =>
+      assertNoSecretValues(
+        JSON.stringify({
+          version: 3,
+          sources: ["webhookSubscriptions.ts"],
+          sourcesContent: [source],
+        }),
+        "bundle.js.map",
+      );
+    expect(() =>
+      scan(`${name} === record.secret ? {} : { previous: record.secret }`),
+    ).not.toThrow();
+    for (const operator of ["===", "="])
+      expect(() => scan(`${name} ${operator} "private-material"`)).toThrow(
+        "webhookSubscriptions.ts: secret-shaped value detected",
+      );
+  });
+
   it("passes a secret derived from references by a method call and refuses one carrying material", () => {
     const name = ["sec", "ret"].join("");
     // The Standard Webhooks library strips its prefix this way.
@@ -127,6 +177,25 @@ describe("derived values", () => {
     ])
       expect(() => assertNoSecretValues(refused, "bundle.js"), refused).toThrow(
         "bundle.js: secret-shaped value detected",
+      );
+  });
+
+  it("passes a comparison of two references and refuses one against material", () => {
+    const name = ["sec", "ret"].join("");
+    // The MCP SDK's events extension rotates a webhook secret this way.
+    expect(() =>
+      assertNoSecretValues(
+        `const rotated =\n  ${name} === record.${name} ? {} : { ${name} };\n`,
+        "../../../src/ext/events/webhookSubscriptions.ts",
+      ),
+    ).not.toThrow();
+    for (const refused of [
+      `const same =\n  ${name} === "private-material";\n`,
+      `const same =\n  ${name} === decode(other);\n`,
+      `${name} = other;\n${name} == "private-material";\n`,
+    ])
+      expect(() => assertNoSecretValues(refused, "bundle.ts"), refused).toThrow(
+        "bundle.ts: secret-shaped value detected",
       );
   });
 });

@@ -106,6 +106,9 @@ export async function* sceneHistory(
   } else {
     const snapshots = new PostgreSqlSnapshotStore(client);
     const since = after - BigInt(FLASHBACK_BOUNDS.catchUpEvents);
+    // A shared guest's read (`after`) must cover its whole unread range: with no recent snapshot it
+    // replays from an older fork or from birth rather than report a gap it would then skip.
+    const unbounded = request.after !== undefined;
     const artifacts = request.artifacts;
     const latest =
       pack && artifacts
@@ -114,7 +117,7 @@ export async function* sceneHistory(
               authorization,
               scope,
               request.firstEventIsVisitor ? after + 1n : after,
-              since > 0n ? since : 0n,
+              since > 0n && !unbounded ? since : 0n,
               FLASHBACK_BOUNDS.snapshotRefs,
             )
           ).find((ref) => isSnapshotCompatible(ref.compatibility, snapshotCompatibility(pack)))
@@ -132,14 +135,18 @@ export async function* sceneHistory(
           artifacts,
           decodeResource,
         }).readHistoryStart(authorization, scope));
-      if (!fork || fork.coveredPartitionSequence < since || fork.coveredPartitionSequence > after) {
+      if (
+        !fork ||
+        (fork.coveredPartitionSequence < since && !unbounded) ||
+        fork.coveredPartitionSequence > after
+      ) {
         yield null;
         return;
       }
       state = fork.state;
       through = fork.coveredPartitionSequence;
     } else {
-      if (since > 0n) {
+      if (since > 0n && !unbounded) {
         yield null;
         return;
       }

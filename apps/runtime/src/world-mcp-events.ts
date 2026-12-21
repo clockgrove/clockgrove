@@ -2,6 +2,7 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
+import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
@@ -79,5 +80,6 @@ export function worldMcpEvents(
       };
     },
   });
+  registerModelEvents(extension, application, credential);
   return extension;
 }

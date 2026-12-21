@@ -49,7 +49,14 @@ expired while a character chose answers 404 `unknown-game`.
 
 A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
 with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
-member's own credential and returns `{answer, identity}` with no token; every answer is marked
+member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
+As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
+read-only actions selected from this member's current view. `status` and `inventory` take the
+member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
+visible, `examine` takes the first
+`answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
+answer without spending a turn, even on a won board. An action outside the current suggestions
+for these three kinds returns 400 `invalid-action`. Every answer is marked
 `mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
 `GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
 `cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
@@ -495,10 +502,19 @@ A start without a credential returns a guest token as described in
 `<RUNTIME_ORIGIN>/private-games` and audience `RUNTIME_ORIGIN`. Locally the issuer is
 `urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
 random signing key and keeps it in the Durable Object's storage. A token from one deployed
-world is refused by another. The runtime's own trusted issuers never accept a guest token.
+world is refused by another. The runtime's own trusted issuers accept a guest token only in a
+world whose visitor policy sets `sharedGuests: true`, and then only as verified by the store
+that signed it ([guest shared play](mcp.md#guest-shared-play)); elsewhere they never do.
 The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
 `<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.
 A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.
+
+`/v1/private-games/guest` is the shared-space guest identity. `POST` with no credential returns
+201 `{token, scope}`, `scope` the `{tenantId, worldId, timelineId, spaceId}` of the world's shared
+space; `GET` with `Authorization: Bearer <guest token>` returns `{issuer, subject, audience,
+issuedAt, expiresAt, scope}` (times in ms), or 401 `invalid-token`. A world without
+`sharedGuests: true` answers both with 403 `{error: "guests-not-shared", reason: "This world does
+not let guests join its shared space."}`.
 
 Owner-only routes are not served hosted. These answer 501 `{"error":"owner-route-not-hosted"}`:
 
