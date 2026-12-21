@@ -48,6 +48,7 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
       ...(sharedGuests && {
         refereeScript: {
           [scratch]: { kind: "mark", grade: 1, ...pair },
+          "Mark the moon.": { kind: "mark", grade: 1, ...pair, targetId: "beacon.moon" },
           [gold]: { kind: "none" },
           "Try again.": { refused: "referee-budget" },
         },
@@ -310,6 +311,17 @@ it("lets guests with no account play beside each other in a shared world that al
       code: "unavailable",
       reason: "The referee is unavailable for this action.",
     },
+  });
+  const invalid = await call("shared_attempt", { token: a.token, text: "Mark the moon." });
+  expect(invalid.structured?.outcome).toEqual({
+    status: "refused",
+    code: "invalid_output",
+    reason: "The referee could not decide this action.",
+  });
+  const none = await call("shared_attempt", { token: a.token, text: gold });
+  expect(none.structured?.outcome).toMatchObject({
+    status: "committed",
+    ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
   });
   const shared = await call("shared_attempt", { token: a.token, text: scratch });
   expect(shared.structured).toMatchObject({ outcome: { status: "committed", ruling: mark } });
