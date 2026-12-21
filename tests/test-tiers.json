@@ -160,6 +160,11 @@
     "seconds": 3.4,
     "claim": "The deploy's database step recreates a staging database holding another schema, refuses it on development, and leaves the same schema as it is"
   },
+  "infra/disposable-database.postgres.test.mjs": {
+    "tier": 0,
+    "seconds": 9.1,
+    "claim": "A deploy through its database step to an environment marked disposableData recreates a database holding an older schema, logs it, re-provisions a served world with fresh role credentials and passes the cloud check; unmarked, it refuses"
+  },
   "infra/secrets.test.mjs": {
     "tier": 0,
     "seconds": 0.9,
