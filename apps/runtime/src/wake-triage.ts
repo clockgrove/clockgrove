@@ -102,8 +102,7 @@ export function wakeTriageDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]:
-        adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: featureAccounting(connect, fiber.scope, "wake-triage"),

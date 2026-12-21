@@ -17,10 +17,10 @@ import {
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
 import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 

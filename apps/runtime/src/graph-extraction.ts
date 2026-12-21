@@ -79,10 +79,10 @@ import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contract
 import {
   AiSdkRouteAdapter,
   aliasesThroughGateway,
-  MODEL_GATEWAYS,
-  type ModelGatewayName,
   InMemoryModelBudget,
+  MODEL_GATEWAYS,
   type ModelAliasDefinition,
+  type ModelGatewayName,
   type RouteAdapter,
 } from "@clockgrove/model-gateway";
 import {
@@ -123,8 +123,7 @@ export function graphExtractionGateway(
     aliases: aliasesThroughGateway([policy.alias], modelGateway),
     adapters: {
       [provider]:
-        adapter ??
-        new AiSdkRouteAdapter((asked) => (asked === reference ? credential : undefined)),
+        adapter ?? new AiSdkRouteAdapter((asked) => (asked === reference ? credential : undefined)),
     },
     budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
     accounting: featureAccounting(connect, scope, "graph-extraction"),

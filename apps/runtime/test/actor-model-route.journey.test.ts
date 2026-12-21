@@ -4,10 +4,12 @@ import type { ModelCallRecord } from "@clockgrove/model-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTOR_ALIAS,
+  actorGateway,
   actorPreparedResponder,
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
 } from "../src/actor-model.js";
+import { wakeTriageDecider, wakeTriagePolicy } from "../src/wake-triage.js";
 import { STRUCTURED_OUTPUTS } from "./structured-outputs.js";
 
 // Opt-in: the hosted actor's own request through the real gateway route. `pnpm test` never sets
@@ -38,6 +40,71 @@ const attribution = {
   actorId: null,
   audience: { kind: "world" as const, id: "world-live-check" },
 };
+
+describe("the world's model gateway", () => {
+  it("sends an actor turn and a decision only to the chosen gateway, with only its key", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      sent.push(`${url.origin} ${headers.get("authorization") ?? headers.get("x-api-key")}`);
+      return new Response("{}", { status: 401 });
+    });
+    const turnAndDecision = async (MODEL_GATEWAY: string | undefined) => {
+      const keys = {
+        ...(MODEL_GATEWAY === undefined ? {} : { MODEL_GATEWAY }),
+        OPENROUTER_API_KEY: "openrouter-key",
+        VERCEL_AI_GATEWAY_API_KEY: "vercel-key",
+        ANTHROPIC_API_KEY: "anthropic-key",
+        RUNTIME_SIGNING_SECRET: "gateway-choice-secret",
+      };
+      sent.length = 0;
+      const turn = await actorGateway(keys)!.generateObject({
+        alias: ACTOR_ALIAS,
+        callId: "gateway-choice-turn",
+        attribution,
+        system: "Answer.",
+        messages: [{ role: "user", text: "Hello." }],
+        schema: Object.values(STRUCTURED_OUTPUTS)[0]!,
+      });
+      const policy = wakeTriagePolicy("{}")!;
+      const fiber = {
+        scope: { tenantId: attribution.tenantId, worldId: attribution.worldId },
+        sessionId: "gateway-choice-session",
+        runId: null,
+        actorId: "gateway-choice-actor",
+        principalId: attribution.principalId,
+        personaId: "gateway-choice-persona",
+      } as unknown as Parameters<typeof wakeTriageDecider>[2];
+      const decider = wakeTriageDecider(keys, policy, fiber, (async () => undefined) as never)!;
+      await decider
+        .pick({
+          alias: policy.modelAlias,
+          callId: "gateway-choice-decision",
+          state: "{}",
+          options: { wake: "wake", rest: "rest" },
+          instructions: "Choose.",
+        } as Parameters<typeof decider.pick>[0])
+        .catch(() => undefined);
+      return { routes: turn.record.attempts.map((attempt) => attempt.routeId), sent: [...sent] };
+    };
+    expect(await turnAndDecision("openrouter")).toEqual({
+      routes: ["openrouter/claude-opus-5.5"],
+      sent: [
+        "https://openrouter.ai Bearer openrouter-key",
+        "https://openrouter.ai Bearer openrouter-key",
+      ],
+    });
+    expect(await turnAndDecision(undefined)).toEqual({
+      routes: ["vercel-ai-gateway/claude-opus-5.5", "anthropic/claude-opus-5-5"],
+      sent: [
+        "https://ai-gateway.vercel.sh Bearer vercel-key",
+        "https://api.anthropic.com anthropic-key",
+        "https://ai-gateway.vercel.sh Bearer vercel-key",
+      ],
+    });
+  });
+});
 
 describe.skipIf(!live)("actor model route (live)", () => {
   it("answers the hosted actor's structured request and parses its proposed command", async () => {

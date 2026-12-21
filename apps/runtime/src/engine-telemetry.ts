@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { currentTrace, freshTraceId } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { worldModelGateway } from "./model-gateway-choice.js";
 import {
   keyValues,
   nanos,
@@ -15,7 +16,6 @@ import {
   otlpExporter,
   RESOURCE,
 } from "./otlp-telemetry-sink.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
 
 export interface EngineEnvironment extends OtlpTelemetryEnvironment {
   readonly TELEMETRY_PSEUDONYM_KEY?: string;

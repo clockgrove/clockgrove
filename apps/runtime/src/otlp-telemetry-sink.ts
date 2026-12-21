@@ -84,8 +84,10 @@ function judgementAttributes(event: ModerationJudgementEvent): Record<string, Va
   };
 }
 
-/** The OTLP/HTTP JSON bodies of one judgement: one log record, its counter points and one span. */
-/** `provider` is the world gateway's: the only decision route moderation judges use. */
+/**
+ * The OTLP/HTTP JSON bodies of one judgement: one log record, its counter points and one span.
+ * `provider` is the world gateway's, the only decision route moderation judges use.
+ */
 function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number, provider: string) {
   const trace = currentTrace();
   const start = nanos(nowMs - (event.latencyMs ?? 0));
