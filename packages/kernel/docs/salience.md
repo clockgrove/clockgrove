@@ -13,12 +13,15 @@ A perception is scored when its detail is not `none`, it is not testimony (`soci
 `social.taught`, `social.demonstrated`, `guide.read`) and the table scores it below its threshold.
 Detail `none` forms nothing and calls nothing. Testimony perceived at any other detail forms its
 episode at commit with no call, under `clockgrove-testimony-salience@1` scoring 4 when the table
-scores it lower. An episode the table formed is never rescored.
+scores it lower.
+
+The rule: deterministic code may say yes, never a final no. A perception the table remembers at commit
+is a yes and is never rescored; the model decides only the ones the table would drop.
 
 ## The call
 
 After a live perception commit, the native owner calls decision point `episode-salience` through the
-shadow decider. It is shown the event type, actor, target, detail level, the perceiver's role
+shadow decider and the world's chosen gateway (`MODEL_GATEWAY`). It is shown the event type, actor, target, detail level, the perceiver's role
 (`participant` or `witness`), its latest edges of each type to the participants (read by
 relationship ID) and its personality. It
 answers one of `score:0` … `score:10` or `cant_tell`, with a confidence.

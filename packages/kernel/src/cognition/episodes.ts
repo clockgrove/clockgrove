@@ -145,7 +145,10 @@ export function testimonyFastPath(perception: PerceptionRecordedPayload): boolea
   );
 }
 
-/** Whether the model may score a perception: perceived, not testimony, and below the table threshold. */
+/**
+ * Whether the model may score a perception: perceived, not testimony, and below the table threshold.
+ * Deterministic code may say yes, never a final no: what the table remembers stays a fast path.
+ */
 export function salienceScoringCandidate(perception: PerceptionRecordedPayload): boolean {
   return (
     perception.detailLevel !== "none" &&

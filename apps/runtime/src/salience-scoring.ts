@@ -10,6 +10,7 @@ import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
 import {
@@ -25,13 +26,13 @@ import { storeDecisionEvidence } from "./decision-evidence.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 export type SalienceScoringRoute = BeliefCheckRoute;
 
-interface SalienceScoringEnvironment {
+interface SalienceScoringEnvironment extends ModelGatewayEnvironment {
   readonly SALIENCE_SCORING_CONFIG?: string;
-  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
   readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
@@ -104,20 +105,24 @@ export async function recordSalienceScores(
   const spaceId = prepared?.origins[0]?.space_id;
   if (prepared === undefined || spaceId === undefined) return [];
   const traces = new Map(prepared.origins.map((row) => [row.command_id, row.trace_id]));
-  const credential = env.VERCEL_AI_GATEWAY_API_KEY;
-  if (adapter === undefined && !credential)
+  // The world's chosen gateway, as every runtime model call: an unknown name resolves no key.
+  const choice = worldModelGateway(env);
+  if (adapter === undefined && !choice.key)
     throw new Error("salience scoring has no decision route");
-  const alias = decisionAlias({
-    alias: policy.modelAlias,
-    model: policy.model,
-    maxCostMicrousd: policy.maxCostMicrousd,
-  });
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({
+      alias: policy.modelAlias,
+      model: policy.model,
+      maxCostMicrousd: policy.maxCostMicrousd,
+    }),
+    choice.name,
+  );
   const gateway = engineGateway("salience-scoring", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      "vercel-ai-gateway": adapter ?? new AiSdkDecisionAdapter(() => credential),
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => policy.maxBatchMicrousd),
     accounting: featureAccounting(withClient, { ...scope, spaceId }, "salience-scoring"),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   EpisodeRefusedError,
   executeWorldCommand,
@@ -486,6 +487,35 @@ it("scores the table's unremembered perceptions, records the accepted score and 
       }),
     ).toEqual({ calls: 0, results: [] });
     expect(await episodes("clockgrove-salience-model@1")).toEqual(scored);
+
+    // The call goes through the world's chosen gateway; an unknown gateway resolves no key.
+    const routed = new ScriptedDecider({ [`openrouter/${MODEL}`]: [answer("cant_tell")] });
+    await recordSalienceScores(
+      connected,
+      {
+        SALIENCE_SCORING_CONFIG: config({ maxCalls: 1 }),
+        MODEL_GATEWAY: "openrouter",
+        OPENROUTER_API_KEY: randomUUID(),
+      },
+      route,
+      later,
+      privateArtifacts,
+      routed,
+    );
+    expect(routed.calls.map(({ route: { provider } }) => provider)).toEqual(["openrouter"]);
+    await expect(
+      recordSalienceScores(
+        connected,
+        {
+          SALIENCE_SCORING_CONFIG: config(),
+          MODEL_GATEWAY: "unknown-gateway",
+          VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
+        },
+        route,
+        later,
+        privateArtifacts,
+      ),
+    ).rejects.toThrow("salience scoring has no decision route");
 
     // Entry 3: replay re-forms the scored episodes from their recorded scores with no model call,
     // each where it was stored, though perceptions of a later command followed them.
