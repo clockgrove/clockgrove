@@ -13,8 +13,19 @@ it(
   key ? { timeout: 120_000 } : {},
   async () => {
     const prompts: string[] = [];
+    const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
+    const attempts = key
+      ? scenarios
+      : [
+          ...scenarios,
+          {
+            action: "Scratch deeper into the desk with the hammer.",
+            reply: JSON.stringify({ proposal: { kind: "mark", grade: 2, ...pair } }),
+            expected: { changed: true, reason: "The tool left a mark on the target.", mark: 2 },
+          },
+        ];
     async function modelTransport(request: Request) {
-      const scenario = scenarios[prompts.length];
+      const scenario = attempts[prompts.length];
       if (!scenario || request.url !== "https://ai-gateway.vercel.sh/v4/ai/language-model")
         throw new Error("Unexpected referee request");
       const body = await request.text();
@@ -44,13 +55,13 @@ it(
           `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',true,1000000)`,
         );
         let revision = 0n;
-        for (const [index, { action, expected }] of scenarios.entries()) {
+        for (const [index, { action, expected }] of attempts.entries()) {
           const id = `attempt-${index}`;
           const eventId = `${id}:event:0`;
           const result = await owner.submit({
             ...advanceCommand(owner.world, id, 0n, revision),
             type: "visitor.referee",
-            payload: { schemaVersion: 1, toolId: "beacon.hammer", targetId: "beacon.desk", action },
+            payload: { schemaVersion: 1, ...(index < scenarios.length && pair), action },
           });
           expect(result.status, action).toBe(200);
           expect(prompts).toHaveLength(index + 1);
@@ -62,11 +73,12 @@ it(
               payload: { effect, outcome },
             },
           ] = (answer as { events: [{ payload: VisitorRefereePayload }] }).events;
-          const { receipt } = JSON.parse(
+          const { receipt, pair: chosen } = JSON.parse(
             await owner.sql(
               `SELECT inputs->'referee' FROM clockgrove.authority_decisions WHERE command_id='${id}'`,
             ),
           );
+          expect(chosen).toEqual(pair);
           expect(receipt).toMatchObject({ callId: eventId, attempts: [{ outcome: "completed" }] });
           expect(receipt.costMicrousd).toBeGreaterThan(0);
           if (outcome.changed) {

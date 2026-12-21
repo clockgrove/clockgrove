@@ -208,8 +208,11 @@ export function action(value: unknown): GameAction | undefined {
       return fields === 1 ? { kind } : undefined;
     case "referee": {
       // A player never supplies the ruling; the runtime asks the referee for it.
-      if (!("action" in value) || fields !== ("toolId" in value ? 4 : 2)) return;
-      if ("toolId" in value !== "targetId" in value) return;
+      if (
+        !("action" in value) ||
+        fields !== 2 + Number("toolId" in value) + Number("targetId" in value)
+      )
+        return;
       const text = value.action;
       if (
         typeof text !== "string" ||
@@ -219,14 +222,12 @@ export function action(value: unknown): GameAction | undefined {
         !text.isWellFormed()
       )
         return;
-      return "toolId" in value && "targetId" in value
-        ? {
-            kind,
-            action: text,
-            toolId: decodeOpaqueId(value.toolId, "ObjectId"),
-            targetId: decodeOpaqueId(value.targetId, "ObjectId"),
-          }
-        : { kind, action: text };
+      return {
+        kind,
+        action: text,
+        ...("toolId" in value && { toolId: decodeOpaqueId(value.toolId, "ObjectId") }),
+        ...("targetId" in value && { targetId: decodeOpaqueId(value.targetId, "ObjectId") }),
+      };
     }
     default:
       return;
