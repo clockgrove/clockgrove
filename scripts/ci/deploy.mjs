@@ -698,7 +698,7 @@ export async function applyStage(stage, context) {
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
 // The database step's command. Staging, whose data is test data, and an environment whose
 // configuration marks it `disposableData` recreate a database that holds another clockgrove schema;
-// every other environment refuses it (scripts/database/migrate.mjs).
+// other environments require a registered upgrade path (scripts/database/migrate.mjs).
 export function migrationArguments(target, config) {
   return [
     path.join(root, "scripts/database/migrate.mjs"),
@@ -785,8 +785,11 @@ export async function deployDatabase({
   );
   const migrated = await phase("database migrations", "node", migrationArguments(target, config), {
     env: migrationEnv,
-    // Migration SQL carries no secrets; the first error line names why it stopped.
-    explain: (_stdout, stderr) => roleCheckFailures(stderr),
+    // Keep the exact schema identifier even though generic diagnostics redact long tokens.
+    explain: (_stdout, stderr) =>
+      String(stderr).match(
+        /^Error: (the database already holds another clockgrove schema: clockgrove baseline sha256:[0-9a-f]{64})$/mu,
+      )?.[1] ?? roleCheckFailures(stderr),
   });
   // The one migration line shown: a fixed text, never output the script did not write.
   const notice = recreatedNotice(target, config?.disposableData === true);

@@ -414,18 +414,40 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
   await psql(tools, environment, `CREATE DATABASE clockgrove ${databaseCreateOptions};`);
 }
 
-/**
- * Creates the schema from the baseline in `db/schema/` (docs/runbooks/database.md): every
- * `*.sql` file there, in file-name order, in one `psql` invocation and one transaction, as
- * `clockgrove_migrator`. Before 1.0 a schema change edits the baseline in place and nothing
- * preserves an earlier schema, so a database that already holds the `clockgrove` schema is refused:
- * it is recreated from the baseline. The one exception is a fresh copy of the shared test server's
- * migrated baseline, which the server marks unclaimed: the first call claims it and returns, and a
- * second is refused like any other. With `recreateOtherSchema` (the staging deploy only,
- * `scripts/database/migrate.mjs`), another baseline is not refused: every `clockgrove`-prefixed
- * schema is dropped and the baseline applied in the same transaction, so a failure keeps the old
- * one. Returns `"recreated"` then, otherwise `"created"`, `"unchanged"` or `"claimed"`.
- */
+const schemaStamp = (digest) => `clockgrove baseline sha256:${digest}`;
+
+// Read and verify the entire pending suffix before executing any of it. Use the same bytes
+// for psql so the history records exactly the SQL checked against the release manifest.
+async function pendingUpgrades(found, stamp) {
+  const directory = path.join(repositoryRoot, "db/migrations");
+  const releases = JSON.parse(await readFile(path.join(directory, "releases.json"), "utf8"));
+  if (schemaStamp(releases.at(-1).baseline) !== stamp)
+    throw new Error("db/schema does not match the latest database release");
+  const current = releases.findIndex(({ baseline }) => schemaStamp(baseline) === found);
+  if (current < 0) {
+    // Limit untrusted schema comments to the deploy diagnostic budget (roleCheckFailures).
+    const version =
+      found === null ? "<missing>" : found.slice(0, 200).replace(/[^A-Za-z0-9 .:_-]/gu, "?");
+    throw new Error(`the database already holds another clockgrove schema: ${version}`);
+  }
+  const input = [];
+  for (let version = current + 1; version < releases.length; version++) {
+    const sql = await readFile(path.join(directory, `${version}.sql`));
+    const digest = createHash("sha256").update(sql).digest("hex");
+    if (digest !== releases[version].upgrade)
+      throw new Error(`db/migrations/${version}.sql checksum changed`);
+    input.push(
+      sql,
+      Buffer.from(
+        `\n;\nINSERT INTO clockgrove.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
+      ),
+    );
+  }
+  return Buffer.concat(input);
+}
+
+// Fresh installs (including local-world bundles) need only the baseline. A durable deploy
+// advances a released stamp, while staging and disposable worlds recreate a different schema.
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
   const schemaDirectory = path.join(repositoryRoot, "db/schema");
@@ -444,27 +466,25 @@ export async function applyMigrations(tools, environment, options = {}) {
   const hash = createHash("sha256");
   for (const name of files)
     hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
-  const stamp = `clockgrove baseline sha256:${hash.digest("hex")}`;
-  const [schema, unclaimed, same, locale] = (
+  const stamp = schemaStamp(hash.digest("hex"));
+  const [schema, unclaimed, found, locale] = JSON.parse(
     await psqlQuery(
       tools,
       environment,
-      `SELECT to_regnamespace('clockgrove') IS NOT NULL,
+      `SELECT json_build_array(to_regnamespace('clockgrove') IS NOT NULL,
               shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)},
-              obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS NOT DISTINCT FROM ${literal(stamp)},
-              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-'))
+              obj_description(to_regnamespace('clockgrove'), 'pg_namespace'),
+              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-')))
          FROM pg_database WHERE datname = current_database()`,
-    )
-  )
-    .trim()
-    .split("|");
+    ),
+  );
   // A deploy shows only the first 200 characters of this line (`roleCheckFailures`).
   if (locale !== databaseLocale)
     throw new Error(
       `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
-  if (schema === "t" && same === "t" && unclaimed !== "t") return "unchanged";
-  if (schema === "t" && unclaimed === "t") {
+  if (schema && found === stamp) {
+    if (!unclaimed) return "unchanged";
     await psql(
       tools,
       environment,
@@ -472,12 +492,10 @@ export async function applyMigrations(tools, environment, options = {}) {
     );
     return "claimed";
   }
-  const recreate = schema === "t";
-  if (recreate && options.recreateOtherSchema !== true)
-    throw new Error(
-      "the database already holds another clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
-    );
-  await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
+  const recreate = schema && options.recreateOtherSchema === true;
+  const upgrade = schema && !recreate;
+  const input = upgrade ? await pendingUpgrades(found, stamp) : undefined;
+  if (!upgrade) await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
   await run(
     tools.psql,
@@ -488,13 +506,24 @@ export async function applyMigrations(tools, environment, options = {}) {
       "--single-transaction",
       "--command=SET ROLE clockgrove_migrator",
       ...(recreate ? [`--command=${dropClockgroveSchemas}`] : []),
-      ...files.map((name) => `--file=${path.join(schemaDirectory, name)}`),
+      ...(upgrade
+        ? [
+            "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove.schema_upgrades'))",
+            `--command=DO $$ BEGIN
+              IF obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS DISTINCT FROM ${literal(found)} THEN
+                RAISE EXCEPTION 'clockgrove schema changed during deployment';
+              END IF;
+            END $$;`,
+            "--file=-",
+          ]
+        : files.map((name) => `--file=${path.join(schemaDirectory, name)}`)),
       `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
-    { environment, timeoutMs: 300_000 },
+    { environment, input, timeoutMs: 300_000 },
   );
+  if (upgrade) return "upgraded";
   return recreate ? "recreated" : "created";
 }
 
@@ -549,7 +578,7 @@ export async function psqlQuery(tools, environment, sql, options = {}) {
   );
 }
 
-/** @param {{environment?: NodeJS.ProcessEnv, input?: string, timeoutMs?: number}} options */
+/** @param {{environment?: NodeJS.ProcessEnv, input?: string | Buffer, timeoutMs?: number}} options */
 export async function run(executable, arguments_, options = {}) {
   const result = await ownedSubprocess(executable, arguments_, {
     ...options,

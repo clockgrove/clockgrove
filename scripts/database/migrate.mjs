@@ -15,12 +15,7 @@ export function recreatedNotice(environment, disposable = false) {
     : `${environment} database recreated: it held another clockgrove schema, so every clockgrove schema was dropped and the db/schema baseline applied (the ${environment} environment's data is disposable)`;
 }
 
-// Creates the schema from the baseline in db/schema/ on an empty database. Before 1.0 a deployed
-// database is recreated from the baseline: one that already holds another schema is refused, except
-// on `--environment=staging`, whose data is test data, or with `--disposable`, given for an
-// environment whose configuration marks its data disposable: there it is dropped and created again
-// (docs/runbooks/infrastructure.md, docs/runbooks/database.md). Imported only for the notices, it
-// does nothing.
+// Only staging and explicitly disposable databases may discard an earlier schema.
 if (import.meta.main) {
   const { values } = parseArgs({
     options: { environment: { type: "string" }, disposable: { type: "boolean" } },
@@ -32,6 +27,6 @@ if (import.meta.main) {
   console.log(
     outcome === "recreated"
       ? recreatedNotice(values.environment, values.disposable === true)
-      : "the database schema is created from the db/schema baseline",
+      : `database schema: ${outcome}`,
   );
 }
