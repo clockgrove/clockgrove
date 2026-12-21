@@ -14,8 +14,13 @@ import {
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 
+interface ScriptedRefusal {
+  readonly code: "referee-off" | "referee-budget" | "referee-unavailable";
+  readonly reason: string;
+}
+
 interface RefereeModel {
-  readonly gateway: ModelGateway | ((action: string) => ModelGateway | undefined);
+  readonly gateway: ModelGateway | ((action: string) => ModelGateway | ScriptedRefusal | undefined);
   readonly alias: ModelAliasDefinition;
 }
 
@@ -78,6 +83,7 @@ export async function dispatchVisitorReferee(
     return { ok: false, reason: "This action is outside your current visit." } as const;
   const gateway =
     typeof model?.gateway === "function" ? model.gateway(request.action) : model?.gateway;
+  if (gateway && "code" in gateway) return { ok: false, ...gateway } as const;
   const call = model && gateway && planVisitorRefereeCall(gateway, model.alias, request);
   if (!call) return { ok: false, reason: "The referee is unavailable for this action." } as const;
   // As for actor steps, count even a free route against the owner's limit.

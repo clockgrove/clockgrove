@@ -76,7 +76,20 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
     alias,
     gateway(action) {
       const proposal = rulings.get(action);
-      if (!proposal || typeof proposal !== "object" || "refused" in proposal) return undefined;
+      if (!proposal || typeof proposal !== "object") return undefined;
+      if ("refused" in proposal) {
+        const code = proposal.refused;
+        switch (code) {
+          case "referee-off":
+            return { code, reason: "The referee is off for this game." };
+          case "referee-budget":
+            return { code, reason: "The referee has no budget left for this action." };
+          case "referee-unavailable":
+            return { code, reason: "The referee could not decide this action." };
+          default:
+            return undefined;
+        }
+      }
       return createModelGateway({
         aliases: [alias],
         adapters: {
