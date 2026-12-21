@@ -112,6 +112,16 @@ function syntaxObservation(source, location, match, rule) {
     (ts.isVoidExpression(node) &&
       ts.isNumericLiteral(node.expression) &&
       node.expression.text === "0");
+  // The first "=" in a strict comparison also matches the assignment pattern.
+  if (
+    rule === 8 &&
+    ts.isBinaryExpression(containing) &&
+    containing.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    ts.isIdentifier(containing.left) &&
+    containing.left.getStart(file) === start &&
+    reference(containing.right)
+  )
+    return true;
   // Classify the whole assignment, never just a matching reference prefix.
   if (
     rule === 8 &&
