@@ -13,31 +13,47 @@ CREATE TABLE clockgrove.model_delivery_heads (
 ALTER TABLE clockgrove.model_delivery_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.model_delivery_heads FORCE ROW LEVEL SECURITY;
 
--- Historical commit order is unavailable. Give existing rows distinct positions
--- across both tables without updating immutable evidence. Pending Talk calls
--- get their position only on settlement. Gaps between positions are harmless.
-CREATE TEMP SEQUENCE initial_model_position;
-ALTER TABLE clockgrove.feature_model_calls ADD COLUMN delivery_position bigint
-    NOT NULL DEFAULT nextval('pg_temp.initial_model_position');
-ALTER TABLE clockgrove.feature_model_calls ALTER COLUMN delivery_position DROP DEFAULT;
-ALTER TABLE clockgrove.model_calls ADD COLUMN delivery_position bigint
-    DEFAULT nextval('pg_temp.initial_model_position');
-ALTER TABLE clockgrove.model_calls ALTER COLUMN delivery_position DROP DEFAULT;
-DROP SEQUENCE pg_temp.initial_model_position;
-UPDATE clockgrove.model_calls SET delivery_position = NULL WHERE evidence IS NULL;
+ALTER TABLE clockgrove.feature_model_calls ADD COLUMN delivery_position bigint;
+ALTER TABLE clockgrove.model_calls ADD COLUMN delivery_position bigint;
 
-INSERT INTO clockgrove.model_delivery_heads (tenant_id, world_id, timeline_id, space_id, head)
-SELECT tenant_id, world_id, timeline_id, space_id, max(delivery_position)
-FROM (
-    SELECT tenant_id, world_id, timeline_id, space_id, delivery_position
+-- The column additions hold exclusive locks until commit. Allow only this
+-- backfill to update settled rows, leaving all evidence fields untouched.
+ALTER TABLE clockgrove.feature_model_calls DISABLE TRIGGER feature_model_calls_immutable;
+ALTER TABLE clockgrove.model_calls DISABLE TRIGGER model_calls_settled;
+
+-- Historical commit order is unavailable. Rank both sources together within
+-- the inspector's scope so a cursor cannot reveal activity in another scope.
+WITH settled AS (
+    SELECT tenant_id, world_id, timeline_id, space_id, recorded_at, invocation_id, call_id
     FROM clockgrove.feature_model_calls
     UNION ALL
-    SELECT c.tenant_id, c.world_id, r.timeline_id, r.space_id, c.delivery_position
+    SELECT c.tenant_id, c.world_id, r.timeline_id, r.space_id, c.recorded_at, NULL, c.call_id
     FROM clockgrove.model_calls c
     JOIN clockgrove.agent_runs r USING (tenant_id, run_id)
     WHERE c.evidence IS NOT NULL
-) AS settled
+), ranked AS (
+    SELECT *, row_number() OVER (
+        PARTITION BY tenant_id, world_id, timeline_id, space_id
+        ORDER BY recorded_at, invocation_id, call_id
+    ) AS position
+    FROM settled
+), assign_feature AS (
+    UPDATE clockgrove.feature_model_calls f SET delivery_position = r.position
+    FROM ranked r
+    WHERE f.invocation_id = r.invocation_id
+), assign_talk AS (
+    UPDATE clockgrove.model_calls c SET delivery_position = r.position
+    FROM ranked r
+    WHERE r.invocation_id IS NULL AND c.tenant_id = r.tenant_id AND c.call_id = r.call_id
+)
+INSERT INTO clockgrove.model_delivery_heads (tenant_id, world_id, timeline_id, space_id, head)
+SELECT tenant_id, world_id, timeline_id, space_id, max(position)
+FROM ranked
 GROUP BY tenant_id, world_id, timeline_id, space_id;
+
+ALTER TABLE clockgrove.feature_model_calls ENABLE TRIGGER feature_model_calls_immutable;
+ALTER TABLE clockgrove.model_calls ENABLE TRIGGER model_calls_settled;
+ALTER TABLE clockgrove.feature_model_calls ALTER COLUMN delivery_position SET NOT NULL;
 
 CREATE INDEX feature_model_calls_delivery ON clockgrove.feature_model_calls
     (tenant_id, world_id, timeline_id, space_id, delivery_position);
