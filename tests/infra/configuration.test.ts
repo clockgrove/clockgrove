@@ -868,11 +868,18 @@ describe("restricted database roles", () => {
       },
     ];
     const state = { values: { root_module: { resources } } };
-    expect(
-      roleConnections(priorDatabaseCredentials(state), config, { migrationsOnly: true }),
-    ).toEqual({
-      MIGRATION_DATABASE_URL:
-        "postgresql://clockgrove_migrator:a%2Fb@db.example.test:5432/clockgrove-clockgrove-test-world--staging--world?sslmode=verify-full",
+    const connections = roleConnections(priorDatabaseCredentials(state), config, {
+      migrationsOnly: true,
+    });
+    expect(Object.keys(connections)).toEqual(["MIGRATION_DATABASE_URL"]);
+    expect(new URL(String(connections.MIGRATION_DATABASE_URL))).toMatchObject({
+      protocol: "postgresql:",
+      username: "clockgrove_migrator",
+      password: "a%2Fb",
+      host: "db.example.test:5432",
+      pathname: "/clockgrove-clockgrove-test-world--staging--world",
+      search: "?sslmode=verify-full",
+      hash: "",
     });
     role.branch_id = "another";
     expect(() => priorDatabaseCredentials(state)).toThrow("owned database identity missing");
