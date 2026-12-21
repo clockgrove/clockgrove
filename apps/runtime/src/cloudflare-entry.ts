@@ -9,6 +9,7 @@ import type {
   RuntimeAuthorizationContext,
   RuntimeAuthorizationDenial,
   RuntimeMetrics,
+  SalienceScoringCandidate,
 } from "@clockgrove/application";
 import {
   type AdmittedMcpExecution,
@@ -273,6 +274,7 @@ import {
 } from "./rule-firings.js";
 import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
+import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scoring.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
 import {
   type RuntimeAuthenticationDependencies,
@@ -1654,6 +1656,8 @@ export interface RuntimeEnvironment {
   readonly RERUN_DECISION_CEILINGS?: string;
   /** Enables bounded belief checks after perception commits. */
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
+  /** Enables model-scored episode salience after live perception commits; absent, the table decides. */
+  readonly SALIENCE_SCORING_CONFIG?: string;
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
@@ -3909,6 +3913,7 @@ export async function recordPerceptionPass(
   readonly continue: boolean;
   readonly recorded: boolean;
   readonly beliefChecks?: readonly BeliefCheckSubject[];
+  readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
   return hintPassDeadline(() =>
     withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -3917,8 +3922,26 @@ export async function recordPerceptionPass(
         composeArtifactStore(env, client),
         result,
         env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
+        env.SALIENCE_SCORING_CONFIG !== undefined,
       ),
     ),
+  );
+}
+
+export async function recordSalienceScoringPass(
+  env: RuntimeEnvironment,
+  route: SalienceScoringRoute,
+  candidates: readonly SalienceScoringCandidate[],
+  adapter?: DecisionAdapter,
+): Promise<void> {
+  await recordSalienceScores(
+    (operation) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+    env,
+    route,
+    candidates,
+    (client) => composePrivateArtifactStore(env, client),
+    adapter,
   );
 }
 

@@ -320,6 +320,35 @@ export interface ConsolidationDecision {
   readonly costMicrousd: number | null;
 }
 
+export const CONSOLIDATION_CLAIM_LABELS = ["one-claim", "several-claims"] as const;
+export type ConsolidationClaimLabel = (typeof CONSOLIDATION_CLAIM_LABELS)[number];
+
+/** One recorded single-claim answer for a summary entry (issue 1758). */
+export interface ConsolidationClaimCheck {
+  readonly pointId: "consolidation-single-claim";
+  /** `${consolidationId}:claim:${index}` */
+  readonly callId: string;
+  /** The entry's index in the proposal's sentences. */
+  readonly index: number;
+  /** The entry text judged. */
+  readonly text: string;
+  /** Present on a field guide's entries: the job keeps the guide's read restriction even when it fails. */
+  readonly guide?: true;
+  readonly modelAlias: string;
+  /** `none` when no decision model was configured. */
+  readonly model: string;
+  readonly status: "picked" | "cant-tell" | "low-confidence" | "failed";
+  /** The model's known answer, else null. */
+  readonly answer: ConsolidationClaimLabel | null;
+  /** The answer applied: `several-claims` refuses; null (no usable answer) accepts on the exact checks alone. */
+  readonly applied: ConsolidationClaimLabel | null;
+  readonly confidenceBp: number | null;
+  readonly confidenceThreshold: number;
+  readonly cause: string;
+  readonly latencyMs: number | null;
+  readonly costMicrousd: number | null;
+}
+
 /** A candidate belief revision; the only proposal kind this Objective makes. */
 export interface ConsolidationProposal {
   readonly kind: "belief-revision";
@@ -351,8 +380,10 @@ export type ConsolidationStep = (typeof CONSOLIDATION_STEPS)[number];
 
 /** Typed refusals of a job's outputs; a refused job ends `failed`, commits nothing. */
 export const CONSOLIDATION_REFUSAL_CODES = [
-  /** A proposal cites an item not in the frozen manifest. */
+  /** A proposal cites an item not in the frozen manifest, or a summary entry is malformed. */
   "consolidation-uncited-source",
+  /** A recorded model answer marks a summary entry as more than one claim. */
+  "consolidation-compound-claim",
   /** A manifest belief's head moved before the commit. */
   "consolidation-stale-belief",
   /** A source's stored payload no longer matches its frozen hash. */

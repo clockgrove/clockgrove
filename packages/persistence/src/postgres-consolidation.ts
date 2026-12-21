@@ -23,6 +23,7 @@ import {
   CONSOLIDATION_JOB_STATES,
   CONSOLIDATION_STEPS,
   type CognitiveEventDraft,
+  type ConsolidationClaimCheck,
   type ConsolidationDecision,
   type ConsolidationJobState,
   type ConsolidationManifest,
@@ -59,7 +60,7 @@ const RUNNING_STATES: readonly ConsolidationJobState[] = ["requested", "manifest
 const JOB_COLUMNS = `tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id,
   slot::text AS slot, simulation_time::text AS simulation_time, policy_version,
   reserved_microusd::text AS reserved_microusd, state, failed_step, reason, manifest, manifest_hash,
-  decisions, proposals, proposals_hash, committed_event_ids, summary, audience_kind, audience_id, rebuild_document_id, rebuild_version`;
+  decisions, proposals, proposals_hash, committed_event_ids, summary, claim_checks, audience_kind, audience_id, rebuild_document_id, rebuild_version`;
 
 const utf8 = new TextEncoder();
 
@@ -138,6 +139,7 @@ function decodeJob(row: Row): ConsolidationJobRecord {
           },
         }),
     summary: row.summary as SummaryProposal | null,
+    claimChecks: (row.claim_checks ?? null) as readonly ConsolidationClaimCheck[] | null,
     committedEventIds: optionalArray<string>(row, "committed_event_ids"),
   };
 }
@@ -917,12 +919,14 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
     summary?: SummaryProposal,
+    claimChecks?: readonly ConsolidationClaimCheck[],
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
       if (!(await this.lockPhysicalActor(job)) || (await this.actorDead(job))) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
             SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6, summary = $7::jsonb,
+                claim_checks = $8::jsonb,
                 updated_at = statement_timestamp()
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
             AND state = 'manifested' AND jsonb_array_length(decisions) = $4
@@ -935,6 +939,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           JSON.stringify(proposals),
           proposalsHash,
           summary === undefined ? null : JSON.stringify(summary),
+          claimChecks === undefined ? null : JSON.stringify(claimChecks),
         ],
       );
       return result.rows.length === 1;
@@ -1126,12 +1131,18 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  async fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean> {
+  async fail(
+    job: ConsolidationJobRecord,
+    step: ConsolidationStep,
+    code: string,
+    claimChecks?: readonly ConsolidationClaimCheck[],
+  ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
       if (!RUNNING_STATES.includes(job.state)) return false;
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'failed', failed_step = $6, reason = $7, updated_at = statement_timestamp()
+            SET state = 'failed', failed_step = $6, reason = $7,
+                claim_checks = COALESCE($8::jsonb, claim_checks), updated_at = statement_timestamp()
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND state = $4
             AND jsonb_array_length(decisions) IS NOT DISTINCT FROM $5::integer
           RETURNING consolidation_id`,
@@ -1143,6 +1154,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           job.decisions?.length ?? null,
           step,
           code,
+          claimChecks === undefined ? null : JSON.stringify(claimChecks),
         ],
       );
       return result.rows.length === 1;

@@ -179,6 +179,7 @@ import {
   recordBeliefCheckPass,
   recordPerceptionPass,
   recordRulePass,
+  recordSalienceScoringPass,
   ruleExecutionEnabled,
   runtimeConnection,
   runtimeLogger,
@@ -461,7 +462,7 @@ async function tracedCommand<T>(
 }
 
 async function tracedPass<T>(
-  kind: "perception" | "rule" | "belief_check" | "consolidation",
+  kind: "perception" | "rule" | "belief_check" | "salience_scoring" | "consolidation",
   parent: TraceContext,
   worldId: string,
   work: () => Promise<T>,
@@ -1775,6 +1776,28 @@ export class SpaceDO extends OwnerAdapter {
               ),
             );
           }
+          const candidates = done.salienceCandidates;
+          if (!branch && candidates?.length) {
+            this.state.waitUntil(
+              tracedPass("salience_scoring", currentTrace()!, first.worldId, () =>
+                recordSalienceScoringPass(
+                  this.environment,
+                  first,
+                  candidates,
+                  this.salienceScoringAdapter(),
+                ),
+              ).catch((error: unknown) =>
+                this.logger.log(
+                  runtimeLogRecord("warn", "salience_scoring_failed", {
+                    tenantId: first.tenantId,
+                    worldId: first.worldId,
+                    timelineId: first.timelineId,
+                    failureClass: queueFailureClass(error),
+                  }),
+                ),
+              ),
+            );
+          }
           if (!done.continue) break;
         }
       } finally {
@@ -1882,6 +1905,10 @@ export class SpaceDO extends OwnerAdapter {
   protected async perceptionPass(): Promise<void> {}
   /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
   protected beliefCheckAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
+  /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
+  protected salienceScoringAdapter(): DecisionAdapter | undefined {
     return undefined;
   }
   /** Resolves once every pass scheduled so far has settled. */

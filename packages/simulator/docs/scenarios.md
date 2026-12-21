@@ -303,11 +303,12 @@ Closed top-level fields:
 
 Each run records `name`; `randomState` before and after; `commands` (ordered, with retry and restart
 outcomes); `scheduledInputs`; `scheduleMutations`; `schedule` (initial, remaining, next due); `events`
-(with reducer versions); `decisions` (candidates, features, exclusions, draws, selection and scripted
-references); `rules` (`evaluated`, `rules`, `evaluations`, `intents`, `trace`, `cooldowns`, and
-`firings` or, with rules off, `disposition: "recorded-not-executed"`); `perception`; `eventCounts`;
+(with reducer versions); `decisions` (candidates, features, exclusions, draws, selection, scripted
+references and [decision points](../../world-pack-sdk/docs/decision-points.md)); `rules` (`evaluated`,
+`rules`, `evaluations`, `intents`, `trace`, `cooldowns`, and `firings` or, with rules off,
+`disposition: "recorded-not-executed"`); `perception`; `eventCounts`;
 `startStateHash`; `finalState`; `finalStateHash`; `replay` (whether replaying the semantic events from
-the initial state reproduces the final state hash); and, for a pack with cognitive actors, `cognition`.
+the initial state reproduces `finalStateHash`); and, for a pack with cognitive actors, `cognition`.
 
 ## Summarised recording
 

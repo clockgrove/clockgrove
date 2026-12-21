@@ -496,11 +496,15 @@ describe("Demonstrate through ordinary physical consumption", () => {
       );
       expect(result.result.events.at(-1)?.type).toBe("social.demonstrated");
       expect(folded.state.entities.find((e) => e.objectId === "dish")?.resource?.quantity).toBe(1);
+      // A reduced view of a demonstration given to the learner is still directly given testimony:
+      // it is remembered under the testimony fast path, though it teaches nothing.
       expect(
-        folded.perceptions.some(
-          ({ draft }) => draft.actorId === learner && draft.type === "EpisodeRecorded",
+        folded.perceptions.flatMap(({ draft }) =>
+          draft.actorId === learner && draft.type === "EpisodeRecorded"
+            ? [(draft.payload as { salience: { policyVersion: string } }).salience.policyVersion]
+            : [],
         ),
-      ).toBe(false);
+      ).toEqual("access" in overrides ? ["clockgrove-testimony-salience@1"] : []);
       expect(folded.revisions.some((r) => r.payload.provenance.ownerActorId === learner)).toBe(
         false,
       );

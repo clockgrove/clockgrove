@@ -26,6 +26,7 @@ escapes.
 - [Hashing and output](docs/hashing-and-output.md): hash inputs and the immutable build output.
 - [Refusal codes](docs/refusal-codes.md): the stable refusal codes.
 - [Fixtures](docs/fixtures.md): pack fixtures and the Node/workerd differential.
+- [Decision points](docs/decision-points.md)
 
 ## Not done here
 

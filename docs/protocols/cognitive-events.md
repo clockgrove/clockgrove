@@ -87,9 +87,9 @@ After command commit, the world's system principal records perceptions and resul
 
 ### Formation and the salience policy
 
-`formEpisode` (`packages/kernel/src/cognition/episodes.ts`) forms episodes with no model call, in the
-same pure fold that produces perceptions. The live pass, gap recovery and a rebuild therefore form
-the same episodes.
+`formEpisode` (`packages/kernel/src/cognition/episodes.ts`) forms table episodes with no model call,
+in the pure fold that produces perceptions, so the live pass, gap recovery and a rebuild agree. The
+model [scores](../../packages/kernel/docs/salience.md) what the table leaves.
 
 `SALIENCE_POLICY` (`clockgrove-salience@2`) scores a perception:
 
@@ -120,7 +120,7 @@ relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a 
 | `episode-perception-not-held` | A cited perception is not the actor's own `PerceptionRecorded`, or a `perception` source is not in `perceptionIds` |
 | `episode-direct-unsupported` | A `direct` episode's provenance is not `direct-perception`/`direct`, or a cited perception is hearsay or inferred |
 | `episode-assertion-unsupported` | A cited perception is of another event, an `event` source is not the episode's source event at a perceived revision, or its time, place or a participant appears in no cited perception. A perception at detail `none` supports nothing. |
-| `episode-salience-unsupported` | Its salience differs from what `SALIENCE_POLICY` gives its perceptions, or the score is below the threshold |
+| `episode-salience-unsupported` | Its salience differs from its policy's ([model scores](../../packages/kernel/docs/salience.md#the-episode)), or the score is below the threshold |
 | `episode-malformed` | The body does not decode |
 
 The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a version-2
