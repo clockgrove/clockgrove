@@ -206,7 +206,8 @@ principal on the read ceiling reads and never writes.
 
 | Code | Meaning |
 |---|---|
-| `consolidation-uncited-source` | A proposal cites an item outside the frozen manifest |
+| `consolidation-uncited-source` | A proposal cites an item outside the frozen manifest, or a summary entry fails its exact checks |
+| `consolidation-compound-claim` | A recorded model answer marks a summary entry as more than one claim |
 | `consolidation-stale-belief` | A proposed belief's head moved before the commit |
 | `consolidation-manifest-changed` | A manifest item's stored payload no longer matches its hash |
 | `consolidation-policy-changed` | The active policy version or model differs from the recorded inputs |
@@ -253,9 +254,11 @@ ordinary operator changes, model replies and `document.write` refuse these paths
 principal: the system adopts model output, rather than lending a conversation run its authority.
 
 The adoption input is structured `sentences: [{text, cites}]`, where each citation is a literal
-cognitive event ID in the canonical job's frozen actor manifest. Every sentence is nonblank,
-ends with `.`, `!` or `?`, and contains no earlier sentence boundary, newline or bracket.
-An internal period must immediately precede an ASCII letter or digit, as in an identifier or decimal. Rendering
+cognitive event ID in the canonical job's frozen actor manifest. Only exact checks apply to a
+sentence: it is a trimmed, non-empty string with no line break (CR, LF, U+0085, U+2028 or U+2029)
+and no square bracket. It has at least one citation, and its citations are unique. No pattern
+judges punctuation or where a sentence ends; whether an entry holds one claim is a model's call,
+made by the single-claim check in actor summary generation. Rendering
 appends `[event:<id>]` to each sentence and joins sentences with newlines. The rendered UTF-8 text
 is at most 4096 bytes (issue 553); versions also retain the structured sentences and consolidation
 ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cited source's
@@ -283,7 +286,27 @@ The existing job reservation is partitioned: one quarter across evidence decisio
 quarters for the summary. The production text alias bounds output to 256 tokens (a conservative
 default within the existing default reservation); the separate adoption limit remains 4096 bytes.
 Gateway admission refuses sources whose measured cost exceeds that reservation. An invalid or
-failed summary fails the job with `consolidation-model-failed`.
+failed summary fails the job with `consolidation-model-failed`. A summary entry that fails its
+exact checks fails the job with `consolidation-uncited-source`.
+
+After the summary passes its exact checks, the decide step asks the job's decider once per entry
+whether the entry is `one-claim` or `several-claims`. This decision point is
+`consolidation-single-claim`, with prompt version `consolidation-single-claim@1`. It uses the job's
+`modelAlias` and `confidenceThreshold`. Each answer is recorded with the job in `claimChecks`
+(the `consolidation_jobs.claim_checks` column): point ID, call ID `<consolidationId>:claim:<index>`,
+index, text, alias, model, status (`picked`, `cant-tell`, `low-confidence` or `failed`), answer,
+applied label, confidence, threshold, cause, latency and cost. The answers are written with the
+summary on the manifested to decided transition, or with the refusal on manifested to failed. They
+never change afterwards.
+
+An applied `several-claims` answer fails the job at decide with `consolidation-compound-claim`.
+Without a usable answer no label applies, and the entry stands on its exact checks alone. That
+covers no decision model, an abstention, an unknown label, a confidence below the threshold, a
+failed call and a spent budget. Unlike an evidence decision, a failed single-claim call does not fail
+the job. Answers are not checkpointed one by one: like the summary call before them, an interrupted
+decide step asks again. There is at most one call per entry, and the summary's byte limits bound
+the entries. Commit and replay re-apply the recorded answers; replay makes no model call.
+Direct adoption through `PostgreSqlActorDocuments.summarize` applies the exact checks only.
 
 The commit transaction adopts the recorded summary through the governed document gate after
 checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set
