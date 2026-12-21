@@ -36,9 +36,9 @@ function label(
 
 type Button = EventTarget & { type: string; textContent: string | null };
 
-export async function mountPlayView<B extends Button, A extends Suggestion, R>(
+export async function mountPlayView<B, A extends Suggestion, R>(
   root: {
-    ownerDocument: { createElement(tag: "button"): B };
+    ownerDocument: { createElement(tag: "button"): B & Button };
     replaceChildren(...nodes: string[]): void;
     append(node: B): void;
   },

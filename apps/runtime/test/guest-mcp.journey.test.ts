@@ -410,7 +410,7 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
         help = nodes.join("");
         buttons.length = 0;
       },
-      append(button) {
+      append(button: ReturnType<typeof createElement>) {
         buttons.push(button);
       },
     },
