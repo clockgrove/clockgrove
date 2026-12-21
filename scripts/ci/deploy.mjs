@@ -4,6 +4,7 @@ import { hkdfSync } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { modelGatewayCredentials } from "../../infra/environment-schema.ts";
 import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
 import {
@@ -237,6 +238,30 @@ export function workerSecrets(
     // Without it, private conversations answer 503 conversation_unavailable.
     ...(keyring === undefined ? {} : { ARTIFACT_KEYRING: keyring }),
   };
+}
+
+/**
+ * The model gateway a world names in its environment manifest, as the Worker variable
+ * `MODEL_GATEWAY` and its key as a Worker secret. A world that names none publishes neither and
+ * keeps the Vercel AI Gateway. Refuses, never showing the key, a key the environment's secret
+ * declaration does not name or the deploy environment does not hold.
+ * @param {{ modelGateway?: keyof typeof modelGatewayCredentials }} config
+ * @param {{ environment: string, secrets: { name: string }[] }} declarations
+ * @param {Record<string, string | undefined>} env
+ */
+export function modelGatewaySecrets(config, declarations, env) {
+  const name = config.modelGateway;
+  if (name === undefined) return { vars: {}, secrets: {} };
+  const credential = modelGatewayCredentials[name];
+  assert(
+    declarations.secrets.some((secret) => secret.name === credential),
+    `modelGateway ${name} needs ${credential} declared in ${declarations.environment}.secrets.json`,
+  );
+  assert(
+    env[credential]?.trim(),
+    `modelGateway ${name} needs ${credential} in the deploy environment`,
+  );
+  return { vars: { MODEL_GATEWAY: name }, secrets: { [credential]: env[credential] } };
 }
 
 /**
@@ -924,6 +949,7 @@ export async function runDeployment() {
     );
     await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
+    const gateway = modelGatewaySecrets(config, declarations, env);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -1033,7 +1059,7 @@ export async function runDeployment() {
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
       wrangler.ratelimits = [requestLimitBinding(config, scope)];
-      wrangler.vars = workerVariables(config, wrangler.vars);
+      wrangler.vars = { ...workerVariables(config, wrangler.vars), ...gateway.vars };
       assert.equal(
         config.authentication.providerEnvironment,
         target,
@@ -1073,6 +1099,7 @@ export async function runDeployment() {
           Boolean(fixture),
           env.VERCEL_AI_GATEWAY_API_KEY,
         ),
+        ...gateway.secrets,
         ...telemetry,
       });
       await apply("routing");

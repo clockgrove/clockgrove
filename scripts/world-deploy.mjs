@@ -2,7 +2,7 @@
 // repository (a world pack, its `deploy/` environments and a `CLOCKGROVE_COMMIT` pin) through
 // Clockgrove's deploy tooling. With `--plan` it resolves the pin against this checkout, reads the
 // world's environment, builds the candidate worker and plans that environment offline from no state
-// (no account or credential), then reports on stdout what would be served where and every zone
+// (no account or credential but a named model gateway's key, which it checks is present), then reports on stdout what would be served where and every zone
 // resource the world would own; nothing is applied. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
 // for that world and environment, with the evidence and secrets that deploy requires, and reports
 // where the world is served. Secret values and environment contents are never printed.
@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { maskedOutput } from "./check-secrets.mjs";
-import { assertProvisionableWorld, runDeployment } from "./ci/deploy.mjs";
+import { assertProvisionableWorld, modelGatewaySecrets, runDeployment } from "./ci/deploy.mjs";
 import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
@@ -87,8 +87,10 @@ function zoneResources(proposed, zoneId) {
 
 export async function planWorldDeploy({ world: directory, environment }) {
   const world = await readWorld(directory);
-  const { config } = await readWorldEnvironment(world, environment);
-  // The deploy would refuse this pack before touching an account; the plan says so too.
+  const { config, secrets } = await readWorldEnvironment(world, environment);
+  // The deploy would refuse this pack, or a named model gateway without its key, before touching
+  // an account; the plan says so too.
+  modelGatewaySecrets(config, secrets, process.env);
   await assertProvisionableWorld(world.directory);
   // Neither reads the other's output: build the candidate and plan the environment together. Both
   // settle before any failure is reported, so a failed plan never exits under a running build,

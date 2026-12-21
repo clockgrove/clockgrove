@@ -10,7 +10,13 @@ import {
   readJson,
   verifyWrangler,
 } from "../../infra/check-configuration.mjs";
-import { environmentSchema, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
+import {
+  environmentSchema,
+  modelGatewayCredentials,
+  secretSchema,
+  worldEnvironmentSchema,
+} from "../../infra/environment-schema.ts";
+import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
@@ -19,6 +25,7 @@ import {
   deploymentBounds,
   failedDeploymentStatus,
   mcpFixtureWorker,
+  modelGatewaySecrets,
   privateGameVariables,
   providerMessage,
   provisionOptions,
@@ -119,6 +126,44 @@ it("publishes only the demo and pilot gateway bindings and only on fixture stagi
   expect(await gateway(root, "staging", key)).toEqual({});
   expect(await gateway(directory, "staging")).toEqual({});
   expect(await gateway(directory, "staging", "  ")).toEqual({});
+});
+
+it("publishes a named model gateway and its key, refusing an unknown gateway or a missing key", async () => {
+  const base = await fixture();
+  expect(() => fixtureSchema.parse({ ...base, modelGateway: "foo" })).toThrow(
+    "modelGateway foo is no model gateway: choose vercel or openrouter",
+  );
+  expect(
+    Object.fromEntries(
+      Object.entries(MODEL_GATEWAYS).map(([name, { credential }]) => [name, credential]),
+    ),
+  ).toEqual(modelGatewayCredentials);
+  const declared = secretSchema.parse({
+    environment: base.environment,
+    secrets: [{ name: "OPENROUTER_API_KEY", consumer: "runtime/model-gateway" }],
+  });
+  const openrouter = fixtureSchema.parse({ ...base, modelGateway: "openrouter" });
+  const key = "test-openrouter-key";
+  const missing = "modelGateway openrouter needs OPENROUTER_API_KEY in the deploy environment";
+  expect(() =>
+    modelGatewaySecrets(openrouter, { ...declared, secrets: [] }, { OPENROUTER_API_KEY: key }),
+  ).toThrow(
+    "modelGateway openrouter needs OPENROUTER_API_KEY declared in development.secrets.json",
+  );
+  expect(() => modelGatewaySecrets(openrouter, declared, {})).toThrow(missing);
+  expect(() => modelGatewaySecrets(openrouter, declared, { OPENROUTER_API_KEY: " " })).toThrow(
+    missing,
+  );
+  expect(modelGatewaySecrets(openrouter, declared, { OPENROUTER_API_KEY: key })).toEqual({
+    vars: { MODEL_GATEWAY: "openrouter" },
+    secrets: { OPENROUTER_API_KEY: key },
+  });
+  // A world naming none publishes nothing more than before, whatever keys the deploy holds.
+  const keys = { OPENROUTER_API_KEY: key, VERCEL_AI_GATEWAY_API_KEY: key };
+  expect(modelGatewaySecrets(fixtureSchema.parse(base), declared, keys)).toEqual({
+    vars: {},
+    secrets: {},
+  });
 });
 
 it("always writes the private game definition, empty when the pack declares no visitor policy", () => {
