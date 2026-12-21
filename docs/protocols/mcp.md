@@ -15,7 +15,7 @@ survives a request.
 
 | Protocol | Behavior |
 | --- | --- |
-| `2026-07-28` (current stateless) | Finite JSON answers. |
+| `2026-07-28` (current stateless) | Finite JSON answers except for the Events push stream. |
 | `2025-11-25` | The SDK's stateless legacy lane: same tools, grants and envelopes; one finite JSON message; no `mcp-session-id`; server-to-client requests and the GET stream are refused. |
 
 | Tool | Use and authority |
@@ -47,6 +47,23 @@ same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
 There is no Talk tool; conversation stays on the session path. MCP adapters issue no SQL and supply
 no grants. Each exchange authenticates anew, and dispatch rechecks identity, membership, grants and
 privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
+
+### Owner events
+
+On the current protocol, use the official MCP SDK Events extension
+(`io.modelcontextprotocol/events`, SEP-3415). Discover types with `events/list`. The authenticated
+world endpoint offers `world.journal` by push (`events/stream`). Guest and legacy clients have no
+Events extension.
+
+Supply `tenantId`, `worldId`, `timelineId`, `spaceId` and `kind` (an exact journal event type).
+Each matching notification carries the four scope ids, `eventId` for `event_why` and `commandId`
+for `command_receipt`. No journal payload is copied. The first check starts at the current
+journal head. Retain the SDK cursor to resume in the same scope and filter. Checks cover the latest
+journal page in sequence order. On a gap, consult `world_journal` for older entries.
+
+The subscription lasts for the open POST. Opening it and each subsequent check (every 15 seconds)
+perform an audited, rate-limited `world_journal` read with the original credential. Loss of access
+ends delivery. Close the stream to stop checks.
 
 ### Command attribution and receipts
 
