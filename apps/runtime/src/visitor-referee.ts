@@ -15,11 +15,19 @@ import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./ac
 import { worldModelGateway } from "./model-gateway-choice.js";
 
 interface RefereeModel {
-  readonly gateway: ModelGateway;
+  readonly gateway: ModelGateway | ((action: string) => ModelGateway | undefined);
   readonly alias: ModelAliasDefinition;
 }
 
+let localReferee: RefereeModel | undefined;
+
+/** Installed only by the local worker entry, before it starts handling calls. */
+export function installLocalReferee(model: RefereeModel) {
+  localReferee = model;
+}
+
 export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
+  if (localReferee) return localReferee;
   const gateway = actorGateway(keys);
   if (!gateway) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
@@ -68,7 +76,9 @@ export async function dispatchVisitorReferee(
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;
-  const call = model && planVisitorRefereeCall(model.gateway, model.alias, request);
+  const gateway =
+    typeof model?.gateway === "function" ? model.gateway(request.action) : model?.gateway;
+  const call = model && gateway && planVisitorRefereeCall(gateway, model.alias, request);
   if (!call) return { ok: false, reason: "The referee is unavailable for this action." } as const;
   // As for actor steps, count even a free route against the owner's limit.
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
