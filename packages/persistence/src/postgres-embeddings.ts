@@ -1,4 +1,5 @@
 import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { PerceptionRecordedPayload } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 export type CognitiveEmbeddingItem = Pick<
@@ -44,11 +45,13 @@ export interface CognitiveEmbeddingWrite {
   vector: readonly number[];
 }
 
-type FeedSentence = (
+type EmbeddingSentence = (
   type: string,
   payload: object | undefined,
   fallback: string,
   nameOf: (id: string) => string,
+  policy: unknown,
+  perception: PerceptionRecordedPayload | null,
 ) => string;
 
 interface MemoryDetails {
@@ -62,29 +65,35 @@ interface MemoryDetails {
     place: { spaceId: string };
   };
   kernel_event: unknown;
-  labels: Record<string, string> | null;
+  perception: PerceptionRecordedPayload | null;
+  policy: {
+    entities: readonly { id: string; name: string; group?: string; discoverBy?: string }[];
+    spaces: readonly { id: string; name: string }[];
+  } | null;
 }
 
 /** The caller supplies the queue consumer's authorized transaction; this adapter never grants access. */
 export class PostgreSqlCognitiveEmbeddings {
   constructor(
     private readonly client: PostgreSqlClient,
-    private readonly feedSentence?: FeedSentence,
+    private readonly embeddingSentence?: EmbeddingSentence,
   ) {}
 
   private async memoryText(item: CognitiveEmbeddingItem): Promise<string> {
     const result = await this.client.query(
       `SELECT c.actor_id, c.payload, e.payload->'kernelEvent' AS kernel_event,
-        (SELECT jsonb_object_agg(label->>'id',label->>'name')
+        p.payload AS perception,
+        (SELECT policy
            FROM clockgrove_birth.pack_installations installation
            JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
            CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS policy) decoded
-           CROSS JOIN LATERAL jsonb_array_elements((policy->'entities') || (policy->'spaces')) label
           WHERE installation.tenant_id=i.tenant_id AND installation.world_id=i.world_id
-            AND resource.resource_kind='policies' AND policy->>'type'='clockgrove.visitor-policy'
-            AND NOT (label ? 'group' OR label ? 'discoverBy')) AS labels
+            AND resource.resource_kind='policies' AND policy->>'type'='clockgrove.visitor-policy') AS policy
        FROM clockgrove.cognitive_search i
        JOIN clockgrove.cognitive_events c USING (tenant_id,world_id,timeline_id,actor_id,event_id)
+       LEFT JOIN clockgrove.cognitive_events p ON p.tenant_id=c.tenant_id AND p.world_id=c.world_id
+         AND p.timeline_id=c.timeline_id AND p.actor_id=c.actor_id AND p.event_type='PerceptionRecorded'
+         AND p.event_id=c.payload->'perceptionIds'->>0 AND p.payload->>'sourceEventId'=c.payload->>'sourceEventId'
        LEFT JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
          AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
          AND e.event_type=c.payload->>'sourceEventType' AND e.privacy_class='public_scene'
@@ -102,8 +111,11 @@ export class PostgreSqlCognitiveEmbeddings {
     );
     const row = result.rows[0] as MemoryDetails | undefined;
     if (!row) throw new Error("embedding memory unavailable");
-    const { payload, labels } = row;
-    const nameOf = (id: string) => (labels && Object.hasOwn(labels, id) ? labels[id]! : id);
+    const { payload, policy } = row;
+    const labels = [...(policy?.entities ?? []), ...(policy?.spaces ?? [])].filter(
+      (item) => !("group" in item || "discoverBy" in item),
+    );
+    const nameOf = (id: string) => labels.find((item) => item.id === id)?.name ?? id;
     const words = (value: string) => value.replace(/[._-]+/g, " ");
     if (item.sourceKind === "belief") {
       const { subject, relation, object } = payload.proposition;
@@ -119,17 +131,23 @@ export class PostgreSqlCognitiveEmbeddings {
     const fallback = `The event was ${words(type)}.`;
     // A reduced perception may omit the event's participants. Never restore them from the journal.
     let sentence = fallback;
-    if (fields && participants.length > 0) {
+    if (fields && (participants.length > 0 || row.perception?.perceived)) {
       if (
+        participants.length > 0 &&
         type === "social.told" &&
         fields.recipientId === row.actor_id &&
         typeof fields.subjectId === "string" &&
         typeof fields.relation === "string"
       ) {
         sentence = `${nameOf(row.actor_id)} heard testimony about ${nameOf(fields.subjectId)} (${words(fields.relation)}).`;
-      } else if (this.feedSentence) {
-        sentence = this.feedSentence(type, fields, fallback, (id) =>
-          participants.includes(id) ? nameOf(id) : "something",
+      } else if (this.embeddingSentence) {
+        sentence = this.embeddingSentence(
+          type,
+          fields,
+          fallback,
+          (id) => (participants.includes(id) ? nameOf(id) : "something"),
+          policy,
+          row.perception,
         );
       }
     }

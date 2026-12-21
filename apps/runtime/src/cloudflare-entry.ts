@@ -196,7 +196,7 @@ import { composeMcpOperator } from "./mcp-composition.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
-  feedSentence,
+  embeddingSentence,
   PostgreSqlAwaySummaryReader,
   PostgreSqlEntitySelectionReader,
   PostgreSqlLivingSceneReader,
@@ -4331,7 +4331,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
       ),
       (item) =>
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          new PostgreSqlCognitiveEmbeddings(client, feedSentence).index(
+          new PostgreSqlCognitiveEmbeddings(client, embeddingSentence).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
             memoryEmbeddingRoute(env, item.worldId),
