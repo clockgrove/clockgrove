@@ -1,4 +1,5 @@
 import type { Narrator } from "@clockgrove/contracts";
+import { nameReading } from "@clockgrove/kernel";
 import type {
   createPrivateGameWorld,
   GameAction,
@@ -27,9 +28,11 @@ type PlayerAnswer = {
     | {
         ok: true;
         name: string;
+        proper?: true;
+        article?: string;
         description: string;
         exits: { name: string }[];
-        entities: { id: string; name: string; description: string }[];
+        entities: Named[];
       };
 };
 
@@ -45,6 +48,15 @@ export function playerScore({ score, maximumScore, rank }: GameAnswer) {
   return { score, maximumScore, rank };
 }
 
+type Named = { id: string; name: string; proper?: true; article?: string; description: string };
+
+const named = <T extends Named>(entry: T): Named & Pick<T, "id"> => ({
+  id: entry.id,
+  name: entry.name,
+  ...nameReading(entry),
+  description: entry.description,
+});
+
 export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {
   const { look } = answer;
   return {
@@ -54,7 +66,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     turn: answer.turn,
     ...playerScore(answer),
     outcome: answer.outcome,
-    inventory: answer.inventory.map(({ id, name, description }) => ({ id, name, description })),
+    inventory: answer.inventory.map(named),
     sounds: answer.sounds,
     changes: answer.changes,
     found: answer.found,
@@ -69,9 +81,10 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
       ? {
           ok: true,
           name: look.name,
+          ...nameReading(look),
           description: look.description,
           exits: look.exits.map(({ name }) => ({ name })),
-          entities: look.entities.map(({ id, name, description }) => ({ id, name, description })),
+          entities: look.entities.map(named),
         }
       : look,
     light: answer.light,
