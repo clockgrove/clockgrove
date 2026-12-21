@@ -99,19 +99,29 @@ async function spaceForUpdate() {
     });
 }
 let resume: (() => void) | undefined;
-function append(node: HTMLElement) {
-  log.append(node);
-  if (log.childElementCount > limit) log.firstElementChild?.remove();
-  log.scrollTop = log.scrollHeight;
+function append(...rows: HTMLElement[]) {
+  // A single look can cross the limit. Only trim rows the player has already seen.
+  while (log.childElementCount && log.childElementCount + rows.length > limit)
+    log.firstElementChild?.remove();
+  log.append(...rows);
+  const first = rows[0]!;
+  log.scrollTop +=
+    first.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientTop;
 }
 marker.onclick = () => {
-  for (const node of pending.splice(0)) append(node);
+  append(...pending.splice(0));
   marker.hidden = true;
   log.focus();
   resume?.();
 };
+// Host updates replace the previous context. Keep a short window of unmuted messages.
+const recent: string[] = [];
 function publish(category: Category, brief: string, details: string, id?: string) {
   if (muted.has(category) || (id && people.has(id))) return;
+  if (app) {
+    recent.push(brief);
+    if (recent.length > 20) recent.shift();
+  }
   const row = document.createElement("article");
   const message = document.createElement("span");
   const toggle = document.createElement("button");
@@ -146,7 +156,7 @@ function perceive(position: number, p: Perception) {
 
 class Refused extends Error {}
 function check(status: number) {
-  if (status >= 400 && status < 500 && status !== 429) throw new Refused();
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw new Refused();
   if (status >= 400) throw Error();
 }
 const life = new AbortController();
@@ -203,6 +213,15 @@ function play(start: Start, personal?: string) {
   let version = 0;
   let previous = "";
   let acting = false;
+  let lastSounds = "";
+  function hear({ turn, sounds, look }: Answer) {
+    // Speech arrives through the feed. Sounds may be transient or repeated by the same turn’s look.
+    const key = JSON.stringify([turn, sounds]);
+    if (lastSounds === key) return;
+    lastSounds = key;
+    for (const sound of sounds ?? [])
+      publish("Ambient", sound, `Turn ${turn} in ${look.name ?? "Unknown place"}.`);
+  }
   async function act(action: Action) {
     if (acting || signal.aborted) return;
     if (pending.length >= limit) {
@@ -214,6 +233,7 @@ function play(start: Start, personal?: string) {
     try {
       const answer: Answer = await call("view_act", "act", { action }, action);
       notice.textContent = answer.refusal?.reason ?? "";
+      hear(answer);
       await refresh();
     } catch {
       notice.textContent =
@@ -231,7 +251,9 @@ function play(start: Start, personal?: string) {
     get("warning").textContent = answer.refusal?.code === "confirm" ? answer.refusal.reason : "";
     const names = new Map([...things, ...present].map(({ id, name }) => [id, name]));
     get("people").replaceChildren(...present.map((p) => mute(p.name, p.id, people)));
-    get("actions").replaceChildren(
+    const controls = get("actions");
+    const restoreFocus = controls.contains(document.activeElement);
+    controls.replaceChildren(
       ...actions.map((action) => {
         const button = document.createElement("button");
         button.textContent = [
@@ -245,6 +267,7 @@ function play(start: Start, personal?: string) {
         return button;
       }),
     );
+    if (restoreFocus) (app ? input("words") : log).focus();
     const summary =
       answer.refusal?.reason ??
       (outcome === "won" ? "You have won." : outcome === "playing" ? place : outcome);
@@ -254,7 +277,7 @@ function play(start: Start, personal?: string) {
       `Turn ${turn} · ${summary}`,
       [look.description, here.length ? `Here: ${here.join(", ")}.` : "", facts].join(" "),
     );
-    for (const sound of answer.sounds ?? []) publish("Ambient", sound, `Turn ${turn} in ${place}.`);
+    hear(answer);
   }
   let sent = "";
   async function refresh() {
@@ -266,10 +289,12 @@ function play(start: Start, personal?: string) {
       show(state);
       previous = projection;
     }
-    if (app && projection !== sent) {
+    if (!app) return;
+    const context = JSON.stringify({ ...state, recent });
+    if (context !== sent) {
       try {
-        await app.updateModelContext({ content: [{ type: "text", text: projection }] }, { signal });
-        sent = projection;
+        await app.updateModelContext({ content: [{ type: "text", text: context }] }, { signal });
+        sent = context;
       } catch {
         notice.textContent = "The chat host could not receive the latest view.";
       }
@@ -279,7 +304,11 @@ function play(start: Start, personal?: string) {
     let reconnect = true;
     while (!signal.aborted) {
       try {
-        if (reconnect) await refresh();
+        if (reconnect) {
+          await spaceForUpdate();
+          if (signal.aborted) return;
+          await refresh();
+        }
         connection.textContent = "Live";
         // A host move may produce no perception. Recheck the look every two seconds.
         const waitMs = 2000;
