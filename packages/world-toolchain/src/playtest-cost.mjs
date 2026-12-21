@@ -10,7 +10,7 @@ function quantity(value) {
 }
 
 /** @typedef {{knownCostMicrousd?: unknown, unknownCalls?: unknown, inputTokens?: unknown, outputTokens?: unknown} | null | undefined} Part */
-/** @typedef {{agent: Part, world: Part, judges: Part[]}} Costs */
+/** @typedef {{agent: Part, worlds: Part[], judges: Part[]}} Costs */
 
 /** @param {bigint} value @param {boolean} incomplete @param {boolean} dollars */
 function display(value, incomplete, dollars) {
@@ -42,7 +42,7 @@ function sum(parts) {
 /** @param {string} scope @param {Costs[]} runs */
 function row(scope, runs) {
   const agents = runs.map((run) => run.agent);
-  const worlds = runs.map((run) => run.world);
+  const worlds = runs.flatMap((run) => run.worlds);
   const judges = runs.flatMap((run) => run.judges);
   return [
     scope,
@@ -51,6 +51,26 @@ function row(scope, runs) {
     ...sum(judges),
     ...sum([...agents, ...worlds, ...judges]),
   ].join("\t");
+}
+
+/**
+ * @param {{games?: {gameId: string, world: Part}[], gameId?: string, calls?: {name: string, answer?: {gameId?: string}}[]}} run
+ * @param {Part} firstWorld
+ */
+function gameTotals(run, firstWorld) {
+  /** @type {Map<string, Part>} */
+  const totals = new Map();
+  if (run.games) {
+    for (const { gameId, world } of run.games) totals.set(gameId, world);
+  } else {
+    if (run.gameId != null) totals.set(run.gameId, firstWorld);
+    for (const call of run.calls ?? []) {
+      const id = call.answer?.gameId;
+      if (call.name === "start_game" && id && !totals.has(id))
+        totals.set(id, totals.size ? null : firstWorld);
+    }
+  }
+  return totals;
 }
 
 /** @param {string} directory @param {string | undefined} set */
@@ -64,26 +84,25 @@ async function table(directory, set) {
     if (!file.isFile() || !file.name.endsWith(".json")) continue;
     const run = JSON.parse(await readFile(join(directory, file.name), "utf8"));
     if (set !== undefined && run.setId !== set) continue;
-    const gameId =
-      run.gameId ??
-      run.calls?.find(
-        /** @param {{name:string,answer?:{gameId?:string}}} call */
-        (call) => call.name === "start_game" && call.answer?.gameId,
-      )?.answer.gameId;
-    if (
-      !validId(run.runId) ||
-      runs.has(run.runId) ||
-      (gameId != null && !validId(gameId)) ||
-      (run.setId != null && !validId(run.setId))
-    )
+    if (!validId(run.runId) || runs.has(run.runId) || (run.setId != null && !validId(run.setId)))
       throw new Error("Invalid playtest record");
     sets.add(run.setId);
     const { agent, world, judges } = run.costs ?? {};
-    const costs = { agent, world, judges: Array.isArray(judges) ? judges : [null] };
+    const totals = gameTotals(run, world);
+    const costs = {
+      agent,
+      worlds: totals.size ? [...totals.values()] : [world],
+      judges: Array.isArray(judges) ? judges : [null],
+    };
     runs.set(run.runId, costs);
-    if (gameId) {
+    for (const [gameId, total] of totals) {
+      if (!validId(gameId)) throw new Error("Invalid playtest record");
       const group = games.get(gameId) ?? [];
-      group.push(costs);
+      group.push({
+        agent: totals.size === 1 ? agent : null,
+        worlds: [total],
+        judges: totals.size === 1 || !costs.judges.length ? costs.judges : [null],
+      });
       games.set(gameId, group);
     }
   }

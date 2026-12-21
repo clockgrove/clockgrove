@@ -53,6 +53,7 @@ const {gameId,token} = await call("start_game",{});
 await call("look",{gameId,token:"a"});
 await call("look",{gameId,token});
 if(win) for(const action of ${JSON.stringify(route)}) await call("act",{gameId,token,action});
+else await call("start_game",{});
 await client.close();
 if (win) process.exitCode = 1;
 else console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!",
@@ -120,6 +121,21 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     games.set(record.calls[0].answer.gameId, record.won);
     expect(record.setId).toEqual(expect.any(String));
     sets.set(record.setId, (sets.get(record.setId) ?? 0) + 1);
+    const world = {
+      calls: 0,
+      knownCostMicrousd: 0,
+      unknownCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+    const gameIds = [record.calls[0].answer.gameId];
+    if (!record.won) {
+      const second = record.calls[3].answer.gameId;
+      expect(second).toEqual(expect.any(String));
+      expect(second).not.toBe(gameIds[0]);
+      gameIds.push(second);
+    }
+    expect(record.games).toEqual(gameIds.map((gameId) => ({ gameId, world })));
     expect(record).toMatchObject({
       gameId: record.calls[0].answer.gameId,
       costs: {
@@ -132,7 +148,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
               inputTokens: 15,
               outputTokens: 4,
             },
-        world: { calls: 0, knownCostMicrousd: 0, unknownCalls: 0, inputTokens: 0, outputTokens: 0 },
+        world,
         judges: [],
       },
     });
@@ -155,7 +171,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
               input: { action },
               answer: { outcome: i === 4 ? "won" : "playing" },
             }))
-          : []),
+          : [{ name: "start_game", answer: { answer: { outcome: "playing" } } }]),
       ],
     });
   }
@@ -199,12 +215,30 @@ it("prints exact agent, world and judge totals for a saved two-run set offline",
       },
     }),
   );
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["node_modules/.bin/clockgrove", "world", "playtest", "cost", "--set", "sample"],
-    { cwd },
+  await writeFile(
+    join(folder, "c.json"),
+    JSON.stringify({
+      setId: "multiple",
+      runId: "c",
+      gameId: "one",
+      games: [
+        { gameId: "one", world: { ...total, knownCostMicrousd: 1000 } },
+        { gameId: "two", world: { ...total, knownCostMicrousd: 2000 } },
+      ],
+      costs: {
+        agent: { ...total, knownCostMicrousd: 4000 },
+        world: { ...total, knownCostMicrousd: 1000 },
+        judges: [{ ...total, knownCostMicrousd: 8000 }],
+      },
+    }),
   );
-  expect(stdout).toBe(
+  const report = (set: string) =>
+    promisify(execFile)(
+      process.execPath,
+      ["node_modules/.bin/clockgrove", "world", "playtest", "cost", "--set", set],
+      { cwd },
+    );
+  expect((await report("sample")).stdout).toBe(
     [
       "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens",
       "set sample\tat least $0.120000\t15\t$0.003956\t10\t$0.000300\t10\tat least $0.124256\t35",
@@ -212,6 +246,16 @@ it("prints exact agent, world and judge totals for a saved two-run set offline",
       "run b\tunknown\t5\t$0.000500\t5\t$0.000000\t0\tat least $0.000500\t10",
       "game first\t$0.120000\t10\t$0.003456\t5\t$0.000300\t10\t$0.123756\t25",
       "game second\tunknown\t5\t$0.000500\t5\t$0.000000\t0\tat least $0.000500\t10",
+      "",
+    ].join("\n"),
+  );
+  expect((await report("multiple")).stdout).toBe(
+    [
+      "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens",
+      "set multiple\t$0.004000\t5\t$0.003000\t10\t$0.008000\t5\t$0.015000\t20",
+      "run c\t$0.004000\t5\t$0.003000\t10\t$0.008000\t5\t$0.015000\t20",
+      "game one\tunknown\tunknown\t$0.001000\t5\tunknown\tunknown\tat least $0.001000\tat least 5",
+      "game two\tunknown\tunknown\t$0.002000\t5\tunknown\tunknown\tat least $0.002000\tat least 5",
       "",
     ].join("\n"),
   );

@@ -81,19 +81,23 @@ async function attempt(pack, signal) {
       ]);
       if (!line) throw new Error("World exited before ready");
       const ready = JSON.parse(line);
-      const { agent, ...result } = await playClaude({
+      const { agent, gameIds, ...result } = await playClaude({
         url: ready.mcpUrl,
         signal,
         secrets: [ready.owner.credential, ready.player.credential, ready.author?.credential].filter(
           Boolean,
         ),
       });
-      const worldCost = result.gameId
-        ? await gameTotal(ready, result.gameId, signal).catch(() => null)
-        : null;
+      const games = [];
+      for (const gameId of gameIds) {
+        const total = await gameTotal(ready, gameId, signal).catch(() => null);
+        games.push({ gameId, world: total });
+      }
       return {
         ...result,
-        costs: { agent, world: worldCost, judges: [] },
+        gameId: games[0]?.gameId ?? null,
+        games,
+        costs: { agent, world: games[0]?.world ?? null, judges: [] },
         pack: { id: ready.pack.id, version: ready.pack.version },
       };
     } finally {
@@ -137,6 +141,7 @@ export async function playtest(args) {
           pack: { id, version },
           model: null,
           gameId: null,
+          games: [],
           costs: { agent: null, world: null, judges: [] },
           calls: [],
           harnessCompleted: false,

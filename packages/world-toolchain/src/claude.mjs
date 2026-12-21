@@ -87,11 +87,11 @@ export async function playClaude({ url, signal, secrets }) {
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
     let last;
-    let gameId = null;
+    const gameIds = new Set();
     for (const call of calls.values()) {
       if (call.name === "start_game" && typeof call.answer?.token === "string") {
         credentials.add(call.answer.token);
-        if (typeof call.answer.gameId === "string") gameId ??= call.answer.gameId;
+        if (typeof call.answer.gameId === "string") gameIds.add(call.answer.gameId);
       }
       if (call.name === "act") actions++;
       const answer = call.answer?.answer ?? call.answer;
@@ -99,7 +99,7 @@ export async function playClaude({ url, signal, secrets }) {
     }
     return {
       agent,
-      ...redact({ model, gameId, calls: [...calls.values()] }, credentials),
+      ...redact({ model, gameIds: [...gameIds], calls: [...calls.values()] }, credentials),
       harnessCompleted: completed,
       actions,
       won: last?.outcome === "won",

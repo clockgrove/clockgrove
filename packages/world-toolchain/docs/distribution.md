@@ -154,10 +154,17 @@ amount in USD is followed by its input plus output token count. The total
 combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
-Each file records the first started game's `gameId` and a `costs` object.
-`agent` uses Claude Code's result cost rounded to the nearest microdollar
-and includes cache reads and writes in input tokens. Before shutdown the
-runner reads `world` from the [game cost total](../../../docs/protocols/private-games.md#model-costs)
+Each file records a `games` array with one `{gameId, world}` entry per distinct
+game started. The top-level `gameId` and `costs.world` describe the first game.
+For files without `games`, the report also reads game IDs from recorded starts.
+Only the first game can use `costs.world`. Run and set totals count each game's
+world cost and count the run's agent and judges once. When a run starts multiple
+games, each game's share of agent and judge spend is unknown. An empty judge
+list still means no judge spend.
+
+In `costs`, `agent` uses Claude Code's result cost rounded to the nearest
+microdollar and includes cache reads and writes in input tokens. Before shutdown
+the runner reads each game's `world` from the [game cost total](../../../docs/protocols/private-games.md#model-costs)
 with the local owner's credential. An unavailable part is null. The
 `judges` array holds one total per judge and starts empty (no judge spend).
 Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
