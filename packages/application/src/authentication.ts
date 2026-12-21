@@ -122,6 +122,15 @@ export interface IdentityLinkPort {
     principalId: PrincipalId,
     linkedBy: { readonly issuer: string; readonly subject: string },
   ): Promise<"linked" | "taken">;
+  /**
+   * Admits a guest (no account) of an opted-in world as a distinct visitor of every space of the
+   * live timeline; the same (issuer, subject) is always the same principal and persona.
+   */
+  admitGuest?(
+    issuer: string,
+    subject: string,
+    scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  ): Promise<{ readonly principalId: PrincipalId; readonly personaId: string } | "world-full">;
 }
 
 /**

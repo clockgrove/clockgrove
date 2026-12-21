@@ -48,6 +48,32 @@ export class PostgreSqlManagementReaders
     return linked ? "linked" : "taken";
   }
 
+  /** Admits a guest to every space of a live timeline through `admit_world_guest`; 53400 is its cap. */
+  async admitGuest(
+    issuer: string,
+    subject: string,
+    scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  ): Promise<{ readonly principalId: PrincipalId; readonly personaId: string } | "world-full"> {
+    try {
+      const row = await withClientTransaction(this.client, {}, () =>
+        one(
+          this.client,
+          `SELECT admitted_principal_id, admitted_persona_id
+          FROM clockgrove_management.admit_world_guest($1, $2, $3, $4, $5)`,
+          [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
+        ),
+      );
+      if (row === undefined) throw new Error("malformed guest admission");
+      return {
+        principalId: decodeOpaqueId(row.admitted_principal_id, "PrincipalId"),
+        personaId: decodeOpaqueId(row.admitted_persona_id, "WorldPersonaId"),
+      };
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "53400") return "world-full";
+      throw error;
+    }
+  }
+
   /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
   async resolveIdentity(issuer: string, subject: string) {
     if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
