@@ -684,13 +684,14 @@ export class PostgreSqlActorDocuments {
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();
-          const rules = scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
+          const rules =
+            scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
           const cached = await this.client.query(
             embedding === undefined
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
               : rules
-              ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
-              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
+                ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
+                : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
             embedding === undefined
               ? [tenantId, sessionId, scope, query]
               : [
@@ -731,7 +732,9 @@ export class PostgreSqlActorDocuments {
             ? "scope_policy"
             : disclosure === undefined || kind === "source"
               ? undefined
-              : typeof row.withheld_by === "string" ? row.withheld_by : withholdingRule(disclosure, kind, String(row.disclosure_text));
+              : typeof row.withheld_by === "string"
+                ? row.withheld_by
+                : withholdingRule(disclosure, kind, String(row.disclosure_text));
         return {
           kind,
           scope: row.scope as "actor" | "space" | "world",
@@ -850,7 +853,9 @@ export class PostgreSqlActorDocuments {
       const visible =
         authorized.session === true
           ? selected.filter(
-              (candidate) => candidate.withheldBy === undefined && (candidate.scope === "actor" || authorized.sources === true),
+              (candidate) =>
+                candidate.withheldBy === undefined &&
+                (candidate.scope === "actor" || authorized.sources === true),
             )
           : [];
       await bound();

@@ -380,8 +380,12 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         ["episode-x", 0, "1"],
         ["memory-x-branch", 0, "1"],
       ]);
-      expect(distant.manifestEntries?.map(({sourceId,withheldBy}) => [sourceId,withheldBy])).toEqual([
-        ["episode-x",undefined],["memory-x-branch",undefined],["belief-x","hidden"]
+      expect(
+        distant.manifestEntries?.map(({ sourceId, withheldBy }) => [sourceId, withheldBy]),
+      ).toEqual([
+        ["episode-x", undefined],
+        ["memory-x-branch", undefined],
+        ["belief-x", "hidden"],
       ]);
       const reader = { ...participant, principalId: decodeOpaqueId("principal-a2", "PrincipalId") };
       const sourceMenu = async () =>
@@ -573,7 +577,10 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       const rebuilt = await snapshot();
       expect(rebuilt).toEqual(surviving);
       // Twenty closer testimonies name their subject only in the source event.
-      const told = encodeCanonicalNode({type:"social.told",payload:{recipientId:"actor-x",subjectId:"cloud",relation:"appeared"}});
+      const told = encodeCanonicalNode({
+        type: "social.told",
+        payload: { recipientId: "actor-x", subjectId: "cloud", relation: "appeared" },
+      });
       await sql(`INSERT INTO clockgrove.streams VALUES ('tenant-a','world-a','branch-1','partition-a','space-a','told',1,0);
         INSERT INTO clockgrove.events (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,
           stream_sequence,partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
@@ -597,27 +604,44 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           e.source_span,e.alias,e.version,e.model,e.dimension,e.embedding,i.principal_id
         FROM clockgrove.cognitive_search i CROSS JOIN clockgrove.cognitive_embeddings e
         WHERE i.event_id LIKE 'told-%' AND e.source_event_id='memory-x-branch-belief'`);
-      await withClientTransaction(client,{authorization:participant}, async () => {
-        const documents = new PostgreSqlActorDocuments(client,async()=>({...route,vector}));
-        const args = ["tenant-a","session-m1","repas"] as const;
-        const policy = {actorId:"actor-x",withhold:[{id:"cloud-rule",kinds:["episode"],about:["cloud"]},{id:"hidden",kinds:["belief"]}]} as const;
-        const result=await documents.retrieve(...args,items=>items,policy);
-        if(result==="unavailable") throw new Error("testimony retrieval failed");
-        expect(result.manifestEntries?.filter(item=>item.withheldBy==="cloud-rule")).toHaveLength(17);
-        expect(result.candidates.map(item=>item.sourceId)).toEqual(["episode-x","memory-x-branch"]);
-        const pages:string[]=[];
-        const page = async (cursor?:string) => {
-          const result = await documents.retrievePage(...args,items=>{
-            pages.push(...items.map(item=>item.sourceId));return items;
-          },{limit:1,signingKey:new Uint8Array(32),...(cursor ? {cursor}: {})},policy);
-          if(result==="unavailable") throw new Error("testimony paging failed");
+      await withClientTransaction(client, { authorization: participant }, async () => {
+        const documents = new PostgreSqlActorDocuments(client, async () => ({ ...route, vector }));
+        const args = ["tenant-a", "session-m1", "repas"] as const;
+        const policy = {
+          actorId: "actor-x",
+          withhold: [
+            { id: "cloud-rule", kinds: ["episode"], about: ["cloud"] },
+            { id: "hidden", kinds: ["belief"] },
+          ],
+        } as const;
+        const result = await documents.retrieve(...args, (items) => items, policy);
+        if (result === "unavailable") throw new Error("testimony retrieval failed");
+        expect(
+          result.manifestEntries?.filter((item) => item.withheldBy === "cloud-rule"),
+        ).toHaveLength(17);
+        expect(result.candidates.map((item) => item.sourceId)).toEqual([
+          "episode-x",
+          "memory-x-branch",
+        ]);
+        const pages: string[] = [];
+        const page = async (cursor?: string) => {
+          const result = await documents.retrievePage(
+            ...args,
+            (items) => {
+              pages.push(...items.map((item) => item.sourceId));
+              return items;
+            },
+            { limit: 1, signingKey: new Uint8Array(32), ...(cursor ? { cursor } : {}) },
+            policy,
+          );
+          if (result === "unavailable") throw new Error("testimony paging failed");
           expect(result.texts.size).toBe(1);
           return result.nextCursor;
         };
-        const cursor=await page();
+        const cursor = await page();
         expect(cursor).toBeDefined();
         expect(await page(cursor)).toBeUndefined();
-        expect(pages).toEqual(["episode-x","memory-x-branch"]);
+        expect(pages).toEqual(["episode-x", "memory-x-branch"]);
       });
       await recordWave6Observation("embeddingRebuild", {
         file: "apps/runtime/test/vector-production.postgres.test.ts",
