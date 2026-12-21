@@ -163,6 +163,13 @@ Neither spends a turn or changes the journal.
   empty list here and `null` for an unknown, ambiguous or unreachable destination.
 - `game.availableActions()` returns accepted actions using visible exits, public item
   handles, local discoveries and inventory. After winning it returns an empty list.
+- `game.scene()` returns `{ place, exits, things, actions }`: the place as `{ id, name,
+  description }` with a public `visitor-place-<n>` id, the exits the player can take now (a
+  lit one even in the dark) as `{ id, name, description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
+  including things found in the dark and after winning, and `availableActions()`. A thing whose
+  public id would not resolve to exactly it (another thing's name is that id) gets a world-issued
+  `visitor-object-<n>` handle, as hidden things do; no name stands in. A cave or an expedition
+  lists its answer's place, exits, things and `people` by pack id, and the actions it would take.
 
 ## Request a hint
 
@@ -223,8 +230,10 @@ of any private game, as the [HTTP protocol](../../../docs/protocols/private-game
 describes. Its journal records each action with the expedition command it played, so resume and
 replay rebuild the game and refuse a journal whose commands differ.
 
-The pack places a light at the entry and a treasure at the hazard. Commands use item
-names and exit names. Both items must be visible and distinctly named. Use plain spaces
+The pack places a light at the entry and a treasure at the hazard. Text commands use item
+names and exit names, so `world.expedition` needs both items visible and distinctly named. The
+structured `pickup` names an item by its id alone (the expedition takes it as `take:<id>`, never by
+a name), so `world.start` also plays two items of one name; its journal keeps the text command. Use plain spaces
 and items without darkness, hidden items, sounds, state conditions, mobility or object
 uses. The hazard needs one safe approach with a return passage. Bring the treasure to
 the entry to win.
@@ -436,8 +445,10 @@ a thing down, only at home), `deposit` (banks a carried treasure at home), `use`
 `give { objectId, characterId }`. A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
-use with `target-unsupported`. `listen` adds the cave's guidance to the answer's
-`sounds`. Talking to the hermit asks her for help;
+use with `target-unsupported`. Each accepted action adds the cave's own sentence
+for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit the
+…"); talk and give answer in `speech`. A solo game takes each action as a typed move
+by its ids, never by matching a name. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
 fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an

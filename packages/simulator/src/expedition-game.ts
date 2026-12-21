@@ -47,9 +47,10 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           ? `go ${action.exit}`
           : refused("no-exit", `There is no way ${action.exit} you can take now.`);
       case "pickup": {
-        const thing = [lamp, treasure].find((entity) => entity.id === action.objectId);
-        return thing && available.includes(`take ${thing.name}`)
-          ? `take ${thing.name}`
+        // A typed key by the id alone: the expedition selects the thing by it, never by a name.
+        const take = `take:${action.objectId}` as const;
+        return available.includes(take)
+          ? take
           : refused("unavailable", "You cannot take that now.");
       }
       case "light":
@@ -76,7 +77,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
 
   function session(guest: Guest): PrivateGameSession {
     const { gameId, guestId } = guest;
-    const games = expeditionGames(bound, issued(guest));
+    const games = expeditionGames(bound, issued(guest), { typed: true });
     let game = games.start();
     let last: readonly ExpeditionEvent[] = [];
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
@@ -143,7 +144,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       const limit = turn >= SCENARIO_LIMITS.steps;
       const chosen = limit
         ? { code: "turn-limit", reason: "Undo or start over to continue." }
-        : command(action, prompt ? bound.actions(s) : commands);
+        : command(action, prompt ? bound.actions(s, true) : commands);
       // The journal keeps its own copy of the action: the caller may reuse theirs.
       const recorded = clonePlain(action);
       // Any other action cancels a pending warning, a refused one too, and the journal
@@ -172,7 +173,12 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       const position = journal.push({
         kind: "action",
         action: recorded,
-        event: { kind: "expedition", command: chosen, ...(record.prompt ? { warned: true } : {}) },
+        // The record keeps the text form a journal has always held, so stored games still resume.
+        event: {
+          kind: "expedition",
+          command: bound.spoken(chosen),
+          ...(record.prompt ? { warned: true } : {}),
+        },
       });
       // A warning is no turn; a death takes the undo history with it.
       if (!record.prompt) {
@@ -211,8 +217,22 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       journal.push({ kind: "start-over" });
       return remember(read());
     }
+    /**
+     * Whether the expedition would take `action` now as a turn: not a refusal, and not a fatal
+     * turn that would first answer `confirm` (repeating a pending warning confirms it).
+     */
+    function accepts(action: GameAction) {
+      const { state: s, prompt, commands } = game.view();
+      if (s.won || turn >= SCENARIO_LIMITS.steps) return false;
+      const chosen = command(action, prompt ? bound.actions(s, true) : commands);
+      if (typeof chosen !== "string") return false;
+      if (prompt?.command === chosen) return true;
+      const next = bound.turn(s, chosen);
+      return next !== undefined && !next.events.some((event) => event.kind === "death");
+    }
     return {
       read: () => read(),
+      accepts,
       act: (action) => act(action),
       undo,
       startOver,
