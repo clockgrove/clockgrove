@@ -54,7 +54,12 @@ import {
 } from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
-import { hintDecisions, refereeDecisions } from "./referee-decisions.js";
+import {
+  hintDecisions,
+  type RefereeScript,
+  refereeDecisions,
+  scriptedReferee,
+} from "./referee-decisions.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
@@ -96,6 +101,8 @@ export interface LocalWorldOptions {
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
   readonly privateGameDirectory?: string;
+  /** Exact attempt text to private-game rulings, overriding the gateway for this referee. */
+  readonly refereeScript?: RefereeScript;
   /** A cave pack serves a private game per visitor by default, or one board shared by members. */
   readonly caveMode?: "private" | "shared";
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
@@ -343,6 +350,7 @@ export async function runLocalWorld(
   gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
 ): Promise<void> {
   const key = gatewayKey?.trim();
+  const recorded = options.refereeScript && scriptedReferee(options.refereeScript);
   const cap = options.spendCapMicrousd;
   if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
     throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
@@ -571,9 +579,10 @@ export async function runLocalWorld(
               });
             },
             choices,
-            spend && cap !== undefined
-              ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
-              : undefined,
+            recorded ??
+              (spend && cap !== undefined
+                ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
+                : undefined),
             spend && cap !== undefined
               ? hintDecisions(scope, spend, cap, options.onRuntimeLog)
               : undefined,

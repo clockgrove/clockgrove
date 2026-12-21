@@ -68,6 +68,23 @@ Owners can [preview the recorded decision](../../../docs/protocols/model-costs.m
 using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
 budget. The decision stays scripted even when Talk uses a gateway key.
 
+For offline private games, add `--referee-script rulings.json` to `clockgrove world dev`.
+The file maps exact attempt text to recorded rulings. For example, use the public IDs
+from your game for a mark chosen from the player's words alone.
+
+```json
+{
+  "Scratch the desk with the hammer.": {
+    "kind": "mark", "grade": 1, "toolId": "beacon.hammer", "targetId": "beacon.desk"
+  },
+  "Turn the desk to gold.": { "kind": "none" }
+}
+```
+
+The game checks each choice against the current menu. The script takes precedence over
+the referee's model and needs no key. Missing text gets a `referee-unavailable` refusal.
+A recorded `none` accepts the attempt with no effect.
+
 To use your own Vercel AI Gateway account, set `VERCEL_AI_GATEWAY_API_KEY` in the environment
 and run `clockgrove world dev --pack <directory> --spend-cap 1.50` for a $1.50 session limit.
 A key requires a positive dollar cap with up to six decimal places.
