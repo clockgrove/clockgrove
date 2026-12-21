@@ -25,6 +25,7 @@ import {
   SUCCESSOR_POLICY_TYPE,
   type TraitDefinition,
   type WorldBehaviorPolicy,
+  withResourcePerception,
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { fail } from "../errors.js";
@@ -386,7 +387,7 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   const record = exact(
     value,
     ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
-    [],
+    ["resourceModalities"],
     loc,
     "INVALID_POLICY",
   );
@@ -405,6 +406,16 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
     if (seen.has(actor)) bad(at, "duplicate actor id");
     seen.add(actor);
   });
+  if (Object.hasOwn(record, "resourceModalities")) {
+    const list = record.resourceModalities;
+    if (
+      !Array.isArray(list) ||
+      !list.length ||
+      !list.every(isModality) ||
+      new Set(list).size !== list.length
+    )
+      bad("resourceModalities", "expected a nonempty list of unique perception modalities");
+  }
   if (!isModality(record.modality))
     bad("modality", `expected one of ${PERCEPTION_MODALITIES.join(", ")}`);
   if (!isRecord(record.modalities))
@@ -844,7 +855,7 @@ export async function validateWorldPackSource(
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
   let aiDisclosurePolicySeen = false;
-  let perceptionPolicySeen = false;
+  let perceptionPolicy: Rec | undefined;
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
   let materialityPolicySeen = false;
@@ -902,9 +913,8 @@ export async function validateWorldPackSource(
       return;
     }
     if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
-      if (perceptionPolicySeen)
-        fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
-      perceptionPolicySeen = true;
+      if (perceptionPolicy) fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
+      perceptionPolicy = decoded;
       checkPerceptionPolicy(decoded, actorIds, policy.loc);
       return;
     }
@@ -1066,7 +1076,9 @@ export async function validateWorldPackSource(
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
   });
-  const behaviorPolicy = behaviors[0] ?? null;
+  const behaviorPolicy = behaviors[0]
+    ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
+    : null;
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");

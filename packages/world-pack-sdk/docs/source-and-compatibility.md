@@ -77,8 +77,20 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 - `modality`: the default, one of `sight`, `sound`, `smell`, `touch`, `social`, `system`,
   `interpreted`;
 - `modalities`: event type to modality, possibly empty;
+- optional `resourceModalities`, a nonempty list of unique modalities such as `["smell", "sight"]`;
 - `policy`: an audience resolver policy, `version` 3, with `modalities`, `occlusions`, `attention`,
   `access`, `subscribers` and `viewers`.
+
+With `resourceModalities`, the listed actors can choose food or water beyond the utility
+`perceptionRange` when any listed sense gives them full detail at decision time. Set each sense's
+range in `policy.modalities`. The audience policy still governs weather, occlusion, attention
+and access. This adds candidates without storing memories or changing nearby choices' eligibility.
+Omit the field to keep the ordinary utility range and existing learning rules.
+
+Separately, an actor watching `resource.consumed` can remember the holder through a full
+perception. The [salience model](../../kernel/docs/salience.md) can promote a witness observation
+the fixed table drops. On fallback the table stands. With learning enabled, the remembered holder
+can become a later target even outside sensory range.
 
 A wrong member set, schema version, unknown actor or bad modality is `INVALID_POLICY` at its path.
 So is a resolver policy that is not version 3, or that names a non-actor observer in `occlusions`,

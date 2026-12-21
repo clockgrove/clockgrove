@@ -28,6 +28,7 @@ import {
   createWorldState,
   MAX_SCRIPTED_ENTRIES,
   validateWorldBehaviorPack,
+  withResourcePerception,
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
@@ -47,6 +48,7 @@ import {
   emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
+  PERCEPTION_POLICY_TYPE,
   perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
@@ -339,7 +341,16 @@ export function installedWorldBehaviorPack(
     archetypes: installed.resources
       .filter((resource) => resource.kind === "archetypes")
       .map((resource) => `${resource.id}@${resource.version}`),
-    policy: decoded.policy,
+    policy: withResourcePerception(
+      decoded.policy as WorldBehaviorPack["policy"],
+      policies.find(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          "type" in item &&
+          item.type === PERCEPTION_POLICY_TYPE,
+      ),
+    ),
   } as WorldBehaviorPack;
   validateWorldBehaviorPack(pack);
   return pack;
