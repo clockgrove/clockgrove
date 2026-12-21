@@ -620,10 +620,9 @@ export class PostgreSqlActorDocuments {
 
   /**
    * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
-   * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most
+   * beliefs, direct episodes and attributed testimony in scope, ranked, at most
    * `RETRIEVAL_CANDIDATE_LIMIT`. For a pack that declares disclosure, the scoped indexed text is
-   * used to mark policy exclusions and discarded. `admit` sees only the candidates and their
-   * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
+   * used to mark policy exclusions and discarded. Only disclosed candidates reach `admit`. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` on the injected clock),
    * each statement getting the time left. A read that fails, or is cancelled at the deadline
    * (`57014`), answers `unavailable`, as does a caller with no membership in force in the world
@@ -699,15 +698,8 @@ export class PostgreSqlActorDocuments {
                   JSON.stringify(embedding.vector),
                 ],
           );
+          // SQL ranks the entire authorized scope before applying the candidate limit.
           const scoped = (cached.rows[0] as Row).candidates as Row[];
-          // Stable sort retains the candidate SQL's final identity order and all earlier features.
-          scoped.sort(
-            (a, b) =>
-              Number(b.rank) - Number(a.rank) ||
-              Number(b.relationship) - Number(a.relationship) ||
-              (b.semantic == null ? -Infinity : Number(b.semantic)) -
-                (a.semantic == null ? -Infinity : Number(a.semantic)),
-          );
           rows.push(...scoped);
         }
         return rows;
@@ -750,7 +742,11 @@ export class PostgreSqlActorDocuments {
         };
       });
       await bound();
-      const texts = await this.memories(tenantId, sessionId, admit(candidates));
+      const texts = await this.memories(
+        tenantId,
+        sessionId,
+        admit(candidates.filter((candidate) => candidate.withheldBy === undefined)),
+      );
       completed = true;
       return {
         candidates,

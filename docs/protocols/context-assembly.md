@@ -164,7 +164,7 @@ Before opening a run, each attempt assembles participant-authorized context.
      that session's own summary. Other sessions' summaries leave no candidate or exclusion entry.
    - History: the session's newest messages at or before its input revision, up to the world's
      history window. The turn's input is a candidate too.
-   - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
+   - Memories: up to 20 current beliefs, direct episodes and attributed `social.told` episodes, scoped to
      the session actor, timeline and fork ancestry
      ([search projection](cognitive-events.md#the-search-projection)).
    - The search runs in a savepoint under the runtime's statement bound
@@ -264,7 +264,10 @@ Entry fields:
 
 Optional `semantic` encodes cosine similarity as round-trippable decimal text.
 Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
-Semantic follows lexical and relationship rank.
+The semantic route ranks authorized memories and published source chunks by cosine distance
+before limiting each scope to 20. No input lexeme is required. Lexical score and relationship
+break ties, followed by source identity. The admission callback never sees withheld rows.
+The offline word-count fixture still ranks lexical matches, using similarity to break ties.
 Missing embeddings preserve lexical ranking. An unavailable embedding route retains
 lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
 

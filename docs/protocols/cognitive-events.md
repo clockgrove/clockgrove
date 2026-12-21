@@ -216,7 +216,9 @@ A reader needs a `private_cognition` ceiling, or participation in a session that
 (`clockgrove.actor_memory_scope`) is the session actor's own rows on the session's timeline and its
 fork ancestry. An ancestor's rows count only up to the actor's head in the child's fork manifest
 (`cognitiveHeads`, [timelines](timelines.md#the-manifest)). A sibling branch is never read. Only a
-belief's latest revision and only `direct` episodes are kept.
+belief's latest revision and accessible direct episodes qualify for lexical search. Semantic
+search also admits accessible `social.told` testimony, which retains its hearsay provenance.
+Other hearsay stays excluded.
 
 `clockgrove.actor_memory_matches` applies the scope and the lexeme match in one indexed WHERE clause.
 It reads past RLS and returns event IDs only. The search then reads each match by key under RLS and

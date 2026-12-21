@@ -64,31 +64,83 @@ GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgr
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
  route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
-DECLARE candidates jsonb; candidate jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
- origin_timeline text; distance double precision; result jsonb := '[]'::jsonb;
+DECLARE lexical jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
+ result jsonb; expand_search boolean;
 BEGIN
- -- Run authorization before reading any embedding, including when the candidate list is empty.
- candidates := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
- SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
+ IF scope_name IS NULL OR scope_name NOT IN ('actor','space','world')
+  OR NOT clockgrove.has_runtime_context(t) OR NOT clockgrove.runtime_conversation_participant(t,sid)
+  THEN RETURN '[]'::jsonb; END IF;
+ SELECT * INTO session_row FROM clockgrove.conversation_sessions
+ WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
+  AND clockgrove.runtime_can_access(tenant_id,privacy_class);
+ IF NOT FOUND OR clockgrove.actor_is_dead(t,session_row.world_id,session_row.timeline_id,session_row.actor_id)
+  THEN RETURN '[]'::jsonb; END IF;
+ IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
  IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
   SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
-   INTO result FROM jsonb_array_elements(candidates) WITH ORDINALITY AS c(value,ordinal);
+   INTO result FROM jsonb_array_elements(lexical) WITH ORDINALITY AS c(value,ordinal);
   RETURN result;
  END IF;
- FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
-  origin_timeline := coalesce(candidate->>'_origin_timeline',session_row.timeline_id);
-  candidate := candidate - '_origin_timeline';
-  -- A primary-key lookup per already authorized candidate keeps distance evaluation out of other scopes.
-  SELECT e.embedding OPERATOR(public.<=>) query_embedding INTO distance
-  FROM clockgrove.cognitive_embeddings e
-  WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=origin_timeline
-   AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
-   AND e.revision=(candidate->>'revision')::integer
-   AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
-   AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version;
-  result := result || jsonb_build_array(CASE WHEN distance IS NULL THEN candidate
-    ELSE candidate || jsonb_build_object('semantic',1-distance) END);
- END LOOP;
+
+ -- Word buckets are a lexical fixture, not a semantic model.
+ SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
+ FROM clockgrove.embedding_routes
+ WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
+
+ WITH authorized AS MATERIALIZED (
+  SELECT i.* FROM clockgrove.actor_memory_matches_private(t,sid,NULL) m
+   JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=m.event_id
+   WHERE expand_search AND scope_name='actor'
+  UNION ALL
+  SELECT i.* FROM clockgrove.cognitive_search i
+   WHERE expand_search AND scope_name IN ('space','world')
+    AND i.tenant_id=t AND i.world_id=session_row.world_id AND i.timeline_id=session_row.timeline_id
+    AND i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
+    AND (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=scope_name
+    AND (i.target_world OR session_row.space_id=ANY(i.target_space_ids))
+    AND clockgrove.ingestion_source_search_readable(t,i.world_id,i.timeline_id,i.source_id,i.privacy_class,NULL)
+    AND clockgrove.ingestion_source_search_readable(t,i.world_id,i.timeline_id,i.source_id,i.privacy_class,session_row.space_id)
+ ), cached AS (
+  SELECT value-'_origin_timeline' AS candidate,
+         coalesce(value->>'_origin_timeline',session_row.timeline_id) AS origin_timeline,
+         ordinal FROM jsonb_array_elements(lexical) WITH ORDINALITY AS c(value,ordinal)
+ ), eligible AS (
+  SELECT * FROM cached
+  UNION ALL
+  SELECT jsonb_build_object('source_kind',i.source_kind,'source_id',i.source_id,'revision',i.revision,
+           'byte_length',i.byte_length,'source_hash',i.source_hash,'scope',scope_name,
+           'chunk_ordinal',i.chunk_ordinal,'disclosure_text',CASE WHEN scope_name='actor' THEN i.content END,
+           'rank',round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer,
+           'relationship',0),
+         i.timeline_id,NULL::bigint
+  FROM authorized i
+  WHERE NOT EXISTS (SELECT 1 FROM cached c
+    WHERE c.origin_timeline=i.timeline_id AND c.candidate->>'source_kind'=i.source_kind
+     AND c.candidate->>'source_id'=i.source_id AND (c.candidate->>'revision')::integer=i.revision
+     AND (c.candidate->>'chunk_ordinal')::integer IS NOT DISTINCT FROM i.chunk_ordinal)
+ ), nearest AS (
+  SELECT candidate,distance
+  FROM eligible
+  LEFT JOIN LATERAL (
+   SELECT e.embedding OPERATOR(public.<=>) query_embedding AS distance
+   FROM clockgrove.cognitive_embeddings e
+   WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=origin_timeline
+    AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
+    AND e.revision=(candidate->>'revision')::integer
+    AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
+    AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version
+  ) AS matched ON true
+  WHERE ordinal IS NOT NULL OR distance IS NOT NULL
+  ORDER BY CASE WHEN expand_search THEN distance END ASC NULLS LAST,
+           (candidate->>'rank')::integer DESC,(candidate->>'relationship')::integer DESC,
+           distance ASC NULLS LAST,candidate->>'source_kind',candidate->>'source_id',
+           (candidate->>'chunk_ordinal')::integer
+  LIMIT 20
+ )
+ SELECT coalesce(jsonb_agg(CASE WHEN distance IS NULL THEN candidate
+         ELSE candidate || jsonb_build_object('semantic',1-distance) END),'[]'::jsonb)
+ INTO result FROM nearest;
  RETURN result;
 END
 $$;

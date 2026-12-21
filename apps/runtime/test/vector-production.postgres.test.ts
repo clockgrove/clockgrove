@@ -351,6 +351,58 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           ),
         ),
       ).toEqual({ byteStart: 0, byteEnd: 1039 });
+      // The sibling and hearsay episodes have the same perfect vector as the two
+      // visible episodes. The branch's newest belief is withheld by the pack.
+      expect(own.map(({ sourceId }) => sourceId)).toEqual(
+        expect.arrayContaining(["memory-x-sibling", "episode-x-heard"]),
+      );
+      const menu: string[] = [];
+      const distant = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client, async () => ({
+          ...route,
+          vector: [0, 1, ...vector.slice(2)],
+        })).retrieve(
+          "tenant-a",
+          "session-m1",
+          "repas",
+          (items) => {
+            menu.push(...items.map(({ sourceId }) => sourceId));
+            return items;
+          },
+          { actorId: "actor-x", withhold: [{ id: "hidden", kinds: ["belief"] }] },
+        ),
+      );
+      if (distant === "unavailable") throw new Error("semantic retrieval failed");
+      expect(menu).toEqual(["episode-x", "memory-x-branch"]);
+      expect(
+        distant.candidates.map(({ sourceId, score, semantic }) => [sourceId, score, semantic]),
+      ).toEqual([
+        ["episode-x", 0, "1"],
+        ["memory-x-branch", 0, "1"],
+        ["belief-x", 0, "0"],
+      ]);
+      const reader = { ...participant, principalId: decodeOpaqueId("principal-a2", "PrincipalId") };
+      const sourceMenu = async () =>
+        withClientTransaction(client, { authorization: reader }, async () => {
+          const result = await new PostgreSqlActorDocuments(client, embed).retrieve(
+            "tenant-a",
+            "session-m2",
+            "témoignage",
+            (items) => items,
+            { actorId: "actor-x", withhold: [], retrievalScopes: ["space"] },
+          );
+          if (result === "unavailable") throw new Error("source retrieval failed");
+          return result.candidates.map(({ sourceId, score, semantic }) => [
+            sourceId,
+            score,
+            semantic,
+          ]);
+        });
+      expect(await sourceMenu()).toEqual([]);
+      await sql(
+        `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE membership_id='world-membership-a2'`,
+      );
+      expect(await sourceMenu()).toEqual([[requestId, 0, "1"]]);
       const definition = await sql(
         "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector)'::regprocedure)",
       );
