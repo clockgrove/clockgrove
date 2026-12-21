@@ -33,12 +33,12 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
 export function worldMcpEvents(
   application: WorldMcpApplication,
   credential: string,
-  journal: boolean,
+  ownerStream: boolean,
   subscriber?: Subscriber,
 ): EventsExtension {
   // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
   const extension = new EventsExtension({
-    checkIntervalMs: journal ? 15_000 : 1000,
+    checkIntervalMs: ownerStream ? 15_000 : 1000,
     defaultNextPollMs: 1000,
     ...(subscriber && visitorWebhooks(application, credential, subscriber)),
   });

@@ -332,11 +332,11 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: (journal) =>
+      events: (ownerStream) =>
         worldMcpEvents(
           application,
           credential,
-          journal,
+          ownerStream,
           subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
         ),
       instructions:
@@ -358,7 +358,7 @@ export async function answerStatelessMcp(
   info: {
     readonly name: string;
     readonly instructions: string;
-    readonly events?: (journal: boolean) => ReturnType<typeof worldMcpEvents>;
+    readonly events?: (ownerStream: boolean) => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
   try {
@@ -389,6 +389,11 @@ export async function answerStatelessMcp(
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
+    const streamName = stream ? (input as { params?: { name?: unknown } }).params?.name : undefined;
+    const ownerStream =
+      streamName === "world.journal" ||
+      streamName === "model.failed" ||
+      streamName === "spend.crossed";
     const events =
       eventMethods.some((method) => input.method === method) || input.method === "server/discover"
         ? info.events
@@ -401,12 +406,7 @@ export async function answerStatelessMcp(
           {
             instructions: info.instructions,
             ...(events && {
-              extensions: [
-                events(
-                  stream &&
-                    (input as { params?: { name?: unknown } }).params?.name === "world.journal",
-                ),
-              ],
+              extensions: [events(ownerStream)],
             }),
           },
         );
