@@ -1037,6 +1037,11 @@
     "claim": "Attributed receipts and recorded denials through RuntimeWorker over real PostgreSQL",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/salience-scoring.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1.8,
+    "claim": "A confident model score forms the episode the table missed, the validator accepts the recorded score and replay re-forms it with no model, while every fallback and a non-live timeline leave the table's answer."
+  },
   "test/scene-admission.postgres.test.ts": {
     "tier": 0,
     "seconds": 8.7,

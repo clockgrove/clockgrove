@@ -457,9 +457,10 @@ BEGIN
          OR sentence - (CASE WHEN document.kind='field-guide' THEN ARRAY['text','cites','confidence','limits'] ELSE ARRAY['text','cites'] END) <> '{}'::jsonb
          OR jsonb_typeof(sentence->'text') <> 'string'
          OR sentence->>'text' <> btrim(sentence->>'text')
-         OR sentence->>'text' !~ '^[^\r\n\[\]]+[.!?]$'
+         -- The application's String.trim: no leading or trailing whitespace of any kind.
+         OR sentence->>'text' ~ '^[[:space:]\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]|[[:space:]\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]$'
+         OR sentence->>'text' !~ '^[^\r\n\[\]]+$'
          OR sentence->>'text' ~ U&'[\0085\2028\2029]'
-         OR left(sentence->>'text',-1) ~ '[!?]|\.(?![a-zA-Z0-9])'
          OR jsonb_typeof(sentence->'cites') <> 'array'
          OR jsonb_array_length(sentence->'cites') = 0 THEN
         RAISE EXCEPTION 'summary has an uncited or malformed sentence' USING ERRCODE = 'CG023';

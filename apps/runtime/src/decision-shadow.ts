@@ -86,7 +86,8 @@ export function gatewayShadowDecider(
         ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
       };
       const outcome = await gateway.decide(decision);
-      if (recordDecision) await recordDecisionEvidence(recordDecision, decision, outcome);
+      if (recordDecision && request.withholdEvidence !== true)
+        await recordDecisionEvidence(recordDecision, decision, outcome);
       const { record } = outcome;
       const accounting = {
         model: record.model,

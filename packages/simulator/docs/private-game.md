@@ -177,8 +177,21 @@ Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visito
 It returns `{ hint: { level, text, cost } }` without a turn. Repeat for a pointer,
 then the answer. Following the suggested step, finding something new or earning
 a point restores the nudge. A visible exit can be suggested without disclosing
-its destination. Unseen subjects or hidden names in authored text trigger the
-pack's fallback or the generic sentence.
+its destination. Hidden names in a walkthrough step, an off reason or the fallback
+trigger the pack's fallback or the generic sentence.
+
+Whether an authored hint gives away something unseen is a judgement. Before
+asking, call `game.hintScreen()`. It returns `{ key, text, seen, unseen }`, with the
+hint text and the names the player has and has not seen, or `undefined` when no
+judgement is needed. Ask a model whether the text reveals anything unseen and
+call `game.hint({ key, reveals })`. A text that names an unseen id or visitor
+handle is withheld without asking. A text whose words all occur in seen names,
+or a game with no unseen names, is shown without asking. Without a verdict for
+the key, the name screen decides: any unseen name in the text triggers the fallback.
+
+A used verdict is recorded on the request as `{ kind: "hint-request", screen: { key, reveals } }`.
+The same text in the same discovery state reuses it, even after undo or start over.
+`resume` and `replay` reuse recorded verdicts without asking again.
 
 Each shown hint records a request and its consequence. `game.hintCosts()`
 lists active deductions and their request positions. Scores can be negative.

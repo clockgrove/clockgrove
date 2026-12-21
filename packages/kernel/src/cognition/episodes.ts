@@ -104,17 +104,130 @@ export function episodeIdOf(sourceEventId: string, actorId: string): string {
 }
 
 /**
+ * The decision model's scored salience: a perception the table left below its threshold forms an
+ * episode when the model scores it, on a 0 to `maxScore` scale, at or above `threshold`. The
+ * threshold equals the table's, so consolidation's `salienceFloor` keeps its meaning. Changing any
+ * number here is a new version.
+ */
+export const MODEL_SALIENCE_POLICY = Object.freeze({
+  version: "clockgrove-salience-model@1",
+  threshold: 4,
+  maxScore: 10,
+});
+
+/** Testimony an actor is given directly; the table always scores it, never the model. */
+export const TESTIMONY_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "social.told",
+  "social.taught",
+  "social.demonstrated",
+  "guide.read",
+]);
+
+/**
+ * The exact fast path for testimony an actor is directly given: a perceived (detail other than
+ * `none`) perception of a testimony event type the table scores below its threshold, such as a
+ * reduced-detail recipient of a demonstration, still forms an episode with no model call, under this
+ * policy and scoring its threshold. Testimony the table already remembers keeps the table's version.
+ */
+export const TESTIMONY_SALIENCE_POLICY = Object.freeze({
+  version: "clockgrove-testimony-salience@1",
+  threshold: SALIENCE_POLICY.threshold,
+});
+
+/** Whether a perception takes the testimony fast path (`TESTIMONY_SALIENCE_POLICY`). */
+export function testimonyFastPath(perception: PerceptionRecordedPayload): boolean {
+  return (
+    perception.detailLevel !== "none" &&
+    perception.perceived !== undefined &&
+    TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
+    perceptionSalience(perception).score <
+      episodeSaliencePolicy(perception.sourceEventType).threshold
+  );
+}
+
+/**
+ * Whether the model may score a perception: perceived, not testimony, and below the table threshold.
+ * Deterministic code may say yes, never a final no: what the table remembers stays a fast path.
+ */
+export function salienceScoringCandidate(perception: PerceptionRecordedPayload): boolean {
+  return (
+    perception.detailLevel !== "none" &&
+    perception.perceived !== undefined &&
+    !TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
+    perceptionSalience(perception).score <
+      episodeSaliencePolicy(perception.sourceEventType).threshold
+  );
+}
+
+/** A model score recorded for a scoring candidate, with the model that gave it. */
+export interface ModelSalienceScore {
+  readonly score: number;
+  /** The model that scored it, recorded as the episode's `modelVersion`; never `none`. */
+  readonly modelVersion: string;
+}
+
+/**
  * The episode a perception forms, with no model call, or undefined when it is below the salience
  * threshold. It cites the perception and the perceived event, and asserts only what the perception
- * holds: the time, the place and, at `full` detail, the event's actor and target.
+ * holds: the time, the place and, at `full` detail, the event's actor and target. Directly given
+ * testimony always forms one (`TESTIMONY_SALIENCE_POLICY`). With `scored`, a model score recorded
+ * for a scoring candidate, it forms the episode under `MODEL_SALIENCE_POLICY` when the score is an
+ * integer from its threshold to its maximum, attributed to the scoring model.
  */
-export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraft | undefined {
+export function formEpisode(
+  perception: CognitiveEventDraft,
+  scored?: ModelSalienceScore,
+): CognitiveEventDraft | undefined {
   if (perception.type !== "PerceptionRecorded") return undefined;
   const perceived = decodePerceptionRecorded(perception.payload);
   const { score, reason } = perceptionSalience(perceived);
+  if (scored !== undefined) {
+    if (
+      !salienceScoringCandidate(perceived) ||
+      !Number.isInteger(scored.score) ||
+      scored.score < MODEL_SALIENCE_POLICY.threshold ||
+      scored.score > MODEL_SALIENCE_POLICY.maxScore ||
+      scored.modelVersion === "" ||
+      scored.modelVersion === "none" ||
+      reason === "unperceived"
+    )
+      return undefined;
+    return episodeDraft(
+      perception,
+      perceived,
+      {
+        policyVersion: MODEL_SALIENCE_POLICY.version,
+        score: scored.score,
+        threshold: MODEL_SALIENCE_POLICY.threshold,
+        reason,
+      },
+      scored.modelVersion,
+    );
+  }
+  if (testimonyFastPath(perceived))
+    return episodeDraft(perception, perceived, {
+      policyVersion: TESTIMONY_SALIENCE_POLICY.version,
+      score: TESTIMONY_SALIENCE_POLICY.threshold,
+      threshold: TESTIMONY_SALIENCE_POLICY.threshold,
+      reason,
+    });
   const policy = episodeSaliencePolicy(perceived.sourceEventType);
   if (score < policy.threshold || perceived.perceived === undefined) return undefined;
-  const seen = perceived.perceived;
+  return episodeDraft(perception, perceived, {
+    policyVersion: policy.version,
+    score,
+    threshold: policy.threshold,
+    reason,
+  });
+}
+
+function episodeDraft(
+  perception: CognitiveEventDraft,
+  perceived: PerceptionRecordedPayload,
+  salience: EpisodeRecordedPayload["salience"],
+  modelVersion = "none",
+): CognitiveEventDraft {
+  const seen = perceived.perceived!;
   const actorId = perception.actorId;
   const episodeId = episodeIdOf(perceived.sourceEventId, actorId);
   const participants = [seen.actorId, seen.targetId].filter(
@@ -134,19 +247,14 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
       ],
       acquisition: testimony ? "testimony" : "direct-perception",
       epistemic: testimony ? "hearsay" : "direct",
-      policyVersion: policy.version,
-      modelVersion: "none",
+      policyVersion: salience.policyVersion,
+      modelVersion,
     },
     label: testimony ? "hearsay" : "direct",
     perceptionIds: [perceived.perceptionId],
     sourceEventId: perceived.sourceEventId,
     sourceEventType: perceived.sourceEventType,
-    salience: {
-      policyVersion: policy.version,
-      score,
-      threshold: policy.threshold,
-      reason,
-    },
+    salience,
     simulationTime: seen.simulationTime,
     place: { spaceId: seen.spaceId, regionIds: seen.regionIds },
     participants,

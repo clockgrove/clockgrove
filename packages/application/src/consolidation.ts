@@ -1,8 +1,11 @@
 import {
   type BeliefRevisedPayload,
+  CONSOLIDATION_CLAIM_LABELS,
   CONSOLIDATION_LABELS,
   type CognitiveEventDraft,
   type ConsolidationAudience,
+  type ConsolidationClaimCheck,
+  type ConsolidationClaimLabel,
   type ConsolidationDecision,
   type ConsolidationJobState,
   type ConsolidationLabel,
@@ -71,6 +74,7 @@ export interface ConsolidationCadenceCommit {
 export type ConsolidationJobRecord = ConsolidationJobScope & {
   readonly rebuild?: { readonly documentId: string; readonly version: number };
   readonly summary?: SummaryProposal | null;
+  readonly claimChecks?: readonly ConsolidationClaimCheck[] | null;
   readonly consolidationId: string;
   readonly slot: number;
   readonly simulationTime: number;
@@ -189,6 +193,7 @@ export interface ConsolidationStore {
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
     summary?: SummaryProposal,
+    claimChecks?: readonly ConsolidationClaimCheck[],
   ): Promise<boolean>;
   /** decided → committed in ONE transaction: an allow authority decision for command `consolidation:<id>`, the drafts (BeliefRevised rows with their actor_beliefs projection, then ConsolidationRecorded), the job row. `heads` are each proposed belief's expected current revision; a moved head writes nothing and answers the code. "moved" when the row is not `decided`. */
   commit(
@@ -198,8 +203,14 @@ export interface ConsolidationStore {
   ): Promise<
     "committed" | "moved" | "consolidation-stale-belief" | "consolidation-manifest-changed"
   >;
-  /** Fails a running job at the given state and answer count. Writes no cognitive event. */
-  fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean>;
+  /** Fails a running job at the given state and answer count. Writes no cognitive event.
+   * `claimChecks` are recorded with a decide-step refusal. */
+  fail(
+    job: ConsolidationJobRecord,
+    step: ConsolidationStep,
+    code: string,
+    claimChecks?: readonly ConsolidationClaimCheck[],
+  ): Promise<boolean>;
 }
 
 export interface ConsolidationPorts {
@@ -549,6 +560,121 @@ async function judge(
   };
 }
 
+const CLAIM_OPTIONS: Readonly<Record<ConsolidationClaimLabel, string>> = {
+  "one-claim": "the entry is one sentence making one claim, however it is punctuated",
+  "several-claims": "the entry runs more than one sentence or claim together",
+};
+
+const CLAIM_INSTRUCTIONS =
+  "Decide whether this summary entry is a single claim. Abbreviations, times, decimals and quoted speech do not split a claim. Answer with exactly one option label.";
+
+/** Asks whether one summary entry is a single claim. No usable answer, including a failed call, applies nothing. */
+async function judgeClaim(
+  ports: ConsolidationPorts,
+  callId: string,
+  index: number,
+  text: string,
+  guide: boolean,
+  spent: boolean,
+): Promise<ConsolidationClaimCheck> {
+  const { policy, decider } = ports;
+  const base = {
+    pointId: "consolidation-single-claim",
+    callId,
+    index,
+    text,
+    ...(guide ? { guide: true as const } : {}),
+    modelAlias: policy.modelAlias,
+    confidenceThreshold: policy.confidenceThreshold,
+  } as const;
+  const unanswered = {
+    answer: null,
+    applied: null,
+    confidenceBp: null,
+    latencyMs: null,
+    costMicrousd: null,
+  } as const;
+  if (decider === undefined)
+    return {
+      ...base,
+      ...unanswered,
+      model: "none",
+      status: "cant-tell",
+      cause: "no-decision-model",
+    };
+  if (spent)
+    return {
+      ...base,
+      ...unanswered,
+      model: "none",
+      status: "cant-tell",
+      cause: "decision-budget-spent",
+    };
+  let result: Awaited<ReturnType<ShadowDecider["pick"]>>;
+  try {
+    result = await decider.pick({
+      alias: policy.modelAlias,
+      promptVersion: "consolidation-single-claim@1",
+      callId,
+      state: `Entry: ${JSON.stringify(text)}`,
+      options: CLAIM_OPTIONS,
+      instructions: CLAIM_INSTRUCTIONS,
+      // A field guide is readable by the world system only; its draft text stays out of the
+      // decision evidence that model-call search shows to evidence readers.
+      ...(guide ? { withholdEvidence: true } : {}),
+    });
+  } catch {
+    return { ...base, ...unanswered, model: "none", status: "failed", cause: "model-failed" };
+  }
+  const accounting = {
+    model: result.model,
+    latencyMs: Math.round(result.latencyMs),
+    costMicrousd: result.costMicrousd,
+  };
+  if (result.status === "failed")
+    return {
+      ...base,
+      ...unanswered,
+      ...accounting,
+      status: "failed",
+      cause: "model-failed",
+    };
+  const confidenceBp = result.confidence === null ? null : Math.round(result.confidence * 10000);
+  if (!(CONSOLIDATION_CLAIM_LABELS as readonly string[]).includes(result.label))
+    return {
+      ...base,
+      ...accounting,
+      status: "cant-tell",
+      answer: null,
+      applied: null,
+      confidenceBp,
+      cause: "unknown-label",
+    };
+  const answer = result.label as ConsolidationClaimLabel;
+  const low = confidenceBp === null || confidenceBp < policy.confidenceThreshold;
+  return {
+    ...base,
+    ...accounting,
+    status: low ? "low-confidence" : "picked",
+    answer,
+    applied: low ? null : answer,
+    confidenceBp,
+    cause: low ? "below-confidence-threshold" : answer,
+  };
+}
+
+/** Refuses the first summary entry whose recorded answer applied `several-claims`. */
+export function checkClaimAnswers(
+  claimChecks: readonly ConsolidationClaimCheck[] | null | undefined,
+): void {
+  const compound = claimChecks?.find((check) => check.applied === "several-claims");
+  if (compound !== undefined)
+    throw new ConsolidationRefusal(
+      "consolidation-compound-claim",
+      `summary entry ${compound.index} is more than one claim`,
+    );
+}
+
 async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
   const { store, policy } = ports;
   const manifest = recorded(job.manifest, "manifest", job);
@@ -645,9 +771,44 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
                 ]),
               ),
       });
-      citedSummaryContent(summary, manifest);
     } catch {
       await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      return;
+    }
+    try {
+      citedSummaryContent(summary, manifest);
+    } catch (error) {
+      // A malformed entry or a cite outside the frozen manifest keeps its typed refusal; an
+      // oversized document stays a model failure.
+      const code =
+        error instanceof ConsolidationRefusal ? error.code : "consolidation-model-failed";
+      await store.fail({ ...job, decisions }, "decide", code);
+      return;
+    }
+  }
+  let claimChecks: ConsolidationClaimCheck[] | undefined;
+  if (summary !== undefined) {
+    if ((await store.read(job, job.consolidationId))?.state !== "manifested") return;
+    claimChecks = [];
+    const guide = "guide" in summary;
+    // The single-claim picks share the decision allocation (maxDecisions picks, a quarter of the
+    // job reservation) with the evidence picks; past it, an entry rests on the exact checks.
+    for (const [index, sentence] of summary.sentences.entries())
+      claimChecks.push(
+        await judgeClaim(
+          ports,
+          `${job.consolidationId}:claim:${index}`,
+          index,
+          sentence.text,
+          guide,
+          decisions.length + index >= policy.maxDecisions,
+        ),
+      );
+    try {
+      checkClaimAnswers(claimChecks);
+    } catch (error) {
+      if (!(error instanceof ConsolidationRefusal)) throw error;
+      await store.fail({ ...job, decisions }, "decide", error.code, claimChecks);
       return;
     }
   }
@@ -657,6 +818,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     proposals,
     consolidationProposalsHash(proposals),
     summary,
+    claimChecks,
   );
 }
 
@@ -675,6 +837,7 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   const proposals = recorded(job.proposals, "proposals", job);
   const decisions = recorded(job.decisions, "decisions", job);
   try {
+    checkClaimAnswers(job.claimChecks);
     checkConsolidationProposals(manifest, proposals);
   } catch (error) {
     if (!(error instanceof ConsolidationRefusal)) throw error;
@@ -801,6 +964,7 @@ export function replayConsolidation(
     );
   }
   if (job.summary != null) citedSummaryContent(job.summary, manifest);
+  checkClaimAnswers(job.claimChecks);
   const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
   if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
     throw new ConsolidationRefusal(
@@ -857,10 +1021,11 @@ export function replayConsolidation(
 }
 
 /**
- * Validates structured summary output and renders its immutable, literal citations. Sentence
- * segmentation is deliberately closed: one non-blank line, one terminal punctuation mark, no
- * embedded sentence boundary or Markdown citation syntax. Semantic faithfulness is evaluated
- * separately; this gate proves coverage and membership, never the model's truthfulness.
+ * Validates structured summary output and renders its immutable, literal citations. This gate keeps
+ * exact format checks only: each entry is one trimmed, non-blank line without Markdown citation
+ * brackets. Whether an entry is one sentence is a model's call (the single-claim check), and
+ * semantic faithfulness is evaluated separately; this gate proves coverage and membership, never
+ * the model's truthfulness.
  */
 export function citedSummaryContent(
   proposal: SummaryProposal,
@@ -895,10 +1060,8 @@ export function citedSummaryContent(
     refuse();
   const lines = proposal.sentences.map((sentence) => {
     if (
-      typeof sentence?.text !== "string" ||
-      sentence.text.trim() !== sentence.text ||
-      !/^[^\r\n\u0085\u2028\u2029[\]]+[.!?]$/.test(sentence.text) ||
-      /[!?]|\.(?![a-zA-Z0-9])/u.test(sentence.text.slice(0, -1)) ||
+      !clean(sentence?.text) ||
+      /[[\]]/.test(sentence.text) ||
       !Array.isArray(sentence.cites) ||
       sentence.cites.length === 0 ||
       new Set(sentence.cites).size !== sentence.cites.length ||

@@ -62,6 +62,7 @@ import {
   type WorldCommand,
   type WorldKernelInput,
   type WorldKernelOutcome,
+  type WorldKernelResult,
   type WorldPerceptionPolicy,
   type WorldScheduledPayload,
   worldLearnedCognition,
@@ -224,6 +225,34 @@ function expectedRevisionOf(command: WorldCommand): bigint {
   if (revision === undefined)
     throw new TypeError("a scenario command always carries its expected revision");
   return revision;
+}
+
+/**
+ * The decision kind the scenario recorder (not the kernel) records in place of the
+ * `planning-request` draft a resolved utility decision point answered. Its `answer` is the
+ * live record's status, with `no-model` meaning pack check supplied no answer.
+ */
+const DECISION_POINT_KIND = "decision-point";
+const PLANNING_REQUEST_KIND = "planning-request";
+
+/** The `decision-point` record replacing `request`, the planning request `resolution` answered. */
+function decisionPointOf(
+  request: Readonly<Record<string, unknown>>,
+  resolution: NonNullable<WorldKernelResult["utilityDecisions"]>[number],
+): Record<string, unknown> {
+  const { record } = resolution;
+  return {
+    schemaVersion: 1,
+    requestId: request.requestId,
+    objectId: request.objectId,
+    simulationTime: request.simulationTime,
+    commandId: request.commandId,
+    pointId: record.pointId,
+    menu: record.options.map((option) => option.key),
+    fallback: record.fallback,
+    answer: record.status === "off" ? "no-model" : record.status,
+    choice: record.choice,
+  };
 }
 
 /** Payload keys naming the object an event is about, in priority order (`childId` for births). */
@@ -1386,7 +1415,29 @@ export function createPlanExecution(
         }),
       );
     }
-    for (const draft of result.decisionDrafts) {
+    const resolutions = new Map<
+      string,
+      NonNullable<WorldKernelResult["utilityDecisions"]>[number]
+    >();
+    for (const resolution of result.utilityDecisions ?? [])
+      if (resolution.deferred !== true) resolutions.set(resolution.commandId, resolution);
+    for (const original of result.decisionDrafts) {
+      let draft: { kind: string; decision: unknown; randomDraws?: unknown } = original;
+      const request: unknown = original.decision;
+      if (
+        resolutions.size > 0 &&
+        original.kind === PLANNING_REQUEST_KIND &&
+        isRecord(request) &&
+        typeof request.commandId === "string"
+      ) {
+        const resolution = resolutions.get(request.commandId);
+        if (resolution !== undefined)
+          draft = {
+            kind: DECISION_POINT_KIND,
+            decision: decisionPointOf(request, resolution),
+            randomDraws: [],
+          };
+      }
       if (diversity !== undefined && draft.kind === "routine" && isRecord(draft.decision)) {
         const decision = draft.decision;
         if (

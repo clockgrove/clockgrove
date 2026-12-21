@@ -45,6 +45,8 @@ export type RuntimeLogEvent =
   | "perception_pass_succeeded"
   // A belief check could not run or journal its shadow answer after the perception commit.
   | "belief_check_shadow_failed"
+  // Episode salience scoring could not run or offer its episodes after the perception commit.
+  | "salience_scoring_failed"
   // A post-commit hint could not launch the due consolidation workflow.
   | "consolidation_pass_failed"
   // A post-commit rule pass failed; its rule pass cursor and pending firings stay for the next pass.

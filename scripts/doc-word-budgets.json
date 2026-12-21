@@ -84,6 +84,7 @@
   "packages/kernel/docs/random-streams.md": 310,
   "packages/kernel/docs/relationships.md": 1240,
   "packages/kernel/docs/rules.md": 1710,
+  "packages/kernel/docs/salience.md": 400,
   "packages/kernel/docs/scheduler.md": 930,
   "packages/kernel/docs/spatial-movement.md": 2800,
   "packages/kernel/docs/surfaces.md": 1050,
