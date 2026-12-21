@@ -1,5 +1,6 @@
 import { z } from "@clockgrove/model-gateway";
 import { EventsError, type EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { now } from "./clock.js";
 import { GAME_LIST_PAGE, readGameList, type WorldMcpReadApplication } from "./world-mcp-reads.js";
 
 const payload = z.strictObject({ gameId: z.uuid() });
@@ -39,7 +40,7 @@ export function registerGameEvents(
     idleSeconds: number | null = null,
   ) {
     const previous = cursor === null ? null : resume(cursor, type, idleSeconds);
-    const observedAt = Date.now();
+    const observedAt = now();
     const result = await readGameList(games, credential);
     if (!result.ok)
       throw new EventsError(result.status === 429 ? "resourceExhausted" : "forbidden", result.code);
