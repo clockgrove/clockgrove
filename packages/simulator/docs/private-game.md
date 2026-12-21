@@ -220,6 +220,11 @@ const resumed = expedition.resume(game.journal());
 resumed.view().commands; // includes "go seep"
 ```
 
+`world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
+of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
+describes. Its journal records each action with the expedition command it played, so resume and
+replay rebuild the game and refuse a journal whose commands differ.
+
 The pack places a light at the entry and a treasure at the hazard. Commands use item
 names and exit names. Both items must be visible and distinctly named. Use plain spaces
 and items without darkness, hidden items, sounds, state conditions, mobility or object
@@ -415,3 +420,49 @@ or `why(turn)` with a one-based journal turn. The returned lines explain the
 patrol, learned inspections and choices, including why a fallback was used.
 A missing turn gives an empty list. Reading reasons neither advances the game
 nor contacts a model.
+
+### Characters in a private cave
+
+`world.start(issuer)`, `world.resume(issuer, history)` and `world.replay(history)`
+also serve a `game.cave` pack. The session has the same methods as an ordinary
+game (`PrivateGameSession`) and plays the cave with its fixed choices; the guest
+ID is the cave actor. Every answer lists `people` in the player's room, as
+`{ id, name, kind }` persons (`[]` in packs without characters). An accepted
+turn adds `speech` when someone spoke.
+
+The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
+a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
+`listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
+`give { objectId, characterId }`. A `use` opens a guarded route only with
+`use: "open"`, the guard's own tool and its own target in the guard's room: an
+unknown or misplaced target is refused with `unknown-target`, any other tool or
+use with `target-unsupported`. `listen` adds the cave's guidance to the answer's
+`sounds`. Talking to the hermit asks her for help;
+talking to the tinker corners him. Only the hermit takes a gift, and only her
+fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
+`policy-denied`. An unknown character is refused with `unknown-character`, an
+absent one with `not-present` and any other gift with `declined`. A refusal never
+spends a turn or changes the journal.
+
+After each accepted action the journal holds a `perception` entry for each thing
+the player noticed in their room after the turn: the player's own words, the
+hermit's speech, the tinker's response or exchange, and the tinker's `arrived`
+or `left`. Each entry's `cause` is the action's journal position. Undo and start
+over work as in an ordinary game. Each deposit adds a `point` entry with the
+treasure's ID and the deposit as its `cause`; `why()` lists one earned point per
+deposited treasure, caves offer no hints, and replay refuses a journal whose
+regenerated entries differ.
+
+For live choices, `await session.decide(action, choose)` asks `choose` for each
+choice the action meets without changing the game, and `session.act(action,
+decisions)` replays them. A failed or invalid answer falls back. The action
+entry keeps its `decisions` for resume, the answer adds `explanations`, and
+`session.explanations(position)` returns them for the action at a journal
+position.
+
+`world.sharedCave(issuer)(gameId, records)` opens the cave's shared board, a
+`world.cave` journal of `CaveRecord`s, in the same actions and answers. Each
+`visitor(subjectId)` has `read()`, `act(action)`, `actLive(action, choose)`,
+`perceptions(after)` and `explanations(turn)`. A visitor perceives only their own
+turns, and `say` is refused. A choice interrupted by another turn is refused with
+`board-changed`.

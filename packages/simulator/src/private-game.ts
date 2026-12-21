@@ -12,6 +12,7 @@ import {
   decideVisitorUse,
   describeUseCondition,
   emptyVisitorSenses,
+  type LiveDecisionRecord,
   lookAsVisitor,
   type MobilityState,
   type ObjectUse,
@@ -32,8 +33,10 @@ import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
 import { actionScene, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
-import { caveGames } from "./cave-session.js";
+import { caveSessions } from "./cave-game.js";
+import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
+import { expeditionSessions } from "./expedition-game.js";
 import { expeditionGames } from "./expedition-session.js";
 import { type Hint, type HintResult, observations, selectHint } from "./hints.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
@@ -53,12 +56,50 @@ export type GameAction =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     }
+  | { readonly kind: "talk"; readonly characterId: string; readonly topic?: string }
+  | { readonly kind: "say"; readonly text: string }
+  | { readonly kind: "give"; readonly objectId: ObjectId; readonly characterId: string }
+  | { readonly kind: "wait" }
+  /** On a shared cave board, call back a thing another visitor carries, from home. */
+  | { readonly kind: "recall"; readonly objectId: ObjectId }
+  /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
+  | { readonly kind: "deposit"; readonly objectId: ObjectId }
   | {
       readonly kind: "referee";
       readonly action: string;
       readonly toolId?: ObjectId;
       readonly targetId?: ObjectId;
       readonly ruling?: RefereeRuling;
+    };
+
+export interface PrivateGamePerson {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "visitor" | "inhabitant";
+}
+
+export interface PrivateGameSpeech {
+  readonly speaker: PrivateGamePerson;
+  readonly text: string;
+}
+
+export type PrivateGamePerception =
+  | ({ readonly kind: "speech" } & PrivateGameSpeech)
+  | { readonly kind: "arrived" | "left"; readonly person: PrivateGamePerson }
+  | { readonly kind: "act"; readonly person: PrivateGamePerson; readonly text: string };
+
+type CharacterFact =
+  | { readonly kind: "talked"; readonly characterId: string }
+  | { readonly kind: "said" }
+  | { readonly kind: "gave"; readonly objectId: string; readonly characterId: string }
+  | { readonly kind: "waited" }
+  | { readonly kind: "recalled"; readonly objectId: string }
+  /** The expedition command a structured action played. */
+  | {
+      readonly kind: "expedition";
+      readonly command: string;
+      /** The action was fatal and answered `confirm`: it takes effect when repeated. */
+      readonly warned?: true;
     };
 
 export type RefereeProposal =
@@ -111,7 +152,7 @@ export interface PrivateGameDefinition {
   };
 }
 
-interface Guest {
+export interface Guest {
   readonly gameId: string;
   readonly guestId: string;
 }
@@ -127,16 +168,23 @@ export type GameEvent =
   | {
       readonly kind: "action";
       readonly action: GameAction;
-      readonly event: GameFact | RefereeEvent;
+      readonly event: GameFact | CharacterFact | RefereeEvent;
       readonly ruling?: RefereeAnswer;
       readonly facts?: readonly VisitorSenseFact[];
+      /** A cave's live character choices for this action, replayed on resume. */
+      readonly decisions?: readonly LiveDecisionRecord[];
+    }
+  | {
+      readonly kind: "perception";
+      readonly cause: number;
+      readonly perception: PrivateGamePerception;
     }
   | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
   | { readonly kind: "point"; readonly id: string; readonly cause: number }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
-interface SoundExplanation {
+export interface SoundExplanation {
   readonly kind: SoundHearing["kind"];
   readonly text: string;
   readonly cause: number;
@@ -148,16 +196,18 @@ interface Turn extends MobilityState {
   readonly senses: VisitorSenses;
   readonly changes: readonly SoundExplanation[];
   readonly spaceId: SpaceId;
-  readonly earned: readonly {
-    readonly id: string;
-    readonly cause: number;
-    readonly event: GameFact;
-  }[];
+  readonly earned: readonly EarnedPoint[];
   readonly outcome: "playing" | "won";
   readonly action: number;
 }
 
-type Refusal = { readonly code: string; readonly reason: string };
+export interface EarnedPoint {
+  readonly id: string;
+  readonly cause: number;
+  readonly event: GameFact;
+}
+
+export type Refusal = { readonly code: string; readonly reason: string };
 
 export interface GameAnswer extends Guest {
   readonly turn: number;
@@ -171,18 +221,102 @@ export interface GameAnswer extends Guest {
     readonly name: string;
     readonly description: string;
   }[];
+  readonly people: readonly PrivateGamePerson[];
+  readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly { readonly id: ObjectId; readonly name: string }[];
+  /** The character choices and renewals behind this turn, recorded or fixed. */
+  readonly explanations?: readonly string[];
+  /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
+  readonly credit?: number;
+  /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
+  readonly burningLanterns?: readonly string[];
   readonly ruling?: RefereeAnswer;
 }
 
-interface GameSnapshot extends GameAnswer, MobilityState {
+export interface GameSnapshot extends GameAnswer, MobilityState {
   readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly earned: Turn["earned"];
   readonly journal: GameEvent[];
+}
+
+/** A cave snapshot is its answer and journal; only an ordinary game adds its world state. */
+export type PrivateGameSnapshot = GameAnswer & { readonly journal: GameEvent[] } & Partial<
+    Omit<GameSnapshot, keyof GameAnswer | "journal">
+  >;
+
+/** Ordinary and cave games share one session interface. */
+export interface PrivateGameSession {
+  read(): GameAnswer;
+  /**
+   * `decisions` replays live character choices made by `decide` against this same state. With
+   * `rebind`, it replays their choices against the menus regenerated for this game's guest.
+   */
+  act(action: GameAction, decisions?: readonly LiveDecisionRecord[], rebind?: boolean): GameAnswer;
+  /** A cave asks `choose` for each character choice the action meets, without changing the game. */
+  decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
+  /** The recorded choices behind the action at a journal position, when it recorded any. */
+  explanations?(position: number): readonly string[] | undefined;
+  undo(): GameAnswer;
+  startOver(): GameAnswer;
+  why(): EarnedPoint[];
+  hint(): HintResult;
+  hintCosts(): { cause: number; cost: number }[];
+  history(): { entry: GameEvent; place: string | undefined }[];
+  whySounds(): SoundExplanation[];
+  snapshot(): PrivateGameSnapshot;
+}
+
+/** A session as `start` and `resume` give it: a cave answers no referee, route or action list. */
+export interface PlayableGameSession extends PrivateGameSession {
+  /** The referee menu for one described action, or why the referee cannot rule on it. */
+  referee(
+    input: RefereeInput,
+  ):
+    | { readonly ok: false; readonly refusal: Refusal }
+    | { readonly ok: true; readonly request: RefereeMenu };
+  /** The route back to a visited place, by its name. */
+  wayBack(
+    place: string,
+    occurrence?: number,
+  ): ReturnType<ReturnType<typeof visitedRooms>["wayBack"]>;
+  /** The actions the player could take now. */
+  availableActions(): ReturnType<typeof availableActions>;
+}
+
+/**
+ * A cave or an expedition plays no referee actions and offers no assists; it refuses rather
+ * than fails.
+ */
+function caveSession(cave: PrivateGameSession): PlayableGameSession {
+  const off: Refusal = { code: "referee-off", reason: refereeRefusals["referee-off"] };
+  const { decide } = cave;
+  return {
+    ...cave,
+    // The game itself refuses a referee action, so a refusal cancels a pending warning there
+    // and its journal keeps the cancel; the answer carries the protocol's referee-off reason.
+    act: (action, decisions, rebind) => {
+      const answer = cave.act(action, decisions, rebind);
+      return action.kind === "referee" ? { ...answer, refusal: off } : answer;
+    },
+    ...(decide && {
+      decide: async (action, choose) =>
+        action.kind === "referee" ? [] : decide.call(cave, action, choose),
+    }),
+    referee: () => ({ ok: false, refusal: off }),
+    wayBack: () => null,
+    availableActions: () => [],
+  };
+}
+
+/** Narrow a snapshot to an ordinary game's; walkthroughs explore only ordinary games. */
+export function ordinarySnapshot(snapshot: PrivateGameSnapshot): GameSnapshot {
+  if (!snapshot.state || !snapshot.possessions || !snapshot.senses || !snapshot.spaceId)
+    throw new Error("Expected an ordinary private game");
+  return snapshot as GameSnapshot;
 }
 
 function matches(pattern: GameFact, event: GameFact | RefereeEvent) {
@@ -240,7 +374,7 @@ export function createPrivateGameWorld(
     changes: [],
   };
 
-  function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]) {
+  function session({ gameId, guestId }: Guest, turns: Turn[] = [origin]): PlayableGameSession {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
@@ -344,6 +478,7 @@ export function createPrivateGameWorld(
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
         inventory: carried(),
+        people: [],
         ...(hasSounds
           ? {
               sounds: audibleStandingSounds(
@@ -574,6 +709,27 @@ export function createPrivateGameWorld(
           event = { kind: "sensed", sense: kind };
           break;
         }
+        case "talk":
+        case "give":
+          return {
+            ok: false,
+            code: "unknown-character",
+            reason: "No one here answers to that name.",
+          } as const;
+        case "deposit":
+          return {
+            ok: false,
+            code: "policy-denied",
+            reason: "Nothing here takes deposits.",
+          } as const;
+        case "say":
+        case "wait":
+        case "recall":
+          return {
+            ok: false,
+            code: "policy-denied",
+            reason: "Nothing here listens or moves on its own.",
+          } as const;
         case "referee": {
           const menu = refereeMenu(input);
           if (!menu.ok) return { ...menu.refusal, ok: false } as const;
@@ -751,7 +907,7 @@ export function createPrivateGameWorld(
           case "touch":
           case "listen":
             return true;
-          case "referee":
+          default:
             return false;
         }
       }
@@ -860,7 +1016,17 @@ export function createPrivateGameWorld(
     };
   }
 
-  function restore(history: readonly GameEvent[]) {
+  let caves: ReturnType<typeof caveSessions> | undefined;
+  let expeditions: ReturnType<typeof expeditionSessions> | undefined;
+  function restore(history: readonly GameEvent[]): PlayableGameSession {
+    if (policy.game?.expedition) {
+      expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
+      return caveSession(expeditions.restore(history));
+    }
+    if (policy.game?.cave) {
+      caves ??= caveSessions({ policy, state }, origin.spaceId);
+      return caveSession(caves.restore(history));
+    }
     const start = history[0];
     if (start?.kind !== "started") throw new Error("Missing game start");
     const game = session(start);
@@ -892,19 +1058,58 @@ export function createPrivateGameWorld(
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return caveGames(bindCave({ policy, state }, origin.spaceId), issuer);
     },
+    /** The cave's one shared board, in the private-game protocol's actions and answers. */
+    sharedCave(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      if (!policy.game?.cave) throw new Error("Expected cave rules");
+      caves ??= caveSessions({ policy, state }, origin.spaceId);
+      const { shared } = caves;
+      // A shared board has no referee either; it refuses a referee action rather than fails.
+      return (
+        gameId: string,
+        history?: Parameters<typeof shared>[1],
+        joined?: Parameters<typeof shared>[2],
+      ) => {
+        const board = shared(gameId, history, joined);
+        return {
+          ...board,
+          visitor(subject: string) {
+            const visitor = board.visitor(subject);
+            const off = (): GameAnswer => ({
+              ...visitor.read(),
+              refusal: { code: "referee-off", reason: refereeRefusals["referee-off"] },
+            });
+            return {
+              ...visitor,
+              act: (input: GameAction) => (input.kind === "referee" ? off() : visitor.act(input)),
+              actLive: async (input: GameAction, choose: CaveChooser) =>
+                input.kind === "referee" ? off() : visitor.actLive(input, choose),
+            };
+          },
+        };
+      };
+    },
     expedition(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return expeditionGames(bindExpedition({ policy, state }, origin.spaceId), issuer);
     },
-    start(issuer: GameIssuer) {
+    start(issuer: GameIssuer): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      if (policy.game?.cave) {
+        caves ??= caveSessions({ policy, state }, origin.spaceId);
+        return caveSession(caves.start(issuer.issue()));
+      }
+      if (policy.game?.expedition) {
+        expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
+        return caveSession(expeditions.start(issuer.issue()));
+      }
       return session(issuer.issue());
     },
-    resume(issuer: GameIssuer, history: readonly GameEvent[]) {
+    resume(issuer: GameIssuer, history: readonly GameEvent[]): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return restore(history);
     },
-    replay(history: readonly GameEvent[]) {
+    replay(history: readonly GameEvent[]): PrivateGameSnapshot {
       return restore(history).snapshot();
     },
   };

@@ -1,6 +1,7 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";
+export type { SharedMember } from "./cave-game.js";
 export type { CaveChooser, CaveRecord } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type {
@@ -36,6 +37,11 @@ export {
   type GameEvent,
   type GameIssuer,
   type PrivateGameDefinition,
+  type PrivateGamePerception,
+  type PrivateGamePerson,
+  type PrivateGameSession,
+  type PrivateGameSnapshot,
+  type PrivateGameSpeech,
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,

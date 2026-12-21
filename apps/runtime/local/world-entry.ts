@@ -49,7 +49,6 @@ type LocalEnvironment = RuntimeEnvironment & {
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
-  readonly CAVE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
   /** The per-run AES-256 credential key, base64url. */
@@ -201,10 +200,9 @@ export default {
           ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
           : Promise.resolve(new Response(null, { status: 405 })),
       );
-    const play = env.CAVE_GAMES ?? games;
-    if (play && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
+    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
       const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
-        play.fetch(request),
+        games.fetch(request),
       );
       if (response.headers.has("access-control-allow-headers"))
         response.headers.append("access-control-allow-headers", "clockgrove-call");

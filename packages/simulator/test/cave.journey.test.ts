@@ -1,3 +1,4 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import type { ExpeditionAction, ExpeditionState } from "../src/index.js";
@@ -15,11 +16,129 @@ it("binds the guest and fuel supply to the selected pack policy", () => {
   });
   const world = bind(variant);
   expect(() => world.expedition({ ...issuer })).toThrow("Untrusted game issuer");
-  expect(() => world.start(issuer)).toThrow("Use the expedition session for this game");
+  expect(world.start(issuer).read()).toMatchObject({ outcome: "playing", inventory: [] });
   const game = world.expedition(issuer).start();
   expect(game.view()).toMatchObject({ goal: "Return to the entrance.", state: { oil: 3 } });
   game.act("take lantern");
   expect(game.act("light")?.state.oil).toBe(2);
+});
+
+it("plays an expedition through the structured private-game protocol", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const game = world.start(issuer);
+  expect(game.act({ kind: "move", exit: "up" }).refusal?.code).toBe("no-exit");
+  expect(game.act({ kind: "light", target: lantern }).refusal?.code).toBe("not-held");
+  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({
+    turn: 1,
+    inventory: [{ id: lantern }],
+    look: { name: expect.any(String) },
+  });
+  expect(game.act({ kind: "light", target: lantern })).not.toHaveProperty("refusal");
+  expect(game.undo()).toMatchObject({ turn: 1, inventory: [{ id: lantern }] });
+  for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"])
+    expect(game.act({ kind: "move", exit })).not.toHaveProperty("refusal");
+  expect(game.act({ kind: "wait" }).sounds).toEqual([expect.stringContaining("Leave now")]);
+  // A fatal turn asks first: repeating it confirms; anything else would cancel it.
+  const warned = game.act({ kind: "wait" });
+  expect(warned.refusal).toMatchObject({ code: "confirm", reason: expect.stringContaining("die") });
+  const journal = game.snapshot().journal;
+  expect(world.resume(issuer, journal).read()).toEqual(game.read());
+  const died = game.act({ kind: "wait" });
+  expect(died).toMatchObject({ inventory: [], sounds: [expect.stringContaining("You die")] });
+  expect(died).not.toHaveProperty("refusal");
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+  expect(() =>
+    world.replay(journal.with(2, { ...journal[2]!, event: { kind: "said" } } as never)),
+  ).toThrow("Inconsistent game journal");
+  expect(game.startOver()).toMatchObject({ turn: 0, inventory: [], outcome: "playing" });
+  expect(game.act({ kind: "referee", action: "dig" }).refusal?.code).toBe("referee-off");
+});
+
+it("counts active turns, cancels a warning on any action and shows dropped things", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const game = world.start(issuer);
+  // Each accepted action is one turn; undo takes one back; controls are none.
+  expect(game.act({ kind: "pickup", objectId: lantern }).turn).toBe(1);
+  expect(game.act({ kind: "light", target: lantern }).turn).toBe(2);
+  expect(game.undo().turn).toBe(1);
+  expect(game.act({ kind: "move", exit: "mouth" }).turn).toBe(2);
+  for (const exit of ["seep", "stairs", "ledge", "gallery"]) game.act({ kind: "move", exit });
+  expect(game.act({ kind: "wait" }).turn).toBe(7);
+  expect(game.act({ kind: "wait" }).refusal?.code).toBe("confirm");
+  // A refused action cancels the warning: the next wait warns again rather than kills.
+  expect(game.act({ kind: "move", exit: "up" })).toMatchObject({
+    turn: 7,
+    refusal: { code: "no-exit" },
+  });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  for (const copy of [game, resumed]) {
+    expect(copy.act({ kind: "wait" })).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
+    expect(copy.undo()).toMatchObject({ turn: 6, inventory: [{ id: lantern }] });
+  }
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+  // Death drops the lantern on the approach, where the room now shows it.
+  game.act({ kind: "move", exit: "gallery" });
+  game.act({ kind: "wait" });
+  game.act({ kind: "wait" });
+  const died = game.act({ kind: "wait" });
+  expect(died).toMatchObject({ turn: 8, inventory: [] });
+  expect(died.look.ok && died.look.entities.map((e) => e.id)).not.toContain(lantern);
+  const route = ["mouth", "seep", "stairs", "ledge"];
+  const there = route.map((exit) => game.act({ kind: "move", exit })).at(-1)!;
+  expect(there.look.ok && there.look.entities.map((e) => e.id)).toContain(lantern);
+  expect(game.act({ kind: "pickup", objectId: lantern })).toMatchObject({
+    inventory: [{ id: lantern }],
+  });
+});
+
+it("cancels a warning on a refused referee action or another light target, kept on resume", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const stone = decodeOpaqueId("cave.stone", "ObjectId");
+  const game = world.start(issuer);
+  game.act({ kind: "pickup", objectId: lantern });
+  for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"])
+    game.act({ kind: "move", exit });
+  game.act({ kind: "wait" });
+  // A fatal wait, a refused referee action, then a wait: the player is warned again.
+  expect(game.act({ kind: "wait" }).refusal?.code).toBe("confirm");
+  expect(game.act({ kind: "referee", action: "pray" }).refusal?.code).toBe("referee-off");
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  for (const copy of [game, resumed]) {
+    expect(copy.act({ kind: "wait" })).toMatchObject({ refusal: { code: "confirm" } });
+    expect(copy.act({ kind: "light", target: stone }).refusal?.code).toBe("unusable");
+    // Lighting another target cancelled the warning: the wait warns again and kills no one.
+    expect(copy.act({ kind: "wait" })).toMatchObject({
+      refusal: { code: "confirm" },
+      inventory: [{ id: lantern }],
+    });
+  }
+  expect(world.replay(game.snapshot().journal)).toEqual(game.snapshot());
+});
+
+it("journals its own copy of each action, so the caller's later change leaves resume intact", () => {
+  const world = bind();
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  const game = world.start(issuer);
+  const pickup: { kind: "pickup"; objectId: string } = { kind: "pickup", objectId: lantern };
+  expect(game.act(pickup as never)).toMatchObject({ turn: 1 });
+  pickup.objectId = decodeOpaqueId("cave.stone", "ObjectId");
+  const { journal } = game.snapshot();
+  expect(journal).toContainEqual(
+    expect.objectContaining({ action: { kind: "pickup", objectId: lantern } }),
+  );
+  expect(world.resume(issuer, journal).read()).toMatchObject({ inventory: [{ id: lantern }] });
+});
+
+it("refuses an expedition's turn past the simulator's limit until undo", () => {
+  const game = bind().start(issuer);
+  for (let i = 0; i < 256; i++) expect(game.act({ kind: "wait" })).not.toHaveProperty("refusal");
+  expect(game.act({ kind: "wait" })).toMatchObject({ turn: 256, refusal: { code: "turn-limit" } });
+  expect(game.undo().turn).toBe(255);
+  expect(game.act({ kind: "wait" })).toMatchObject({ turn: 256 });
+  expect(game.startOver().turn).toBe(0);
 });
 
 function travel(start: ExpeditionState, ...actions: ExpeditionAction[]) {
