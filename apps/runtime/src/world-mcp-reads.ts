@@ -146,6 +146,13 @@ export async function readWorldMcpTool(
   return dispatchRead(application, path, credential, body);
 }
 
+// Maximum list page accepted by private-game-calls.ts.
+export const GAME_LIST_PAGE = 100;
+
+export function readGameList(games: WorldMcpReadApplication, credential: string) {
+  return dispatchRead(games, `/v1/private-games?limit=${GAME_LIST_PAGE}`, credential);
+}
+
 /** Dispatch only to the bound private game service, which authorizes and audits each page. */
 export async function readGameClientCalls(
   games: WorldMcpReadApplication,
