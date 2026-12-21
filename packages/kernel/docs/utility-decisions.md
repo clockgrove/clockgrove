@@ -94,10 +94,9 @@ where `need` is:
 - water: `thirst*thirstWeight`;
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
 
-When `scaleExpectationByNeed` is true, replace only `expectation*expectationWeight` with
-`floor(expectation*expectationWeight*needBps/10000)`. Use `hunger` for food, `thirst` for water
-and `min(10000, wetness + rain)` for shelter as `needBps`. These are the raw needs before
-weights, freshness, protection or urgency. The recorded `expectation` feature stays unchanged.
+With `scaleExpectationByNeed`, only the expectation term changes:
+`floor(expectation*expectationWeight*needBps/10000)`. Raw `needBps` is `hunger` (food),
+`thirst` (water) or `min(10000,wetness+rain)` (shelter). Recorded features stay unchanged.
 
 Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.
