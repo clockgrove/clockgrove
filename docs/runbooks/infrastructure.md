@@ -141,7 +141,8 @@ The deploy prints the cause, never secrets:
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
 | `database migrations` fails with `the database holds clockgrove schema version <n>, newer than this release's <m>; …` | A later release upgraded it | Deploy that or a later release |
-| `database migrations` fails with `… version <n>, which no release shipped; …` or `… an unknown clockgrove schema (<found>); …` | An unreleased build or another baseline; `staging` recreates it, logging `staging database recreated: …` | Restore a released version (Neon point-in-time restore) or delete the Neon database (losing data), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
+| `database migrations` fails with `… started and never finished; …` | A no-transaction upgrade failed | As `clockgrove_migrator`, undo it (`DROP INDEX`), `DELETE FROM clockgrove_schema.upgrades WHERE finished_at IS NULL`, dispatch again |
+| `database migrations` fails with `… which no release shipped`, `… differ` or `… unknown clockgrove schema` | Unreleased; `staging` recreates it | Restore the Neon branch to before that deploy (point-in-time restore); dispatch a released candidate. Never delete a retained world's database |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
@@ -261,7 +262,7 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 A timeout here leaves the deployment `unknown`; the operation may have completed. Before dispatching again:
 
 - **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
-- **`database migrations`:** check for a surviving session and the version reached (`clockgrove_schema.upgrades`).
+- **`database migrations`:** check for a surviving session and `clockgrove_schema.upgrades`.
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
 Migration, apply or publication failures yield `unknown`; read the first error.
@@ -296,7 +297,7 @@ Preflight checks five required secrets, routing metadata, both readiness variabl
 
 Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions; routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
 
-Before publication, `database migrations` applies pending [upgrades](database.md#schema-changes-and-upgrades) in order, printing `database schema upgraded in place from version <from> to <to>`, stopping at a failed one. It refuses newer, unreleased or unknown schemas ([fixes](#when-a-deploy-fails)); only `staging` (and environments marked disposable, #1747) recreates.
+Before publication, `database migrations` applies pending [upgrades](database.md#schema-changes-and-upgrades), printing `database schema upgraded in place from version <from> to <to>`, or refuses ([fixes](#when-a-deploy-fails)); only `staging` (and disposable environments, #1747) recreates.
 
 Provision uses `-parallelism=1`: Neon rejects concurrency (HTTP 423). Neon-only apply failures retry after 15, 30 and 60 seconds (`provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 

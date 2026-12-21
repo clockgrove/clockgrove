@@ -65,9 +65,21 @@ export async function listUpgrades(dbDirectory = defaultDbDirectory) {
   return upgrades;
 }
 
-/** @returns {Promise<{schemaVersion: number, versions: number[], upgrades: Record<string, string>, schemaText: string}>} */
+/** The released record's file for schema version `version`: the baseline text that release shipped. */
+export function snapshotName(version) {
+  return `schema-${String(version).padStart(4, "0")}.sql`;
+}
+
+/**
+ * The released record: `release.json` (`schemaVersion`, the newest released; `versions`; every
+ * released upgrade's digest) and one never-edited baseline snapshot per released version.
+ * @returns {Promise<{schemaVersion: number, versions: number[], upgrades: Record<string, string>, snapshot: (version: number) => Promise<string>}>}
+ */
 export async function releasedSchema(dbDirectory = defaultDbDirectory) {
   const directory = path.join(dbDirectory, "released");
   const record = JSON.parse(await readFile(path.join(directory, "release.json"), "utf8"));
-  return { ...record, schemaText: await readFile(path.join(directory, "schema.sql"), "utf8") };
+  return {
+    ...record,
+    snapshot: (version) => readFile(path.join(directory, snapshotName(version)), "utf8"),
+  };
 }

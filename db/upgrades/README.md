@@ -13,9 +13,10 @@ that it lacks, in order, as `clockgrove_migrator`. A fresh database is still cre
 Rules:
 
 - Upgrades are forward-only; there is no down step. A fix is another upgrade.
-- Never edit an upgrade once it is released (listed in `db/released/release.json`); `pnpm check` refuses.
+- Never edit an upgrade once it is released (listed in `db/released/release.json`); `pnpm check` refuses,
+  also against the record as the base commit holds it.
 - Each upgrade runs in its own transaction with an empty `search_path`, so qualify every name. One that
   cannot run in a transaction (`CREATE INDEX CONCURRENTLY`) starts with this exact first line:
   `-- clockgrove:upgrade no-transaction`.
-- Before a release is cut, `pnpm db:release-schema` records the released baseline and upgrade digests in
-  `db/released/`.
+- Before a release is cut, `pnpm db:release-schema` appends this version's baseline snapshot
+  (`schema-NNNN.sql`) and upgrade digests to `db/released/`. It refuses a tree `pnpm check` refuses.

@@ -53,6 +53,15 @@ it("upgrades an earlier released schema in place; refuses or, on staging, recrea
       upgrades: { "0001-motto.sql": motto },
       baseline: motto,
     });
+    // Its no-transaction 0002 builds the index, then fails: committed work, an unfinished row.
+    const partial = await release(root, "partial", {
+      upgrades: {
+        "0001-motto.sql": motto,
+        "0002-motto-index.sql": `-- clockgrove:upgrade no-transaction\nCREATE INDEX CONCURRENTLY ${mottoIndex}SELECT 1/0;\n`,
+      },
+    });
+    // Version 0 claimed, with a baseline no release shipped.
+    const tampered = await release(root, "tampered", { baseline: motto });
     const broken = await release(root, "broken", {
       upgrades: {
         "0001-broken.sql": "ALTER TABLE clockgrove.tenants ADD COLUMN broken text;\nSELECT 1/0;\n",
@@ -64,7 +73,8 @@ it("upgrades an earlier released schema in place; refuses or, on staging, recrea
         environment,
         `ALTER ROLE clockgrove_migrator LOGIN;
          ${environment.PGPASSWORD === undefined ? "" : `ALTER ROLE clockgrove_migrator PASSWORD '${scramVerifier(environment.PGPASSWORD)}';`}
-         CREATE DATABASE second ${databaseCreateOptions};`,
+         CREATE DATABASE second ${databaseCreateOptions};
+         CREATE DATABASE third ${databaseCreateOptions};`,
       );
       const second = { ...environment, PGDATABASE: "second" };
       const deploy = (target, db, database = environment) => {
@@ -109,9 +119,21 @@ it("upgrades an earlier released schema in place; refuses or, on staging, recrea
       expect(failed.stderr).toContain("division by zero");
       expect(await state()).toMatch(/^0:baseline\|1\|$/u);
 
+      // A no-transaction upgrade that fails partway is refused by every later deploy, never
+      // repeated, and never read as the earlier release's schema; repaired by hand, next resumes.
+      expect(deploy("production", partial).stderr).toContain("division by zero");
+      const unfinished = "clockgrove schema version 2, with 0002-motto-index.sql started and never";
+      refused(deploy("production", earlier), unfinished);
+      refused(deploy("production", partial), unfinished);
+      await psql(
+        tools,
+        environment,
+        `SET ROLE clockgrove_migrator; DROP INDEX clockgrove.tenants_motto;
+         DELETE FROM clockgrove_schema.upgrades WHERE finished_at IS NULL;`,
+      );
       const upgraded = deploy("production", next);
       expect(upgraded.status, upgraded.stderr).toBe(0);
-      expect(upgraded.stdout.split("\n")).toContain(upgradedInPlaceNotice(0, 2));
+      expect(upgraded.stdout.split("\n")).toContain(upgradedInPlaceNotice(1, 2));
       expect(await state()).toBe("0:baseline,1:0001-motto.sql,2:0002-motto-index.sql|1|motto");
       const again = deploy("production", next);
       expect(again.status, again.stderr).toBe(0);
@@ -124,12 +146,16 @@ it("upgrades an earlier released schema in place; refuses or, on staging, recrea
       expect(recreated.stdout.split("\n")).toContain(stagingRecreatedNotice);
       expect(await state()).toMatch(/^0:baseline\|0\|$/u);
 
-      // Created at version 1, which next's release.json does not list as released.
+      // Upgraded to version 1 by a build no release shipped (next's release.json lists only 0).
+      await applyMigrations(tools, second, { dbDirectory: earlier });
       await applyMigrations(tools, second, { dbDirectory: first });
       refused(
         deploy("production", next, second),
         "clockgrove schema version 1, which no release shipped",
       );
+      const third = { ...environment, PGDATABASE: "third" };
+      await applyMigrations(tools, third, { dbDirectory: tampered });
+      refused(deploy("production", next, third), "clockgrove schema version 0, whose recorded");
       await psql(
         tools,
         second,

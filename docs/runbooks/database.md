@@ -6,13 +6,13 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 [`db/schema/`](../../db/schema) is the baseline that creates a fresh database, one file per area; an object depending on a later area goes there. Deployed databases upgrade in place ([ADR](../adr/clockgrove-adr-schema-upgrades.md)); only `staging` (and environments marked disposable, #1747) recreates.
 
-A schema change edits the owning baseline file (a new column goes last in its `CREATE TABLE`: column order is compared) and adds the next forward-only upgrade, `db/upgrades/NNNN-slug.sql`, numbered from `0001` without gaps (`db/upgrades/README.md`). An upgrade runs as `clockgrove_migrator`, data changes included, in its own transaction unless its first line is `-- clockgrove:upgrade no-transaction`.
+A schema change edits the owning baseline file (a new column goes last: column order is compared) and adds the next forward-only upgrade, `db/upgrades/NNNN-slug.sql` ([rules](../../db/upgrades/README.md)). It runs as `clockgrove_migrator`, in its own transaction unless its first line is `-- clockgrove:upgrade no-transaction`.
 
-A schema's version counts its upgrades. `db/released/` holds the last release's baseline (`schema.sql`), versions and upgrade digests (`release.json`); `pnpm db:release-schema` rewrites it ([release](release.md)).
+A schema's version counts its upgrades. `db/released/` holds a snapshot per released version (`schema-NNNN.sql`) and the versions and upgrade digests (`release.json`); `pnpm db:release-schema` appends, once `pnpm check` passes ([release](release.md)).
 
-`pnpm check` refuses a bad upgrade name or gap, an edited or missing released upgrade, a baseline change without an upgrade, and released versions out of order or above this build's. `pnpm run test:db` applies the pending upgrades to the released schema and compares its `pg_dump --schema-only` and clockgrove roles with a fresh baseline's: tables, columns, types, constraints, indexes, functions, triggers, policies, roles and grants.
+`pnpm check` refuses a bad upgrade name or gap, an edited or missing released upgrade, a baseline change without an upgrade, a bad `release.json`, and any change to an entry released at the base commit. `pnpm run test:db` upgrades the release before this build's version and compares it with a fresh baseline: `pg_dump --schema-only` text, database and parameter grants, and clockgrove roles.
 
-The migrator-only ledger `clockgrove_schema.upgrades` holds a `baseline` row at the creating version, then a `(version, file, sha256)` row per upgrade; the highest `version` is the database's.
+The migrator-only ledger `clockgrove_schema.upgrades` holds a `baseline` row, then one per upgrade, each with its digest, the writing build's version (`target`) and `finished_at`; the highest `version` is the database's.
 
 ## Local prerequisites and isolation
 
@@ -75,8 +75,8 @@ In `loopback` mode each run draws a fresh 256-bit password. `initdb` reads it fr
 1. checks locale and pgvector, and creates `vector` as the admin;
 2. without a `clockgrove` schema, applies `db/schema/*.sql` in name order and the ledger's baseline row in one transaction as `clockgrove_migrator` (`created`), or claims a shared-server copy;
 3. returns `unchanged` when the ledger matches this build;
-4. from a released creating version with matching digests, applies pending upgrades in order in one `psql` session, each extending the ledger under lock (`upgraded`). A failure stops there; the next deploy resumes;
-5. otherwise refuses, naming the version found (newer, unreleased or unknown). `staging` (`recreateOtherSchema`) drops every `clockgrove` schema and recreates.
+4. when every ledger row is released or this build's and finished, applies pending upgrades in order in one locked `psql` session (`upgraded`). A failed upgrade rolls back and the next deploy resumes; a failed no-transaction one is refused until [repaired](infrastructure.md#when-a-deploy-fails);
+5. otherwise refuses, naming the version found (newer, unfinished, unreleased or unknown). `staging` (`recreateOtherSchema`) drops every `clockgrove` schema and recreates.
 
 `pnpm db:migrate` (`scripts/database/migrate.mjs`, also run by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` use it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
 

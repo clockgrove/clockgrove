@@ -31,14 +31,14 @@ import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
 import { checkScriptTestFiles } from "./check-script-test-files.mjs";
 import { checkRepositorySecrets } from "./check-secrets.mjs";
 import { checkTaskInputs } from "./check-task-inputs.mjs";
-import { checkTestBudget } from "./check-test-budget.mjs";
+import { baseCommit, checkTestBudget, git } from "./check-test-budget.mjs";
 import { checkTestFileLimit } from "./check-test-file-limit.mjs";
 import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
-import { baselineText, listUpgrades, releasedSchema } from "./database/upgrades.mjs";
+import { baselineText, listUpgrades, releasedSchema, snapshotName } from "./database/upgrades.mjs";
 import { checkSceneConnectionSchema } from "./scene-connection-schema.mjs";
 import {
   checkDependencyPolicy,
@@ -787,7 +787,10 @@ async function assertDurableAuthorityComposition() {
 }
 
 /** Problems with the db/schema baseline, the db/upgrades/ files and the db/released record. */
-export async function schemaUpgradeProblems(dbDirectory = path.join(repositoryRoot, "db")) {
+export async function schemaUpgradeProblems(
+  dbDirectory = path.join(repositoryRoot, "db"),
+  previous = undefined,
+) {
   let upgrades;
   try {
     upgrades = await listUpgrades(dbDirectory);
@@ -809,26 +812,87 @@ export async function schemaUpgradeProblems(dbDirectory = path.join(repositoryRo
         `db/upgrades/${name}: edited after it was released; add a new upgrade instead (docs/runbooks/database.md)`,
       );
   }
+  for (const upgrade of upgrades.slice(0, released.schemaVersion))
+    if (!(upgrade.name in (released.upgrades ?? {})))
+      problems.push(
+        `db/released/release.json: released schema version ${released.schemaVersion} includes db/upgrades/${upgrade.name}, but its digest is not recorded`,
+      );
   const versions = released.versions ?? [];
   if (!versions.every((version, index) => index === 0 || version > versions[index - 1]))
     problems.push("db/released/release.json: versions must be strictly ascending");
-  if (!versions.includes(released.schemaVersion))
+  if (versions.at(-1) !== released.schemaVersion)
     problems.push(
-      `db/released/release.json: versions must contain schemaVersion ${released.schemaVersion}`,
+      `db/released/release.json: schemaVersion ${released.schemaVersion} must be the newest of versions`,
     );
   if (versions.some((version) => version > head) || released.schemaVersion > head)
     problems.push(
       `db/released/release.json: a released version is above the ${head} upgrade(s) in db/upgrades/`,
     );
-  if (head === released.schemaVersion && (await baselineText(dbDirectory)) !== released.schemaText)
+  const snapshots = new Map();
+  for (const version of versions) {
+    try {
+      snapshots.set(version, await released.snapshot(version));
+    } catch {
+      problems.push(
+        `db/released/${snapshotName(version)}: released version ${version} has no snapshot`,
+      );
+    }
+  }
+  if (snapshots.has(head) && (await baselineText(dbDirectory)) !== snapshots.get(head))
     problems.push(
       "db/schema: the db/schema baseline changed with no upgrade: add one in db/upgrades/ (docs/runbooks/database.md)",
     );
+  // The record as the base commit has it: a released entry is never edited, removed or rewritten,
+  // whatever release.json now says (a rerun of `pnpm db:release-schema` included).
+  if (previous) {
+    for (const version of previous.versions ?? []) {
+      let before;
+      try {
+        before = await previous.snapshot(version);
+      } catch {
+        before = undefined;
+      }
+      if (
+        !versions.includes(version) ||
+        (before !== undefined && snapshots.get(version) !== before)
+      )
+        problems.push(
+          `db/released/${snapshotName(version)}: released schema version ${version} was changed or removed since ${previous.commit}; a released record is never edited`,
+        );
+    }
+    for (const [name, hash] of Object.entries(previous.upgrades ?? {}))
+      if (released.upgrades?.[name] !== hash || byName.get(name)?.sha256 !== hash)
+        problems.push(
+          `db/upgrades/${name}: released as of ${previous.commit} and since edited, removed or re-recorded; add a new upgrade instead (docs/runbooks/database.md)`,
+        );
+  }
   return problems;
 }
 
+/** The db/released record at `commit`, or undefined when that commit has none. */
+export function releasedAtCommit(root, commit) {
+  if (!commit) return undefined;
+  const show = (file) => git(root, ["show", `${commit}:db/released/${file}`]);
+  const record = show("release.json");
+  if (record === undefined) return undefined;
+  return {
+    ...JSON.parse(record),
+    commit: commit.slice(0, 12),
+    snapshot: async (version) => {
+      const text = show(snapshotName(version));
+      if (text === undefined) throw new Error(`no ${snapshotName(version)} at ${commit}`);
+      return text;
+    },
+  };
+}
+
 async function assertSchemaUpgrades() {
-  const problems = await schemaUpgradeProblems();
+  const problems = [
+    ...(await schemaUpgradeProblems(
+      undefined,
+      releasedAtCommit(repositoryRoot, baseCommit(repositoryRoot)),
+    )),
+  ];
   assert.deepEqual(problems, [], problems.join("\n"));
 }
 

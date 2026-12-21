@@ -474,7 +474,7 @@ export async function applyMigrations(tools, environment, options = {}) {
     );
     return "claimed";
   }
-  const recordBaseline = `--command=INSERT INTO clockgrove_schema.upgrades (version, upgrade, sha256) VALUES (${head}, 'baseline', ${literal(baselineDigest)})`;
+  const recordBaseline = `--command=INSERT INTO clockgrove_schema.upgrades (version, upgrade, sha256, target) VALUES (${head}, 'baseline', ${literal(baselineDigest)}, ${head})`;
   if (schema === "t") {
     // The ledger has no grants, so it is read as its owner.
     const rows =
@@ -483,15 +483,21 @@ export async function applyMigrations(tools, environment, options = {}) {
             await psqlQuery(
               tools,
               environment,
-              "SET ROLE clockgrove_migrator; SELECT version, upgrade, sha256 FROM clockgrove_schema.upgrades ORDER BY version",
+              "SET ROLE clockgrove_migrator; SELECT version, upgrade, sha256, target, finished_at IS NOT NULL FROM clockgrove_schema.upgrades ORDER BY version",
             )
           )
             .split("\n")
             // psql prints the SET's command tag before the rows.
             .filter((line) => /^\d+\|/u.test(line))
             .map((line) => {
-              const [version, upgrade, digest] = line.split("|");
-              return { version: Number(version), upgrade, sha256: digest };
+              const [version, upgrade, digest, target, finished] = line.split("|");
+              return {
+                version: Number(version),
+                upgrade,
+                sha256: digest,
+                target: Number(target),
+                finished: finished === "t",
+              };
             })
         : [];
     const refusal = await schemaVersionRefusal(
@@ -504,7 +510,7 @@ export async function applyMigrations(tools, environment, options = {}) {
     if (refusal === undefined) {
       const from = rows.at(-1).version;
       if (from === head) return "unchanged";
-      await applyUpgrades(tools, environment, upgrades.slice(from));
+      await applyUpgrades(tools, environment, upgrades.slice(from), head);
       options.onUpgrade?.(from, head);
       return "upgraded";
     }
@@ -533,8 +539,12 @@ export async function applyMigrations(tools, environment, options = {}) {
 }
 
 // Why a database holding a clockgrove schema cannot be brought to this build's version in place, or
-// undefined when it can. The message names the version found first and stays under 200 characters:
-// a deploy shows only the first 200 characters of the error line.
+// undefined when it can. The whole ledger is checked: it starts from a baseline a release shipped
+// (its digest that release's snapshot) or this build's, each upgrade after it is this tree's, every
+// row was written by a released build or this one, and no upgrade is left unfinished. So a deploy
+// of this build resumes its own interrupted upgrade, and refuses a database an unreleased build
+// upgraded. The message names the version found first and stays under 200 characters: a deploy
+// shows only the first 200 characters of the error line.
 async function schemaVersionRefusal(rows, comment, upgrades, baselineDigest, dbDirectory) {
   const head = upgrades.length;
   if (rows.length === 0) {
@@ -543,46 +553,71 @@ async function schemaVersionRefusal(rows, comment, upgrades, baselineDigest, dbD
     return `the database holds an unknown clockgrove schema (${found}); it has no schema version to upgrade from`;
   }
   const found = rows.at(-1).version;
+  const unfinished = rows.find((row) => !row.finished);
+  if (unfinished)
+    return `the database holds clockgrove schema version ${found}, with ${unfinished.upgrade} started and never finished; repair it by hand first`;
   if (found > head)
     return `the database holds clockgrove schema version ${found}, newer than this release's ${head}; deploy a release at version ${found} or later`;
-  const agrees = rows.every((row) =>
-    row.upgrade === "baseline"
-      ? row.version !== head || row.sha256 === baselineDigest
-      : upgrades[row.version - 1]?.name === row.upgrade &&
-        upgrades[row.version - 1]?.sha256 === row.sha256,
-  );
-  if (!agrees)
-    return `the database holds clockgrove schema version ${found}, whose recorded baseline or upgrades differ from this release's`;
-  if (found === head) return undefined;
-  // A database counts by the version it was created at: one a deploy left partway through this
-  // tree's upgrades (each recorded, all agreeing) resumes; one created at a version no release
-  // shipped is refused.
-  const { versions } = await releasedSchema(dbDirectory);
-  const origin = rows.find((row) => row.upgrade === "baseline")?.version ?? found;
-  if (!versions.includes(origin))
+  const [origin, ...applied] = rows;
+  const released = await releasedSchema(dbDirectory);
+  const releasedDigest = async (version) => {
+    try {
+      return sha256(await released.snapshot(version));
+    } catch {
+      return undefined;
+    }
+  };
+  // A row written by a build at a version no release shipped, other than this build's, is a deploy
+  // of an unreleased build, finished or not; so is a database created at such a version.
+  const shipped = (version) => version === head || released.versions.includes(version);
+  if (!shipped(origin.version) || rows.some((row) => !shipped(row.target)))
     return `the database holds clockgrove schema version ${found}, which no release shipped; it cannot be upgraded in place`;
+  const agrees =
+    origin.upgrade === "baseline" &&
+    origin.sha256 ===
+      (origin.version === head ? baselineDigest : await releasedDigest(origin.version)) &&
+    applied.every(
+      (row, index) =>
+        row.version === origin.version + index + 1 &&
+        upgrades[row.version - 1]?.name === row.upgrade &&
+        upgrades[row.version - 1]?.sha256 === row.sha256,
+    );
+  if (!agrees)
+    return `the database holds clockgrove schema version ${found}, whose recorded baseline or upgrades differ from every release's`;
   return undefined;
 }
 
-// One psql session, so the role and empty search_path hold for every upgrade. Each upgrade checks
-// the ledger is at the version before it under a lock, so two deploys cannot apply it twice.
-async function applyUpgrades(tools, environment, pending) {
-  const script = ["SET ROLE clockgrove_migrator;", "SET search_path = '';"];
+// One psql session, so the role and empty search_path hold for every upgrade. A session advisory
+// lock serializes deploys, and each upgrade checks under the ledger's lock that the ledger is at
+// the version before it with nothing unfinished, so no upgrade is applied twice. An upgrade that
+// runs outside a transaction is recorded as started (`finished_at` NULL) before it runs and
+// finished after, so one that fails partway is refused by every later deploy, never repeated.
+async function applyUpgrades(tools, environment, pending, head) {
+  const script = [
+    "SET ROLE clockgrove_migrator;",
+    "SET search_path = '';",
+    "DO $$ BEGIN PERFORM pg_advisory_lock(hashtext('clockgrove_schema.upgrades')); END $$;",
+  ];
   for (const upgrade of pending) {
-    const check = `DO $$ BEGIN IF (SELECT max(version) FROM clockgrove_schema.upgrades) IS DISTINCT FROM ${upgrade.version - 1} THEN RAISE EXCEPTION 'clockgrove schema is not at version ${upgrade.version - 1}, so ${upgrade.name} cannot apply'; END IF; END $$;`;
-    const record = `INSERT INTO clockgrove_schema.upgrades (version, upgrade, sha256) VALUES (${upgrade.version}, ${literal(upgrade.name)}, ${literal(upgrade.sha256)});`;
+    const check = `DO $$ BEGIN IF (SELECT max(version) FROM clockgrove_schema.upgrades) IS DISTINCT FROM ${upgrade.version - 1} OR EXISTS (SELECT FROM clockgrove_schema.upgrades WHERE finished_at IS NULL) THEN RAISE EXCEPTION 'clockgrove schema is not at version ${upgrade.version - 1}, so ${upgrade.name} cannot apply'; END IF; END $$;`;
+    const values = `${upgrade.version}, ${literal(upgrade.name)}, ${literal(upgrade.sha256)}, ${head}`;
     const include = `\\i ${literal(upgrade.path)}`;
+    const lock = ["BEGIN;", "LOCK TABLE clockgrove_schema.upgrades IN EXCLUSIVE MODE;", check];
     script.push(
       ...(upgrade.transaction
         ? [
-            "BEGIN;",
-            "LOCK TABLE clockgrove_schema.upgrades IN EXCLUSIVE MODE;",
-            check,
+            ...lock,
             include,
-            record,
+            `INSERT INTO clockgrove_schema.upgrades (version, upgrade, sha256, target) VALUES (${values});`,
             "COMMIT;",
           ]
-        : [check, include, record]),
+        : [
+            ...lock,
+            `INSERT INTO clockgrove_schema.upgrades (version, upgrade, sha256, target, finished_at) VALUES (${values}, NULL);`,
+            "COMMIT;",
+            include,
+            `UPDATE clockgrove_schema.upgrades SET finished_at = statement_timestamp() WHERE version = ${upgrade.version};`,
+          ]),
     );
   }
   await run(tools.psql, ["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--file=-"], {

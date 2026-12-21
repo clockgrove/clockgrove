@@ -133,12 +133,16 @@ export interface LocalWorldOptions {
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
   /**
    * Test only, never set by a pack or CLI argument: receives the world's database admin tools and
-   * environment once its schema is applied, so a journey can run the deploy's database step on it.
+   * environment once its schema is applied, so a journey can run the deploy's database step on it,
+   * and `redeploy`, which then publishes the Worker anew as a deploy does: it disposes the running
+   * Worker, closes the private-game store, reopens it from its directory and starts a new Worker on
+   * the same database and Durable Object storage, resolving to the new Worker's origin.
    */
   readonly onDatabase?:
     | ((database: {
         readonly tools: { psql: string };
         readonly environment: Record<string, string>;
+        readonly redeploy: () => Promise<string>;
       }) => void)
     | undefined;
 }
@@ -363,6 +367,7 @@ export async function runLocalWorld(
   );
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
+  let reopenGames: (() => ReturnType<typeof openPrivateGames>) | undefined;
   let board: ReturnType<typeof openCaveBoard> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -434,7 +439,9 @@ export async function runLocalWorld(
         board = openCaveBoard(settings);
       } else {
         const { openPrivateGames } = await import("./private-games.js");
-        games = openPrivateGames({ ...settings, scope, spaces, telemetry, worldId: scope.worldId });
+        reopenGames = () =>
+          openPrivateGames({ ...settings, scope, spaces, telemetry, worldId: scope.worldId });
+        games = reopenGames();
       }
       break;
     }
@@ -460,7 +467,12 @@ export async function runLocalWorld(
       }) => {
         const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
         await applyMigrations(fixture.tools, fixture.environment);
-        options.onDatabase?.({ tools: fixture.tools, environment: fixture.environment });
+        const redeployed = Promise.withResolvers<() => Promise<string>>();
+        options.onDatabase?.({
+          tools: fixture.tools,
+          environment: fixture.environment,
+          redeploy: async () => (await redeployed.promise)(),
+        });
         await sql(
           `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,
@@ -546,46 +558,48 @@ export async function runLocalWorld(
             spend && cap !== undefined
               ? caveDecisions(scope, spend, cap, options.onRuntimeLog)
               : undefined;
-          const privateGames = games?.bind(
-            (provider, subject) =>
-              management((reader) => reader.resolveIdentity(provider, subject)),
-            async (identity, token) => {
-              const expected = ownerPrincipal(token);
-              if (!expected || spaces.length === 0) return undefined;
-              const principal = await management((reader) => reader.resolvePrincipal(identity));
-              if (!principal || principal !== expected) return undefined;
-              // A game spans the entire pack. A grant limited to one room cannot inspect it.
-              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
-                const memberships = new PostgreSqlWorldAuthorizationReader(client);
-                let conversation = options.privateGameOwnerConversation !== false;
-                let privateCognition = true;
-                for (const spaceId of spaces) {
-                  const membership = await memberships.resolveWorld(principal, {
-                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
-                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
-                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
-                  });
-                  if (
-                    !membership ||
-                    membership.banned ||
-                    !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
-                    !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
-                  )
-                    return undefined;
-                  conversation &&=
-                    membership.privacyCeiling.allowedCategories.includes("conversation");
-                  privateCognition &&=
-                    membership.privacyCeiling.allowedCategories.includes("private_cognition");
-                }
-                return { principalId: principal, conversation, privateCognition };
-              });
-            },
-            choices,
-            spend && cap !== undefined
-              ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
-              : undefined,
-          );
+          const bindGames = () =>
+            games?.bind(
+              (provider, subject) =>
+                management((reader) => reader.resolveIdentity(provider, subject)),
+              async (identity, token) => {
+                const expected = ownerPrincipal(token);
+                if (!expected || spaces.length === 0) return undefined;
+                const principal = await management((reader) => reader.resolvePrincipal(identity));
+                if (!principal || principal !== expected) return undefined;
+                // A game spans the entire pack. A grant limited to one room cannot inspect it.
+                return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
+                  const memberships = new PostgreSqlWorldAuthorizationReader(client);
+                  let conversation = options.privateGameOwnerConversation !== false;
+                  let privateCognition = true;
+                  for (const spaceId of spaces) {
+                    const membership = await memberships.resolveWorld(principal, {
+                      tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+                      worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+                      timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+                      spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+                    });
+                    if (
+                      !membership ||
+                      membership.banned ||
+                      !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
+                      !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
+                    )
+                      return undefined;
+                    conversation &&=
+                      membership.privacyCeiling.allowedCategories.includes("conversation");
+                    privateCognition &&=
+                      membership.privacyCeiling.allowedCategories.includes("private_cognition");
+                  }
+                  return { principalId: principal, conversation, privateCognition };
+                });
+              },
+              choices,
+              spend && cap !== undefined
+                ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
+                : undefined,
+            );
+          let privateGames = bindGames();
           // A shared board admits a signed-in member with the world-command grant in every space.
           const boardFetch = board?.bind(
             (provider, subject) =>
@@ -616,146 +630,154 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
-          const runtime = new Miniflare(
-            convertV4MiniflareOptions({
-              name: "clockgrove-world",
-              host: "127.0.0.1",
-              port: options.port,
-              rootPath: owner,
-              modulesRoot: path.dirname(entry),
-              modules: true,
-              scriptPath: entry,
-              compatibilityDate: COMPATIBILITY_DATE,
-              compatibilityFlags: COMPATIBILITY_FLAGS,
-              resourcePersistencePath: path.join(owner, "storage"),
-              cf: false,
-              ...(options.onRuntimeLog === undefined
+          const runtimeOptions = convertV4MiniflareOptions({
+            name: "clockgrove-world",
+            host: "127.0.0.1",
+            port: options.port,
+            rootPath: owner,
+            modulesRoot: path.dirname(entry),
+            modules: true,
+            scriptPath: entry,
+            compatibilityDate: COMPATIBILITY_DATE,
+            compatibilityFlags: COMPATIBILITY_FLAGS,
+            resourcePersistencePath: path.join(owner, "storage"),
+            cf: false,
+            ...(options.onRuntimeLog === undefined
+              ? {}
+              : {
+                  handleStructuredLogs: (log: { readonly message: string }) =>
+                    options.onRuntimeLog?.(log.message),
+                }),
+            durableObjects: {
+              MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
+              WORLD_DO: { className: "WorldDO", useSQLite: true },
+              SPACE_DO: { className: "SpaceDO", useSQLite: true },
+              ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
+            },
+            serviceBindings: {
+              LOCAL_ORIGIN: () => new Response(origin),
+              ...(spend ? { LOCAL_SPEND: spend } : {}),
+              ...(boardFetch ? { PRIVATE_GAMES: boardFetch } : {}),
+              ...(privateGames
+                ? {
+                    PRIVATE_GAMES: (request: Request) => privateGames!.fetch(request),
+                    PRIVATE_LEDGER_ACCESS: (request: Request) =>
+                      privateGames!.ledger(request, ownerPrincipal),
+                  }
+                : {}),
+              PROVISIONING_ENTRY: {
+                name: "clockgrove-world",
+                entrypoint: "WorldProvisioningEntrypoint",
+              },
+            },
+            workflows: {
+              ...(showcase
+                ? {
+                    INGESTION_WORKFLOW: {
+                      name: "world-ingestion",
+                      className: "IngestionWorkflow",
+                    },
+                  }
+                : {}),
+              AUTHORING_WORKFLOW: { name: "authoring", className: "AuthoringWorkflow" },
+              WORLD_CATCH_UP_WORKFLOW: {
+                name: "world-catch-up",
+                className: "WorldCatchUpWorkflow",
+              },
+              WORLD_PROVISIONING_WORKFLOW: {
+                name: "world-provisioning",
+                className: "WorldProvisioningWorkflow",
+              },
+              WORLD_READINESS_WORKFLOW: {
+                name: "world-readiness",
+                className: "WorldReadinessWorkflow",
+              },
+              CONSOLIDATION_WORKFLOW: {
+                name: "world-consolidation",
+                className: "ConsolidationWorkflow",
+              },
+            },
+            hyperdrives: {
+              HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
+            },
+            r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+            // Governed research publishes each tool call here (./world-entry.ts). The world
+            // consumes it unless its scenario holds external effects, so a call stays queued.
+            queueProducers: {
+              ...(showcase
+                ? {
+                    COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
+                    WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                    WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                  }
+                : {}),
+              EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
+              EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+            },
+            queueConsumers:
+              scenario?.externalEffects === "held"
                 ? {}
                 : {
-                    handleStructuredLogs: (log: { readonly message: string }) =>
-                      options.onRuntimeLog?.(log.message),
-                  }),
-              durableObjects: {
-                MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
-                WORLD_DO: { className: "WorldDO", useSQLite: true },
-                SPACE_DO: { className: "SpaceDO", useSQLite: true },
-                ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
-              },
-              serviceBindings: {
-                LOCAL_ORIGIN: () => new Response(origin),
-                ...(spend ? { LOCAL_SPEND: spend } : {}),
-                ...(boardFetch ? { PRIVATE_GAMES: boardFetch } : {}),
-                ...(privateGames
-                  ? {
-                      PRIVATE_GAMES: privateGames.fetch,
-                      PRIVATE_LEDGER_ACCESS: (request: Request) =>
-                        privateGames.ledger(request, ownerPrincipal),
-                    }
-                  : {}),
-                PROVISIONING_ENTRY: {
-                  name: "clockgrove-world",
-                  entrypoint: "WorldProvisioningEntrypoint",
-                },
-              },
-              workflows: {
-                ...(showcase
-                  ? {
-                      INGESTION_WORKFLOW: {
-                        name: "world-ingestion",
-                        className: "IngestionWorkflow",
-                      },
-                    }
-                  : {}),
-                AUTHORING_WORKFLOW: { name: "authoring", className: "AuthoringWorkflow" },
-                WORLD_CATCH_UP_WORKFLOW: {
-                  name: "world-catch-up",
-                  className: "WorldCatchUpWorkflow",
-                },
-                WORLD_PROVISIONING_WORKFLOW: {
-                  name: "world-provisioning",
-                  className: "WorldProvisioningWorkflow",
-                },
-                WORLD_READINESS_WORKFLOW: {
-                  name: "world-readiness",
-                  className: "WorldReadinessWorkflow",
-                },
-                CONSOLIDATION_WORKFLOW: {
-                  name: "world-consolidation",
-                  className: "ConsolidationWorkflow",
-                },
-              },
-              hyperdrives: {
-                HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
-              },
-              r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
-              // Governed research publishes each tool call here (./world-entry.ts). The world
-              // consumes it unless its scenario holds external effects, so a call stays queued.
-              queueProducers: {
-                ...(showcase
-                  ? {
-                      COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
-                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
-                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
-                    }
-                  : {}),
-                EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
-                EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-              },
-              queueConsumers:
-                scenario?.externalEffects === "held"
-                  ? {}
-                  : {
-                      ...(showcase
-                        ? {
-                            [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
-                            [REACTIONS_QUEUE]: {
-                              maxBatchTimeout: 0,
-                              // Match the native owner's reaction retry ceiling.
-                              maxRetries: 30,
-                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                            },
-                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      [EXTERNAL_EFFECTS_QUEUE]: {
-                        maxBatchTimeout: 0,
-                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
-                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-                      },
+                    ...(showcase
+                      ? {
+                          [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
+                          [REACTIONS_QUEUE]: {
+                            maxBatchTimeout: 0,
+                            // Match the native owner's reaction retry ceiling.
+                            maxRetries: 30,
+                            deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
+                          },
+                          [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                        }
+                      : {}),
+                    [EXTERNAL_EFFECTS_QUEUE]: {
+                      maxBatchTimeout: 0,
+                      maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                      deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
                     },
-              bindings: {
-                ...bindings,
-                ...telemetry,
-                WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
-                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
-                MANAGEMENT_DATABASE_URL: managementUrl,
-                WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
-                MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
-                ...(games || testOwner
-                  ? { TRUSTED_ISSUER_KEYS: JSON.stringify(games?.keys ?? keys) }
-                  : {}),
-                CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
-                SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
-                RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
-                // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
-                // signs scene joins and connection tickets.
-                MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
-                USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
-                ARTIFACT_KEYRING: JSON.stringify({
-                  version: 1,
-                  current: "local-kek-1",
-                  keys: { "local-kek-1": randomBytes(32).toString("base64url") },
-                }),
-                PROVIDER_ENVIRONMENT: "local",
-                DURABLE_OBJECT_LOCATION_HINT: "wnam",
-                WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
-                COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
-                EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
-              },
-            }),
-          );
+                  },
+            bindings: {
+              ...bindings,
+              ...telemetry,
+              WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
+              ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
+              MANAGEMENT_DATABASE_URL: managementUrl,
+              WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
+              MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
+              TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
+              ...(games || testOwner
+                ? { TRUSTED_ISSUER_KEYS: JSON.stringify(games?.keys ?? keys) }
+                : {}),
+              CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
+              SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
+              RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
+              // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
+              // signs scene joins and connection tickets.
+              MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
+              RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
+              USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
+              ARTIFACT_KEYRING: JSON.stringify({
+                version: 1,
+                current: "local-kek-1",
+                keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+              }),
+              PROVIDER_ENVIRONMENT: "local",
+              DURABLE_OBJECT_LOCATION_HINT: "wnam",
+              WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
+              COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
+              EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
+            },
+          });
+          let runtime = new Miniflare(runtimeOptions);
+          redeployed.resolve(async () => {
+            await runtime.dispose();
+            await games?.close();
+            games = reopenGames?.();
+            privateGames = bindGames();
+            runtime = new Miniflare(runtimeOptions);
+            origin = new URL((await runtime.ready) as URL).origin;
+            return origin;
+          });
           try {
             origin = new URL((await runtime.ready) as URL).origin;
             const scene = new URL("/v1/projection", origin);

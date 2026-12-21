@@ -59,13 +59,19 @@ async function post(url: string, credential: string, body: object) {
 }
 
 // The deploy's database step, its exact command as clockgrove_migrator, given the next release's
-// db/ while the world keeps serving; the world's routes then read the same data back.
+// db/, then a newly published Worker; that Worker's routes read the same data back.
 it("keeps a world's private games, journal and player data through the next release's schema upgrade", async () => {
   const pack = await mkdtemp(join(tmpdir(), "upgrade-world-"));
   const next = await mkdtemp(join(tmpdir(), "upgrade-db-"));
   const stop = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<LocalWorldReady>();
-  let database: { tools: { psql: string }; environment: Record<string, string> } | undefined;
+  let database:
+    | {
+        tools: { psql: string };
+        environment: Record<string, string>;
+        redeploy: () => Promise<string>;
+      }
+    | undefined;
   let running: Promise<unknown> = Promise.resolve();
   try {
     await nextRelease(next);
@@ -96,7 +102,7 @@ it("keeps a world's private games, journal and player data through the next rele
       }),
     ]);
     const { origin, owner, player, scope } = world;
-    const { tools, environment } = database!;
+    const { tools, environment, redeploy } = database!;
     const query = async (sql: string) => (await psqlQuery(tools, environment, sql)).trim();
     const rows = () =>
       query(
@@ -105,25 +111,25 @@ it("keeps a world's private games, journal and player data through the next rele
 
     const { answer } = await call(origin, "", player.credential, {});
     const game = `/${answer.gameId}`;
-    const act = (exit: string) =>
-      call(origin, `${game}/act`, player.credential, { kind: "move", exit });
-    expect(await act("north")).toMatchObject({ turn: 1, outcome: "playing" });
+    const act = (at: string, exit: string) =>
+      call(at, `${game}/act`, player.credential, { kind: "move", exit });
+    expect(await act(origin, "north")).toMatchObject({ turn: 1, outcome: "playing" });
     // A simulated ten minutes journals the pack's rules (weather) in PostgreSQL.
-    const advance = () =>
-      post(world.clock.advance, owner.credential, { ...scope, spanMs: 600_000 });
-    expect((await advance()).status).toBe(200);
-    const reads = async () => ({
-      game: await call(origin, game, player.credential),
-      journal: await call(origin, `${game}/journal`, player.credential),
-      directory: await post(`${origin}/v1/runtime/world-directory`, player.credential, {
+    const advance = (at: string) =>
+      post(`${at}/v1/runtime/clock/advance`, owner.credential, { ...scope, spanMs: 600_000 });
+    expect((await advance(origin)).status).toBe(200);
+    const reads = async (at: string) => ({
+      game: await call(at, game, player.credential),
+      journal: await call(at, `${game}/journal`, player.credential),
+      directory: await post(`${at}/v1/runtime/world-directory`, player.credential, {
         version: 1,
       }),
-      ledger: await post(`${origin}/v1/runtime/journal`, owner.credential, {
+      ledger: await post(`${at}/v1/runtime/journal`, owner.credential, {
         schemaVersion: 1,
         ...scope,
       }),
     });
-    const before = await reads();
+    const before = await reads(origin);
     const counts = await rows();
     const [events, receipts] = counts.split("|").map(Number);
     expect(events).toBeGreaterThan(0);
@@ -156,8 +162,11 @@ it("keeps a world's private games, journal and player data through the next rele
       { env: { ...environment, PGUSER: "clockgrove_migrator" }, encoding: "utf8" },
     );
     expect(deployed.stdout.trim()).toBe(upgradedInPlaceNotice(0, 1));
+    // Then, as the deploy does, a new Worker is published: the running one is disposed, and the new
+    // one reopens the private-game store and Durable Object storage from disk.
+    const published = await redeploy();
 
-    expect(await reads()).toEqual(before);
+    expect(await reads(published)).toEqual(before);
     expect(await rows()).toBe(counts);
     expect(
       await query(
@@ -166,8 +175,11 @@ it("keeps a world's private games, journal and player data through the next rele
                     AND table_name = 'command_receipts' AND column_name = 'upgrade_note')`,
       ),
     ).toBe("0:baseline,1:0001-command-receipt-notes.sql|1");
-    expect(await act("south")).toMatchObject({ turn: 2, look: { name: "Lighthouse hall" } });
-    expect((await advance()).status).toBe(200);
+    expect(await act(published, "south")).toMatchObject({
+      turn: 2,
+      look: { name: "Lighthouse hall" },
+    });
+    expect((await advance(published)).status).toBe(200);
     const [laterEvents, laterReceipts] = (await rows()).split("|").map(Number);
     expect(laterEvents).toBeGreaterThan(events!);
     expect(laterReceipts).toBeGreaterThan(receipts!);
