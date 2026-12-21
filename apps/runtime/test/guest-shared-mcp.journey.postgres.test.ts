@@ -136,8 +136,10 @@ it("lets guests with no account play beside each other in a shared world that al
   }
 
   const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const [{ value: b }, { value: c }] = await Promise.all([
+    call("shared_join"),
+    call("shared_join"),
+  ]);
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
   expect(a.personaId).toMatch(/^persona-guest-/u);
   // A first join reports nothing from before it.
@@ -164,7 +166,10 @@ it("lets guests with no account play beside each other in a shared world that al
       expect((reply.value.look ?? reply.value).place.id).toBe(placeId);
     }
   }
-  const hall = (await call("shared_look", { token: a.token })).value;
+  const [{ value: hall }, { value: otherHall }] = await Promise.all([
+    call("shared_look", { token: a.token }),
+    call("shared_look", { token: b.token }),
+  ]);
   expect(hall).toMatchObject({
     place: { id: "beacon.hall", name: "Lighthouse hall" },
     exits: expect.arrayContaining([{ id: "north", name: "Chart gallery", to: "beacon.gallery" }]),
@@ -183,7 +188,7 @@ it("lets guests with no account play beside each other in a shared world that al
   // The oil store's door is in sight, but its entry policy refuses visitors: no go is offered.
   expect(hall.exits).toContainEqual({ id: "east", name: expect.any(String), to: "beacon.store" });
   expect(hall.actions).not.toContainEqual({ kind: "go", exit: "east" });
-  expect((await call("shared_look", { token: b.token })).value.people).toContainEqual({
+  expect(otherHall.people).toContainEqual({
     id: a.personaId,
     name: `Guest ${a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`,
   });
@@ -208,8 +213,12 @@ it("lets guests with no account play beside each other in a shared world that al
   });
   expect(whisper.value.outcome.text).toBe(`You whispered to ${b.personaId}: Psst.`);
   const whispered = `${a.personaId} whispered: Psst.`;
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(whispered);
-  const third = (await call("shared_wait", { token: c.token })).value.perceived;
+  const [recipient, bystander] = await Promise.all([
+    call("shared_wait", { token: b.token }),
+    call("shared_wait", { token: c.token }),
+  ]);
+  expect(recipient.value.perceived).toContain(whispered);
+  const third = bystander.value.perceived;
   expect(third).toContain(`${a.personaId} said: Hello there.`);
   expect(third).not.toContain(whispered);
 
@@ -239,13 +248,19 @@ it("lets guests with no account play beside each other in a shared world that al
     },
     look: { place: { id: "beacon.gallery", name: "Chart gallery" }, people: [] },
   });
-  for (const { kind, placeId } of a.suggestions) {
-    expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
-      error: true,
-      value: { status: 422, error: "unknown-id" },
-    });
-  }
-  expect((await call("shared_look", { token: b.token })).value.people).toEqual([
+  const checkStaleSuggestions = async () => {
+    for (const { kind, placeId } of a.suggestions) {
+      expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
+        error: true,
+        value: { status: 422, error: "unknown-id" },
+      });
+    }
+  };
+  const [afterDeparture] = await Promise.all([
+    call("shared_look", { token: b.token }),
+    checkStaleSuggestions(),
+  ]);
+  expect(afterDeparture.value.people).toEqual([
     { id: c.personaId, name: expect.stringMatching(/^Guest /u) },
   ]);
 
@@ -402,18 +417,23 @@ it("lets guests with no account play beside each other in a shared world that al
   const openItem = async (token: string) =>
     (await call("shared_open", { token, eventIds: [eventId] })).value.events;
   await say({ kind: "say", text: "Still unread" });
-  expect(await openItem(away.token)).toEqual([
+  const [opened] = await Promise.all([
+    openItem(away.token),
+    call("shared_wait", { token: mover.token }),
+  ]);
+  expect(opened).toEqual([
     {
       ...expected[index],
       eventId,
       why: { reasonCode: "direct-target", modality: "sound", causes: [] },
     },
   ]);
-  await call("shared_wait", { token: mover.token });
-  expect(await openItem(mover.token)).toEqual([]);
-  expect((await call("shared_wait", { token: away.token })).value.perceived).toEqual([
-    `${speaker.personaId} said: Still unread`,
+  const [hidden, unread] = await Promise.all([
+    openItem(mover.token),
+    call("shared_wait", { token: away.token }),
   ]);
+  expect(hidden).toEqual([]);
+  expect(unread.value.perceived).toEqual([`${speaker.personaId} said: Still unread`]);
   // Check attribution independently of the background traffic.
   const acts = (persona: string) =>
     events
