@@ -433,19 +433,21 @@ async function pendingUpgrades(found, stamp) {
     throw new Error(`the database already holds another clockgrove schema: ${version}`);
   }
   const input = [];
+  // Releases 1–3 predate the tracking table created by upgrade 4.
+  const records = [];
   for (let version = current + 1; version < releases.length; version++) {
     const sql = await readFile(path.join(directory, `${version}.sql`));
     const digest = createHash("sha256").update(sql).digest("hex");
     if (digest !== releases[version].upgrade)
       throw new Error(`db/migrations/${version}.sql checksum changed`);
-    input.push(
-      sql,
+    input.push(sql, Buffer.from("\n;\n"));
+    records.push(
       Buffer.from(
-        `\n;\nINSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
+        `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
       ),
     );
   }
-  return Buffer.concat(input);
+  return Buffer.concat([...input, ...records]);
 }
 
 export async function schemaBaseline() {

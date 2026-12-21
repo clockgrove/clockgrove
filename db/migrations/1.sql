@@ -480,14 +480,3 @@ REVOKE ALL ON FUNCTION clockgrove.meter_turn_scene_reference(t text, s text, m t
 
 REVOKE ALL ON FUNCTION clockgrove.record_turn_scene_reference(t text, s text, m text, epoch bigint, picks jsonb, usage jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.record_turn_scene_reference(t text, s text, m text, epoch bigint, picks jsonb, usage jsonb) TO clockgrove_runtime;
-
-CREATE SCHEMA clockgrove_release;
-
-CREATE TABLE clockgrove_release.schema_upgrades (
-    version integer PRIMARY KEY CHECK (version > 0),
-    digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')
-);
-
-CREATE TRIGGER schema_upgrades_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
-    ON clockgrove_release.schema_upgrades FOR EACH STATEMENT
-    EXECUTE FUNCTION clockgrove.reject_journal_mutation();
