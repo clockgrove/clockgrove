@@ -2495,21 +2495,42 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
   /**
-   * The `scene.reference` decision for a talk turn's digest (issue 1754), asking `admit` before its
-   * call; none without the world gateway's key.
+   * The `scene.reference` decider for a talk turn's `message` (issue 1754), asking `admit` before
+   * its call; none without the world gateway's key.
    */
-  protected sceneReferrer(
+  protected sceneReferenceDecider(
     scope: BrowserScope,
     participant: ConversationSessionParticipant,
     actorId: string,
     admit: () => Promise<AdmissionAnswer>,
-  ): SceneReferrer | undefined {
-    const decider = sceneReferenceDecider(
+    _message: string,
+  ): ShadowDecider | undefined {
+    return sceneReferenceDecider(
       this.modelBindings(),
       scope,
       { actorId, principalId: participant.principalId, personaId: participant.personaId },
       this.shadowAccounting(),
       admit,
+    );
+  }
+
+  /**
+   * The `scene.reference` decision for a talk turn's digest. A provider refusal of its
+   * principal-attributed call opens the owning turn's `provider_block` case, as every shadow's does.
+   */
+  private sceneReferrer(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string,
+    message: string,
+    admit: () => Promise<AdmissionAnswer>,
+    turn: { readonly participant: ConversationParticipant; readonly fiber: TurnFiber },
+  ): SceneReferrer | undefined {
+    const decider = this.refusalCases(
+      this.sceneReferenceDecider(scope, participant, actorId, admit, message),
+      turn.participant,
+      turn.fiber,
+      null,
     );
     return decider === undefined ? undefined : sceneReferrer(decider);
   }
@@ -3932,8 +3953,15 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           focus,
           focus?.actorId === undefined
             ? undefined
-            : this.#sceneReferences.referrer(focus.sessionId, focus.message, (admit) =>
-                this.sceneReferrer(scope, participant, focus.actorId!, admit),
+            : this.#sceneReferences.referrer(focus.sessionId, focus.message, (admit, turn) =>
+                this.sceneReferrer(
+                  scope,
+                  participant,
+                  focus.actorId!,
+                  focus.message ?? "",
+                  admit,
+                  turn,
+                ),
               ),
         );
   };

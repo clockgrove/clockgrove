@@ -207,7 +207,8 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 ```
 
 `source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow` or
-`scene_reference` (a crowded turn's reference decision, reserved apart from its reply). The hook answers
+`scene_reference` (a crowded turn's reference decision, reserved apart from replies; unreserved
+usage refused). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 

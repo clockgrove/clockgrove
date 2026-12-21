@@ -650,8 +650,10 @@ BEGIN
   IF f.scene_reference_settled THEN RETURN f.scene_reference; END IF;
   -- One decision is one call at most, its tokens bounded as every shadow decision's are.
   q:=clockgrove.shadow_usage_quantities(jsonb_build_object('usage',usage));
-  -- A reported call is bound to its admission: the `scene_reference` reservation it holds.
-  IF q->'calls' IS DISTINCT FROM '0'::jsonb AND NOT EXISTS (
+  -- Any reported usage, a call or tokens, is bound to its admission: the `scene_reference`
+  -- reservation it holds. Without one only a report of nothing (no call, no tokens) settles.
+  IF (q->'calls' IS DISTINCT FROM '0'::jsonb OR q->'inputTokens' IS DISTINCT FROM '0'::jsonb
+      OR q->'outputTokens' IS DISTINCT FROM '0'::jsonb) AND NOT EXISTS (
     SELECT 1 FROM clockgrove.usage_reservations r WHERE r.tenant_id=t AND r.session_id=s
       AND r.category='model_call' AND r.source='scene_reference') THEN
     RAISE EXCEPTION 'scene reference usage was not admitted' USING ERRCODE='42501';

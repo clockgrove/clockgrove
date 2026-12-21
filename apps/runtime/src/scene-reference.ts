@@ -188,16 +188,19 @@ export class SceneReferenceTurns {
 
   /**
    * The referrer for a model step of the remembered turn, `make` building the decision with the
-   * turn's admission; none for a step of no remembered turn or without a decider.
+   * turn's admission and identity; none for a step of no remembered turn or without a decider.
    */
   referrer(
     sessionId: string | undefined,
     message: string | undefined,
-    make: (admit: () => Promise<AdmissionAnswer>) => SceneReferrer | undefined,
+    make: (
+      admit: () => Promise<AdmissionAnswer>,
+      turn: { readonly participant: ConversationParticipant; readonly fiber: TurnFiber },
+    ) => SceneReferrer | undefined,
   ): SceneReferrer | undefined {
     const turn = sessionId === undefined ? undefined : this.#turns.get(sessionId);
     if (turn === undefined || turn.input !== message) return undefined;
-    const refer = make(() => turn.admit());
+    const refer = make(() => turn.admit(), { participant: turn.participant, fiber: turn.fiber });
     if (refer === undefined) return undefined;
     return async (menu, text) => {
       turn.picks ??= this.decided(turn, () => refer(menu, text));

@@ -66,7 +66,6 @@ import {
   actorModelConfiguration,
   actorPreparedResponder,
   type PreparedResponder,
-  type SceneReferrer,
 } from "../../src/actor-model.js";
 import { installRuntimeClock, now, offsetClock } from "../../src/clock.js";
 import {
@@ -108,11 +107,7 @@ import { shadowAccountingConnection } from "../../src/model-accounting.js";
 import { seedProvisioningBirth } from "../../src/provisioning-birth.js";
 import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
-import {
-  SCENE_REFERENCE_ALIAS,
-  sceneReferenceDecider,
-  sceneReferrer,
-} from "../../src/scene-reference.js";
+import { SCENE_REFERENCE_ALIAS, sceneReferenceDecider } from "../../src/scene-reference.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
 import type { AdmissionAnswer } from "../../src/usage-admission.js";
@@ -469,7 +464,10 @@ interface NativeEnvironment extends RuntimeEnvironment {
 /** A talk message → the entity its scripted `scene.reference` decision picks (issue 1754). */
 const SCENE_REFERENCES: Readonly<Record<string, string>> = {
   "fixture:breaker Bring me the old tree's fruit": "fixture.cedar",
+  "fixture:breaker Bring me the forbidden fruit": "refused",
 };
+/** The `SCENE_REFERENCES` answer the scripted provider refuses. */
+const SCENE_REFERENCE_REFUSED = "refused";
 const SCENE_REFERENCE_ROUTE = decisionAlias({
   alias: SCENE_REFERENCE_ALIAS,
   model: "perplexity/pplx-decider-v1.3",
@@ -1070,37 +1068,41 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     );
   }
   /**
-   * A message of `SCENE_REFERENCES` gets its scripted `scene.reference` pick through the real
-   * decider and accounting; any other message keeps the production referrer.
+   * A message of `SCENE_REFERENCES` gets its scripted `scene.reference` answer through the real
+   * decider and accounting, under the production referrer; any other message keeps the production
+   * decider.
    */
-  protected override sceneReferrer(
+  protected override sceneReferenceDecider(
     scope: BrowserScope,
     participant: ConversationSessionParticipant,
     actorId: string,
     admit: () => Promise<AdmissionAnswer>,
-  ): SceneReferrer | undefined {
-    const production = super.sceneReferrer(scope, participant, actorId, admit);
-    return async (menu, message) => {
-      const label = SCENE_REFERENCES[message];
-      if (label === undefined)
-        return production === undefined ? { picks: [] } : production(menu, message);
-      const decider = sceneReferenceDecider(
-        {},
-        scope,
-        { actorId, principalId: participant.principalId, personaId: participant.personaId },
-        shadowAccountingConnection(
-          runtimeConnection(this.researchEnvironment as RuntimeEnvironment),
-          (work) => this.objectState.waitUntil(work),
-        ),
-        admit,
-        new ScriptedDecider({
-          [SCENE_REFERENCE_ROUTE]: [
-            { kind: "answer", answer: { type: "choice", label, confidence: 0.9 }, costUsd: 0.0001 },
-          ],
-        }),
-      );
-      return decider === undefined ? { picks: [] } : sceneReferrer(decider)(menu, message);
-    };
+    message: string,
+  ): ShadowDecider | undefined {
+    const label = SCENE_REFERENCES[message];
+    if (label === undefined)
+      return super.sceneReferenceDecider(scope, participant, actorId, admit, message);
+    return sceneReferenceDecider(
+      {},
+      scope,
+      { actorId, principalId: participant.principalId, personaId: participant.personaId },
+      shadowAccountingConnection(
+        runtimeConnection(this.researchEnvironment as RuntimeEnvironment),
+        (work) => this.objectState.waitUntil(work),
+      ),
+      admit,
+      new ScriptedDecider({
+        [SCENE_REFERENCE_ROUTE]: [
+          label === SCENE_REFERENCE_REFUSED
+            ? { kind: "refusal", costUsd: 0.0001 }
+            : {
+                kind: "answer",
+                answer: { type: "choice", label, confidence: 0.9 },
+                costUsd: 0.0001,
+              },
+        ],
+      }),
+    );
   }
   /** Keeps each telemetry record, as the production log line carries it, for the test to read. */
   protected override async recordActorReply(

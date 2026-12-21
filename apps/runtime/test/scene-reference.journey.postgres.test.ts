@@ -59,6 +59,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await calls()).toEqual(["1", "1", "1"]);
       expect(await owner.sql(metered)).toBe("run_step:1,scene_reference:1");
 
+      // A provider refusing the decision opens the owning turn's `provider_block` case, as every
+      // principal-attributed shadow's refusal does; the turn still answers from the physical order.
+      const blocked = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
+      ).sessionId;
+      const forbidden = await post("/v1/runtime/talk", {
+        sessionId: blocked,
+        messageId: "forbidden",
+        text: "fixture:breaker Bring me the forbidden fruit",
+      });
+      expect(forbidden.status).toBe(200);
+      await expect
+        .poll(() =>
+          owner.sql(`SELECT string_agg(kind || ' ' || message_id, ',')
+            FROM clockgrove.moderation_cases WHERE session_id = '${blocked}'`),
+        )
+        .toBe("provider_block forbidden");
+
       // The stored prompt, as the rerun inspector reads it back from the turn's talk artifact.
       await owner.sql("UPDATE clockgrove.world_memberships SET roles = ARRAY['owner']");
       expect(
@@ -68,7 +86,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         feature: "talk",
         count: 1,
         callId: await owner.sql(
-          "SELECT call_id FROM clockgrove.model_calls WHERE evidence->>'feature' = 'talk'",
+          `SELECT call_id FROM clockgrove.model_calls
+            WHERE evidence->>'feature' = 'talk' AND session_id = '${sessionId}'`,
         ),
         alias: "keeper.conversation",
         system: "Read the stored prompt",
@@ -99,14 +118,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ),
       ]);
       expect(perceived).toContain("(9 more perceived, not listed)");
-      // Reading the stored prompt re-perceives nothing: still the one decision and the one talk call;
-      // the inspector's own rerun sample of that prompt is its only dispatch.
+      // Reading the stored prompt re-perceives nothing: still one decision and one talk call per
+      // turn (the fruit turn's and the refused turn's); the inspector's own rerun sample of that
+      // prompt is its only dispatch.
       expect([
         await owner.sql(`SELECT count(*) FROM clockgrove.feature_model_calls
           WHERE evidence->>'feature' = 'scene-reference'`),
         await owner.sql(`SELECT count(*) FROM clockgrove.model_calls
           WHERE evidence->>'feature' = 'talk'`),
-      ]).toEqual(["1", "1"]);
+      ]).toEqual(["2", "2"]);
 
       // A session budget with room for exactly one model call: the crowded turn's decision and
       // reply hold separate reservations, so one provider call goes out, never two.
@@ -135,7 +155,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await owner.sql(`SELECT count(*) FROM clockgrove.model_calls
             WHERE evidence->>'feature' = 'talk'`),
         );
-      await expect.poll(dispatched).toBe(3);
+      // The two earlier turns' four calls, and the budgeted turn's one.
+      await expect.poll(dispatched).toBe(5);
     });
   },
 );
