@@ -1,0 +1,41 @@
+{
+  "people": [
+    {
+      "id": "bellwater.hermit",
+      "name": "hermit",
+      "kind": "inhabitant"
+    }
+  ],
+  "talked": [
+    {
+      "speaker": {
+        "id": "bellwater.hermit",
+        "name": "hermit",
+        "kind": "inhabitant"
+      },
+      "text": "The tinker took my tuning fork for his choir. Listen by the seep and bring it back to me, will you?"
+    }
+  ],
+  "gave": [
+    {
+      "speaker": {
+        "id": "bellwater.hermit",
+        "name": "hermit",
+        "kind": "inhabitant"
+      },
+      "text": "Hear that low note? Take just the key and lantern up the stairs, past the ledge and gallery. Cross the span, carry the lit lantern through the kiln and melt the wax latch at the well for the pearl stone."
+    }
+  ],
+  "away": [],
+  "waited": [
+    {
+      "id": "bellwater.tinker",
+      "name": "tinker",
+      "kind": "inhabitant"
+    }
+  ],
+  "turns": [
+    16,
+    17
+  ]
+}

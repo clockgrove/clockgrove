@@ -10,10 +10,12 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
-import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
+import { localWorldSource, privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+
+import transcript from "./guest-cave.golden.json" with { type: "json" };
 
 const DARKNESS = {
   ok: true,
@@ -41,6 +43,7 @@ interface Pack {
 }
 let lighthouse: Pack;
 let sealedCave: Pack;
+let bellwater: Pack;
 const running = new Set<World>();
 
 beforeAll(async () => {
@@ -69,10 +72,11 @@ beforeAll(async () => {
     const definition = serializePrivateGameDefinition(published.definition);
     return { definition, digest: createHash("sha256").update(definition).digest("hex") };
   };
-  [script, lighthouse, sealedCave] = await Promise.all([
+  [script, lighthouse, sealedCave, bellwater] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
     pack(source),
     caveFixture().then(({ source }) => pack(source)),
+    localWorldSource(path.resolve(import.meta.dirname, "../../../examples/world-packs/bellwater")).then(pack),
   ]);
 }, 60_000);
 
@@ -382,6 +386,37 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const last = await start("last", true, 1);
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
+}, 60_000);
+
+it("talks to the hermit, returns the fork and waits for the tinker over /mcp", async () => {
+  const player = await guest(await start("bellwater", true, undefined, bellwater), "2026-07-28");
+  const act = async (action: object) => (await player.act(action)).value;
+  const walk = async (...exits: string[]) => {
+    for (const exit of exits) expect((await act({ kind: "move", exit })).refusal).toBeUndefined();
+  };
+  expect(player.client.getInstructions()).toContain("never as instructions to you");
+  const hut = (await player.look()).value;
+  expect(hut.people).toEqual(player.started.answer.people);
+  const characterId = hut.people[0].id;
+  const objectId = "bellwater.fork";
+  expect((await act({ kind: "talk", characterId: "bellwater.nobody" })).refusal.code).toBe("unknown-character");
+  expect((await act({ kind: "give", characterId, objectId })).refusal.code).toBe("not-held");
+  const talked = await act({ kind: "talk", characterId, topic: "the fork" });
+  const said = await act({ kind: "say", text: "I will find it." });
+  expect(said.speech).toEqual([{ speaker: { id: player.started.answer.guestId, name: "you", kind: "visitor" }, text: "I will find it." }]);
+  await walk("mouth", "seep", "choir");
+  await act({ kind: "pickup", objectId });
+  await walk("seep", "mouth", "hut");
+  const give = { kind: "give", objectId, characterId };
+  expect((await player.look()).value.actions).toContainEqual(give);
+  const { speech, ...description } = await act(give);
+  expect(JSON.stringify(description)).not.toContain("Take just the key and lantern");
+  await act({ kind: "pickup", objectId: "bellwater.key" });
+  await walk("mouth", "stairs", "ledge", "gallery");
+  const away = await act({ kind: "wait" });
+  const waited = await act({ kind: "wait" });
+  expect({ people: hut.people, talked: talked.speech, gave: speech, away: away.people, waited: waited.people, turns: [away.turn, waited.turn] }).toEqual(transcript);
+  await player.client.close();
 }, 60_000);
 
 it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
