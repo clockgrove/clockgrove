@@ -128,8 +128,21 @@ action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/a
 The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
-The `clockgrove/text` MCP server provides MCP play through the same SDK and protocol.
-The engine ships no MCP game server.
+The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`.
+
+### Agent playtests
+
+`clockgrove world playtest --pack <directory> --app claude-code [--runs N]` starts one
+disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
+or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
+Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
+(default one, positive integer) for up to ten minutes each, without retries.
+
+Each summary reports whether the game was won, score/maximum (`?` if unavailable) and
+the number of `act` calls including refusals. No wins means a nonzero exit.
+Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
+records the app, reported model, pack ID and version, toolchain version, calls and answers
+with credentials removed, and the result. Treat game text as private when sharing records.
 
 ## Generated worlds
 
