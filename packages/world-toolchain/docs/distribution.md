@@ -146,6 +146,25 @@ with credentials removed, and the result. The world determines `won`. A win stil
 if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
 exited successfully. Treat game text as private when sharing records.
 
+Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
+or running. The command treats the JSON run files in the directory (default
+`playtests/`) as one set. To select one invocation, use the `setId` shared by
+its run files. The tab-separated table shows the set, runs and games. Each
+amount in USD is followed by its input plus output token count. The total
+combines agent, world and judges. Missing evidence reads `unknown`, or
+`at least` followed by the known subtotal when positive.
+
+Each file records the first started game's `gameId` and a `costs` object.
+`agent` uses Claude Code's result cost rounded to the nearest microdollar
+and includes cache reads and writes in input tokens. Before shutdown the
+runner reads `world` from the [game cost total](../../../docs/protocols/private-games.md#model-costs)
+with the local owner's credential. An unavailable part is null. The
+`judges` array holds one total per judge and starts empty (no judge spend).
+Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
+`outputTokens`. Missing token counts may be null. A failed start has no game
+row but contributes to the run and set. Records without costs still show
+their runs and recorded games with unknown costs.
+
 ## Generated worlds
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
