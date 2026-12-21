@@ -58,6 +58,8 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does; unmarked environments refuse. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
 
+Before the first apply, a hosted deploy compares the pack id, version and content hash with the recorded provisioning case. If content changed at the same version, bump the pack version or recreate the data only in an environment marked disposable. Marking data disposable alone leaves a matching schema and its cases intact. The offline `--plan` does not connect to the database.
+
 ## Secrets
 
 The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:

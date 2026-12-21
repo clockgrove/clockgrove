@@ -540,7 +540,7 @@ export async function awaitNeonOperations(projectId, token, options = {}) {
   }
 }
 
-export function roleConnections(credentials, config) {
+export function roleConnections(credentials, config, { migrationsOnly = false } = {}) {
   assert(
     credentials?.project_id &&
       credentials.branch_id &&
@@ -561,6 +561,7 @@ export function roleConnections(credentials, config) {
         ]
       : []),
   ]) {
+    if (migrationsOnly && key !== "migrations") continue;
     const role = credentials.roles?.[key];
     assert(
       role?.name === config.resources.database.roles[key] && role.password,
