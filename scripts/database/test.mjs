@@ -30,10 +30,12 @@ import {
   scramVerifier,
   withDisposableDatabase,
 } from "./lib.mjs";
+import { checkUpgradeEquivalence } from "./upgrade-equivalence.mjs";
 
 await testJournalPlans();
 await testDisposableDatabaseLifecycle();
 await testSharedDatabaseServer();
+await checkUpgradeEquivalence();
 
 // The hosted role SQL (deployment-grants.sql) as a deploy runs it on Neon: the migration role is a
 // CREATEROLE, CREATEDB member of neon_superuser but no superuser, and creates the restricted roles.
