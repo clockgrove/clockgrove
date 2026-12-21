@@ -66,6 +66,7 @@ export * from "./replay.js";
 export * from "./replay-bundle.js";
 export * from "./rule-controls.js";
 export * from "./safety-rules.js";
+export * from "./salience-scoring.js";
 export * from "./shadow-calibration.js";
 export * from "./snapshot-maintenance.js";
 export * from "./snapshots.js";

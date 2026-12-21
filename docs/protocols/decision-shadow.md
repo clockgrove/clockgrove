@@ -130,10 +130,10 @@ batch), and `maxCostMicrousd` (per call). Calls use `VERCEL_AI_GATEWAY_API_KEY`,
 
 Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown features,
 deterministic baseline and answer under `operator_evidence`. Replay never calls the model.
-`beliefCheckShadowReport` gives Choice and Boolean agreement, the five outcome counts, latency and
-measured or unknown cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
-exported payloads. A scripted native test compares state hashes and belief revisions with
-shadow off and on.
+`beliefCheckShadowReport` gives Choice and Boolean agreement, five outcome counts, latency and
+cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
+exported payloads. A scripted native test compares state hashes and belief revisions, shadow
+off and on. [Salience](../../packages/kernel/docs/salience.md) differs: it forms episodes.
 
 ## Wake triage
 
