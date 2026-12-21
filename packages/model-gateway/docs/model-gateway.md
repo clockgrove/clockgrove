@@ -87,10 +87,10 @@ routes stream through `createOpenRouter().chat(model)` (`@openrouter/ai-sdk-prov
 cost from `usage.cost`.
 
 `aliasesThroughGateway(aliases, name)` moves each `vercel-ai-gateway` route to the gateway (same model
-and price; id prefix and credential become the gateway's), keeps `scripted` routes and drops others,
-like the direct `anthropic` fallback, so no call leaves it. `decisionAliasThroughGateway` does the same.
-Budgets, records, costs and replay are provider-neutral. A new gateway is one registry entry and one
-branch in `src/ai-sdk.ts`. The `dev:world` spend host forwards only to Vercel; `openrouter` routes fail
+and price; the gateway's id prefix and credential; no `baseURL`), keeps `scripted` routes and the
+gateway's own, and drops others (the `anthropic` fallback), so no call or key leaves it. `decisionAliasThroughGateway` does the same.
+Budgets, records, costs and replay are provider-neutral. A new gateway is one registry entry and an
+adapter branch. The `dev:world` spend host forwards only to Vercel; `openrouter` routes fail
 closed there.
 
 ## Routing, fallback and breakers
@@ -208,7 +208,8 @@ or oversize. Before one `send(signal?)`, commit primary
 `decide(request, signal?)` asks a bounded Choice, Score or Boolean question: the caller lists the options
 (or score levels, or the yes/no question) and the model answers one label with a probability. It uses
 Vercel AI Gateway's decisions endpoint (`AiSdkDecisionAdapter`, AI SDK `experimental_decide`) or, on
-`openrouter`, OpenRouter's Decisions API (`evaluationModel`, no output cap),
+`openrouter`, OpenRouter's Decisions API (`evaluationModel`; uncapped, so `maxOutputTokens` fails
+`request_rejected` unsent),
 with no streaming, structured output or fallback chain.
 
 - **Aliases.** `decisionAlias({ alias, model, ... })` maps a name to one route. Defaults: 8 KiB of input,
@@ -260,8 +261,8 @@ the gateway's charge within 10%. Runtime `test:live` sends the actor's request a
 `TranscriptionPort` accepts bounded Ogg Opus or MP4 AAC bytes and returns project-owned words with
 integral start/end milliseconds, model ID and adapter version. `AiSdkTranscriptionAdapter` uses the
 official pinned SDK `transcribe` and `createGateway().transcription("elevenlabs/scribe-v2")`, resolving
-`VERCEL_AI_GATEWAY_API_KEY` as decision routes do. The SDK detects the media type from bytes.
-Under `openrouter`, which has no transcription, calls fail `transcription_unavailable` unsent.
+`VERCEL_AI_GATEWAY_API_KEY` as decision routes do; `openrouter` uses `@openrouter/sdk`'s
+`sttCreateTranscription`.
 
 Gateway 4.0.160 does not forward shared `timestampGranularities`, so the adapter sends
 ElevenLabs' `timestampsGranularity: "word"` in `providerOptions.elevenlabs`.

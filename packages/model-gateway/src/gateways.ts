@@ -36,7 +36,8 @@ export function modelGatewayName(value: string | undefined): ModelGatewayName {
 
 /**
  * The alias routes as the chosen gateway serves them: a Vercel AI Gateway route is moved to that
- * gateway, a scripted route is kept, and any other route is dropped so no call leaves the gateway.
+ * gateway, a scripted route or one already on the chosen gateway is kept, and any other route is
+ * dropped so no call leaves the gateway.
  */
 export function aliasesThroughGateway(
   aliases: readonly ModelAliasDefinition[],
@@ -66,13 +67,19 @@ export function decisionAliasThroughGateway(
   return { ...alias, route };
 }
 
+/**
+ * A route already on the chosen gateway, or scripted, is kept as configured. A Vercel AI Gateway
+ * route moves with its model and price, but never its endpoint override: the chosen gateway's
+ * key must reach only that gateway's own endpoint.
+ */
 function routeThroughGateway(route: ModelRoute, name: ModelGatewayName): ModelRoute | undefined {
-  if (route.provider === "scripted") return route;
-  if (route.provider !== MODEL_GATEWAYS.vercel.provider) return undefined;
   const { provider, credential } = MODEL_GATEWAYS[name];
+  if (route.provider === "scripted" || route.provider === provider) return route;
+  if (route.provider !== MODEL_GATEWAYS.vercel.provider) return undefined;
+  const { baseURL: _previousEndpoint, ...moved } = route;
   const prefix = `${MODEL_GATEWAYS.vercel.provider}/`;
   return {
-    ...route,
+    ...moved,
     id: route.id.startsWith(prefix)
       ? `${provider}/${route.id.slice(prefix.length)}`
       : `${provider}/${route.model}`,

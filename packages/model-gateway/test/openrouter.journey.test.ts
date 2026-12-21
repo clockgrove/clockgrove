@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AiSdkDecisionAdapter,
   AiSdkRouteAdapter,
+  AiSdkTranscriptionAdapter,
   aliasesThroughGateway,
   createModelGateway,
   type DecisionCallRecord,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
   type ModelAccountingContext,
   type ModelAliasDefinition,
@@ -85,9 +87,16 @@ type Sent = { url: URL; authorization: string | null; body: string };
 let sent: Sent[] = [];
 let replies: Response[] = [];
 const recordedFetch: typeof globalThis.fetch = async (input, init) => {
+  // The AI SDK provider passes a URL and init; OpenRouter's own SDK passes one Request.
   const url = new URL(input instanceof Request ? input.url : String(input));
-  const body = typeof init?.body === "string" ? init.body : "";
-  sent.push({ url, authorization: new Headers(init?.headers).get("authorization"), body });
+  const body =
+    input instanceof Request
+      ? await input.clone().text()
+      : typeof init?.body === "string"
+        ? init.body
+        : "";
+  const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+  sent.push({ url, authorization: headers.get("authorization"), body });
   const reply = replies.shift();
   if (reply === undefined) throw new Error(`no recorded answer for ${url}`);
   return reply;
@@ -262,6 +271,126 @@ describe("model calls through the OpenRouter gateway, replayed from recorded ans
     });
     expect(open.budget.spentMicrousd(SCOPE)).toBe(19);
     expect(1_000 - open.budget.spentMicrousd(SCOPE)).toBe(981);
+  });
+
+  it("refuses a decision with an output cap before any request, since OpenRouter cannot enforce it", async () => {
+    const open = gateway(1_000);
+    replies.push(json200(RECORDED_DECISION));
+    const outcome = await open.instance.decide({
+      alias: "triage.wake",
+      callId: "decide-capped",
+      attribution,
+      state: "The lantern at the north gate is burning.",
+      question: {
+        type: "choice" as const,
+        options: { lit: "The lantern is burning.", dark: "The lantern is out." },
+      },
+      maxOutputTokens: 1,
+    });
+    expect(outcome).toMatchObject({
+      status: "failed",
+      code: "request_rejected",
+      record: { providerCalled: false, costMicrousd: 0 },
+    });
+    expect(sent).toEqual([]);
+    expect(open.budget.spentMicrousd(SCOPE)).toBe(0);
+    replies = [];
+  });
+
+  it("sends the OpenRouter key only to OpenRouter and keeps routes already on it", async () => {
+    const old = {
+      ...conversation,
+      routes: [
+        {
+          id: "vercel-ai-gateway/anthropic/claude-opus-5.5",
+          provider: "vercel-ai-gateway" as const,
+          model: MODEL,
+          credential: "VERCEL_AI_GATEWAY_API_KEY",
+          baseURL: "https://old-route.invalid/v1",
+          priceUsdPerMTok: { input: 4, output: 20 },
+        },
+        {
+          id: ROUTE,
+          provider: "openrouter" as const,
+          model: MODEL,
+          credential: "OPENROUTER_API_KEY",
+          priceUsdPerMTok: { input: 4, output: 20 },
+        },
+      ],
+    };
+    const [moved] = aliasesThroughGateway([old], "openrouter");
+    expect(moved?.routes).toEqual([
+      {
+        id: "openrouter/anthropic/claude-opus-5.5",
+        provider: "openrouter",
+        model: MODEL,
+        credential: "OPENROUTER_API_KEY",
+        priceUsdPerMTok: { input: 4, output: 20 },
+      },
+      old.routes[1],
+    ]);
+    expect(decisionAliasThroughGateway(triage, "openrouter")).toEqual(triage);
+
+    const adapter = new AiSdkRouteAdapter(credentials, recordedFetch);
+    replies.push(sse200(RECORDED_CHAT));
+    const controller = new AbortController();
+    for await (const _ of adapter.stream({
+      route: moved?.routes[0] as ModelAliasDefinition["routes"][number],
+      system: "Answer in one sentence.",
+      messages: [{ role: "user", text: "Where is the lantern?" }],
+      maxOutputTokens: 64,
+      signal: controller.signal,
+    } as Parameters<AiSdkRouteAdapter["stream"]>[0])) {
+      // Drain the recorded stream.
+    }
+    expect(sent.map((request) => request.url.href)).toEqual([
+      "https://openrouter.ai/api/v1/chat/completions",
+    ]);
+  });
+
+  it("transcribes audio with word timestamps through OpenRouter's SDK", async () => {
+    replies.push(
+      json200({
+        text: "Lantern lit.",
+        language: "en",
+        words: [
+          { word: "Lantern", start: 0.12, end: 0.58, type: "word" },
+          { word: "(wind)", start: 0.6, end: 0.9, type: "audio_event" },
+          { word: "lit.", start: 0.91, end: 1.204, type: "word" },
+        ],
+        usage: { seconds: 2, cost: 0.0001 },
+      }),
+    );
+    const transcriber = new AiSdkTranscriptionAdapter(credentials, recordedFetch, "openrouter");
+    const result = await transcriber.transcribe({
+      audio: new Uint8Array([79, 103, 103, 83]),
+      mediaType: "audio/ogg",
+      safetyIdentifier: "principal-7",
+    });
+    expect(result).toEqual({
+      model: "elevenlabs/scribe-v2",
+      version: "openrouter-sdk-1.5.262",
+      words: [
+        { text: "Lantern", startMs: 120, endMs: 580 },
+        { text: "lit.", startMs: 910, endMs: 1204 },
+      ],
+    });
+    expect(sent.map((request) => request.url.href)).toEqual([
+      "https://openrouter.ai/api/v1/audio/transcriptions",
+    ]);
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+      model: "elevenlabs/scribe-v2",
+      input_audio: { data: "T2dnUw==", format: "ogg" },
+      response_format: "verbose_json",
+      timestamp_granularities: ["word"],
+      diarize: false,
+      user: "principal-7",
+    });
+
+    replies.push(new Response("{}", { status: 503 }));
+    await expect(
+      transcriber.transcribe({ audio: new Uint8Array([1]), mediaType: "audio/mp4" }),
+    ).rejects.toThrow("transcription_unavailable");
   });
 
   it("replays a recorded OpenRouter answer offline with the same request and output digests", async () => {

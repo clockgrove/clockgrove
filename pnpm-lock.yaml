@@ -415,6 +415,9 @@ importers:
       '@openrouter/ai-sdk-provider':
         specifier: 3.1.0
         version: 3.1.0(ai@7.1.4(zod@4.6.7))(zod@4.6.7)
+      '@openrouter/sdk':
+        specifier: 1.5.262
+        version: 1.5.262
       ai:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)
@@ -1419,6 +1422,9 @@ packages:
     peerDependencies:
       ai: ^7.0.0
       zod: 4.6.7
+
+  '@openrouter/sdk@1.5.262':
+    resolution: {integrity: sha512-HRi8WWaQArCDWwwR1JA6JaHeOYQry1jcZgsbGbs3La6Ly6kS+HzRQjaFTGOhnnZI2yFLj7UD3FKfF6hDLi/XOg==}
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
@@ -4307,6 +4313,10 @@ snapshots:
   '@openrouter/ai-sdk-provider@3.1.0(ai@7.1.4(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       ai: 7.1.4(zod@4.6.7)
+      zod: 4.6.7
+
+  '@openrouter/sdk@1.5.262':
+    dependencies:
       zod: 4.6.7
 
   '@opentelemetry/api@1.10.0': {}

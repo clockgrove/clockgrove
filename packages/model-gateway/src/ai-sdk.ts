@@ -2,6 +2,9 @@
 
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { OpenRouterCore } from "@openrouter/sdk/core.js";
+import { sttCreateTranscription } from "@openrouter/sdk/funcs/sttCreateTranscription.js";
+import { HTTPClient } from "@openrouter/sdk/lib/http.js";
 import {
   createGateway,
   Experimental_DecisionRefusalError,
@@ -134,6 +137,10 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
     const apiKey = route.credential === null ? undefined : this.credentials(route.credential);
     if (apiKey === undefined)
       throw new ProviderFailure("credential_missing", null, false, NOTHING_BILLED);
+    // OpenRouter's Decisions API takes no output cap, so it cannot enforce one: a capped call (a
+    // caller pricing its worst case) is refused before any request rather than sent unbounded.
+    if (route.provider === "openrouter" && call.maxOutputTokens !== undefined)
+      throw new ProviderFailure("request_rejected", null, false, NOTHING_BILLED);
     // The request's input bound is checked on the exact body the provider would receive, its
     // `q` key, `criteria` and envelope included, before that body leaves the process.
     let oversized = false;
@@ -210,10 +217,7 @@ export class AiSdkDecisionAdapter implements DecisionAdapter {
         state: call.state,
         questions,
         maxRetries: 0,
-        // OpenRouter's Decisions API takes no output cap.
-        ...(call.maxOutputTokens === undefined || route.provider === "openrouter"
-          ? {}
-          : { maxOutputTokens: call.maxOutputTokens }),
+        ...(call.maxOutputTokens === undefined ? {} : { maxOutputTokens: call.maxOutputTokens }),
         abortSignal: call.signal,
         ...safetyProviderOptions(route.provider, call.safetyIdentifier),
       });
@@ -396,8 +400,8 @@ function reportedCost(metadata: unknown): number | null {
 }
 
 /**
- * Pinned Scribe route through the same gateway credential as decision models. OpenRouter serves
- * no transcription, so under it every call is unavailable without a request.
+ * Pinned Scribe route through the same gateway credential as decision models: Vercel AI Gateway
+ * through the AI SDK, OpenRouter through its own SDK's speech-to-text call.
  */
 export class AiSdkTranscriptionAdapter implements TranscriptionPort {
   constructor(
@@ -409,9 +413,9 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
   async transcribe(
     request: Parameters<TranscriptionPort["transcribe"]>[0],
   ): Promise<AudioTranscription> {
-    if (this.gateway === "openrouter") throw new Error("transcription_unavailable");
     const apiKey = this.credentials(MODEL_GATEWAYS[this.gateway].credential);
     if (hasLocalSpend() || !apiKey) throw new Error("transcription_unavailable");
+    if (this.gateway === "openrouter") return this.throughOpenRouter(apiKey, request);
     const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
     const result = await transcribe({
       model: provider.transcription("elevenlabs/scribe-v2"),
@@ -442,6 +446,61 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
         })),
     };
   }
+
+  /** The same pinned Scribe model through OpenRouter's own SDK, with word timestamps. */
+  private async throughOpenRouter(
+    apiKey: string,
+    request: Parameters<TranscriptionPort["transcribe"]>[0],
+  ): Promise<AudioTranscription> {
+    const client = new OpenRouterCore({
+      apiKey,
+      // Retries belong to the ingestion Workflow, as for the Vercel route.
+      retryConfig: { strategy: "none" },
+      ...(this.fetch ? { httpClient: new HTTPClient({ fetcher: this.fetch }) } : {}),
+    });
+    const result = await sttCreateTranscription(
+      client,
+      {
+        sttRequest: {
+          model: "elevenlabs/scribe-v2",
+          inputAudio: {
+            data: base64(request.audio),
+            format: request.mediaType === "audio/ogg" ? "ogg" : "mp4",
+          },
+          responseFormat: "verbose_json",
+          timestampGranularities: ["word"],
+          diarize: false,
+          ...(request.safetyIdentifier === undefined ? {} : { user: request.safetyIdentifier }),
+        },
+      },
+      // Bound provider waits independently of the Workflow's existing retries.
+      { fetchOptions: { signal: AbortSignal.timeout(240_000) } },
+    ).catch(() => undefined);
+    // SDK errors can include the encoded audio or provider body; Workflow history keeps a code.
+    if (result === undefined || !result.ok) throw new Error("transcription_unavailable");
+    const spoken = (result.value.words ?? []).filter(
+      (word) => word.type !== "audio_event" && word.word.trim().length > 0,
+    );
+    if (result.value.words === undefined || (result.value.text.trim() && spoken.length === 0))
+      throw new Error("transcription_unavailable");
+    return {
+      model: "elevenlabs/scribe-v2",
+      version: "openrouter-sdk-1.5.262",
+      words: spoken.map((word) => ({
+        text: word.word,
+        startMs: Math.floor(word.start * 1000),
+        endMs: Math.ceil(word.end * 1000),
+      })),
+    };
+  }
+}
+
+/** Standard base64 of the audio, in chunks so a long recording never overflows the call stack. */
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
 }
 
 /** Embeddings share the decision gateway credential; callers own cancellation and retries. */

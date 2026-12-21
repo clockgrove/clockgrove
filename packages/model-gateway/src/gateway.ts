@@ -397,8 +397,16 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             : {}),
           costMicrousd: cost,
           reservedMicrousd: reservation.microusd,
-          // A missing credential or an oversized body fails in the adapter before any request is sent.
-          providerCalled: kind !== "credential_missing" && kind !== "input_too_large",
+          // A missing credential, an oversized body or a request the provider could not bound (no
+          // HTTP status) fails in the adapter before any request is sent.
+          providerCalled:
+            kind !== "credential_missing" &&
+            kind !== "input_too_large" &&
+            !(
+              error instanceof ProviderFailure &&
+              error.kind === "request_rejected" &&
+              error.httpStatus === null
+            ),
           inputTokens:
             billing.kind === "none" ? 0 : billing.kind === "usage" ? billing.inputTokens : null,
           outputTokens:
