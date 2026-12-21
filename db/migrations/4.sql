@@ -1,3 +1,14 @@
+CREATE SCHEMA clockgrove_release;
+
+CREATE TABLE clockgrove_release.schema_upgrades (
+    version integer PRIMARY KEY CHECK (version > 0),
+    digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')
+);
+
+CREATE TRIGGER schema_upgrades_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
+    ON clockgrove_release.schema_upgrades FOR EACH STATEMENT
+    EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
 -- Rank visible memories by distance before the per-scope limit (#1753).
 CREATE OR REPLACE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) RETURNS TABLE(source_id text)
     LANGUAGE sql STABLE SECURITY DEFINER

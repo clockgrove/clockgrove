@@ -76,7 +76,12 @@ export async function checkSchemaReleases(root) {
     const file = `${index}.sql`;
     expected.push(file);
     const sql = await readFile(path.join(migrations, file));
-    assert((await parse(sql.toString())).stmts.length, `empty upgrade db/migrations/${file}`);
+    const { stmts } = await parse(sql.toString());
+    assert(stmts.length, `empty upgrade db/migrations/${file}`);
+    assert(
+      !stmts.some(({ stmt }) => stmt.TransactionStmt),
+      `transaction control in db/migrations/${file}`,
+    );
     assert.equal(
       release.upgrade,
       createHash("sha256").update(sql).digest("hex"),

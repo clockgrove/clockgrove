@@ -3395,7 +3395,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: (scope, context) =>
+        guestPerceptions: (scope, context, eventIds) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readGuestPerceptions(
               client,
@@ -3403,6 +3403,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeArtifactStore(env, client),
               scope,
               context,
+              eventIds,
             ),
           ),
         prepare: (input, principalId) =>

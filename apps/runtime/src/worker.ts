@@ -446,6 +446,7 @@ export interface RuntimeOwnerBindings {
     guestPerceptions?(
       scope: RuntimeScope,
       context: TrustedContext,
+      eventIds?: readonly string[],
     ): ReturnType<typeof import("./guest-perceptions.js").readGuestPerceptions>;
     prepare(
       input: WorldCommandInput,
@@ -1566,7 +1567,21 @@ export class RuntimeWorker {
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const { version: _version, ...scope } = decodeObservationRequest(await request.json());
+      let body: unknown = await request.json();
+      let eventIds: string[] | undefined;
+      if (
+        kind === "guestPerceptions" &&
+        typeof body === "object" &&
+        body !== null &&
+        "eventIds" in body
+      ) {
+        const { eventIds: ids, ...rest } = body;
+        if (!Array.isArray(ids) || !ids.length)
+          throw new ContractDecodeError("eventIds", "expected citations");
+        eventIds = ids.map((id) => decodeOpaqueId(id, "EventId", "eventIds"));
+        body = rest;
+      }
+      const { version: _version, ...scope } = decodeObservationRequest(body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...scope, ...metadata };
       const context = await this.authenticator.authorize(
@@ -1579,7 +1594,7 @@ export class RuntimeWorker {
       if (kind !== "look") {
         const read = this.bindings.worldCommands?.[kind];
         if (!read) throw new WorldOwnerUnavailableError();
-        const result = await read(scope, context);
+        const result = await read(scope, context, eventIds);
         note.outcome = "read";
         return jsonResponse(result, 200);
       }

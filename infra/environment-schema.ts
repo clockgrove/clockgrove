@@ -165,7 +165,7 @@ const manifestShape = z.strictObject({
       databaseMinCu: z.number().min(0.25).max(16),
       databaseMaxCu: z.number().min(0.25).max(16),
     }),
-    // Before 1.0, when true a deploy recreates a database that holds another clockgrove schema:
+    // When true a deploy recreates a database that holds another clockgrove schema:
     // for worlds whose data players do not keep (docs/runbooks/database.md).
     disposableData: z.boolean().optional(),
     compatibilityDate: z.iso.date(),

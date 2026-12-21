@@ -241,7 +241,10 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       act: (action) => act(action),
       undo,
       startOver,
-      why: () => [],
+      why: () =>
+        game.view().state.won
+          ? [{ id: treasure.id, cause: done.at(-1)!, event: { kind: "moved", spaceId: home } }]
+          : [],
       hint: () => ({ refusal: { code: "hints-off", reason: "This expedition offers no hints." } }),
       hintCosts: () => [],
       history: () =>

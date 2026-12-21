@@ -4,6 +4,7 @@ import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/e
 import type { JournalPage } from "./journal-inspector.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
   return fromJsonSchema<T>({
@@ -81,5 +82,6 @@ export function worldMcpEvents(
     },
   });
   registerModelEvents(extension, application, credential);
+  registerRuntimeEvents(extension, application, credential);
   return extension;
 }
