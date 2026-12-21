@@ -275,9 +275,24 @@ as null. Show the interpreted AI disclosure, explanation and any new mark grade.
 
 For a free-text action that the client cannot map to a declared use, send
 `visitor.referee` over the authenticated world command route. Include
-`expected.partitionRevision` and a payload with `schemaVersion: 1`, `action`,
-`toolId` and `targetId`. The owner resolves both public names or handles under
-lock and commits the prepared command before reserving spend and calling the model.
+`expected.partitionRevision` and a payload such as
+`{"schemaVersion":1,"action":"Pry the lid off with the knife."}`. The client
+accepts `{ kind: "referee", action }`. Either `toolId` or `targetId` can narrow
+the choices by public name or handle. Supplying both fixes the pair. Otherwise
+the referee can select an offered pair from things the visitor perceives or
+carries, propose a permitted discovery, or decline. The owner checks the exact
+effect and IDs against the original menu and current world before applying it.
+The selected canonical pair stays in private evidence. Irreversible effects
+still require confirmation of the same action and hints.
+
+For local [private games](private-games.md), `world dev --referee-script <file>`
+or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
+action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
+the selected public `toolId` and `targetId`. Missing entries refuse with
+`referee-unavailable`. No model key is needed.
+
+The shared world owner resolves hints under lock and commits the prepared
+command before reserving spend and calling the model.
 Settlement takes the locks again and writes the decision with private evidence
 in the authority decision's inputs. A disabled, unavailable or exhausted route
 refuses the action without a model decision. An exact retry resumes a saved answer

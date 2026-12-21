@@ -6,6 +6,7 @@ import type {
   CommandId,
   EpisodeRecordedPayload,
   EventEnvelope,
+  ObjectId,
   PartitionId,
   RuleFiringId,
   SimTimeMs,
@@ -969,7 +970,7 @@ function visitorRefusal({ code, reason }: { code: string; reason: string }): Wor
 
 function refereeDeathEvents(
   state: WorldState,
-  objectId: PreparedReferee["pair"]["targetId"],
+  objectId: ObjectId,
   commandId: CommandId,
   attribution: AttributionEnvelope,
   behavior: WorldBehaviorPack,
@@ -1481,7 +1482,7 @@ function runKernel(
         visitor: { senses, spaceId, personaId, principalId },
       };
       const refuse = (code: string, reason: string) => visitorRefusal({ code, reason });
-      let targetId: PreparedReferee["pair"]["targetId"];
+      let targetId: ObjectId;
       const confirmed = result.confirmCommandId !== undefined;
       const actHash = () =>
         sha256Hex(
@@ -1536,18 +1537,22 @@ function runKernel(
         if (!visit.decision) {
           const resolve = (operand: string) =>
             resolveVisitorTarget(context.policy, context.current, context.visitor, operand);
-          const tool = resolve(result.referee.toolId);
-          const target = resolve(result.referee.targetId);
-          if (!target.ok && target.code === "group") return refuse(target.code, target.reason);
-          if (!tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
+          const tool = result.referee.toolId ? resolve(result.referee.toolId) : undefined;
+          const target = result.referee.targetId ? resolve(result.referee.targetId) : undefined;
+          if (target && !target.ok && target.code === "group")
+            return refuse(target.code, target.reason);
+          if (tool && !tool.ok && tool.code === "group") return refuse(tool.code, tool.reason);
           if (!visit.referee)
             return refuse("unavailable", "The referee is unavailable for this action.");
-          if (!tool.ok) return refuse(tool.code, tool.reason);
-          if (!target.ok) return refuse(target.code, target.reason);
+          if (tool && !tool.ok) return refuse(tool.code, tool.reason);
+          if (target && !target.ok) return refuse(target.code, target.reason);
           const prepared = prepareVisitorReferee(
             context,
             { alias: visit.referee.alias, action: result.referee.action, callId: eventId },
-            { toolId: tool.objectId, targetId: target.objectId },
+            {
+              ...(tool && { toolId: tool.objectId }),
+              ...(target && { targetId: target.objectId }),
+            },
           );
           if (!prepared.ok)
             return refuse("code" in prepared ? prepared.code : "invalid-input", prepared.reason);
@@ -1562,7 +1567,6 @@ function runKernel(
           if (refused) return { ...refused, referee: settled.evidence };
         }
         const payload = publicVisitorRefereePayload(settled);
-        targetId = prepared.pair.targetId;
         const lifecycle = transition?.killed
           ? refereeDeathEvents(
               settled.state,
@@ -1604,6 +1608,7 @@ function runKernel(
           referee: settled.evidence,
         };
         if (!transition || append.outcome === "rejected") return append;
+        targetId = transition.targetId;
         if (lifecycle.length && perception)
           return {
             ...append,

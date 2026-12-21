@@ -110,6 +110,37 @@ const reply = {
 } as const;
 const eventId = "decision" as EventId;
 
+it("checks a words-only selection against both the offered pairs and current perception", () => {
+  const prepared = prepareVisitorReferee(context, call);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const proposal = { kind: "mark", grade: 1, toolId: "hammer", targetId: "desk" };
+  expect(prepared.request.offers).toEqual([proposal, { ...proposal, grade: 2 }]);
+  const answer = { ...reply, value: { proposal } };
+  const settled = settleVisitorReferee(context, prepared, answer, eventId);
+  expect(settled.evidence.pair).toEqual(pair);
+  expect(settled.effect.transition).toEqual({
+    ...pair,
+    spaceId,
+    condition: { mark: 1, damageEventId: "decision" },
+  });
+  const dark = {
+    ...context,
+    policy: { ...policy, spaces: policy.spaces.map((space) => ({ ...space, dark: true })) },
+  };
+  const invalid = { ...reply, value: { proposal: { ...proposal, targetId: "witness" } } };
+  for (const refusal of [
+    settleVisitorReferee(context, prepared, invalid, eventId),
+    settleVisitorReferee(dark, prepared, answer, eventId),
+  ]) {
+    expect(refusal.state).toBe(state);
+    expect(refusal.outcome).toMatchObject({
+      changed: false,
+      code: "not-offered",
+      reason: "That change was not offered to the referee.",
+    });
+  }
+});
+
 it("checks the original offer and current light before recording a private discovery", () => {
   const reason = "Only in darkness.";
   const hidden: VisitorMap = {

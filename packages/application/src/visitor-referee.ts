@@ -9,7 +9,11 @@ import {
   replayVisitorRefereeStrike,
   type VisitorMap,
   type VisitorObserver,
+  visitorDark,
+  visitorInventory,
+  visitorItem,
   visitorRefereeChoices,
+  visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
@@ -26,6 +30,74 @@ interface Context {
 interface Pair {
   readonly toolId: ObjectId;
   readonly targetId: ObjectId;
+}
+
+function candidates({ policy, current, visitor }: Context) {
+  const lit =
+    visitor.spaceId && !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+  const held = new Set(visitorInventory(current.possessions, visitor.personaId));
+  const known = new Set(
+    visitor.senses.discoveries
+      .filter((d) => d.personaId === visitor.personaId)
+      .map((d) => d.objectId),
+  );
+  const items = new Map(policy.entities.map((item) => [item.id, item]));
+  return current.state.entities.flatMap(({ objectId, spaceId }) => {
+    if (spaceId !== visitor.spaceId || (!lit && !held.has(objectId) && !known.has(objectId)))
+      return [];
+    const item = items.get(objectId);
+    if (!item) return [];
+    const view = visitorItem(policy, visitor, item, !!lit);
+    return view
+      ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
+      : [];
+  });
+}
+
+type Effect = ReturnType<typeof visitorRefereeDiscoveryChoices>["offers"][number];
+type Offer = Effect & Partial<Pair>;
+
+function unpairedMenu(context: Context, hints: Partial<Pair>) {
+  const { policy, current, visitor, lifecycle } = context;
+  const { conditions, offers: discoveries } = visitorRefereeDiscoveryChoices(
+    policy,
+    current,
+    visitor,
+  );
+  const offers: Offer[] = [...discoveries];
+  const items = candidates(context);
+  const tools = items.filter(
+    ({ item, objectId }) =>
+      item.toolUses?.includes("strike") && (!hints.toolId || hints.toolId === objectId),
+  );
+  const targets = items.filter(
+    ({ item, objectId }) =>
+      item.targetUses?.includes("strike") && (!hints.targetId || hints.targetId === objectId),
+  );
+  const objects = new Map<ObjectId, string>();
+  for (const target of targets) {
+    let described = false;
+    for (const tool of tools) {
+      const pair = { toolId: tool.objectId, targetId: target.objectId };
+      const choices = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
+      if (!choices.ok) continue;
+      if (!described) {
+        described = true;
+        for (const fact of choices.conditions)
+          if (fact.thing === "target") conditions.push({ ...fact, thing: target.id });
+      }
+      objects.set(tool.id, tool.description);
+      objects.set(target.id, target.description);
+      for (const effect of choices.offers)
+        if (effect.kind !== "found")
+          offers.push({ ...effect, toolId: tool.id, targetId: target.id });
+    }
+  }
+  return {
+    offers,
+    conditions,
+    objects: Array.from(objects, ([id, description]) => ({ id, description })),
+  };
 }
 
 /** Structural subset of the gateway record. Keep the original receipt in private evidence. */
@@ -57,11 +129,12 @@ type Reply = { readonly record: Receipt } & (
 
 /** The caller resolves visitor-facing handles before passing canonical IDs here. */
 export function prepareVisitorReferee(
-  { policy, current, visitor, lifecycle }: Context,
+  context: Context,
   call: { readonly alias: string; readonly callId: string; readonly action: string },
-  pair?: Pair,
+  hints: Partial<Pair> = {},
 ) {
   const { action, alias, callId } = call;
+  const { policy, current, visitor, lifecycle } = context;
   // Keep the visitor speech bound and PostgreSQL-safe text rules.
   if (
     typeof action !== "string" ||
@@ -71,10 +144,12 @@ export function prepareVisitorReferee(
     !action.isWellFormed()
   )
     return { ok: false, reason: "Describe your action in 1 to 512 characters." } as const;
-  if (!pair) return { ok: false, reason: "Choose a tool and a target within reach." } as const;
-  const { toolId, targetId } = pair;
-  const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
-  if (!eligible.ok) return eligible;
+  if (!visitor.spaceId)
+    return { ok: false, code: "not-joined", reason: "Join as a visitor first." } as const;
+  const { toolId, targetId } = hints;
+  const pair = toolId && targetId ? { toolId, targetId } : undefined;
+  const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
+  if (eligible && !eligible.ok) return eligible;
   const description = (id: ObjectId) => {
     const item = policy.entities.find((item) => item.id === id)!;
     return `${item.name}: ${item.description}`;
@@ -90,15 +165,19 @@ export function prepareVisitorReferee(
       worldId,
       principalId: visitor.principalId,
       personaId: visitor.personaId,
-      spaceId: eligible.spaceId,
-      ...(eligible.conditions.length && {
-        conditions: eligible.conditions,
-        offers: eligible.offers,
-      }),
-      tool: description(toolId),
-      target: description(targetId),
+      spaceId: visitor.spaceId,
+      ...(eligible && pair
+        ? {
+            tool: description(pair.toolId),
+            target: description(pair.targetId),
+            ...(eligible.conditions.length && {
+              conditions: eligible.conditions,
+              offers: eligible.offers,
+            }),
+          }
+        : unpairedMenu(context, hints)),
     },
-    pair: { toolId, targetId },
+    ...(pair && { pair }),
     timelineId,
     partitionId,
     revision,
@@ -115,12 +194,14 @@ export interface RecordedRefereeEffect {
 }
 
 export function settleVisitorReferee(
-  { policy, current, visitor, lifecycle }: Context,
+  context: Context,
   prepared: Prepared,
   reply: Reply,
   eventId: EventId,
 ) {
-  const { request, pair } = prepared;
+  const { policy, current, visitor, lifecycle } = context;
+  const { request } = prepared;
+  let { pair } = prepared;
   const { record } = reply;
   const a = record.attribution;
   if (
@@ -146,7 +227,7 @@ export function settleVisitorReferee(
   )
     throw new TypeError("Visitor referee settlement context does not match the prepared request.");
 
-  const evidence = { action: request.action, pair, receipt: record };
+  const evidence = { action: request.action, ...(pair && { pair }), receipt: record };
   const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
   const unchanged = (reason: string, code?: string) =>
     ({
@@ -164,7 +245,7 @@ export function settleVisitorReferee(
   const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
     const proposal = reply.rejectedProposal;
-    if (reply.code === "invalid_output" && request.conditions && proposal) {
+    if (pair && reply.code === "invalid_output" && request.conditions && proposal) {
       const ruling =
         decideVisitorRefereeFound(policy, current, visitor, proposal) ??
         decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
@@ -173,12 +254,14 @@ export function settleVisitorReferee(
     return unchanged("The referee could not decide this action.", reply.code);
   }
 
-  const { proposal } = reply.value;
+  let { proposal } = reply.value;
   const discovery = decideVisitorRefereeFound(policy, current, visitor, proposal);
   if (discovery) {
     if (!discovery.changed) return unchanged(discovery.reason, discovery.code);
-    const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
-    if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
+    if (pair) {
+      const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
+      if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
+    }
     if (
       !request.offers?.some(
         (offer) =>
@@ -202,9 +285,33 @@ export function settleVisitorReferee(
       },
     } as const;
   }
+  if (!pair) {
+    if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return notOffered();
+    if (proposal.kind === "none") return unchanged("That action has no supported effect here.");
+    if (!("toolId" in proposal) || !("targetId" in proposal) || Array.isArray(proposal))
+      return notOffered();
+    const { toolId, targetId, ...effect } = proposal;
+    const selected = request.offers?.find(
+      (offer: Offer) =>
+        offer.toolId === toolId &&
+        offer.targetId === targetId &&
+        offer.kind === effect.kind &&
+        Object.keys(offer).length === Object.keys(effect).length + 2 &&
+        (offer.kind !== "mark" || ("grade" in effect && effect.grade === offer.grade)),
+    );
+    if (!selected) return notOffered();
+    const items = candidates(context);
+    const tool = items.find((item) => item.id === toolId);
+    const target = items.find((item) => item.id === targetId);
+    if (!tool || !target) return notOffered();
+    pair = { toolId: tool.objectId, targetId: target.objectId };
+    evidence.pair = pair;
+    proposal = effect;
+  }
   const result = decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
   if (!result.changed) return unchanged(result.reason, result.code);
   if (
+    prepared.pair &&
     request.offers &&
     !request.offers.some(
       (offer) =>
