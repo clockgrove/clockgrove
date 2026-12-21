@@ -372,7 +372,7 @@ function caveSession(
  * pack id its own actions take, and the typed actions it would take now.
  */
 function playedScene(
-  game: PrivateGameSession,
+  game: Pick<PrivateGameSession, "read" | "accepts">,
   placeId: (spaceId: string) => string,
 ): PrivateGameScene {
   const { look, inventory, people } = game.read();
@@ -1315,6 +1315,7 @@ export function createPrivateGameWorld(
             });
             return {
               ...visitor,
+              scene: () => playedScene(visitor, placeId),
               act: (input: GameAction) => (input.kind === "referee" ? off() : visitor.act(input)),
               actLive: async (input: GameAction, choose: CaveChooser) =>
                 input.kind === "referee" ? off() : visitor.actLive(input, choose),

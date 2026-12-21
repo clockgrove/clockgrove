@@ -13,6 +13,7 @@ import {
   type PrivateGameDefinition,
   type SharedMember,
 } from "@clockgrove/simulator";
+import { firstMoves } from "../src/first-moves.js";
 import { playerAnswer } from "../src/private-game-view.js";
 import { ACTION_ID, action, feedQuery } from "../src/private-games.js";
 import {
@@ -283,6 +284,7 @@ export function openCaveBoard(options: {
               if (!saved) enrol(gameId, board.members());
               return reply({
                 answer: shown(visitor.read()),
+                ...firstMoves(visitor.scene()),
                 identity: { issuer: token.issuer, subject: token.subject },
               });
             case "answer":
