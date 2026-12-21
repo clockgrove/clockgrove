@@ -230,7 +230,6 @@ export default {
       const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();
       if (
         games &&
-        !env.CAVE_GAMES &&
         pathname === "/mcp" &&
         request.method !== "OPTIONS" &&
         !request.headers.has("authorization")

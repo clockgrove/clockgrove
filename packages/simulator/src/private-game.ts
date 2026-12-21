@@ -30,7 +30,7 @@ import {
   visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
 import type { GameFact, PrivateGameRules } from "@clockgrove/world-pack-sdk";
-import { actionScene, visitedRooms } from "./assists.js";
+import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { caveSessions } from "./cave-game.js";
@@ -285,6 +285,20 @@ export interface PlayableGameSession extends PrivateGameSession {
   ): ReturnType<ReturnType<typeof visitedRooms>["wayBack"]>;
   /** The actions the player could take now. */
   availableActions(): ReturnType<typeof availableActions>;
+  /** The place, exits, things and actions a look shows, each by a public handle. */
+  scene(): PrivateGameScene;
+}
+
+/** What a look shows: a place, exits and things by public handles, and the actions open now. */
+export interface PrivateGameScene {
+  readonly place?: { readonly id: string; readonly name: string; readonly description: string };
+  readonly exits: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+  }[];
+  readonly things: readonly SceneThing[];
+  readonly actions: ReturnType<typeof availableActions>;
 }
 
 /**
@@ -309,6 +323,7 @@ function caveSession(cave: PrivateGameSession): PlayableGameSession {
     referee: () => ({ ok: false, refusal: off }),
     wayBack: () => null,
     availableActions: () => [],
+    scene: () => ({ exits: [], things: [], actions: [] }),
   };
 }
 
