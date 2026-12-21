@@ -116,16 +116,16 @@ Leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
 
-Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
-`sharedGuests: true`. By default every shared tool refuses
+[Visitor policy](../../packages/world-pack-sdk/docs/visitors.md) `sharedGuests: true` enables guest play. Otherwise tools refuse
 "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
+`shared_join {token?}` returns `{token, personaId, look, perceived, howTo, suggestions}` on join or resume.
+Suggestions target the current `placeId`, optional for `shared_look` and `shared_wait`.
 With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
 `shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
 people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
+`shared_retry {token, retry}` accepts that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
 since the last call, unread on `pending` or `refused`.
 

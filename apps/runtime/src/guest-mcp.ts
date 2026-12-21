@@ -219,8 +219,22 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     return Array.isArray(read.perceived) ? read.perceived.map(String) : [];
   }
 
-  async function lookAt(token: string, scope: Fields) {
+  function placeActions(placeId: unknown) {
+    return [
+      { kind: "look", placeId },
+      { kind: "wait", placeId },
+    ];
+  }
+
+  async function lookAt(token: string, scope: Fields, placeId?: string) {
     const seen = await observe("/v1/runtime/visitors/look", token, scope);
+    if (placeId !== undefined && placeId !== seen.spaceId)
+      throw new SharedRefusal({
+        ok: false,
+        status: 422,
+        error: "unknown-id",
+        reason: "That is not your current place.",
+      });
     const exits = list(seen.exits);
     const people = list(seen.people).map(({ id, name }) => ({ id, name }));
     // Only the exits a move would be accepted through now: a visible way may still be closed.
@@ -239,6 +253,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
         { kind: "say" },
         ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
         { kind: "wait" },
+        ...placeActions(seen.spaceId),
       ],
     };
   }
@@ -414,6 +429,9 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
         return {
           token,
           personaId: admitted.personaId,
+          howTo:
+            "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit.",
+          suggestions: placeActions(look.place.id),
           look,
           perceived,
         };
@@ -422,12 +440,19 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
         throw error;
       }
     },
-    async look(token: string) {
+    async look(token: string, placeId?: string) {
       const scope = await scopeOf(token);
-      const seen = await lookAt(token, scope);
+      const seen = await lookAt(token, scope, placeId);
       return { ...seen, perceived: await perceptions(token, scope) };
     },
-    async act(token: string, kind?: string, payload: Fields = {}) {
+    async wait(token: string, placeId?: string) {
+      const scope = await scopeOf(token);
+      const outcome = { status: "waited" };
+      if (placeId === undefined) return observed(token, scope, outcome);
+      const look = await lookAt(token, scope, placeId);
+      return { outcome, look, perceived: await perceptions(token, scope) };
+    },
+    async act(token: string, kind: string, payload: Fields = {}) {
       const scope = await scopeOf(token);
       if (kind === "whisper") {
         const present = ids((await lookAt(token, scope)).people);
@@ -451,9 +476,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
               code: "invalid-speech",
               reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
             }
-          : kind
-            ? await command(token, scope, kind, payload)
-            : { status: "waited" };
+          : await command(token, scope, kind, payload);
       return observed(token, scope, outcome, `visitor.${kind}`, payload);
     },
     /**
@@ -748,7 +771,7 @@ export async function handleGuestMcpRequest(
         " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look and `perceived`: the world's text for what you perceived since your last call.";
       tool(
         "shared_join",
-        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, the first look and `perceived` (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look and `perceived` (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
         { token: text },
         ({ token }) => shared.join(token),
         ["token"],
@@ -756,8 +779,9 @@ export async function handleGuestMcpRequest(
       tool(
         "shared_look",
         "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name), the typed actions accepted now, and `perceived`: what you perceived since your last call.",
-        { token: text },
-        ({ token }) => shared.look(token!),
+        { token: text, placeId: text },
+        ({ token, placeId }) => shared.look(token!, placeId),
+        ["placeId"],
       );
       tool(
         "shared_go",
@@ -777,8 +801,12 @@ export async function handleGuestMcpRequest(
         { token: text, personId: text, text },
         (args) => shared.act(args.token!, "whisper", { personId: args.personId, text: args.text }),
       );
-      tool("shared_wait", `Wait, doing nothing.${after}`, { token: text }, ({ token }) =>
-        shared.act(token!),
+      tool(
+        "shared_wait",
+        `Wait, doing nothing.${after}`,
+        { token: text, placeId: text },
+        ({ token, placeId }) => shared.wait(token!, placeId),
+        ["placeId"],
       );
       tool(
         "shared_retry",
@@ -790,7 +818,7 @@ export async function handleGuestMcpRequest(
     {
       name: "clockgrove-world-guest",
       instructions:
-        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. In your first reply, pass on the howTo and suggestions to the player. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper, shared_wait and shared_retry.",
+        "Play this world as a guest. For private play call start_game once, then pass its gameId and token on every look and act call. For either start_game or shared_join, relay the guidance. In your first reply, pass on the howTo and suggestions to the player. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper, shared_wait and shared_retry. For shared suggestions call shared_<kind> with the token and placeId.",
     },
   );
   const headers = new Headers(response.headers);

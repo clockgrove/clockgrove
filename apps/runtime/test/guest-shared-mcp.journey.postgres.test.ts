@@ -125,6 +125,22 @@ it("lets guests with no account play beside each other in a shared world that al
   const resumed = (await call("shared_join", { token: a.token })).value;
   expect(resumed).toMatchObject({ token: a.token, personaId: a.personaId });
   expect(resumed.perceived).toContain(`${c.personaId} said: Before the resume.`);
+  for (const joined of [a, resumed]) {
+    expect(joined.howTo.trim()).not.toBe("");
+    expect(joined.howTo.trim().split(/\s+/u).length).toBeLessThan(80);
+    expect(joined.suggestions).toEqual([
+      { kind: "look", placeId: "beacon.hall" },
+      { kind: "wait", placeId: "beacon.hall" },
+    ]);
+    for (const suggestion of joined.suggestions) {
+      expect(joined.look.actions).toContainEqual(suggestion);
+      const { kind, placeId } = suggestion;
+      expect(placeId).toBe(joined.look.place.id);
+      const reply = await call(`shared_${kind}`, { token: joined.token, placeId });
+      expect(reply.error).toBe(false);
+      expect((reply.value.look ?? reply.value).place.id).toBe(placeId);
+    }
+  }
   const hall = (await call("shared_look", { token: a.token })).value;
   expect(hall).toMatchObject({
     place: { id: "beacon.hall", name: "Lighthouse hall" },
@@ -200,6 +216,12 @@ it("lets guests with no account play beside each other in a shared world that al
     },
     look: { place: { id: "beacon.gallery", name: "Chart gallery" }, people: [] },
   });
+  for (const { kind, placeId } of a.suggestions) {
+    expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
+      error: true,
+      value: { status: 422, error: "unknown-id" },
+    });
+  }
   expect((await call("shared_look", { token: b.token })).value.people).toEqual([
     { id: c.personaId, name: expect.stringMatching(/^Guest /u) },
   ]);
