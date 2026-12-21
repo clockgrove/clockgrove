@@ -2,36 +2,42 @@
 
 PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes, snapshots and artifact references are never authorities.
 
-## Schema changes before 1.0
+## Schema changes and upgrades
 
-The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
+[`db/schema/`](../../db/schema) is the baseline that creates a fresh database, one file per area; an object depending on a later area goes there. Deployed databases upgrade in place ([ADR](../adr/clockgrove-adr-schema-upgrades.md)); only `staging` (and environments marked disposable, #1747) recreates.
 
-Before 1.0, edit the owning baseline file; recreate deployed databases. A `staging` deploy does it itself; others refuse. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
+A schema change edits the owning baseline file (a new column goes last in its `CREATE TABLE`: column order is compared) and adds the next forward-only upgrade, `db/upgrades/NNNN-slug.sql`, numbered from `0001` without gaps (`db/upgrades/README.md`). An upgrade runs as `clockgrove_migrator`, data changes included, in its own transaction unless its first line is `-- clockgrove:upgrade no-transaction`.
+
+A schema's version counts its upgrades. `db/released/` holds the last release's baseline (`schema.sql`), versions and upgrade digests (`release.json`); `pnpm db:release-schema` rewrites it ([release](release.md)).
+
+`pnpm check` refuses a bad upgrade name or gap, an edited or missing released upgrade, a baseline change without an upgrade, and released versions out of order or above this build's. `pnpm run test:db` applies the pending upgrades to the released schema and compares its `pg_dump --schema-only` and clockgrove roles with a fresh baseline's: tables, columns, types, constraints, indexes, functions, triggers, policies, roles and grants.
+
+The migrator-only ledger `clockgrove_schema.upgrades` holds a `baseline` row at the creating version, then a `(version, file, sha256)` row per upgrade; the highest `version` is the database's.
 
 ## Local prerequisites and isolation
 
 Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+, or commands stop saying how to install it.
 
-The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, falling back to `pg_config --bindir` or PGDG's Debian/Ubuntu directory `/usr/lib/postgresql/18/bin`. Every executable must report PostgreSQL 18.
+The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump` and `pg_restore` on `PATH`, else in `pg_config --bindir` or `/usr/lib/postgresql/18/bin` (PGDG). Each must report PostgreSQL 18.
 
 `scripts/ci/toolchain.sh` sets up the toolchain:
 
 - It installs `postgresql-18`, `postgresql-client-18` and `postgresql-server-dev-18` without a fixed package version from PGDG's signed Ubuntu 26.04 repository. CI skips `postgresql-server-dev-18` when it reuses a verified pgvector build.
 - It builds [pgvector 1.0.0](https://github.com/pgvector/pgvector/tree/v1.0.0) from commit `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc`. It verifies the archive's SHA-256 (`da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247`) and `vector.control` before `make`.
-- It records the commit, source digest and installed `vector.so` digest, so a later run verifies the build instead of rebuilding it.
+- It records the commit and the source and `vector.so` digests, so a later run verifies the build rather than rebuilding.
 
-`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster below the OS temporary directory on a free port, and on success or failure stop it and remove only its root. They never contact a pre-existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
+`pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster under the OS temporary directory on a free port, and always stop it and remove only its root. They contact no pre-existing, Docker or cloud database and drop an inherited `PGPASSWORD`.
 
 ### One shared server per test run
 
 A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every `test:*` script on that config) starts one cluster in its global setup (`packages/testkit/src/postgres.mjs`). It applies the baseline once as database `clockgrove_baseline` and passes the address to workers in `CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
 
-- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` on the copy returns at once; a second call is refused. The fixture's `database` and `environment.PGDATABASE` name the copy. No test names a fixed database on the shared server.
+- **its own database**, `clockgrove_<pid>_<n>`, a `CREATE DATABASE … TEMPLATE` copy dropped with every `clockgrove_<pid>_<n>_…` database when the call ends. `applyMigrations` claims it at once; a second call is refused. The fixture's `database` and `environment.PGDATABASE` name it; no test names a fixed database.
 - **a template of its own state**, when it passes `template: { name, build }`. The first caller to create `clockgrove_template_<digest>_build` builds it and renames it `clockgrove_template_<digest>`; later callers wait for that name and copy it. The native harness keeps one per pack.
 
-Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs. A write transaction open in another file holds back `pg_snapshot_xmin` in every copy, so tests wait on activation events with `expect.poll`.
+Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and transaction IDs are shared. A write open in another file holds back `pg_snapshot_xmin` in every copy, so tests await activation events with `expect.poll`.
 
-A file that stops or restarts the server, changes or counts roles' sessions, reads `pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")` at its top level and gets databases from its own cluster, as does every call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` and builds its own cluster.
+A file that stops the server, changes or counts roles' sessions, reads `pg_locks` by relation or names databases calls `needsOwnDatabaseServer("<why>")` at top level and gets its own cluster, as does a call passing server `settings` or outside such a run (plain Node scripts, long-run and load-curve configs). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` and builds its own cluster.
 
 The shared cluster allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off.
 
@@ -49,7 +55,7 @@ The shared cluster allows 500 connections and runs with `fsync`, `synchronous_co
 | Authentication | Trust, on that socket only | `--auth-host=scram-sha-256`, `--auth-local=reject` |
 | Why | Default | Sandboxes refuse every `AF_UNIX` socket with `EPERM` (owner decision, 2026-11-07) |
 
-In `loopback` mode each run draws a fresh 256-bit password. The admin password reaches `initdb` through a `0600` file deleted when `initdb` returns. Each login role gets it as a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It is handed out only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
+In `loopback` mode each run draws a fresh 256-bit password. `initdb` reads it from a `0600` file deleted afterwards; login roles get a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It travels only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
 
 ## Schema ownership and roles
 
@@ -64,13 +70,15 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
-`applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema:
+`applyMigrations(tools, environment, options)` in `scripts/database/lib.mjs`:
 
-1. checks pgvector’s version and rejects existing `clockgrove` schemas;
-2. creates the `vector` extension as the admin and verifies its installed version;
-3. applies every `db/schema/*.sql` file in name order in one `psql` transaction as `clockgrove_migrator`. Failures roll back everything.
+1. checks locale and pgvector, and creates `vector` as the admin;
+2. without a `clockgrove` schema, applies `db/schema/*.sql` in name order and the ledger's baseline row in one transaction as `clockgrove_migrator` (`created`), or claims a shared-server copy;
+3. returns `unchanged` when the ledger matches this build;
+4. from an older released version with matching digests, applies the pending upgrades in order in one `psql` session, each checking and extending the ledger under lock (`upgraded`). A failure stops there; earlier upgrades stay;
+5. otherwise refuses, naming the version found (newer, unreleased or unknown). `staging` (`recreateOtherSchema`) drops every `clockgrove` schema and recreates.
 
-`pnpm db:migrate` (`scripts/database/migrate.mjs`, also used by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` all go through it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
+`pnpm db:migrate` (`scripts/database/migrate.mjs`, also run by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` use it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
 
 Query-facing tables are declared in `packages/persistence/src/schema.ts`. The SQL baseline owns extensions, constraints, triggers, grants and RLS.
 
@@ -78,7 +86,7 @@ On Neon only `clockgrove_migrator` is an API role; the deploy creates the restri
 
 ### Text search locale
 
-Text search depends on the database's locale, so every engine-created or restored database gets production's: Neon's PostgreSQL 18 builtin `C.UTF-8` (`databaseCreateOptions`, `scripts/database/lib.mjs`). The in-page host splits alike; `applyMigrations` refuses another.
+Text search depends on locale, so every engine-created or restored database gets production's: Neon's PostgreSQL 18 builtin `C.UTF-8` (`databaseCreateOptions`). The in-page host splits alike; `applyMigrations` refuses another.
 
 ### Authentication and World participation
 
@@ -91,9 +99,9 @@ The engine stores no sign-in, session or credential; it verifies tokens from the
 
 ### Connections
 
-The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
+The Hyperdrive adapter uses `pg` 8.23.1, one connection per operation, closed in `finally` after rolling back unfinished transactions. A connection error during cleanup fails the operation.
 
-Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Canonical state and journal reads skip it: a later termination only causes a retry.
+Closing a connection can hide an unread server termination: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) then run `SELECT 1` on the same connection; a termination fails it and refuses the read (SQLSTATE 08006 without a server error). Canonical state and journal reads skip it: a later termination only causes a retry.
 
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
 
@@ -110,7 +118,7 @@ SELECT set_config('app.tenant_id', :tenant_id, true),
 COMMIT;
 ```
 
-The privacy value is `{"version":1,"allowedCategories":[...]}`. Categories are exactly `public_scene`, `private_cognition`, `conversation`, `credential` and `operator_evidence`. It is a set, not an ordering. Duplicate or unknown categories fail closed. Privacy never grants tenant, world, timeline, actor, session or principal authority. No session-level `SET` is used.
+The privacy value is `{"version":1,"allowedCategories":[...]}`. Categories are exactly `public_scene`, `private_cognition`, `conversation`, `credential` and `operator_evidence`, a set, not an ordering; duplicates or unknowns fail closed. Privacy never grants tenant, world, timeline, actor, session or principal authority. No session-level `SET` is used.
 
 RLS is enabled and forced on every runtime tenant-owned table. Policies require tenant and principal membership; privacy-bearing rows also require the category.
 
@@ -123,7 +131,7 @@ RLS is enabled and forced on every runtime tenant-owned table. Policies require 
 - tables the runtime cannot touch (`world_memberships`, `inspector_accesses`, `runtime_operator_actions`, `clockgrove_management.*`) and the `clockgrove_birth` tables refuse cross-tenant access;
 - `record_inspector_access`, `record_runtime_operator_action` and `repair_world_reaction_publication` take tenant and principal only from the installed context.
 
-The suite's `attack_surface` list must cover every RLS table in `clockgrove`, `clockgrove_management` and `clockgrove_birth`; a completeness check names any table missing. `test:db` also proves the suite fails on an extra unexercised RLS table. **A new RLS table needs** a row in `attack_surface`, fixture rows in `seed.sql` and `hostile-fixture.sql`, and its attacks in `authorization.sql`.
+The suite's `attack_surface` must list every RLS table in `clockgrove`, `clockgrove_management` and `clockgrove_birth`; a completeness check names any missing, and `test:db` proves it fails on an unexercised one. **A new RLS table needs** a row in `attack_surface`, fixture rows in `seed.sql` and `hostile-fixture.sql`, and its attacks in `authorization.sql`.
 
 `tests/database/journal-immutability.sql` proves the receipt rules for the admin, migrator and runtime roles. `apps/runtime/test/journal-isolation.postgres.test.ts` proves no authority or rows leak between transactions on one connection.
 
@@ -134,7 +142,7 @@ Concurrent transactions on one `PostgreSqlClient` mix authorization settings.
 - Use one client per request (`withHyperdrivePostgreSqlClient`).
 - Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions with `ConcurrentClientTransactionError` before SQL. Never send `BEGIN` directly.
 
-Live owners call `configureReferee` per world (default off). Before inference, `reserveRefereeModelCall` permanently debits the gateway ceiling in microdollars from `referee_budgets`. Reconfiguration preserves cumulative spend.
+Live owners call `configureReferee` per world (default off). Before inference, `reserveRefereeModelCall` permanently debits the gateway ceiling (microdollars) from `referee_budgets`; reconfiguring keeps the spend.
 
 ## Journal tables
 
@@ -159,7 +167,7 @@ Lock order: heads before `partition_states`; fence state only through `clockgrov
 
 [`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs` (also in `pnpm run test:db`).
 
-To add a lookup, extract its production SQL and seed representative rows. Explain with `EXPLAIN (FORMAT JSON)` as `clockgrove_runtime`, RLS on, transaction-local context; assert literal node type, index name and index condition, never costs/timing. Mutate the predicate to verify diagnostics name the lookup, expected index and actual plan. Dispatch selection omits only `FOR UPDATE`: runtime lacks UPDATE; production locks inside SECURITY DEFINER. No grants change.
+To add a lookup, seed representative rows and run its production SQL under `EXPLAIN (FORMAT JSON)` as `clockgrove_runtime` with RLS and transaction-local context. Assert node type, index name and index condition, never costs. Mutate the predicate to check the diagnostics. Dispatch selection omits only `FOR UPDATE` (production locks inside SECURITY DEFINER).
 
 ### Private cognition records
 
@@ -168,7 +176,7 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 - `clockgrove.partition_cognition` (one row per partition) and `clockgrove.snapshot_cognition` (one per snapshot) are `private_cognition` rows under forced RLS, `SELECT` and `INSERT` only.
 - A `partition_cognition` row names the session principal, command and an allowing authority decision recorded by the same transaction (check `partition_cognition_writer_recorded`). A `snapshot_cognition` row is written by its snapshot's transaction. Both policies compare the cited row's `xmin` with the current transaction.
 - A snapshot's record goes with its snapshot through a cascading foreign key.
-- A partition state that still embeds cognition is moved out at its next command and is not snapshotted (the sweep counts it `legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
+- Cognition still embedded in a partition state moves out at its next command; until then it is not snapshotted (`legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
 - `clockgrove.decision_cognition_reads` holds one `private_cognition` row per committed routine decision that read a belief or memory, with the same RLS, grants and immutability. Replay reads none of it.
 
 `inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered and recorded with reason `withheld`.
@@ -186,11 +194,11 @@ The adapter is `PostgreSqlDispatchStore`; `apps/runtime/test/dispatch-claims.pos
 
 ### World-reactions consumption and recovery
 
-Publication `status = delivered` means the Queue accepted the message. A non-null `event_dispatches.consumed_at` means a consumer verified and committed the batch, as the world's `system:world:<world_id>` principal (`consumed_principal_id`).
+`status = delivered` means the Queue accepted the message; a non-null `event_dispatches.consumed_at` means a consumer verified and committed the batch as the world's `system:world:<world_id>` principal (`consumed_principal_id`).
 
 - `PostgreSqlDispatchStore.consumeWorldReaction` calls `consume_world_reaction` (`db/schema/07_actors.sql`). It checks the envelope against the committed events, records one disposition, and returns `duplicate` on redelivery or `invalid` for inconsistent input. Database errors propagate for transport retry.
 - `due_world_reaction_principals` lets scheduled reconciliation find due work after a lost hint. Autonomous claims and settles require the principal's world to match the dispatch's.
-- When `status` and `consumed_at` disagree, `consumed_at` wins. Only `failed` rows with `consumed_at IS NULL` need republication.
+- `consumed_at` overrides `status`; only `failed`, unconsumed rows need republication.
 - Operators recover dispatches through the runtime's operator actions, not a database role ([runtime.md](runtime.md#world-reactions-queue-lifecycle)). Do not log payloads.
 - `repair_world_reaction_publication(world, timeline, space, message)` returns a `failed`, unconsumed row to `pending`, due now; `attempts` keeps counting. It writes its audit row in the same transaction.
 - `clockgrove.runtime_operator_actions` audits every repair and replay, written only through `record_runtime_operator_action` (300 rows per principal per tenant an hour, retired after 90 days).
@@ -202,7 +210,7 @@ Dispatches are not retired; retiring them first requires that Queue and DLQ rede
 
 `observable_world_readiness(tenant, world, timeline, space)` (`db/schema/01_tenancy.sql`) answers `ready`, `provisioning`, `failed` or nothing, keyed on `app.principal_id`.
 
-`clockgrove.snapshot_due_partitions(compatibility, interval, limit)` (`db/schema/04_partitions.sql`) feeds the snapshot sweep. It returns ready partitions with no open continuation and no snapshot under the current compatibility and pack hash, or a head at least `interval` events past it, least recently attempted first. Its only write is `partition_states.snapshot_attempted_at`.
+`clockgrove.snapshot_due_partitions(compatibility, interval, limit)` (`db/schema/04_partitions.sql`) feeds the snapshot sweep. It returns ready partitions without an open continuation whose head is `interval` events past their snapshot under the current compatibility and pack hash, or have none, least recently attempted first. It writes only `partition_states.snapshot_attempted_at`.
 
 ## Artifact store
 
@@ -265,10 +273,10 @@ All tables force RLS. See `db/retention.json` for bounds and linked protocols fo
 The target cluster’s transaction counter must exceed all stored event and cursor transaction IDs. Otherwise restored cursors skip new events.
 
 - PITR, branches, physical replicas and `pg_upgrade` preserve the counter. Same-cluster logical restores are safe.
-- For logical restores (`pg_dump`, `pg_restore`, logical replication) into a lagging cluster, COPY fails on the first `*_not_ahead` violation. The restore exits nonzero.
+- A logical restore (`pg_dump`, `pg_restore`, logical replication) into a lagging cluster fails at COPY on the first `*_not_ahead` violation.
 - **Rebase before dumping.** Stop the runtime. As migrator or administrator, run `SELECT clockgrove.rebase_activation_order();` on the source in a read committed transaction. Then dump and restore.
-- The repair locks all three tables and temporarily disables the member cursor monotonicity guard. Per timeline, it renumbers event transactions, activation cursors and member-feed checkpoints together, preserving each cursor’s read set, member identity and simulated time.
-- **Only a dump left:** restore it into a disposable cluster whose counter is ahead (stopped, `pg_resetwal --epoch=<above the dump's>`; an ID's epoch is its value divided by 2^32). Rebase there, dump again and restore that.
+- The repair locks all three tables, briefly disables the member cursor monotonicity guard, and per timeline renumbers event transactions, activation cursors and member-feed checkpoints together, preserving each cursor's read set, member identity and simulated time.
+- **Only a dump left:** restore it into a disposable cluster advanced past it (stopped, `pg_resetwal --epoch=<above the dump's>`; epoch = ID / 2^32), rebase, dump and restore that.
 - **A rebased dump is still refused** when the target's counter is below a timeline's number of distinct cursors. Run that many short transactions on the target first (`SELECT pg_current_xact_id();` each) and retry.
 
 ## Snapshots
@@ -300,7 +308,7 @@ The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.me
 
 `partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with clock changes only.
 
-Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
+A definer trigger gives every world one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
 
 ## Fixtures and exact commands
 
@@ -310,20 +318,20 @@ From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts
 
 | Command | Proves |
 | --- | --- |
-| `pnpm run test:db` | RLS, roles, receipt immutability, atomic append, concurrency, retry, fault injection, decisions and the runtime gateway over PostgreSQL |
+| `pnpm run test:db` | RLS, roles, receipt immutability, atomic append, concurrency, retry, fault injection, decisions, the runtime gateway and upgrade equivalence |
 | `pnpm run test:replay` | The accepted goldens and deterministic state evidence |
-| `pnpm run db:verify` | Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
+| `pnpm run db:verify` | The schema on an empty database and with the fixture: pgvector, tables, roles, grants, forced RLS, triggers, named CHECKs, cosine behavior |
 
 ## Owned local backup/restore integrity
 
-The disposable cluster runs one custom-format `pg_dump`/`pg_restore` roundtrip into `<database>_restore`. Cluster-global roles are verified first, since dumps cannot recreate them. Every canonical row is compared exactly, including command and event bytes, hashes, receipts, heads and dispatch counts. Schema ownership, runtime isolation, forced RLS on every `clockgrove` table with `tenant_id`, and pgvector are checked. Dumps stay private below the cluster root and are removed in `finally`.
+The disposable cluster runs one custom-format `pg_dump`/`pg_restore` roundtrip into `<database>_restore`, after verifying cluster-global roles, which dumps cannot recreate. Every canonical row is compared exactly, then ownership, runtime isolation, forced RLS and pgvector. Dumps stay below the cluster root and are removed in `finally`.
 
 ## Native Workers fixture transport
 
 Only the active fixture from `withDisposableDatabase` exposes `withLoopbackTransport`.
 
-- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes bytes to the fixture's abstract socket; `reuseSessions` reuses reset sessions ([ADR](../adr/clockgrove-adr-test-session-reuse.md)). It allows 16 connections, each idle at most 35 s (above the 30 s kernel bound), closing before the server stops.
-- **`loopback` mode:** no bridge. The callback gets PostgreSQL's own port, and the harness puts the run's password in its URLs; `max_connections` bounds connections.
+- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes bytes to the fixture's abstract socket; `reuseSessions` reuses reset sessions ([ADR](../adr/clockgrove-adr-test-session-reuse.md)). It allows 16 connections, idle at most 35 s (over the 30 s kernel bound), closed before the server stops.
+- **`loopback` mode:** no bridge; the callback gets PostgreSQL's port and the run's password, bounded by `max_connections`.
 
 Database subprocesses share the process-group runner in `scripts/lib/subprocess.mjs`:
 
@@ -334,13 +342,13 @@ Database subprocesses share the process-group runner in `scripts/lib/subprocess.
 | Cleanup after cancellation | 12 s |
 | CI command deadline | 30 minutes, then 30 s for cooperative cleanup |
 
-If the postmaster cannot be confirmed stopped, its directory is kept and the operation fails; files under a possibly live server are never deleted. A timeout never counts as passing evidence.
+A postmaster not confirmed stopped keeps its directory and fails the operation. A timeout never passes.
 
 ## Deploying a kernel registry change
 
-A snapshot records the kernel registry hash it was written under, and `requireSnapshotCompatibility` refuses any other. So a registry change (a command or event version added or retired) makes every existing snapshot and exported replay bundle unusable. Re-export replay bundles after the deploy (`exportReplayBundle`).
+A snapshot records its kernel registry hash, and `requireSnapshotCompatibility` refuses any other, so a registry change (a command or event version added or retired) voids every snapshot and exported replay bundle. Re-export replay bundles after the deploy (`exportReplayBundle`).
 
-The new runtime silently skips old snapshots (`isSnapshotCompatible`), and `snapshot_due_partitions` makes every partition due. The scheduled sweep ([runtime.md](runtime.md#scheduled-snapshots-and-verification-replay)) then snapshots up to four partitions every 5 minutes, least recently attempted first, each after an exact verification replay. A partition with an old snapshot gets its new one once its head moves past it. Each partition's first verification replay runs from birth (`replay_events_per_second`, label `birth`). The new snapshot gets a new artifact, since its ID carries the compatibility hash.
+The new runtime skips old snapshots (`isSnapshotCompatible`) and every partition becomes due. The [scheduled sweep](runtime.md#scheduled-snapshots-and-verification-replay) snapshots up to four every 5 minutes, least recently attempted first, each after a verification replay from birth (`replay_events_per_second`, label `birth`). New snapshots get new artifacts: the ID carries the compatibility hash.
 
 ## MCP secret provider prerequisite
 

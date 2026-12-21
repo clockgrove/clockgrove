@@ -4,7 +4,7 @@ Tool pins are in the [development reference](development.md#tools).
 
 ## Validation
 
-`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers temporarily, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs every Wrangler configuration, `--world`'s (default fixture).
+`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks `infra/environment-schema.ts`, runs the infrastructure tests, temporarily installs the pinned providers, runs `tofu fmt -check` and backendless `tofu validate`, and dry-runs `--world`'s (default fixture) Wrangler configurations.
 
 - Providers come from the mirror `scripts/ci/toolchain.sh opentofu-providers` fills, else from the OpenTofu registry. `tofu init -lockfile=readonly` refuses any hash not in `infra/opentofu/.terraform.lock.hcl`.
 - Every Wrangler configuration enables `nodejs_compat` for the `pg` driver.
@@ -24,7 +24,7 @@ OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, thre
 
 A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
-The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
+Publication adds the `HYPERDRIVE` binding; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
 ## Environments
 
@@ -34,7 +34,7 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | `development` | `clockgrove-clockgrove-test-world--development--*` resources; the fixture world's development deployment. |
 | `staging` | `clockgrove-clockgrove-test-world--staging--*` resources; the validation deployment of release candidates. |
 
-Clockgrove has no deployment of its own. A world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) deploys into its developer's accounts: `pnpm world:deploy --world <dir> --environment <name>` deploys the pin's qualified candidate, provisions the world's pack and reports where it is served; `--plan` needs no account. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
+Clockgrove has no deployment of its own. A world (pack, `CLOCKGROVE_COMMIT` pin, `deploy/` inputs) deploys into its developer's accounts: `pnpm world:deploy --world <dir> --environment <name>` deploys the pin's qualified candidate, provisions the world's pack and reports where it is served; `--plan` needs no account. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
 
 ## Deploying a world
 
@@ -46,7 +46,7 @@ with: { world: ., environment: staging, candidate: <CLOCKGROVE_COMMIT>, quality_
 secrets: inherit
 ```
 
-A caller's workflow token cannot read Clockgrove's runs: the world repository's secret `CLOCKGROVE_EVIDENCE_TOKEN`, reading `clockgrove/clockgrove`'s Actions runs and artifacts, fetches the candidate's evidence. It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A direct `pnpm world:deploy` by a credential holder is the intended path; to require approval, keep the environment's cloud and state credentials only in its approval-guarded GitHub environment.
+A caller's workflow token cannot read Clockgrove's runs, so the world repository's secret `CLOCKGROVE_EVIDENCE_TOKEN` (read access to `clockgrove/clockgrove`'s Actions runs and artifacts) fetches the candidate's evidence. It deploys only a qualified candidate (`scripts/ci/world-release.mjs`) and uploads an evidence record naming the world `id`, pack version and Clockgrove commit. A credential holder's direct `pnpm world:deploy` is the intended path; to require approval, keep the environment's cloud and state credentials only in its guarded GitHub environment.
 
 **Guarded release** (`release.yml`) is the fixture world's caller, dispatched by hand with `environment`, `candidate` (the fixture's pin), `quality_run_id` and `artifact_id`. Clockgrove has no `production` deployment.
 
@@ -81,7 +81,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 - Never write a value into the examples, `.env` or `infra/wrangler/.dev.vars`. Wrangler reads that file only for local `wrangler dev` and `wrangler types`.
 - A hosted Worker gets its secrets from the operator's secret manager, e.g. `wrangler secret put <NAME> --config <world>/deploy/wrangler/<environment>.json`.
-- Never reuse hosted secrets elsewhere. Rotate through the owning consumer, dual-key and reviewed.
+- Never reuse hosted secrets. Rotate through the owning consumer, dual-key and reviewed.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
 ## Planning and cloud tests
@@ -97,10 +97,10 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 Follow these steps in order.
 
-1. **GitHub billing.** Keep a valid payment method on the organization. A billing lock refuses every Actions job. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
+1. **GitHub billing.** Keep a valid payment method on the organization, or every Actions job is refused. Leave `QUALITY_RUNNER` at `ubuntu-26.04` unless you choose a paid runner.
 2. **Cloudflare account and zone.** Put the IDs in `safeIds` and the domains in the world's `deploy/environments/<environment>.json`. The zone may be [shared](#putting-a-world-in-a-zone-you-already-use).
 3. **Cloudflare Zero Trust.** Choose a team name and plan in the dashboard (Free suffices).
-3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`). Wrangler in CI will not publish a Worker with Workflows without one.
+3a. **workers.dev subdomain.** Register the account's `*.workers.dev` subdomain once (`https://dash.cloudflare.com/<account ID>/workers/onboarding`); without it CI's Wrangler cannot publish Workflows.
 3b. **Runtime host.** Use a first-level name, such as `staging.example.org`. Free Universal SSL skips deeper names.
 4. **Cloudflare API token** (`CLOUDFLARE_API_TOKEN`), with exactly these permissions:
 
@@ -118,13 +118,13 @@ Follow these steps in order.
    | Zone | Workers Routes: Edit | The hostname's Worker route |
    | Zone | Zone WAF: Edit | Removing a world's old zone rulesets (redeploy, retirement) |
 
-   A deploy, a redeploy and a retirement use every row but Zone WAF: Edit and Workers Observability: Read; without the latter the cloud check cannot attach the Worker's logs to a server failure. Zone WAF: Edit only deletes a world's old zone rulesets on a redeploy or retirement. A ruleset holding a rule the engine did not write (its own match only the world's host, or a Free zone's `/v1/*`) is refused: move that rule out first.
+   Deploys and retirements need every row; Workers Observability: Read only lets the cloud check attach Worker logs to a server failure. Zone WAF: Edit only deletes old zone rulesets; one holding a rule the engine did not write (its own match only the world's host, or a Free zone's `/v1/*`) is refused: move that rule out first.
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
-7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
+7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. Delete the unread variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY`.
 8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** (or the world repository's caller) with `environment`, `candidate`, `quality_run_id` and `artifact_id`. Approve the waiting job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
@@ -140,7 +140,8 @@ The deploy prints the cause, never secrets:
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` recreates it, logging `staging database recreated: …` ([database runbook](database.md)) | Delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
+| `database migrations` fails with `the database holds clockgrove schema version <n>, newer than this release's <m>; …` | A later release upgraded it | Deploy that or a later release |
+| `database migrations` fails with `… version <n>, which no release shipped; …` or `… an unknown clockgrove schema (<found>); …` | An unreleased build or another baseline; `staging` recreates it, logging `staging database recreated: …` | Restore a released version (Neon point-in-time restore) or delete the Neon database (losing data), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
@@ -176,14 +177,14 @@ Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispat
 
 ## Protected deployment and recovery
 
-- The deploy's admission job reads the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); every environment needs exactly one required-reviewers rule; a missing or undeclared environment fails. That reviewer is the gate; no repository variable enables deploys.
+- The deploy's admission job reads the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); it must be declared and have exactly one required-reviewers rule. That reviewer is the only gate.
 - The caller calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only its secrets.
 - A deploy starts only when dispatched; a cut candidate deploys nothing by itself.
 - Deploys serialize per environment and are never cancelled.
 
 ### Staging sign-off
 
-The environment's required reviewer approves the waiting job; the deploy first verifies the candidate's Quality evidence. It binds only the hosted run: a credential holder deploys with `pnpm world:deploy`, OpenTofu or Wrangler regardless ([Deploying a world](#deploying-a-world)).
+The environment's required reviewer approves the waiting job, after the deploy verifies the candidate's Quality evidence. It binds only the hosted run: a credential holder can still use `pnpm world:deploy`, OpenTofu or Wrangler ([Deploying a world](#deploying-a-world)).
 
 ### Runner
 
@@ -191,7 +192,7 @@ The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM: 45-minute timeout, n
 
 ### OpenTofu state
 
-Hosted environments keep state in R2 (S3-compatible backend) at `<world>/<environment>/terraform.tfstate`, endpoint `https://<cloudflareAccountId>.r2.cloudflarestorage.com`. An R2 conditional-write lock object stops concurrent runs. State has no OpenTofu encryption; R2 encrypts at rest and only the bucket-scoped token reaches it.
+Hosted environments keep state in R2 (S3 backend) at `<world>/<environment>/terraform.tfstate`, endpoint `https://<cloudflareAccountId>.r2.cloudflarestorage.com`, locked by a conditional-write object. R2 encrypts it at rest; only the bucket-scoped token reaches it.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -239,11 +240,11 @@ pnpm infra:state backups staging --world worlds/fixture
 pnpm infra:state restore staging <key> --replace --world worlds/fixture
 ```
 
-Resources a later failed apply created are not in the backup; `tofu import` each into the bucket's state before deploying. Never delete a resource to get past the refusal.
+`tofu import` each resource a later failed apply created into the bucket's state before deploying. Never delete a resource to get past the refusal.
 
 #### Held lock
 
-An interrupted run leaves `<world>/<environment>/terraform.tfstate.tflock`. The deploy and `infra:plan` refuse with its holder, age and ID. Nothing clears it automatically.
+An interrupted run leaves `<world>/<environment>/terraform.tfstate.tflock`; the deploy and `infra:plan` refuse, naming its holder, age and ID. Nothing clears it automatically.
 
 Clear it only when nothing (deploy, `infra:plan`, `test:cloud`) runs against that environment: `pnpm infra:state unlock staging <lock ID> --world worlds/fixture`. Handle resources an interrupted apply created as under [Lost state](#lost-state).
 
@@ -257,13 +258,13 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 
 #### Database and publication timeouts
 
-A timeout here leaves the deployment `unknown`; the remote operation may have completed. Before dispatching again:
+A timeout here leaves the deployment `unknown`; the operation may have completed. Before dispatching again:
 
 - **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
-- **`database migrations`:** check for a surviving session. Outside `staging`, if the `clockgrove` schema exists, recreate the database as above.
+- **`database migrations`:** check for a surviving session and the version reached (`clockgrove_schema.upgrades`).
 - **`Wrangler Worker publication`:** check whether the version with the release's secret bindings was uploaded or activated. Routing has not run.
 
-Migration, apply or publication failures yield `unknown`. Failed migrations preserve the schema. Read the first error.
+Migration, apply or publication failures yield `unknown`; read the first error.
 
 ### Database roles
 
@@ -276,13 +277,13 @@ After provisioning, deployment waits up to 180 seconds for Neon. `clockgrove_mig
 3. It sets passwords from `random_password.database["<key>"]`. Only fixture staging enables `clockgrove_mcp_secrets` (`mcpSecrets`) and creates `clockgrove_research_executor` (`researchExecutor`) logins.
 4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
-Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
+Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs (`pnpm run test:db`). They leak only under non-default `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`.
 
 After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Only fixture staging’s world Worker receives verified direct connections `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
 
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
 
-**Restricted roles** have no `neon_role`. Deployment rejects state containing one. `pnpm infra:state restore` rejects such backups when a corresponding generated password exists elsewhere.
+**Restricted roles** have no `neon_role`; deployment rejects state holding one, and `pnpm infra:state restore` a backup holding one whose generated password exists elsewhere.
 
 ### Deploy phases
 
@@ -295,7 +296,9 @@ Preflight checks five required secrets, routing metadata, both readiness variabl
 
 Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions; routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
 
-Provision uses `-parallelism=1` because Neon rejects concurrency (HTTP 423). Retry Neon-only apply failures after 15, 30 and 60 seconds (four runs maximum, `provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
+Before publication, `database migrations` applies pending [upgrades](database.md#schema-changes-and-upgrades) in order, printing `database schema upgraded in place from version <from> to <to>`, stopping at a failed one. It refuses newer, unreleased or unknown schemas ([fixes](#when-a-deploy-fails)); only `staging` (and environments marked disposable, #1747) recreates.
+
+Provision uses `-parallelism=1`: Neon rejects concurrency (HTTP 423). Neon-only apply failures retry after 15, 30 and 60 seconds (`provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 
 | Limit (`tofuLimits` in `scripts/ci/deploy.mjs`) | Value |
 | --- | --- |
@@ -308,4 +311,4 @@ Budget refusals report `failed` (reason `budget`), timeouts `unknown` (reason `t
 
 Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/evidence.mjs`) and deployment `unknown`.
 
-Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
+Support, backup, model, Turnstile, Access and observability secrets are declared, not yet consumed.

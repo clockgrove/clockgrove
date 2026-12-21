@@ -4,6 +4,8 @@
 
 Receipts and immutable candidates are built for releases and nightly only.
 
+Before cutting one whose database schema changed, run `pnpm db:release-schema` and commit `db/released/` ([database runbook](database.md#schema-changes-and-upgrades)).
+
 Cut one with **Actions → Quality → Run workflow** on `main`, which uploads `quality-evidence`. Cutting one deploys nothing; **Guarded release**, dispatched by hand, deploys the fixture world's pin ([Deploying a world](infrastructure.md#deploying-a-world)).
 
 ## npm packages
