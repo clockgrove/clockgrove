@@ -26,7 +26,7 @@ export function guestBackground(
     [guestIssuerPort("urn:clockgrove:private-games", (request) => fetch(request), origin)],
     (issuer, subject) => management.resolveIdentity(issuer, subject),
   );
-  return async (token: string, identity: Record<string, string>) => {
+  return async (token: string, known?: Record<string, string>) => {
     const verified = await provider.authenticate(token);
     const principal = await resolveRuntimePrincipal(verified, management);
     const caller = await authorizeRuntimePrincipal(
@@ -36,6 +36,20 @@ export function guestBackground(
       { workspace: management, world },
       "runtime:world-command",
     );
+    function context(requestId: string, correlationId: string) {
+      return constructTrustedExecutionContext({
+        version: 1,
+        ...place,
+        ...caller,
+        requestId,
+        correlationId,
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+    }
+    const identity =
+      known ??
+      (await owner.visitorContext(place, context(crypto.randomUUID(), crypto.randomUUID())));
     if (
       caller.personaId !== identity.personaId ||
       caller.worldMembershipId !== identity.worldMembershipId
@@ -44,16 +58,8 @@ export function guestBackground(
     return async (action: VisitorAction) => {
       const { body } = visitorRequest(place, identity, action);
       const input = decodeWorldCommandInput(body);
-      const context = constructTrustedExecutionContext({
-        version: 1,
-        ...place,
-        ...caller,
-        requestId: input.command.context.requestId,
-        correlationId: input.command.context.correlationId,
-        codeVersion: "test",
-        protocolVersion: 1,
-      });
-      const result = await owner.submit(input, context);
+      const { requestId, correlationId } = input.command.context;
+      const result = await owner.submit(input, context(requestId, correlationId));
       const receipt = decodeVisitorReceipt(encodeCanonicalNode(result));
       identity.partitionRevision = receipt.revision;
       return receipt.commandId;

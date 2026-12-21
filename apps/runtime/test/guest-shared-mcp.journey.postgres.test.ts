@@ -8,6 +8,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 
 import { type GuestFixture, guestBackground } from "./guest-background.js";
 
@@ -342,7 +343,13 @@ it("lets guests with no account play beside each other in a shared world that al
   }
   const newcomers = new Set<string>();
   for (let i = 0; i < 5; i++) {
-    const { personaId } = (await call("shared_join")).value;
+    const minted = await fetch(world.origin + GUEST_PATH, { method: "POST" });
+    const { token } = (await minted.json()) as { token: string };
+    const admission = await post(GUEST_JOIN_ROUTE, scope, token);
+    if (!admission.ok) throw new Error("Guest admission failed");
+    const { personaId } = (await admission.json()) as { personaId: string };
+    const joinWorld = await visitor(token);
+    await joinWorld({ kind: "join" });
     newcomers.add(personaId);
     expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });
   }
