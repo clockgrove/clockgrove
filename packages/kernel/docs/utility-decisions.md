@@ -42,10 +42,9 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
-A pack can extend detection of food and water with [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md).
-At the actor's current position, one listed sense must reach the holder in the same space and
-frame at full detail. Weather, occlusion, attention and access apply. Event subscriptions do
-not extend this range. Detection supplies ordinary perception evidence for this decision only.
+Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
+and water detection for this decision only. One local sense must provide full detail
+under the audience policy, regardless of subscriptions.
 With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
 discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
