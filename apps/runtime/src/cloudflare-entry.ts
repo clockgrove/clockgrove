@@ -163,7 +163,7 @@ import {
   runSourceGraphExtraction,
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
-import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { handleGuestMcpRequest, playPage } from "./guest-mcp.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -3372,12 +3372,13 @@ export default {
     const url = new URL(request.url);
     const games = env.PRIVATE_GAME_DO;
     // A caller with no credential plays as a guest; a preflight is answered by CORS below.
+    const servesGames =
+      games !== undefined && Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
     const guestMcp =
       url.pathname === "/mcp" &&
       request.method !== "OPTIONS" &&
       !request.headers.has("authorization") &&
-      games !== undefined &&
-      Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
+      servesGames;
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
@@ -3399,6 +3400,8 @@ export default {
       async () =>
         refusePlainHttp(request, env) ??
         withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
+          if (servesGames && url.pathname === "/play")
+            return (await admitRequest(request, env)) ?? playPage(request);
           if (!guestMcp || games === undefined)
             return (
               (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??

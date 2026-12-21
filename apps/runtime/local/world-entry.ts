@@ -24,7 +24,7 @@ import worker, {
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
-import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { handleGuestMcpRequest, playPage } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
@@ -177,6 +177,7 @@ export default {
     const { pathname } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
     const games = env.PRIVATE_GAMES;
+    if (games && pathname === "/play") return playPage(request);
     const ledger = env.PRIVATE_LEDGER_ACCESS;
     if (
       ledger &&

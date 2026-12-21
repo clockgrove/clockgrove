@@ -344,6 +344,7 @@ export async function answerStatelessMcp(
   info: {
     readonly name: string;
     readonly instructions: string;
+    readonly resources?: boolean;
     readonly events?: () => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
@@ -358,6 +359,7 @@ export async function answerStatelessMcp(
         "initialize",
         "notifications/initialized",
         "server/discover",
+        ...(info.resources ? ["resources/list", "resources/read"] : []),
         "tools/list",
         "tools/call",
         "ping",

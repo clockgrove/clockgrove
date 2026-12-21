@@ -104,6 +104,15 @@ Each request spends one IP-budget unit.
   Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
   Returns the next answer with world text or `refusal:{code, reason}`.
 
+On worlds serving private games, `GET /play` serves the same self-contained HTML as the guest
+MCP Apps resource `ui://clockgrove/play.html` (`text/html;profile=mcp-app`). Discover it through
+`start_game`'s `_meta.ui.resourceUri` or guest `resources/list`, then use `resources/read`.
+The standalone page cannot be framed. It talks to the same origin's private game routes with
+a guest or personal bearer kept in memory. The embedded view uses the Apps bridge and the
+started game's credential. It sends words to the host only on submit and supplies the player's
+current view as model context. Rebuild both from [one source](../../scripts/browser-host/play-view.ts)
+with `node scripts/browser-host/build-play-view.mjs`.
+
 Hosts exclude app-only tools (`_meta.ui.visibility` = `["app"]`) from model tool lists.
 They require the same game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching

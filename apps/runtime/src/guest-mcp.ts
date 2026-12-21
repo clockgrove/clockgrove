@@ -1,4 +1,5 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { playHtml } from "./play-view.generated.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
 export const GUEST_MCP_TOOLS = [
@@ -9,6 +10,23 @@ export const GUEST_MCP_TOOLS = [
   "view_act",
   "view_perceptions",
 ] as const;
+const resourceUri = "ui://clockgrove/play.html";
+const mimeType = "text/html;profile=mcp-app";
+
+export function playPage(request: Request): Response {
+  if (request.method !== "GET")
+    return new Response(null, { status: 405, headers: { allow: "GET" } });
+  return new Response(playHtml, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
+
 const appOnly = { ui: { visibility: ["app"] } };
 
 export interface GuestMcp {
@@ -155,9 +173,13 @@ export async function handleGuestMcpRequest(
         if (played.outcome === "won") content.push({ type: "text", text: "You have won." });
         return { content };
       }
+      server.registerResource("Play", resourceUri, { mimeType }, async () => ({
+        contents: [{ uri: resourceUri, mimeType, text: playHtml }],
+      }));
       server.registerTool(
         "start_game",
         {
+          _meta: { ui: { resourceUri } },
           description:
             "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, and the first answer.",
           inputSchema: fromJsonSchema(object({})),
@@ -269,6 +291,7 @@ export async function handleGuestMcpRequest(
     },
     {
       name: "clockgrove-world-guest",
+      resources: true,
       instructions:
         "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands.",
     },

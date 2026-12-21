@@ -196,11 +196,27 @@ async function playToWin(player: Guest) {
 it("plays the cave as a guest over the world's /mcp on both protocol versions", async () => {
   const [world, unbound] = await Promise.all([start("cave"), start("unbound", false)]);
 
+  const page = await world.dispatchFetch(`${ORIGIN}/play`);
+  expect(page.status).toBe(200);
+  expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  const html = await page.text();
+  expect(html).toContain("<script");
+  expect((await unbound.dispatchFetch(`${ORIGIN}/play`)).status).not.toBe(200);
   // Both protocol versions initialize, list only the guest tools and start a game, unchallenged.
   const a = await guest(world, "2026-07-28");
   const b = await guest(world, "2025-11-25");
   for (const player of [a, b]) {
     const { tools } = await player.client.listTools();
+    const uri = "ui://clockgrove/play.html";
+    const mimeType = "text/html;profile=mcp-app";
+    expect(tools.find(({ name }) => name === "start_game")?._meta?.ui).toEqual({
+      resourceUri: uri,
+    });
+    expect((await player.client.listResources()).resources).toMatchObject([{ uri, mimeType }]);
+    expect((await player.client.readResource({ uri })).contents).toMatchObject([
+      { uri, mimeType, text: html },
+    ]);
     const appTools = tools.filter(({ name }) =>
       ["view_act", "view_perceptions", "view_state"].includes(name),
     );
