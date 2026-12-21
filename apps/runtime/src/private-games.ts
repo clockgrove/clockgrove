@@ -382,7 +382,11 @@ export function openPrivateGames(options: {
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));
-  const guestScope = () => ({ ...options.scope, spaceId: options.definition.policy.entrySpaceId });
+  // The shared space as the runtime routes it: the world's first space, where visitors enter.
+  const guestScope = () => {
+    const { tenantId, worldId, timelineId } = options.scope;
+    return { tenantId, worldId, timelineId, spaceId: options.spaces[0] };
+  };
 
   /** `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in. */
   async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {

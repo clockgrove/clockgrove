@@ -240,6 +240,7 @@ export default {
         const answer = await withCors(request, origins, async () => {
           const guest = await handleGuestMcpRequest(request, {
             games: (inner) => games.fetch(inner),
+            runtime: (inner) => worker.fetch(inner, { ...env, RUNTIME_ORIGIN: origin }),
             ownOrigin: origin,
             clientOrigins: origins,
           });

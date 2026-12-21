@@ -1,11 +1,26 @@
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { nowDate } from "./clock.js";
+import { GUEST_JOIN_ROUTE, GUEST_PATH } from "./guest-shared.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
-export const GUEST_MCP_TOOLS = ["start_game", "look", "act"] as const;
+export const GUEST_MCP_TOOLS = [
+  "start_game",
+  "look",
+  "act",
+  "shared_join",
+  "shared_look",
+  "shared_go",
+  "shared_say",
+  "shared_whisper",
+  "shared_wait",
+] as const;
 
 export interface GuestMcp {
   /** Serves one `/v1/private-games*` request on this world. */
   readonly games: (request: Request) => Promise<Response>;
+  /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
+  readonly runtime?: (request: Request) => Promise<Response>;
   readonly ownOrigin: string;
   /** The browser origins the deployment names (`CLIENT_ORIGINS`), admitted besides its own. */
   readonly clientOrigins?: ReadonlySet<string>;
@@ -67,6 +82,207 @@ function unlistedOperand(action: unknown, look: Record<string, unknown> | undefi
     if (!(field === "characterId" ? people : things).has(value)) return String(value);
   }
   return undefined;
+}
+
+type Fields = Record<string, unknown>;
+const list = (value: unknown) =>
+  (Array.isArray(value) ? value : []).flatMap((v): Fields[] => {
+    const entry = message(v);
+    return entry === undefined ? [] : [entry];
+  });
+
+/** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
+class SharedRefusal extends Error {
+  constructor(readonly body: Fields) {
+    super("shared play refused");
+  }
+}
+
+async function parsed(response: Response): Promise<unknown> {
+  const raw = await response.text();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** The shared space's browser scope, as every runtime visitor route takes it. */
+function sharedScope(value: unknown): Fields {
+  const { tenantId, worldId, timelineId, spaceId } = message(value) ?? {};
+  return { tenantId, worldId, timelineId, spaceId };
+}
+
+/**
+ * Shared play: the guest token is the private-game guest identity of a world that lets guests into
+ * its shared space, and every move is the runtime's own visitor command for that identity.
+ */
+function sharedPlay(guest: GuestMcp, origin: string) {
+  async function call(serve: "games" | "runtime", path: string, token?: string, body?: unknown) {
+    const headers = new Headers({ "content-type": "application/json" });
+    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    const handler = serve === "games" ? guest.games : guest.runtime;
+    if (handler === undefined)
+      throw new SharedRefusal({ ok: false, status: 503, error: "shared_play_unavailable" });
+    const response = await handler(
+      new Request(`${origin}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      }),
+    );
+    return { status: response.status, ok: response.ok, body: await parsed(response) };
+  }
+  async function required(...args: Parameters<typeof call>): Promise<Fields> {
+    const { ok, status, body } = await call(...args);
+    const value = message(body);
+    if (ok && value !== undefined) return value;
+    throw new SharedRefusal({
+      ok: false,
+      status,
+      error: value?.error ?? value?.code ?? body,
+      ...(value?.reason !== undefined && { reason: value.reason }),
+    });
+  }
+  const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
+    required("runtime", path, token, { version: 1, ...scope, ...extra });
+
+  /** The world's text for everything unread, then marked read: what this guest perceived. */
+  async function perceived(token: string, scope: Fields) {
+    const lines: string[] = [];
+    let through: unknown = null;
+    let after: unknown;
+    // Decision: ten pages of at most 100 events each; the rest waits for the next call.
+    for (let page = 0; page < 10; page++) {
+      const summary = await observe("/v1/runtime/away-summary", token, scope, {
+        ...(after !== undefined && { afterEventId: after }),
+      });
+      for (const item of list(summary.items))
+        if (typeof item.text === "string") lines.push(item.text);
+      if (summary.readThroughEventId) through = summary.readThroughEventId;
+      after = summary.nextAfterEventId;
+      if (after === undefined) break;
+    }
+    if (through !== null)
+      await observe("/v1/runtime/away-summary/read", token, scope, { readThroughEventId: through });
+    return lines;
+  }
+
+  async function look(token: string, scope: Fields) {
+    const seen = await observe("/v1/runtime/visitors/look", token, scope);
+    const exits = list(seen.exits);
+    const people = list(seen.people).map(({ id, name }) => ({ id, name }));
+    return {
+      place: { id: seen.spaceId, name: seen.name, description: seen.description },
+      exits: exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+      things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+      people,
+      actions: [
+        ...exits.map(({ name }) => ({ kind: "go", exit: name })),
+        { kind: "say" },
+        ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
+        { kind: "wait" },
+      ],
+    };
+  }
+
+  /** A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome. */
+  async function command(token: string, scope: Fields, kind: string, payload: Fields) {
+    const context = await observe("/v1/runtime/visitors/context", token, scope);
+    const commandId = crypto.randomUUID();
+    const { tenantId, worldId, timelineId } = scope;
+    const personaId = context.personaId;
+    const { status, body } = await call("runtime", "/v1/runtime/commands", token, {
+      schemaVersion: 1,
+      ...scope,
+      requireVisitorIdentity: true,
+      routingEpoch: context.routingEpoch,
+      authorityEpoch: context.authorityEpoch,
+      command: encodeCanonicalNode({
+        schemaVersion: 1,
+        commandId,
+        type: `visitor.${kind}`,
+        target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+        expected:
+          kind === "move" ? { partitionRevision: BigInt(String(context.partitionRevision)) } : {},
+        issuedAt: nowDate().toISOString(),
+        context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+        attribution: {
+          worldMembershipId: context.worldMembershipId,
+          personaId,
+          effectiveActorId: personaId,
+          causalRootActionId: `action-${commandId}`,
+        },
+        payload: { schemaVersion: 1, ...payload },
+      }),
+    });
+    let value: Fields | undefined;
+    try {
+      value = message(message(decodeCanonicalNode(body))?.value);
+    } catch {}
+    if (value?.status === "committed")
+      return { status: "committed", placeId: value.visitorSpaceId };
+    const refusal = message(value?.refusal);
+    if (value?.status === "refused" && refusal)
+      return { status: "refused", code: refusal.code, reason: refusal.reason };
+    if (value?.status === "denied")
+      return { status: "refused", code: value.reasonCode, reason: value.reason };
+    const error = message(body);
+    return {
+      status: "refused",
+      code: error?.error ?? `http-${status}`,
+      ...(error?.reason !== undefined && { reason: error.reason }),
+    };
+  }
+
+  /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
+  async function scopeOf(token: string) {
+    return sharedScope((await required("games", GUEST_PATH, token)).scope);
+  }
+
+  return {
+    async join() {
+      const minted = await required("games", GUEST_PATH, undefined, {});
+      const token = String(minted.token);
+      const scope = sharedScope(minted.scope);
+      const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+      const joined = await command(token, scope, "join", {});
+      if (joined.status !== "committed")
+        throw new SharedRefusal({
+          ok: false,
+          status: 409,
+          error: joined.code,
+          reason: joined.reason,
+        });
+      // Later calls report only what happens after joining.
+      await perceived(token, scope);
+      return { token, personaId: admitted.personaId, look: await look(token, scope) };
+    },
+    async look(token: string) {
+      const scope = await scopeOf(token);
+      return { ...(await look(token, scope)), perceived: await perceived(token, scope) };
+    },
+    async act(token: string, kind?: string, payload: Fields = {}) {
+      const scope = await scopeOf(token);
+      if (kind === "whisper") {
+        const present = ids((await look(token, scope)).people);
+        if (!present.has(payload.personId))
+          throw new SharedRefusal({
+            ok: false,
+            status: 422,
+            error: "unknown-id",
+            reason: `${String(payload.personId)} is not an id the current look lists.`,
+          });
+        payload = {
+          text: payload.text,
+          recipient: { kind: "persona", personaId: payload.personId },
+        };
+      }
+      const outcome = kind ? await command(token, scope, kind, payload) : { status: "waited" };
+      const seen = await look(token, scope);
+      return { outcome, look: seen, perceived: await perceived(token, scope) };
+    },
+  };
 }
 
 /**
@@ -195,11 +411,72 @@ export async function handleGuestMcpRequest(
           return answer(response, (body) => body);
         },
       );
+      const shared = sharedPlay(guest, new URL(request.url).origin);
+      const tool = (
+        name: string,
+        description: string,
+        properties: Record<string, JsonSchemaType>,
+        run: (args: Record<string, string>) => Promise<unknown>,
+      ) =>
+        server.registerTool(
+          name,
+          {
+            description,
+            inputSchema: fromJsonSchema(object(properties)),
+            annotations: { readOnlyHint: name === "shared_look" },
+          },
+          async (args) => {
+            try {
+              const text = JSON.stringify(await run(args as Record<string, string>));
+              return { content: [{ type: "text" as const, text }] };
+            } catch (error) {
+              if (!(error instanceof SharedRefusal)) throw error;
+              const text = JSON.stringify(error.body);
+              fail(text);
+              return { content: [{ type: "text" as const, text }], isError: true };
+            }
+          },
+        );
+      const after =
+        " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look and `perceived`: the world's text for what you perceived since your last call.";
+      tool(
+        "shared_join",
+        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId and the first look. Refused, with the world's reason, unless the world lets guests in.",
+        {},
+        () => shared.join(),
+      );
+      tool(
+        "shared_look",
+        "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name), the typed actions accepted now, and `perceived`: what you perceived since your last call.",
+        { token: text },
+        ({ token }) => shared.look(token!),
+      );
+      tool(
+        "shared_go",
+        `Go through an exit, by the id a look listed.${after}`,
+        { token: text, exit: text },
+        ({ token, exit }) => shared.act(token!, "move", { exit }),
+      );
+      tool(
+        "shared_say",
+        `Say something aloud to everyone here.${after}`,
+        { token: text, text },
+        (args) => shared.act(args.token!, "say", { text: args.text }),
+      );
+      tool(
+        "shared_whisper",
+        `Whisper to one person here, by the id a look listed in people; only they perceive it.${after}`,
+        { token: text, personId: text, text },
+        (args) => shared.act(args.token!, "whisper", { personId: args.personId, text: args.text }),
+      );
+      tool("shared_wait", `Wait, doing nothing.${after}`, { token: text }, ({ token }) =>
+        shared.act(token!),
+      );
     },
     {
       name: "clockgrove-world-guest",
       instructions:
-        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands.",
+        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper and shared_wait.",
     },
   );
   const headers = new Headers(response.headers);

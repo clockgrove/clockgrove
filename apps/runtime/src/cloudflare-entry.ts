@@ -163,6 +163,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { guestIssuerPort } from "./guest-shared.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -281,6 +282,7 @@ import {
   type IdentityLinkResolver,
   oidcIssuers,
   refusingAuthenticationProvider,
+  type TrustedIssuerPort,
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
@@ -1920,6 +1922,34 @@ export function runtimeLogger(env: RuntimeEnvironment): RuntimeLogger {
   return composedLogger(suppliedComposition(env), env);
 }
 
+/**
+ * The world's own private-game guest issuer, whose tokens its private games verify; they answer only
+ * in a world that lets guests into its shared space. Hosted, the definition's Durable Object (already
+ * admitted for the request); local, the local world's private games.
+ */
+function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
+  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
+    .PRIVATE_GAMES;
+  // The local private games' guest issuer (local/private-games.ts).
+  if (local)
+    return guestIssuerPort("urn:clockgrove:private-games", (r) => local.fetch(r), "https://local");
+  const games = env.PRIVATE_GAME_DO;
+  const origin = env.RUNTIME_ORIGIN;
+  if (!games || !origin || !(env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
+    return undefined;
+  return guestIssuerPort(
+    `${origin}/private-games`,
+    (request) => {
+      const headers = new Headers(request.headers);
+      headers.set(ADMITTED_HEADER, "1");
+      return servePrivateGames(new Request(request, { headers }), env, (digest) =>
+        durableObject(env, games, digest),
+      );
+    },
+    origin,
+  );
+}
+
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
@@ -1929,7 +1959,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     logger: composedLogger(supplied, env),
     authentication: {
       ...supplied.authentication,
-      provider: composeTrustedIssuers(env, supplied.identityLinks),
+      provider: composeTrustedIssuers(env, supplied.identityLinks, { guest: guestIssuer(env) }),
     },
   };
   // The world MCP server needs the runtime's own origin and identity links to admit anyone.
@@ -2479,6 +2509,8 @@ function defaultRuntimeComposition(
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
+      admitGuest: (issuer, subject, scope) =>
+        management((reader) => reader.admitGuest(issuer, subject, scope)),
     };
   } catch (error) {
     // Invalid configuration leaves no identity links, so every token is refused: say why.
@@ -3410,6 +3442,8 @@ export default {
                 durableObject(env, games, digest),
               );
             },
+            // Shared play's runtime calls, admitted above with the rest of the exchange.
+            runtime: (inner) => runtimeFetch(inner, env),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

@@ -85,6 +85,7 @@ export {
   currentVisitorSenses,
   currentVisitorTransition,
   currentVisitorView,
+  presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,
   scenePossessions,

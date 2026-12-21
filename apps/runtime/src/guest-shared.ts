@@ -1,0 +1,153 @@
+// Guests in a world's shared space (issue 1761): a world whose pack sets `sharedGuests` lets a caller
+// with no account play beside its signed-in visitors. The guest's identity is a token of the world's
+// own private-game guest issuer, verified by the private-game store that signed it; joining admits
+// that (issuer, subject) as a distinct visitor of the live timeline. The token is never logged.
+
+import {
+  AuthenticationRefusedError,
+  type IdentityLinkPort,
+  type RuntimeAuthorizationResult,
+  type RuntimeLogOutcome,
+  TokenRefusedError,
+  type VerifiedToken,
+} from "@clockgrove/application";
+
+import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
+import type { TrustedIssuerPort } from "./trusted-issuers.js";
+
+export const GUEST_JOIN_ROUTE = "/v1/runtime/guests/join";
+export const GUEST_PATH = "/v1/private-games/guest";
+
+type GuestScope = {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+};
+
+/** The shared-space scope each token verified by a guest issuer was issued for. */
+const guestScopes = new WeakMap<VerifiedToken, GuestScope>();
+
+const SCOPE_KEYS = ["spaceId", "tenantId", "timelineId", "worldId"];
+const MAX_BODY_BYTES = 2048;
+
+const text = (value: unknown) => typeof value === "string" && value !== "";
+
+/**
+ * The world's guest issuer as a trusted issuer: `GET /v1/private-games/guest` on the world's own
+ * private games answers for a token only in a world that lets guests in.
+ */
+export function guestIssuerPort(
+  issuer: string,
+  games: (request: Request) => Promise<Response>,
+  origin: string,
+): TrustedIssuerPort {
+  return {
+    issuer,
+    async verify(token: string): Promise<VerifiedToken> {
+      let response: Response;
+      let body: Record<string, unknown>;
+      try {
+        response = await games(
+          new Request(`${origin}${GUEST_PATH}`, { headers: { authorization: `Bearer ${token}` } }),
+        );
+        body = (await response.json()) as Record<string, unknown>;
+      } catch {
+        throw new TokenRefusedError("issuer-unavailable");
+      }
+      if (response.status === 401) throw new TokenRefusedError("invalid-signature");
+      if (response.status === 403) throw new TokenRefusedError("unknown-issuer");
+      const scope = body.scope as Record<string, unknown> | undefined;
+      if (
+        response.status !== 200 ||
+        body.issuer !== issuer ||
+        !text(body.subject) ||
+        !Array.isArray(body.audience) ||
+        typeof body.issuedAt !== "number" ||
+        typeof body.expiresAt !== "number" ||
+        !SCOPE_KEYS.every((key) => text(scope?.[key]))
+      )
+        throw new TokenRefusedError("issuer-unavailable");
+      const verified: VerifiedToken = Object.freeze({
+        issuer,
+        subject: body.subject as string,
+        audience: Object.freeze((body.audience as unknown[]).map(String)),
+        issuedAt: body.issuedAt,
+        expiresAt: body.expiresAt,
+        claims: Object.freeze({}),
+      });
+      const { tenantId, worldId, timelineId, spaceId } = scope as GuestScope;
+      guestScopes.set(verified, { tenantId, worldId, timelineId, spaceId });
+      return verified;
+    },
+  };
+}
+
+function answer(status: number, body: unknown): Response {
+  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+}
+
+/**
+ * `POST GUEST_JOIN_ROUTE`: the bearer is a guest token, the body the shared-space scope it was issued
+ * for. A refused token is thrown for the caller's ordinary 401.
+ */
+export async function guestJoin(
+  request: Request,
+  authenticator: TrustedRuntimeRequestAuthenticator,
+  links: IdentityLinkPort | undefined,
+  note: { authorization: RuntimeAuthorizationResult; outcome?: RuntimeLogOutcome },
+  readBody: (max: number) => Promise<string | undefined>,
+): Promise<Response> {
+  const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (bearer === undefined) throw new TokenRefusedError("malformed-token");
+  let token: VerifiedToken;
+  try {
+    token = await authenticator.verifyToken(bearer);
+  } catch (error) {
+    if (error instanceof AuthenticationRefusedError) throw error;
+    note.outcome = "unavailable";
+    return answer(503, { error: "guests_unavailable" });
+  }
+  const scope = guestScopes.get(token);
+  if (scope === undefined) {
+    note.authorization = "denied";
+    note.outcome = "refused";
+    return answer(403, { error: "not_a_guest" });
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse((await readBody(MAX_BODY_BYTES)) ?? "");
+  } catch {}
+  const named = body as Record<string, unknown> | null | undefined;
+  if (
+    typeof named !== "object" ||
+    named === null ||
+    Object.keys(named).sort().join() !== SCOPE_KEYS.join() ||
+    SCOPE_KEYS.some((key) => named[key] !== scope[key as keyof GuestScope])
+  ) {
+    note.outcome = "refused";
+    return answer(400, { error: "invalid_guest_join_request" });
+  }
+  note.authorization = "authorized";
+  if (links?.admitGuest === undefined) {
+    note.outcome = "unavailable";
+    return answer(503, { error: "guests_unavailable" });
+  }
+  let admitted: Awaited<ReturnType<NonNullable<IdentityLinkPort["admitGuest"]>>>;
+  try {
+    admitted = await links.admitGuest(token.issuer, token.subject, {
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+    });
+  } catch {
+    note.outcome = "unavailable";
+    return answer(503, { error: "guests_unavailable" });
+  }
+  if (admitted === "world-full") {
+    note.outcome = "conflict";
+    return answer(409, { error: "world-full" });
+  }
+  note.outcome = "committed";
+  return answer(200, { principalId: admitted.principalId, personaId: admitted.personaId });
+}

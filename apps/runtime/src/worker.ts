@@ -237,6 +237,7 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
+import { GUEST_JOIN_ROUTE, guestJoin } from "./guest-shared.js";
 import { identityLink } from "./identity-links.js";
 import type { IngestionAccepted } from "./ingestion.js";
 import {
@@ -886,6 +887,25 @@ export class RuntimeWorker {
       return this.answer("runtime_action_answered", async (note) => {
         try {
           return await identityLink(
+            request,
+            this.authenticator,
+            this.bindings.identityLinking,
+            note,
+            (max) => readBoundedText(request, max),
+          );
+        } catch (error) {
+          if (!(error instanceof AuthenticationRefusedError)) throw error;
+          note.authorization = "unauthenticated";
+          note.code = "authentication_refused";
+          return jsonResponse(authenticationRefusalBody(error), 401, {
+            "cache-control": "no-store",
+          });
+        }
+      });
+    if (request.method === "POST" && url.pathname === GUEST_JOIN_ROUTE)
+      return this.answer("runtime_action_answered", async (note) => {
+        try {
+          return await guestJoin(
             request,
             this.authenticator,
             this.bindings.identityLinking,

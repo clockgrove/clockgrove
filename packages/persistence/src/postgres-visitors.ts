@@ -373,6 +373,37 @@ export function currentVisitorView(
   });
 }
 
+/**
+ * The other visitors whose latest transition through `through` puts them in `room`, each still a
+ * visitor of the world, in persona order.
+ */
+export function presentVisitors(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+  room: SpaceId,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT persona, payload, "payloadHash" FROM (
+         SELECT DISTINCT ON (attribution->>'personaId') attribution->>'personaId' AS persona,
+           event_id, payload, payload_hash AS "payloadHash" ${lineage}
+         AND event_type='VisitorTransition' AND partition_sequence<=$10
+         AND attribution->>'personaId'<>$9
+         ORDER BY attribution->>'personaId', partition_sequence DESC
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id)`,
+      [...values, through.toString()],
+    );
+    return rows.flatMap((row) =>
+      decodeVisitorTransition(row).spaceId === room
+        ? [decodeOpaqueId((row as { persona: unknown }).persona, "WorldPersonaId")]
+        : [],
+    );
+  });
+}
+
 async function latestTransition(
   client: PostgreSqlClient,
   values: Awaited<ReturnType<typeof authorize>>["values"],

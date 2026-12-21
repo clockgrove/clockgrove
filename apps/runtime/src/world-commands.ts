@@ -108,6 +108,7 @@ import {
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  presentVisitors,
   replayVisitorRoute,
   withAtomicWorldCommands,
   withClientTransaction,
@@ -424,6 +425,12 @@ class PreviewKernelProbe extends Error {
   }
 }
 
+/** A visitor as others see them: no account name, only the persona's public id. */
+function publicVisitor(personaId: string) {
+  const guest = /^persona-guest-([0-9a-f]{6})/u.exec(personaId)?.[1];
+  return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor" };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -502,6 +509,8 @@ export class PostgreSqlCommandOwner {
       readonly inventory?: readonly string[];
       readonly sounds?: readonly string[];
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+      /** The other visitors here, when the looker can see: guests and signed-in visitors alike. */
+      readonly people?: readonly { readonly id: string; readonly name: string }[];
     }
   > {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
@@ -520,8 +529,18 @@ export class PostgreSqlCommandOwner {
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
+    const people = visitorDark(policy, view.spaceId, state.document.state, observer.senses)
+      ? []
+      : await presentVisitors(
+          this.client,
+          authorization,
+          visitor,
+          state.coveredHeadSequence,
+          view.spaceId,
+        );
     return {
       ...view,
+      ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,
