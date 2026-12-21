@@ -2,32 +2,28 @@
 
 ## First-party server readiness
 
-`RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
-[trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
-[guest play](#guest-play) for private and shared games. Clockgrove offers no MCP credentials, OAuth authorization or consent screens.
+`RUNTIME_ORIGIN/mcp` accepts [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection)
+or [guests](#guest-play). Missing `RUNTIME_ORIGIN` yields 503 `mcp_unavailable`.
+Clockgrove provides no MCP credentials, OAuth authorization or consent screens.
 
-`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
-and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler` server
+`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal
+capacity and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler`
 (`world-mcp-server.ts`). Sessions and actor memory never persist.
-[Visitor Events](#visitor-events) webhook leases are isolate-local.
 
 Both stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
-except for [owner](#owner-events) and [visitor](#visitor-events) Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
-refusing server-to-client requests and GET streaming.
+except [owner](#owner-events) and [visitor](#visitor-events) push streams. `2025-11-25` returns
+one JSON message without `mcp-session-id` and refuses server-to-client requests and GET streaming.
 
-| Tool | Use and authority |
-| --- | --- |
-| `world_directory` | Lists observable world/timeline/space scopes. Requires current membership and `runtime:world-observe`. |
-| `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
-| `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
-| `model_call_search` | [Audited Talk and background model call search](runs.md#inspector-api). |
-| `run_receipt`, `run_search` | [Run inspection](runs.md#inspector-api), participant-only payloads, audited and rate-limited. |
-| `world_journal` | Audited, rate-limited journal under `runtime:world-inspect` and `operator_evidence`. |
-| `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
-| `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
-| `runtime_state` | Requires `runtime:world-inspect` and `operator_evidence`. Privacy redaction and RLS apply. |
-| `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
-| `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
+- `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
+- `world_status`, `entity_inspect` require authorized observation within tenant/world/timeline/space.
+- `command_receipt` requires `runtime:world-inspect` and respects the privacy ceiling.
+- `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
+- `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
+- `world_journal` (audited, rate-limited) and `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
+- `event_why` returns recorded public decision evidence for events, commands or schedules.
+- `command_submit` requires `runtime:world-command` for [world commands](runtime-world-commands.md) or the clock grant for clock controls.
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
+- `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.
 
 Successful single-world reads include an owner-only, same-origin `debugger` path under
 `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
@@ -37,16 +33,16 @@ Successful single-world reads include an owner-only, same-origin `debugger` path
 - `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
 - `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
 
-Talk stays session-only. Adapters neither query SQL nor grant access. Each exchange
-reauthenticates; dispatch rechecks identity, membership, grants and privacy against the untrusted scope IDs.
+Talk stays session-only. Adapters cannot query SQL or grant access. Exchanges reauthenticate.
+Dispatch rechecks identity, membership, grants and privacy for untrusted scopes.
 
 ### Owner events
 
-Authenticated `2026-07-28` clients discover SDK push streams (`io.modelcontextprotocol/events`,
-SEP-3415) via `events/list`. Open `events/stream` with `tenantId`, `worldId`, `timelineId`,
-`spaceId`. Resume the same event, scope and parameters by cursor or start at head. Until disconnect or
-revocation, opening and 15-second checks repeat audited, rate-limited tool reads using
-the original credential (`runtime:world-inspect`, `operator_evidence`).
+Authenticated `2026-07-28` clients discover push streams via `events/list`.
+Open `events/stream` with `{tenantId,worldId,timelineId,spaceId}` at head or resume
+by cursor with identical parameters, event and scope. Opening and 15-second checks
+repeat audited, rate-limited reads with the original credential (`runtime:world-inspect`,
+`operator_evidence`) until disconnect or revocation.
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
@@ -82,25 +78,24 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games expose stateless guest-only
-tools on both versions. Bearerless `POST /mcp` skips the 401 challenge.
-Other bearerless methods return 405. Owner `tools/call` requests and all bearer requests
-require token verification. Origin checks apply. Requests cost one IP-budget unit.
+[Hosted](private-games.md#hosted) and local (`pnpm dev:world`) private games allow
+bearerless `POST /mcp` for stateless guest tools on both versions (other methods 405).
+Owner calls and bearer requests require token verification. Each request checks Origin
+and costs one IP-budget unit.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
+- `start_game {}` calls `POST /v1/private-games` for `{gameId,token,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` extends `GET .../{gameId}/look` to return
-  `{answer, place, exits, things, people, actions}`. Place and exits have `{id, name, description}`
-  (move by exit id), reachable things add `carried` and retain unique ids even in darkness,
-  and people have `{id, name}`. Actions reflect availability regardless of assists.
-- `act {gameId, token, action}` requires current thing/person ids (`unknown-id` otherwise).
+- `look {gameId,token}` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
+  Place and exits expose `{id,name,description}`. Move by exit id. Reachable things add
+  `carried`, retaining unique ids in darkness. People expose `{id,name}`. Assists never filter actions.
+- `act {gameId,token,action}` requires current thing/person ids (`unknown-id` otherwise).
   Cave supports `deposit`, `talk`, `give`, excluding `say`, `referee`.
-  Answers include world text or `refusal:{code, reason}`.
+  Answers include world text or `refusal:{code,reason}`.
 
-Hosts relay `howTo` and `suggestions` in their first reply. Suggestions match `look` actions.
-Puzzle-safe reads cost no turn and add only an `observation` string from the unchanged answer.
-Even in darkness, `status` and `inventory` target `you` in `people` (`characterId` = `answer.guestId`).
-For visible objects, `examine` uses `answer.look.entities[0].id` as `objectId`.
+Hosts initially relay `howTo` and `suggestions` matching `look` actions.
+Puzzle-safe reads cost no turn, adding only `observation` from the unchanged answer.
+Even in darkness, `status` and `inventory` target `you` in `people` (`characterId=answer.guestId`).
+For visible objects, `examine` uses `objectId=answer.look.entities[0].id`.
 
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. These share game credentials.
 `view_state` mirrors `look`. `view_act` dispatches only exact current actions to `act` (otherwise
@@ -129,9 +124,9 @@ people and `actions` by id. Outcomes include `committed` with journaled `text`,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
 since the last call, unread on `pending` or `refused`.
 
-Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
-persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
-identity-linked. It submits only visitor commands, with a visitor's grants,
+Only `clockgrove_guest_admission` admits [guest tokens](private-games.md#hosted), without identity links.
+Journal and Why attribute each to `guest:<sha256>` and persona `persona-guest-…`.
+Guests have only visitor commands and grants,
 `public_scene` ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits)
 and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
@@ -182,18 +177,15 @@ Native clients omitting `Origin` authenticate by token.
 
 ### Real path and attacks
 
-Worker tests live under `apps/runtime/test/`.
+Worker tests under `apps/runtime/test/`
 
-- `world-mcp-public.postgres.test.ts` — production Worker, PostgreSQL, real SDK client,
-  journal attribution, Why channel, payload redaction, scope refusal, immediate grant/link revocation.
-- `trusted-issuers.journey.test.ts` — token validation, challenge and metadata.
-- `guest-mcp.journey.test.ts` — both bearerless versions, guest isolation, cave wins by `look` ids,
-  owner tools refused.
-- `guest-shared-mcp.journey.postgres.test.ts` — local guests and signed visitors,
-  bearerless observation, poll and stream delivery, whisper privacy, arrivals, private results,
-  movement, resume, limits, impersonation and missing opt-in refusals.
+- `world-mcp-public.postgres.test.ts` — production SDK/PostgreSQL attribution, Why, redaction, scope and grant/link revocation.
+- `trusted-issuers.journey.test.ts` — verification, challenge and metadata.
+- `guest-mcp.journey.test.ts` — both versions, isolation, cave wins by `look` ids and owner refusals.
+- `guest-shared-mcp.journey.postgres.test.ts` — guests and signed visitors, poll/stream delivery,
+  whispers, arrivals, private results, movement, resume, limits, impersonation and opt-in refusals.
 
-`tests/database/authorization.sql` exercises RLS and privilege attacks including principal budgets.
+`tests/database/authorization.sql` covers RLS and privilege attacks including principal budgets.
 
 ## Remote MCP installation
 
