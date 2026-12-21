@@ -418,20 +418,27 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
 
 const schemaStamp = (digest) => `clockgrove baseline sha256:${digest}`;
 
-// Read and verify the entire pending suffix before executing any of it. Use the same bytes
-// for psql so the history records exactly the SQL checked against the release manifest.
-async function pendingUpgrades(found, stamp) {
+export async function resolveSchemaRelease(found) {
   const directory = path.join(repositoryRoot, "db/migrations");
   const releases = JSON.parse(await readFile(path.join(directory, "releases.json"), "utf8"));
-  if (schemaStamp(releases.at(-1).baseline) !== stamp)
-    throw new Error("db/schema does not match the latest database release");
   const current = releases.findIndex(({ baseline }) => schemaStamp(baseline) === found);
   if (current < 0) {
     // Limit untrusted schema comments to the deploy diagnostic budget (roleCheckFailures).
     const version =
       found === null ? "<missing>" : found.slice(0, 200).replace(/[^A-Za-z0-9 .:_-]/gu, "?");
-    throw new Error(`the database already holds another clockgrove schema: ${version}`);
+    return { refusal: `the database already holds another clockgrove schema: ${version}` };
   }
+  return { directory, releases, current };
+}
+
+// Read and verify the entire pending suffix before executing any of it. Use the same bytes
+// for psql so the history records exactly the SQL checked against the release manifest.
+async function pendingUpgrades(found, stamp) {
+  const release = await resolveSchemaRelease(found);
+  if (release.refusal !== undefined) throw new Error(release.refusal);
+  const { directory, releases, current } = release;
+  if (schemaStamp(releases.at(-1).baseline) !== stamp)
+    throw new Error("db/schema does not match the latest database release");
   const input = [];
   // Releases 1–3 predate the tracking table created by upgrade 4.
   const records = [];

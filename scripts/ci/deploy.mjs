@@ -12,7 +12,7 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
-import { schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
+import { resolveSchemaRelease, schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
@@ -804,13 +804,14 @@ async function checkProvisioningCase({ connectionString, pack, target, config })
          FROM pg_database WHERE datname = current_database()`,
       [unclaimedBaseline],
     );
-    if (
-      !schema.present ||
-      ((target === "staging" || config.disposableData === true) &&
-        !schema.unclaimed &&
-        schema.stamp !== (await schemaBaseline()).stamp)
-    )
-      return;
+    if (!schema.present) return;
+    if (target === "staging" || config.disposableData === true) {
+      if (!schema.unclaimed && schema.stamp !== (await schemaBaseline()).stamp) return;
+    } else {
+      // An unknown release may lack the provisioning table entirely.
+      const { refusal } = await resolveSchemaRelease(schema.stamp);
+      if (refusal) assert.fail(migrationFailure(`Error: ${refusal}`));
+    }
 
     const {
       rows: [stored],
