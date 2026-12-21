@@ -15,46 +15,53 @@ except [owner](#owner-events) and [visitor](#visitor-events) push streams. `2025
 one JSON message without `mcp-session-id` and refuses server-to-client requests and GET streaming.
 
 - `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
-- `world_status`, `entity_inspect` require authorized observation within tenant/world/timeline/space.
-- `command_receipt` requires `runtime:world-inspect` and respects the privacy ceiling.
+- `world_status`, `entity_inspect` provide authorized observation and inspection within tenant/world/timeline/space.
+- `command_receipt` requires `runtime:world-inspect` and respects the causal inspector's privacy ceiling.
 - `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
-- `world_journal` (audited, rate-limited) and `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
-- `event_why` returns recorded public decision evidence for events, commands or schedules.
-- `command_submit` requires `runtime:world-command` for [world commands](runtime-world-commands.md) or the clock grant for clock controls.
+- `world_journal` and `runtime_state` require `runtime:world-inspect` and `operator_evidence`.
+  Journal reads are audited and rate-limited. State applies privacy redaction and RLS.
+- `event_why` explains recorded events, commands or schedules using only public decision evidence.
+- `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or the clock grant for clock controls.
 - `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
-- `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.
+- `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
-Successful single-world reads include an owner-only, same-origin `debugger` path under
-`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
+Successful single-world reads alone (excluding `world_directory`) return owner-only,
+same-origin `debugger` paths under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
-- `world_status` uses `?debugger`.
-- `world_journal`, `command_receipt`, `event_why` use `?debugger=journal` plus `&event=<eventId>` for events.
-- `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
-- `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
+- `world_status` — `?debugger`
+- `world_journal`, `command_receipt`, `event_why` — `?debugger=journal` plus `&event=<eventId>` for events
+- `entity_inspect` — `?debugger=actors&actor=<objectId>`
+- `run_search`, `run_receipt`, `model_call_search` — `?debugger=runs` plus `&run=<runId>`
 
-Talk stays session-only. Adapters cannot query SQL or grant access. Exchanges reauthenticate.
-Dispatch rechecks identity, membership, grants and privacy for untrusted scopes.
+Talk stays session-only. Adapters cannot query SQL or grant access.
+Exchanges reauthenticate. Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
 ### Owner events
 
-Authenticated `2026-07-28` clients discover push streams via `events/list`.
-Open `events/stream` with `{tenantId,worldId,timelineId,spaceId}` at head or resume
-by cursor with identical parameters, event and scope. Opening and 15-second checks
-repeat audited, rate-limited reads with the original credential (`runtime:world-inspect`,
-`operator_evidence`) until disconnect or revocation.
+Authenticated `2026-07-28` push streams (`events/list`, `events/stream`) start at
+`{tenantId,worldId,timelineId,spaceId}` head or resume by cursor with identical event/scope/parameters.
+Opening and 15-second checks repeat audited, rate-limited reads under the original
+credential (`runtime:world-inspect`, `operator_evidence`) until disconnect/revocation.
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `runtime.intervention` tracks `runtime_state`’s 20 oldest unresolved reactions
+  with `public_scene` visibility. After opening, new/returning interventions and changed actions,
+  attempts, overdue deadlines or dead-letter times emit scope, `messageId`, `action`.
+  Failed publications suggest `repair-publication`, dead-lettered deliveries
+  `replay-message`, pending/leased publications ≥5 minutes past due/lease expiry
+  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`, which
+  requires `runtime:world-operate`.
 - `model.failed` reports failures and refusals once per invocation, including failed
   attempts recovered by fallback.
 - `spend.crossed` reports the first call bringing visible spend since subscription
   to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
   Reservations substitute for unknown costs.
 
-Both model events read one `model_call_search` page per check, returning only scope, `callId`,
+Model events read one `model_call_search` page/check, returning only scope, `callId`,
 `traceId` (trace search), nullable `runId` (`run_receipt`) and nullable `commandId`
-(`command_receipt`). Both follow settlement order via `eventAfter` (`head` or previous decimal `deliveryPosition`).
+(`command_receipt`). Settlement order uses `eventAfter` (`head` or previous decimal `deliveryPosition`).
 
 ### Command attribution and receipts
 
@@ -71,7 +78,7 @@ override either. Why shows the channel.
 
 Arguments allow 64 KiB UTF-8 JSON, requests 128 KiB before parsing (`WORLD_MCP_MAX_REQUEST_BYTES`).
 `clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges authenticated
-principals across credentials, worlds and connections before reading bodies, including refusals.
+principals across credentials/worlds/connections before reading bodies, including refusals.
 Each UTC database minute allows 60 exchanges and 240 units (1/exchange plus 1/started
 4 KiB, 32 for invalid/oversized bodies). No refunds. Storage failures deny.
 Errors have fixed categories. Tools trigger no models or billable actions.
@@ -79,23 +86,32 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 ## Guest play
 
 [Hosted](private-games.md#hosted) and local (`pnpm dev:world`) private games allow
-bearerless `POST /mcp` for stateless guest tools on both versions (other methods 405).
-Owner calls and bearer requests require token verification. Each request checks Origin
-and costs one IP-budget unit.
+stateless, challenge-free bearerless `POST /mcp` on both versions (other methods 405).
+Owner calls and bearer requests require verification. Origin checks and one IP-budget unit apply.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId,token,opening?,answer,howTo,suggestions}`
+- `start_game {}` posts to `/v1/private-games` for `{gameId,token,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId,token}` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
-  Place and exits expose `{id,name,description}`. Move by exit id. Reachable things add
-  `carried`, retaining unique ids in darkness. People expose `{id,name}`. Assists never filter actions.
+- `look {gameId,token}` extends `GET .../{gameId}/look` to return `{answer,place,exits,things,people,actions}`.
+  Place/exits expose `{id,name,description}` (move by exit id). Reachable things add `carried`,
+  retaining unique ids in darkness. People expose `{id,name}`. Actions ignore assists.
 - `act {gameId,token,action}` requires current thing/person ids (`unknown-id` otherwise).
   Cave supports `deposit`, `talk`, `give`, excluding `say`, `referee`.
   Answers include world text or `refusal:{code,reason}`.
 
-Hosts initially relay `howTo` and `suggestions` matching `look` actions.
+Turn- and journal-neutral reads with `{gameId,token}`
+
+- `recap` returns `{place,carried,score,maximumScore?,goals,answers}` with recent answers by position.
+  Goals list required senses/uses including point conditions, omitting target ids.
+- `why` accepts one-based `event` (perceived `chain`, selection first) or
+  `topic` (`refusal` defaults to last refusal, `score` explains points).
+- `hint` previews `{hint:{level,text}}` or `{refusal}`. Escalate `level` through
+  `nudge` (default), `pointer`, `answer`, starting after committed hints.
+  Disabled hints block previews. Assists-off permits them.
+
+Hosts relay initial `howTo`/`suggestions` matching `look` actions.
 Puzzle-safe reads cost no turn, adding only `observation` from the unchanged answer.
-Even in darkness, `status` and `inventory` target `you` in `people` (`characterId=answer.guestId`).
-For visible objects, `examine` uses `objectId=answer.look.entities[0].id`.
+Even in darkness, `status`/`inventory` target `people`’s `you` (`characterId=answer.guestId`).
+Visible-object `examine` uses `objectId=answer.look.entities[0].id`.
 
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. These share game credentials.
 `view_state` mirrors `look`. `view_act` dispatches only exact current actions to `act` (otherwise
@@ -111,18 +127,25 @@ Leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
 
-[Visitor policy](../../packages/world-pack-sdk/docs/visitors.md) `sharedGuests: true` enables guest play. Otherwise tools refuse
-"This world does not let guests join its shared space."
+Enable bearerless [visitor play](../../packages/world-pack-sdk/docs/visitors.md) with
+`sharedGuests: true`. Default refusal is "This world does not let guests join its shared space."
 
-`shared_join {token?}` returns `{token, personaId, look, perceived, howTo, suggestions}` on join or resume.
+`shared_join {token?}` joins/resumes with `{token,personaId,look,perceived,items,howTo,suggestions}`.
 Suggestions target the current `placeId`, optional for `shared_look` and `shared_wait`.
-With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
-people and `actions` by id. Outcomes include `committed` with journaled `text`,
-`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-`shared_retry {token, retry}` accepts that guest's exact command for five minutes,
-otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`.
+Include `token` thereafter.
+
+- `shared_look` lists place, exits, things, people and actions by id.
+- `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId,text}` and `shared_wait`
+  return `{outcome,look,perceived,items}`. Outcomes include `committed` (journaled text),
+  `refused` (code, reason) and `pending` (signed retry after three 5xx responses).
+- `shared_retry {retry}` accepts only that guest's exact command for five minutes (else `invalid-retry`).
+- `shared_open {eventIds}` returns an item's perceived `events` with
+  `{eventId,category,text,why:{reasonCode,modality,causes}}`, omitting unknown/unperceived
+  ids without consuming new perceptions.
+
+`perceived` reports [scene perceptions](scene-protocol.md) since last call, unread on pending/refusal.
+`items` preserves engine order with `{category,text,eventIds}`. On rejoin the host leads with
+what matters to this player and cites those ids. The world neither ranks nor calls a model.
 
 Only `clockgrove_guest_admission` admits [guest tokens](private-games.md#hosted), without identity links.
 Journal and Why attribute each to `guest:<sha256>` and persona `persona-guest-…`.
@@ -132,29 +155,24 @@ and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Visitor Events
 
-Discover `io.modelcontextprotocol/events` (SEP-3415) on `2026-07-28`. `events/list` returns schemas.
-Supply `{token}` from `shared_join`, `{token,gameId}` from `start_game`,
-or a bearer with `{tenantId,worldId,timelineId,spaceId}`.
+`2026-07-28` exposes `io.modelcontextprotocol/events` (SEP-3415 schemas via `events/list`).
+Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer plus
+`{tenantId,worldId,timelineId,spaceId}`. Payloads use look ids.
 
-Payloads use look ids.
+- `visitor.speech` — `{speakerId,kind,text}` (recipient-only whispers).
+- `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
+- `visitor.place` — `{placeId}`. Look for changed conditions/exits.
+- `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
 
-- `visitor.speech` gives `{speakerId,kind,text}` (whispers only to recipients).
-- `visitor.arrived` and `visitor.left` give `{personId}` entering/leaving view.
-- `visitor.place` gives `{placeId}`. Look for changed conditions/exits.
-- `visitor.outcome` gives private-game `{outcome}`, `won` or `ended` (turn limit).
+Private events require player credentials. Inspection alone fails.
+One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
+within [budgets](#input-and-principal-limits) until game/visitor end without refreshing inactivity.
+Start now or resume independently of `perceived`. Shared cursors are signed.
+128-position shared scene windows expire older events. Snapshots can coalesce. Look after gaps.
 
-Only players receive their private events. Inspection grants no subscription. Checks never refresh inactivity timers.
-
-Choose `poll` (`events/poll`) or `push` (SSE `events/stream`), one-second cadence
-within [budgets](#input-and-principal-limits). Checks reauthorize until game/visitor end.
-Start now or resume by cursor independently of `perceived`.
-Shared play uses signed cursors and 128-position scene windows.
-Older events can expire. Look after gaps. Snapshots can coalesce.
-
-Only signed visitors get `webhook` to verified HTTPS `CLIENT_ORIGINS`.
-Callbacks time out after five seconds without redirects or retries.
-Renew via `events/subscribe` within 25 seconds or cancel via `events/unsubscribe`.
-Isolate-local leases may require resubscription after eviction.
+Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
+(five-second timeout, no redirects/retries). Renew via `events/subscribe` within
+25 seconds or cancel via `events/unsubscribe`. Resubscribe after isolate eviction.
 
 Fallbacks include `shared_wait`, private `act` with `{kind:"wait"}` and app `view_perceptions`.
 
@@ -162,7 +180,7 @@ Fallbacks include `shared_wait`, private `act` with `{kind:"wait"}` and app `vie
 
 `/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
-link. MCP never enrolls, links or grants. Invalid tokens or missing tokens outside
+link to a principal. MCP never enrolls, links or grants. Invalid tokens or missing credentials outside
 [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
@@ -171,19 +189,20 @@ RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
 `authorization_servers`, excluding shared-key and test issuers. Authorization uses
 the mapped principal without OAuth scopes.
 
-Tokens never persist. Issuers can stop issuance. Revoking principal, membership or identity
-link blocks the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
+Tokens never persist. Issuers can stop issuance. Each exchange checks issuer availability
+and whether the principal, membership or identity link has been revoked. Revocation blocks
+the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
 Native clients omitting `Origin` authenticate by token.
 
 ### Real path and attacks
 
 Worker tests under `apps/runtime/test/`
 
-- `world-mcp-public.postgres.test.ts` — production SDK/PostgreSQL attribution, Why, redaction, scope and grant/link revocation.
-- `trusted-issuers.journey.test.ts` — verification, challenge and metadata.
-- `guest-mcp.journey.test.ts` — both versions, isolation, cave wins by `look` ids and owner refusals.
-- `guest-shared-mcp.journey.postgres.test.ts` — guests and signed visitors, poll/stream delivery,
-  whispers, arrivals, private results, movement, resume, limits, impersonation and opt-in refusals.
+- `world-mcp-public.postgres.test.ts` — production SDK/PostgreSQL attribution, Why channel, private redaction, scope, immediate grant/link revocation.
+- `trusted-issuers.journey.test.ts` — token verification, challenge, metadata.
+- `guest-mcp.journey.test.ts` — hosted bearerless isolation, both versions, cave wins by `look` ids, owner refusals.
+- `guest-shared-mcp.journey.postgres.test.ts` — local guests and signed visitors, poll/stream delivery,
+  whispers, arrivals, private results, movement, resume, citations, limits, impersonation and opt-in refusals.
 
 `tests/database/authorization.sql` covers RLS and privilege attacks including principal budgets.
 
@@ -227,16 +246,9 @@ initializes, accepts JSON or finite SSE, and lists tools, resources (with templa
 with pagination; a persistent SSE stream fails at the deadline. Server identity, capabilities and
 instructions are untrusted. Discovery has no `tools/call` or `resources/read`.
 
-| Discovery limit | Value |
-| --- | --- |
-| Candidates | 256 |
-| Pages per listing | 16 |
-| Nesting depth | 16 |
-| Nodes per value | 16,384 |
-| Characters per string | 16,384 |
-
-Four listings and initialization cap a discovery at 66 requests. Exceeding a limit needs a code
-change, never a server override.
+Discovery limits are 256 candidates, 16 pages per listing, depth 16,
+16,384 nodes per value and 16,384 characters per string. Initialization plus four listings
+allow 66 requests total. Only code changes can raise limits.
 
 Every candidate starts `enabled: false` with `effectClass: external-write`, whatever the server
 hints. Tool schemas must use a bounded subset; remote references and executable or regex keywords
@@ -351,19 +363,17 @@ Missing destination or cost metadata refuses use.
 
 ## Owned credential-backed discovery
 
-`McpCredentialInstallation` owns one installation attempt and one credential provider. It checks
-installation authority before opening the provider and fixes operator and scope first. The provider
-stays open across OAuth begin/callback, refresh and discovery. The bearer reaches discovery only
-inside `McpCredentialVault.use`. OAuth metadata endpoints never receive it. Raw and decoded
-credential echoes are refused.
+`McpCredentialInstallation` owns one attempt and provider. It verifies installation authority
+and fixes operator and scope before opening the provider for OAuth begin/callback, refresh
+and discovery. Only `McpCredentialVault.use` supplies discovery’s bearer. OAuth metadata
+endpoints never receive it. Raw and decoded credential echoes are refused.
 
-- Installation commits only after credential connection and safe discovery.
-- A failed install, or a failed OAuth or discovery refresh, disables the installation and closes the
-  provider.
-- Revocation commits canonically before calling the remote OAuth revocation endpoint.
-- Cleanup accepts an installation already disabled or revoked.
-- Known network-policy refusal codes (private target, unsafe redirect, DNS change) pass through.
-  Other failures become a generic credential-unavailable error with no remote text.
+- Installation requires credential connection and safe discovery before commit.
+- Installation, OAuth refresh or discovery refresh failure disables installation and closes the provider.
+- Canonical revocation precedes remote OAuth revocation.
+- Cleanup accepts disabled or revoked installations.
+- Known network-policy refusals (private target, unsafe redirect, DNS change) retain their codes.
+  Other failures return generic credential-unavailable errors without remote text.
 
 ## Local runtime composition
 
@@ -442,14 +452,12 @@ sent. Results are untrusted evidence and never reach policy, catalog or grants.
 
 ### Intent and outbox persistence
 
-`PostgreSqlEffects.reserve` writes an admitted intent and its `external-effects` outbox row
-atomically. An executable intent needs a conversation event in the exact scope; the dispatch
-partition comes from that event. The outbox allows one dispatch per event, so each call has its own
-event. Blocked, simulated and refused intents record a reason and no outbox row.
+`PostgreSqlEffects.reserve` atomically writes admitted intents and `external-effects` outbox rows.
+Each executable call needs its own conversation event in scope, supplying the partition
+(one dispatch per event). Blocked, simulated and refused intents record a reason without dispatch.
 
-An identical retry returns the recorded effect; any changed hash, identity, attribution,
-reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, which
-could enqueue old work.
+Identical retries return recorded effects. Changed hashes, identities, attribution, reservations
+or dispatches fail closed. Missing or inconsistent dispatches stay unrepaired to avoid requeuing old work.
 
 ### Queue execution boundary
 

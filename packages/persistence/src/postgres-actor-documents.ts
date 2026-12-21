@@ -620,10 +620,9 @@ export class PostgreSqlActorDocuments {
 
   /**
    * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
-   * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most
+   * beliefs, direct episodes and attributed testimony in scope, ranked, at most
    * `RETRIEVAL_CANDIDATE_LIMIT`. For a pack that declares disclosure, the scoped indexed text is
-   * used to mark policy exclusions and discarded. `admit` sees only the candidates and their
-   * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
+   * used to mark policy exclusions and discarded. Only disclosed candidates reach `admit`. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` on the injected clock),
    * each statement getting the time left. A read that fails, or is cancelled at the deadline
    * (`57014`), answers `unavailable`, as does a caller with no membership in force in the world
@@ -642,6 +641,8 @@ export class PostgreSqlActorDocuments {
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
+        /** Ranked metadata, including exclusions, solely for the context manifest. */
+        readonly manifestEntries?: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
       }
@@ -683,10 +684,14 @@ export class PostgreSqlActorDocuments {
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();
+          const rules =
+            scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
           const cached = await this.client.query(
             embedding === undefined
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
-              : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
+              : rules
+                ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
+                : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
             embedding === undefined
               ? [tenantId, sessionId, scope, query]
               : [
@@ -697,17 +702,11 @@ export class PostgreSqlActorDocuments {
                   embedding.alias,
                   embedding.version,
                   JSON.stringify(embedding.vector),
+                  ...(rules ? [JSON.stringify(rules)] : []),
                 ],
           );
+          // SQL ranks the entire authorized scope before applying the candidate limit.
           const scoped = (cached.rows[0] as Row).candidates as Row[];
-          // Stable sort retains the candidate SQL's final identity order and all earlier features.
-          scoped.sort(
-            (a, b) =>
-              Number(b.rank) - Number(a.rank) ||
-              Number(b.relationship) - Number(a.relationship) ||
-              (b.semantic == null ? -Infinity : Number(b.semantic)) -
-                (a.semantic == null ? -Infinity : Number(a.semantic)),
-          );
           rows.push(...scoped);
         }
         return rows;
@@ -725,7 +724,7 @@ export class PostgreSqlActorDocuments {
         await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
       rows ??= await ranked();
-      const candidates: RankedMemoryCandidate[] = rows.map((row) => {
+      const manifestEntries: RankedMemoryCandidate[] = rows.map((row) => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
           disclosure?.retrievalScopes !== undefined &&
@@ -733,7 +732,9 @@ export class PostgreSqlActorDocuments {
             ? "scope_policy"
             : disclosure === undefined || kind === "source"
               ? undefined
-              : withholdingRule(disclosure, kind, String(row.disclosure_text));
+              : typeof row.withheld_by === "string"
+                ? row.withheld_by
+                : withholdingRule(disclosure, kind, String(row.disclosure_text));
         return {
           kind,
           scope: row.scope as "actor" | "space" | "world",
@@ -750,10 +751,12 @@ export class PostgreSqlActorDocuments {
         };
       });
       await bound();
+      const candidates = manifestEntries.filter((candidate) => candidate.withheldBy === undefined);
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
       return {
         candidates,
+        ...(manifestEntries.length > candidates.length ? { manifestEntries } : {}),
         texts,
         ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
       };
@@ -850,7 +853,9 @@ export class PostgreSqlActorDocuments {
       const visible =
         authorized.session === true
           ? selected.filter(
-              (candidate) => candidate.scope === "actor" || authorized.sources === true,
+              (candidate) =>
+                candidate.withheldBy === undefined &&
+                (candidate.scope === "actor" || authorized.sources === true),
             )
           : [];
       await bound();

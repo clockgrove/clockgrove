@@ -12,7 +12,7 @@ import {
   settleIngestion,
   sourceHash,
 } from "@clockgrove/application";
-import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import {
   EMBEDDING_ROUTE,
   offlineEmbeddings,
@@ -351,8 +351,66 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           ),
         ),
       ).toEqual({ byteStart: 0, byteEnd: 1039 });
+      // The sibling and hearsay episodes have the same perfect vector as the two
+      // visible episodes. The branch's newest belief is withheld by the pack.
+      expect(own.map(({ sourceId }) => sourceId)).toEqual(
+        expect.arrayContaining(["memory-x-sibling", "episode-x-heard"]),
+      );
+      const menu: string[] = [];
+      const distant = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client, async () => ({
+          ...route,
+          vector: [0, 1, ...vector.slice(2)],
+        })).retrieve(
+          "tenant-a",
+          "session-m1",
+          "repas",
+          (items) => {
+            menu.push(...items.map(({ sourceId }) => sourceId));
+            return items;
+          },
+          { actorId: "actor-x", withhold: [{ id: "hidden", kinds: ["belief"] }] },
+        ),
+      );
+      if (distant === "unavailable") throw new Error("semantic retrieval failed");
+      expect(menu).toEqual(["episode-x", "memory-x-branch"]);
+      expect(
+        distant.candidates.map(({ sourceId, score, semantic }) => [sourceId, score, semantic]),
+      ).toEqual([
+        ["episode-x", 0, "1"],
+        ["memory-x-branch", 0, "1"],
+      ]);
+      expect(
+        distant.manifestEntries?.map(({ sourceId, withheldBy }) => [sourceId, withheldBy]),
+      ).toEqual([
+        ["episode-x", undefined],
+        ["memory-x-branch", undefined],
+        ["belief-x", "hidden"],
+      ]);
+      const reader = { ...participant, principalId: decodeOpaqueId("principal-a2", "PrincipalId") };
+      const sourceMenu = async () =>
+        withClientTransaction(client, { authorization: reader }, async () => {
+          const result = await new PostgreSqlActorDocuments(client, embed).retrieve(
+            "tenant-a",
+            "session-m2",
+            "témoignage",
+            (items) => items,
+            { actorId: "actor-x", withhold: [], retrievalScopes: ["space"] },
+          );
+          if (result === "unavailable") throw new Error("source retrieval failed");
+          return result.candidates.map(({ sourceId, score, semantic }) => [
+            sourceId,
+            score,
+            semantic,
+          ]);
+        });
+      expect(await sourceMenu()).toEqual([]);
+      await sql(
+        `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe') WHERE membership_id='world-membership-a2'`,
+      );
+      expect(await sourceMenu()).toEqual([[requestId, 0, "1"]]);
       const definition = await sql(
-        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector)'::regprocedure)",
+        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb)'::regprocedure)",
       );
       const lookup = definition.match(/SELECT e\.embedding[\s\S]*?e\.version=route_version/)?.[0];
       expect(lookup).toBeDefined();
@@ -518,6 +576,73 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(await sourceRows()).toBe(0);
       const rebuilt = await snapshot();
       expect(rebuilt).toEqual(surviving);
+      // Twenty closer testimonies name their subject only in the source event.
+      const told = encodeCanonicalNode({
+        type: "social.told",
+        payload: { recipientId: "actor-x", subjectId: "cloud", relation: "appeared" },
+      });
+      await sql(`INSERT INTO clockgrove.streams VALUES ('tenant-a','world-a','branch-1','partition-a','space-a','told',1,0);
+        INSERT INTO clockgrove.events (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,
+          stream_sequence,partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+          principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+        SELECT 'told',tenant_id,world_id,'branch-1',partition_id,space_id,'told',1,1,'social.told',2,
+          simulation_time,'command-branch-1',correlation_id,principal_id,privacy_class,payload_hash,attribution,
+          policy_versions,jsonb_build_object('kernelEvent','${JSON.stringify(told)}'::jsonb),event_bytes
+        FROM clockgrove.events WHERE event_id='event-a-public';
+        INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,
+          event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+        SELECT tenant_id,world_id,timeline_id,actor_id,3+n,'told-'||n,event_type,schema_version,simulation_time,privacy_class,
+          jsonb_set(payload,'{provenance,epistemic}','"hearsay"') || jsonb_build_object('episodeId','told-'||n,
+            'sourceEventType','social.told','sourceEventId','told','participants',jsonb_build_array('speaker','actor-x')),
+          payload_hash,principal_id,command_id,authority_decision_id
+        FROM clockgrove.cognitive_events CROSS JOIN generate_series(1,20) n WHERE event_id='memory-x-branch';
+        INSERT INTO clockgrove.cognitive_search (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,
+          source_kind,source_id,revision,epistemic,content,byte_length,source_hash,principal_id)
+        SELECT * FROM clockgrove.cognitive_search_journal WHERE event_id LIKE 'told-%';
+        INSERT INTO clockgrove.cognitive_embeddings
+        SELECT i.tenant_id,i.world_id,i.timeline_id,i.event_id,i.source_kind,i.source_id,i.revision,0,i.source_hash,
+          e.source_span,e.alias,e.version,e.model,e.dimension,e.embedding,i.principal_id
+        FROM clockgrove.cognitive_search i CROSS JOIN clockgrove.cognitive_embeddings e
+        WHERE i.event_id LIKE 'told-%' AND e.source_event_id='memory-x-branch-belief'`);
+      await withClientTransaction(client, { authorization: participant }, async () => {
+        const documents = new PostgreSqlActorDocuments(client, async () => ({ ...route, vector }));
+        const args = ["tenant-a", "session-m1", "repas"] as const;
+        const policy = {
+          actorId: "actor-x",
+          withhold: [
+            { id: "cloud-rule", kinds: ["episode"], about: ["cloud"] },
+            { id: "hidden", kinds: ["belief"] },
+          ],
+        } as const;
+        const result = await documents.retrieve(...args, (items) => items, policy);
+        if (result === "unavailable") throw new Error("testimony retrieval failed");
+        expect(
+          result.manifestEntries?.filter((item) => item.withheldBy === "cloud-rule"),
+        ).toHaveLength(17);
+        expect(result.candidates.map((item) => item.sourceId)).toEqual([
+          "episode-x",
+          "memory-x-branch",
+        ]);
+        const pages: string[] = [];
+        const page = async (cursor?: string) => {
+          const result = await documents.retrievePage(
+            ...args,
+            (items) => {
+              pages.push(...items.map((item) => item.sourceId));
+              return items;
+            },
+            { limit: 1, signingKey: new Uint8Array(32), ...(cursor ? { cursor } : {}) },
+            policy,
+          );
+          if (result === "unavailable") throw new Error("testimony paging failed");
+          expect(result.texts.size).toBe(1);
+          return result.nextCursor;
+        };
+        const cursor = await page();
+        expect(cursor).toBeDefined();
+        expect(await page(cursor)).toBeUndefined();
+        expect(pages).toEqual(["episode-x", "memory-x-branch"]);
+      });
       await recordWave6Observation("embeddingRebuild", {
         file: "apps/runtime/test/vector-production.postgres.test.ts",
         fullName:

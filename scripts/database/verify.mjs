@@ -8,6 +8,7 @@ import {
   verifyPgvectorVersion,
   withDisposableDatabase,
 } from "./lib.mjs";
+import { verifyReleases } from "./verify-releases.mjs";
 
 const birthTables = [
   "pack_artifacts",
@@ -43,6 +44,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   await applyMigrations(tools, environment);
   const elapsed = Math.round(performance.now() - started);
   console.log(`created a database from the db/schema baseline in ${elapsed} ms`);
+  await verifyReleases(tools, environment);
   await verifySchema(tools, environment, { worldsEmpty: true });
 
   await psql(tools, { ...environment, PGDATABASE: "postgres" }, "DROP DATABASE clockgrove;");

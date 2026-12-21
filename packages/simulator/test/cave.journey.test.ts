@@ -60,6 +60,25 @@ it("plays an expedition through the structured private-game protocol", () => {
   expect(game.act({ kind: "referee", action: "dig" }).refusal?.code).toBe("referee-off");
 });
 
+it("credits the expedition's winning return at its journal position after resume", () => {
+  const world = bind();
+  const game = world.start(issuer);
+  const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
+  game.act({ kind: "pickup", objectId: lantern });
+  for (const exit of ["mouth", "seep", "stairs", "ledge"]) game.act({ kind: "move", exit });
+  game.act({ kind: "light", target: lantern });
+  game.act({ kind: "move", exit: "gallery" });
+  game.act({ kind: "pickup", objectId: decodeOpaqueId("cave.stone", "ObjectId") });
+  for (const exit of ["ledge", "stairs", "seep", "mouth"]) game.act({ kind: "move", exit });
+  expect(game.act({ kind: "move", exit: "hut" })).toMatchObject({ outcome: "won", score: 1 });
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.why()).toEqual([
+    { id: "cave.stone", cause: 14, event: { kind: "moved", spaceId: "cave.hut" } },
+  ]);
+  resumed.undo();
+  expect(resumed.why()).toEqual([]);
+});
+
 it("counts active turns, cancels a warning on any action and shows dropped things", () => {
   const world = bind();
   const lantern = decodeOpaqueId("cave.lantern", "ObjectId");

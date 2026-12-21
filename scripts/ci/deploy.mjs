@@ -12,7 +12,7 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
-import { schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
+import { resolveSchemaRelease, schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
@@ -724,13 +724,22 @@ export async function applyStage(stage, context) {
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
 // The database step's command. Staging, whose data is test data, and an environment whose
 // configuration marks it `disposableData` recreate a database that holds another clockgrove schema;
-// every other environment refuses it (scripts/database/migrate.mjs).
+// other environments require a registered upgrade path (scripts/database/migrate.mjs).
 export function migrationArguments(target, config) {
   return [
     path.join(root, "scripts/database/migrate.mjs"),
     `--environment=${target}`,
     ...(config?.disposableData === true ? ["--disposable"] : []),
   ];
+}
+
+// Keep the exact schema identifier even though generic diagnostics redact long tokens.
+export function migrationFailure(stderr) {
+  return (
+    String(stderr).match(
+      /^(?:Error: |ERROR: +)((?:the database already holds another clockgrove schema|clockgrove schema changed during deployment): clockgrove baseline sha256:[0-9a-f]{64})$/mu,
+    )?.[1] ?? roleCheckFailures(stderr)
+  );
 }
 
 export function provisionOptions(store, scope, readInventory) {
@@ -795,13 +804,14 @@ async function checkProvisioningCase({ connectionString, pack, target, config })
          FROM pg_database WHERE datname = current_database()`,
       [unclaimedBaseline],
     );
-    if (
-      !schema.present ||
-      ((target === "staging" || config.disposableData === true) &&
-        !schema.unclaimed &&
-        schema.stamp !== (await schemaBaseline()).stamp)
-    )
-      return;
+    if (!schema.present) return;
+    if (target === "staging" || config.disposableData === true) {
+      if (!schema.unclaimed && schema.stamp !== (await schemaBaseline()).stamp) return;
+    } else {
+      // An unknown release may lack the provisioning table entirely.
+      const { refusal } = await resolveSchemaRelease(schema.stamp);
+      if (refusal) assert.fail(migrationFailure(`Error: ${refusal}`));
+    }
 
     const {
       rows: [stored],
@@ -860,8 +870,7 @@ export async function deployDatabase({
   );
   const migrated = await phase("database migrations", "node", migrationArguments(target, config), {
     env: migrationEnv,
-    // Migration SQL carries no secrets; the first error line names why it stopped.
-    explain: (_stdout, stderr) => roleCheckFailures(stderr),
+    explain: (_stdout, stderr) => migrationFailure(stderr),
   });
   // The one migration line shown: a fixed text, never output the script did not write.
   const notice = recreatedNotice(target, config?.disposableData === true);
