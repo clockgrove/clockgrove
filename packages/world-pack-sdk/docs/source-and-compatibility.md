@@ -183,7 +183,7 @@ A `material` equal to a class name uses that class. `buildWorldPack` classifies 
 material lacking a `surface`, on traits, archetypes and actors' physics overrides: one
 `ports.materialDecision.decide` call (`MaterialDecisionPort`) offers the class list, within its call
 `budget`. A listed pick records `classified: true`; anything else, or no port or budget, records
-`generic`, `classified: false`. A port never decides the same material twice.
+`generic`, `classified: false`. A port decides each material once.
 
 `WorldPackBuild.materialClasses` (`MaterialClassRecord[]`, sorted by material) is hashed into the
 content when nonempty. `WorldPackBuild.source` is the input with that record as the manifest's
