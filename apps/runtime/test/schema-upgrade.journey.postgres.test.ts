@@ -141,7 +141,7 @@ it("keeps a world's private games, journal and player data through the next rele
       "beacon.tower",
     ]);
     expect(before.ledger.status).toBe(200);
-    expect(before.ledger.body.events.length).toBeGreaterThan(0);
+    expect(before.ledger.body.events?.length).toBeGreaterThan(0);
 
     await psql(
       tools,
