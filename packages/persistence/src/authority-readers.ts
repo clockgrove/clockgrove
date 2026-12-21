@@ -326,3 +326,44 @@ async function read<T>(
     throw error;
   }
 }
+
+/**
+ * Guest admission, through its own `clockgrove_guest_admission` connection: that role can only
+ * execute `admit_world_guest`, never read or write a table, and the Management reader cannot call it.
+ */
+export class PostgreSqlGuestAdmission {
+  constructor(private readonly client: PostgreSqlClient) {}
+
+  /**
+   * Admits a guest to every space of a live timeline through `admit_world_guest`; 53400 is its cap,
+   * 42501 a world or issuer that does not let guests in.
+   */
+  async admitGuest(
+    issuer: string,
+    subject: string,
+    scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  ): Promise<
+    { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
+  > {
+    try {
+      const row = await withClientTransaction(this.client, {}, () =>
+        one(
+          this.client,
+          `SELECT admitted_principal_id, admitted_persona_id
+          FROM clockgrove_management.admit_world_guest($1, $2, $3, $4, $5)`,
+          [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
+        ),
+      );
+      if (row === undefined) throw new Error("malformed guest admission");
+      return {
+        principalId: decodeOpaqueId(row.admitted_principal_id, "PrincipalId"),
+        personaId: decodeOpaqueId(row.admitted_persona_id, "WorldPersonaId"),
+      };
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "53400") return "world-full";
+      if (code === "42501") return "not-shared";
+      throw error;
+    }
+  }
+}

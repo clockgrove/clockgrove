@@ -373,6 +373,45 @@ export function currentVisitorView(
   });
 }
 
+/**
+ * The other visitors whose latest transition through `through` puts them in `room`, each still a
+ * visitor of the world, in persona order. A persona is listed only when exactly one authorized
+ * (principal, membership) holds it here: the rule a whisper's recipient is resolved by, so every
+ * listed persona is one a whisper can reach and an ambiguous one is never offered.
+ */
+export function presentVisitors(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+  room: SpaceId,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT persona, payload, "payloadHash" FROM (
+         SELECT DISTINCT ON (attribution->>'personaId', principal_id, attribution->>'worldMembershipId')
+           attribution->>'personaId' AS persona, event_id, payload, payload_hash AS "payloadHash"
+           ${lineage}
+         AND event_type='VisitorTransition' AND partition_sequence<=$10
+         AND attribution->>'personaId'<>$9
+         ORDER BY attribution->>'personaId', principal_id, attribution->>'worldMembershipId',
+           partition_sequence DESC
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id)`,
+      [...values, through.toString()],
+    );
+    const here = new Map<string, number>();
+    for (const row of rows) {
+      if (decodeVisitorTransition(row).spaceId !== room) continue;
+      const persona = String((row as { persona: unknown }).persona);
+      here.set(persona, (here.get(persona) ?? 0) + 1);
+    }
+    return [...here]
+      .filter(([, holders]) => holders === 1)
+      .map(([persona]) => decodeOpaqueId(persona, "WorldPersonaId"));
+  });
+}
+
 async function latestTransition(
   client: PostgreSqlClient,
   values: Awaited<ReturnType<typeof authorize>>["values"],

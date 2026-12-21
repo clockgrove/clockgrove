@@ -1,4 +1,11 @@
+import { validSpeechText } from "@clockgrove/application";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { jwtVerify, SignJWT } from "jose";
+import { nowDate } from "./clock.js";
+import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "./guest-shared.js";
+import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
 export const GUEST_MCP_TOOLS = [
@@ -8,12 +15,34 @@ export const GUEST_MCP_TOOLS = [
   "view_state",
   "view_act",
   "view_perceptions",
+  "shared_join",
+  "shared_look",
+  "shared_go",
+  "shared_say",
+  "shared_whisper",
+  "shared_wait",
+  "shared_retry",
 ] as const;
 const appOnly = { ui: { visibility: ["app"] } };
+const SHARED_TOOLS = GUEST_MCP_TOOLS.filter((name) => name.startsWith("shared_"));
 
 export interface GuestMcp {
-  /** Serves one `/v1/private-games*` request on this world. */
-  readonly games: (request: Request) => Promise<Response>;
+  /**
+   * Serves one `/v1/private-games*` request on this world. Absent (a world with no private games),
+   * only a `shared_*` call is answered, with the world's refusal; every other request is handed back.
+   */
+  readonly games?: (request: Request) => Promise<Response>;
+  /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
+  readonly runtime?: (request: Request) => Promise<Response>;
+  /**
+   * Charges one shared call (its exchange and `bodyBytes` of input) to the guest's own MCP budgets;
+   * a refusal is answered as the tool's error.
+   */
+  readonly charge?: (
+    token: string,
+    bodyBytes: number,
+  ) => Promise<{ readonly status: number; readonly error: string } | undefined>;
+  readonly retrySecret?: string | undefined;
   readonly ownOrigin: string;
   /** The browser origins the deployment names (`CLIENT_ORIGINS`), admitted besides its own. */
   readonly clientOrigins?: ReadonlySet<string>;
@@ -93,6 +122,376 @@ function unlistedOperand(action: unknown, look: Record<string, unknown> | undefi
   return undefined;
 }
 
+type Fields = Record<string, unknown>;
+const list = (value: unknown) =>
+  (Array.isArray(value) ? value : []).flatMap((v): Fields[] => {
+    const entry = message(v);
+    return entry === undefined ? [] : [entry];
+  });
+
+/** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
+class SharedRefusal extends Error {
+  constructor(readonly body: Fields) {
+    super("shared play refused");
+  }
+}
+
+async function parsed(response: Response): Promise<unknown> {
+  const raw = await response.text();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** The shared space's browser scope, as every runtime visitor route takes it. */
+function sharedScope(value: unknown): Fields {
+  const { tenantId, worldId, timelineId, spaceId } = message(value) ?? {};
+  return { tenantId, worldId, timelineId, spaceId };
+}
+
+/** A shared refusal for a world that does not let guests in: no private games, or no opt-in. */
+const NOT_SHARED = {
+  ok: false,
+  status: 403,
+  error: "guests-not-shared",
+  reason: "This world does not let guests join its shared space.",
+};
+
+/** The commands a guest's tools build, and so the only ones `shared_retry` resubmits. */
+const RETRYABLE = new Set(["visitor.join", "visitor.move", "visitor.say", "visitor.whisper"]);
+const SCOPE_KEYS = ["tenantId", "worldId", "timelineId", "spaceId"] as const;
+const INVALID_RETRY = { ok: false, status: 422, error: "invalid-retry" };
+
+/** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
+const COMMAND_ATTEMPTS = 3;
+const RETRY_TYPE = "clockgrove-guest-retry+jwt";
+// Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
+const RETRY_SECONDS = 5 * 60;
+const encoder = new TextEncoder();
+const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
+
+/**
+ * Shared play: the guest token is the private-game guest identity of a world that lets guests into
+ * its shared space, and every move is the runtime's own visitor command for that identity. Each
+ * call is charged to the guest's own MCP budgets (`charge`, `bodyBytes` of this exchange).
+ */
+function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
+  async function call(serve: "games" | "runtime", path: string, token?: string, body?: unknown) {
+    const headers = new Headers({ "content-type": "application/json" });
+    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    const handler = serve === "games" ? guest.games : guest.runtime;
+    if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
+    const response = await handler(
+      new Request(`${origin}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
+      }),
+    );
+    return { status: response.status, ok: response.ok, body: await parsed(response) };
+  }
+  async function required(...args: Parameters<typeof call>): Promise<Fields> {
+    const { ok, status, body } = await call(...args);
+    const value = message(body);
+    if (ok && value !== undefined) return value;
+    throw new SharedRefusal({
+      ok: false,
+      status,
+      error: value?.error ?? value?.code ?? body,
+      ...(value?.reason !== undefined && { reason: value.reason }),
+    });
+  }
+  const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
+    required("runtime", path, token, { version: 1, ...scope, ...extra });
+
+  async function perceptions(token: string, scope: Fields) {
+    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
+    return Array.isArray(read.perceived) ? read.perceived.map(String) : [];
+  }
+
+  async function lookAt(token: string, scope: Fields) {
+    const seen = await observe("/v1/runtime/visitors/look", token, scope);
+    const exits = list(seen.exits);
+    const people = list(seen.people).map(({ id, name }) => ({ id, name }));
+    // Only the exits a move would be accepted through now: a visible way may still be closed.
+    const enterable = new Set(Array.isArray(seen.enterable) ? seen.enterable : []);
+    const visible = new Set(exits.map(({ name }) => name));
+    return {
+      place: { id: seen.spaceId, name: seen.name, description: seen.description },
+      exits: [
+        ...exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+        ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
+      ],
+      things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+      people,
+      actions: [
+        ...[...enterable].map((exit) => ({ kind: "go", exit })),
+        { kind: "say" },
+        ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
+        { kind: "wait" },
+      ],
+    };
+  }
+
+  /**
+   * Submits one command's exact bytes, again on a 5xx as the runtime asks (same command id, same
+   * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
+   * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
+   */
+  async function submit(token: string, bytes: string) {
+    if (!guest.retrySecret)
+      throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
+    let status = 0;
+    let body: unknown;
+    for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
+      try {
+        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes));
+      } catch (error) {
+        if (error instanceof SharedRefusal) throw error;
+        status = 503;
+        body = { error: "runtime_unreachable" };
+      }
+      if (status < 500) break;
+    }
+    let value: Fields | undefined;
+    try {
+      value = message(message(decodeCanonicalNode(body))?.value);
+    } catch {}
+    if (value?.status === "committed")
+      return { status: "committed", placeId: value.visitorSpaceId } as Fields;
+    const refusal = message(value?.refusal);
+    if (value?.status === "refused" && refusal)
+      return { status: "refused", code: refusal.code, reason: refusal.reason };
+    if (value?.status === "denied")
+      return { status: "refused", code: value.reasonCode, reason: value.reason };
+    const error = message(body);
+    if (status >= 500)
+      return {
+        status: "pending",
+        code: error?.error ?? `http-${status}`,
+        reason:
+          "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
+        retry: await new SignJWT({ bytes })
+          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+          .setSubject(retrySubject(token))
+          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+          .sign(encoder.encode(guest.retrySecret)),
+      };
+    return {
+      status: "refused",
+      code: error?.error ?? `http-${status}`,
+      ...(error?.reason !== undefined && { reason: error.reason }),
+    };
+  }
+
+  /** A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome. */
+  async function command(token: string, scope: Fields, kind: string, payload: Fields) {
+    const context = await observe("/v1/runtime/visitors/context", token, scope);
+    const commandId = crypto.randomUUID();
+    const { tenantId, worldId, timelineId } = scope;
+    const personaId = context.personaId;
+    const bytes = JSON.stringify({
+      schemaVersion: 1,
+      ...scope,
+      requireVisitorIdentity: true,
+      routingEpoch: context.routingEpoch,
+      authorityEpoch: context.authorityEpoch,
+      command: encodeCanonicalNode({
+        schemaVersion: 1,
+        commandId,
+        type: `visitor.${kind}`,
+        target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+        expected:
+          kind === "move" ? { partitionRevision: BigInt(String(context.partitionRevision)) } : {},
+        issuedAt: nowDate().toISOString(),
+        context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+        attribution: {
+          worldMembershipId: context.worldMembershipId,
+          personaId,
+          effectiveActorId: personaId,
+          causalRootActionId: `action-${commandId}`,
+        },
+        payload: { schemaVersion: 1, ...payload },
+      }),
+    });
+    return submit(token, bytes);
+  }
+
+  /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
+  async function scopeOf(token: string) {
+    const scope = sharedScope((await required("games", GUEST_PATH, token)).scope);
+    await charge(token);
+    return scope;
+  }
+  /** This exchange, charged to the guest's own principal. */
+  async function charge(token: string) {
+    const refused = await guest.charge?.(token, bodyBytes);
+    if (refused !== undefined) throw new SharedRefusal({ ok: false, ...refused });
+  }
+
+  /**
+   * Only a committed command or a wait advances the perception checkpoint. Observation failure
+   * must preserve the command outcome, especially the signed retry of a pending command.
+   */
+  async function observed(
+    token: string,
+    scope: Fields,
+    outcome: Fields,
+    type?: unknown,
+    payload?: Fields,
+  ) {
+    try {
+      const look = await lookAt(token, scope);
+      if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
+      const perceived = await perceptions(token, scope);
+      // A wait may already have read past this command, or another act may still be unread.
+      // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
+      if (outcome.status === "committed") {
+        if (type === "visitor.say") outcome = { ...outcome, text: `You said: ${payload?.text}` };
+        if (type === "visitor.whisper")
+          outcome = {
+            ...outcome,
+            text: `You whispered to ${message(payload?.recipient)?.personaId}: ${payload?.text}`,
+          };
+        if (type === "visitor.move" || type === "visitor.join") {
+          const place =
+            outcome.placeId === look.place.id
+              ? (look.place.name ?? outcome.placeId)
+              : outcome.placeId;
+          outcome = { ...outcome, text: place ? `You arrive in ${place}.` : "You arrive." };
+        }
+      }
+      return { outcome, look, perceived };
+    } catch (error) {
+      return {
+        outcome,
+        unobserved:
+          error instanceof SharedRefusal ? error.body : { ok: false, error: "observation_failed" },
+      };
+    }
+  }
+
+  return {
+    /**
+     * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
+     * carries the token, so the same guest (and its one place in the world's guest cap) can try again.
+     */
+    async join(resume?: string) {
+      let token: string;
+      let scope: Fields;
+      if (resume === undefined) {
+        const minted = await required("games", GUEST_PATH, undefined, {});
+        token = String(minted.token);
+        scope = sharedScope(minted.scope);
+      } else {
+        token = resume;
+        scope = sharedScope((await required("games", GUEST_PATH, token)).scope);
+      }
+      const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+      try {
+        await charge(token);
+        const joined = await command(token, scope, "join", {});
+        if (joined.status !== "committed")
+          throw new SharedRefusal({
+            ok: false,
+            status: 409,
+            error: joined.code,
+            reason: joined.reason,
+            ...(joined.retry !== undefined && { retry: joined.retry }),
+          });
+        const look = await lookAt(token, scope);
+        const perceived = await perceptions(token, scope);
+        return {
+          token,
+          personaId: admitted.personaId,
+          look,
+          perceived,
+        };
+      } catch (error) {
+        if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
+        throw error;
+      }
+    },
+    async look(token: string) {
+      const scope = await scopeOf(token);
+      const seen = await lookAt(token, scope);
+      return { ...seen, perceived: await perceptions(token, scope) };
+    },
+    async act(token: string, kind?: string, payload: Fields = {}) {
+      const scope = await scopeOf(token);
+      if (kind === "whisper") {
+        const present = ids((await lookAt(token, scope)).people);
+        if (!present.has(payload.personId))
+          throw new SharedRefusal({
+            ok: false,
+            status: 422,
+            error: "unknown-id",
+            reason: `${String(payload.personId)} is not an id the current look lists.`,
+          });
+        payload = {
+          text: payload.text,
+          recipient: { kind: "persona", personaId: payload.personId },
+        };
+      }
+      // The runtime's own speech rule, answered as its refusal rather than an owner failure.
+      const outcome: Fields =
+        (kind === "say" || kind === "whisper") && !validSpeechText(payload.text)
+          ? {
+              status: "refused",
+              code: "invalid-speech",
+              reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
+            }
+          : kind
+            ? await command(token, scope, kind, payload)
+            : { status: "waited" };
+      return observed(token, scope, outcome, `visitor.${kind}`, payload);
+    },
+    /**
+     * Resubmits a pending command's exact bytes; the runtime answers a decided one from its receipt.
+     * Only a command one of these tools builds, for this guest in its own shared space, is resent:
+     * any other bytes (another visitor's, another scope's, a command type no tool sends) are refused.
+     */
+    async retry(token: string, retry: string) {
+      const scope = await scopeOf(token);
+      let bytes: string;
+      let envelope: Fields | undefined;
+      let sent: Fields | undefined;
+      try {
+        if (!guest.retrySecret) throw new SharedRefusal(INVALID_RETRY);
+        const { payload } = await jwtVerify(retry, encoder.encode(guest.retrySecret), {
+          algorithms: ["HS256"],
+          typ: RETRY_TYPE,
+          subject: retrySubject(token),
+          requiredClaims: ["exp"],
+          currentDate: nowDate(),
+        });
+        if (typeof payload.bytes !== "string") throw new SharedRefusal(INVALID_RETRY);
+        bytes = payload.bytes;
+        envelope = message(JSON.parse(bytes));
+        sent = message(decodeCanonicalNode(envelope?.command));
+      } catch {
+        throw new SharedRefusal(INVALID_RETRY);
+      }
+      const context = await observe("/v1/runtime/visitors/context", token, scope);
+      const attribution = message(sent?.attribution);
+      const target = message(sent?.target);
+      if (
+        envelope?.requireVisitorIdentity !== true ||
+        SCOPE_KEYS.some((key) => envelope[key] !== scope[key]) ||
+        !RETRYABLE.has(String(sent?.type)) ||
+        target?.worldId !== scope.worldId ||
+        attribution?.personaId !== context.personaId ||
+        attribution?.effectiveActorId !== context.personaId ||
+        attribution?.worldMembershipId !== context.worldMembershipId
+      )
+        throw new SharedRefusal(INVALID_RETRY);
+      return observed(token, scope, await submit(token, bytes), sent?.type, message(sent?.payload));
+    },
+  };
+}
+
 /**
  * A world's `/mcp` for a caller with no credential: guest play of the world's private games, with
  * no session and never an authorization challenge. A call to any other tool is handed back as a
@@ -102,14 +501,25 @@ export async function handleGuestMcpRequest(
   request: Request,
   guest: GuestMcp,
 ): Promise<Response | Request> {
+  if (guest.games === undefined) {
+    // No private games here: hand back everything but a shared_* call, for today's path.
+    if (request.method !== "POST") return request;
+    let named: unknown;
+    try {
+      const input = message(JSON.parse((await boundedWorldMcpBody(request.clone())).text));
+      if (input?.method === "tools/call") named = message(input.params)?.name;
+    } catch {}
+    if (!(SHARED_TOOLS as readonly unknown[]).includes(named)) return request;
+  }
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== guest.ownOrigin && !guest.clientOrigins?.has(origin))
     return Response.json({ error: "origin_refused" }, { status: 403 });
   // No GET stream, and no 401: a challenge would make the client begin OAuth.
   if (request.method !== "POST") return new Response(null, { status: 405 });
   let body: string;
+  let bodyBytes: number;
   try {
-    body = (await boundedWorldMcpBody(request)).text;
+    ({ text: body, byteLength: bodyBytes } = await boundedWorldMcpBody(request));
   } catch {
     return Response.json(
       { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid_request_body" } },
@@ -130,6 +540,8 @@ export async function handleGuestMcpRequest(
   const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
     const headers = new Headers({ "content-type": "application/json" });
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (guest.games === undefined)
+      return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
     return guest.games(new Request(`${base}${path}`, { ...init, headers }));
   };
   const response = await answerStatelessMcp(
@@ -266,11 +678,89 @@ export async function handleGuestMcpRequest(
           },
         );
       }
+      const shared = sharedPlay(guest, new URL(request.url).origin, bodyBytes);
+      const tool = (
+        name: string,
+        description: string,
+        properties: Record<string, JsonSchemaType>,
+        run: (args: Record<string, string>) => Promise<unknown>,
+        optional: readonly string[] = [],
+      ) =>
+        server.registerTool(
+          name,
+          {
+            description,
+            inputSchema: fromJsonSchema({
+              ...(object(properties) as object),
+              required: Object.keys(properties).filter((key) => !optional.includes(key)),
+            } as JsonSchemaType),
+            annotations: { readOnlyHint: name === "shared_look" },
+          },
+          async (args) => {
+            try {
+              // The argument limit a signed-in visitor's command tools hold their input to.
+              if (
+                new TextEncoder().encode(JSON.stringify(args)).byteLength >
+                WORLD_MCP_READ_MAX_ARGUMENT_BYTES
+              )
+                throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
+              const text = JSON.stringify(await run(args as Record<string, string>));
+              return { content: [{ type: "text" as const, text }] };
+            } catch (error) {
+              if (!(error instanceof SharedRefusal)) throw error;
+              const text = JSON.stringify(error.body);
+              fail(text);
+              return { content: [{ type: "text" as const, text }], isError: true };
+            }
+          },
+        );
+      const after =
+        " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look and `perceived`: the world's text for what you perceived since your last call.";
+      tool(
+        "shared_join",
+        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, the first look and `perceived` (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+        { token: text },
+        ({ token }) => shared.join(token),
+        ["token"],
+      );
+      tool(
+        "shared_look",
+        "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name), the typed actions accepted now, and `perceived`: what you perceived since your last call.",
+        { token: text },
+        ({ token }) => shared.look(token!),
+      );
+      tool(
+        "shared_go",
+        `Go through an exit, by the id a look listed.${after}`,
+        { token: text, exit: text },
+        ({ token, exit }) => shared.act(token!, "move", { exit }),
+      );
+      tool(
+        "shared_say",
+        `Say something aloud to everyone here.${after}`,
+        { token: text, text },
+        (args) => shared.act(args.token!, "say", { text: args.text }),
+      );
+      tool(
+        "shared_whisper",
+        `Whisper to one person here, by the id a look listed in people; only they perceive it.${after}`,
+        { token: text, personId: text, text },
+        (args) => shared.act(args.token!, "whisper", { personId: args.personId, text: args.text }),
+      );
+      tool("shared_wait", `Wait, doing nothing.${after}`, { token: text }, ({ token }) =>
+        shared.act(token!),
+      );
+      tool(
+        "shared_retry",
+        "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once.",
+        { token: text, retry: text },
+        ({ token, retry }) => shared.retry(token!, retry!),
+      );
     },
     {
       name: "clockgrove-world-guest",
       instructions:
-        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands.",
+        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper, shared_wait and shared_retry.",
     },
   );
   const headers = new Headers(response.headers);

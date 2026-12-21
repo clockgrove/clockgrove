@@ -86,6 +86,7 @@ import {
 import {
   audibleStandingSounds,
   burningSpaces,
+  decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
   lookAsVisitor,
@@ -108,6 +109,7 @@ import {
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  presentVisitors,
   replayVisitorRoute,
   withAtomicWorldCommands,
   withClientTransaction,
@@ -127,6 +129,7 @@ import {
   PURCHASE_GRANT,
 } from "./purchases.js";
 import { recordCommittedRuleFirings } from "./rule-firings.js";
+import { seesVisitorsAt } from "./scene-perceptions.js";
 import {
   RuntimeEpochConflictError,
   type RuntimeEpochs,
@@ -424,6 +427,22 @@ class PreviewKernelProbe extends Error {
   }
 }
 
+const GUEST_PERSONA = /^persona-guest-([0-9a-f]{6})/u;
+
+/**
+ * A caller `admit_world_guest` admitted: a guest of the world's shared space, by the authenticated
+ * `world-guest` role of its membership, never by its persona's name.
+ */
+export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
+  return context.roles.map(String).includes("world-guest");
+}
+
+/** A visitor as others see them: no account name, only the persona's public id. */
+function publicVisitor(personaId: string) {
+  const guest = GUEST_PERSONA.exec(personaId)?.[1];
+  return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor" };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -439,15 +458,15 @@ export class PostgreSqlCommandOwner {
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const installed = installedVisitors(
-      await this.reader.installedResources(authorization, scope, "policies"),
-    );
+    const resources = await this.reader.installedResources(authorization, scope, "policies");
+    const installed = installedVisitors(resources);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
       authorization,
       state,
       installed,
+      resources,
       visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
     };
   }
@@ -502,10 +521,18 @@ export class PostgreSqlCommandOwner {
       readonly inventory?: readonly string[];
       readonly sounds?: readonly string[];
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+      /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
+      readonly people?: readonly { readonly id: string; readonly name: string }[];
+      /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+      readonly enterable?: readonly string[];
     }
   > {
-    const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
+    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
+      scope,
+      context,
+    );
     const { personaId } = visitor;
+    const guest = isWorldGuest(context);
     const { anchor, possessions } = await currentVisitorView(
       this.client,
       authorization,
@@ -520,8 +547,39 @@ export class PostgreSqlCommandOwner {
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
+    // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
+    // existing shape and never names another visitor's persona. The guest sees them only as a
+    // scene observer would: not in the dark, and with the perception policy's full sight.
+    const people =
+      !guest ||
+      visitorDark(policy, view.spaceId, state.document.state, observer.senses) ||
+      !seesVisitorsAt(state.document.state, resources, view.spaceId, personaId)
+        ? []
+        : await presentVisitors(
+            this.client,
+            authorization,
+            visitor,
+            state.coveredHeadSequence,
+            view.spaceId,
+          );
+    // Darkness hides destinations, but a lit or remembered passage may still be usable.
+    const enterable = guest
+      ? (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
+          .filter(
+            ({ name }) =>
+              decideVisitorAction(
+                policy,
+                view.spaceId,
+                { kind: "move", exit: name },
+                { ...observer, state: state.document.state },
+              ).ok,
+          )
+          .map(({ name }) => name)
+      : undefined;
     return {
       ...view,
+      ...(people.length > 0 && { people: people.map(publicVisitor) }),
+      ...(enterable && { enterable }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,
