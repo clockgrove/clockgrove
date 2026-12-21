@@ -5547,6 +5547,29 @@ BEGIN
     LOOP
       PERFORM clockgrove.write_cognitive_embedding(item);
     END LOOP;
+    -- Memories session-m1 may not see sit at distance 0 from every query below: a superseded belief
+    -- revision, hearsay, another actor's belief, a sibling branch, and an episode beyond the fork's cut.
+    FOR item IN SELECT to_jsonb(i) || jsonb_build_object('chunk_ordinal',0,'source_span','{}'::jsonb,
+      'alias','memory.embedding','version','test-v1','model','test-model','dimension',1536,
+      'embedding',query_vector::text)
+      FROM clockgrove.cognitive_search i WHERE event_id IN ('memory-x-belief-1','memory-x-hearsay',
+        'memory-y','memory-x-sibling','memory-x-late')
+    LOOP
+      PERFORM clockgrove.write_cognitive_embedding(item);
+    END LOOP;
+    -- The same-named actor in another world of the tenant, and in another tenant.
+    FOR attempt IN SELECT * FROM (VALUES ('tenant-a','world-x','memory-x-world'),
+      ('tenant-b','world-a','memory-x-tenant')) AS t (tenant, world, event) LOOP
+      PERFORM pg_temp.act_as(attempt.tenant,'system:world:'||attempt.world);
+      SELECT to_jsonb(i) || jsonb_build_object('chunk_ordinal',0,'source_span','{}'::jsonb,
+        'alias','memory.embedding','version','test-v1','model','test-model','dimension',1536,
+        'embedding',query_vector::text) INTO item
+      FROM clockgrove.cognitive_search i WHERE event_id=attempt.event;
+      IF NOT clockgrove.write_cognitive_embedding(item) THEN
+        RAISE EXCEPTION 'hidden embedding fixture not written: %', attempt.event;
+      END IF;
+    END LOOP;
+    PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
     PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
     BEGIN
       PERFORM clockgrove.write_cognitive_embedding(item);
@@ -5574,6 +5597,49 @@ BEGIN
     RESET ROLE;
     IF pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure) IS DISTINCT FROM before_calls+1 THEN
       RAISE EXCEPTION 'warm vector retrieval reran actor ranker';
+    END IF;
+    -- Issue 1753: a memory sharing no lexeme with the message is a candidate by distance, an exactly
+    -- named one is a candidate first, and a memory the asker may not see is never a candidate,
+    -- whatever its distance or name.
+    PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+    IF clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','telescope')<>'[]'::jsonb THEN
+      RAISE EXCEPTION 'telescope shares a lexeme with the fixture';
+    END IF;
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',query_vector);
+    IF (SELECT array_agg(value->>'source_id' ORDER BY ordinal) FROM jsonb_array_elements(enriched)
+        WITH ORDINALITY AS c(value,ordinal))
+        IS DISTINCT FROM ARRAY['episode-x','memory-x-branch','memory-x-pending']
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements(enriched) WHERE value->>'semantic' IS DISTINCT FROM '1'
+        OR value->>'rank'<>'0' OR value ? 'exact' OR value->>'scope'<>'actor'
+        OR value->>'disclosure_text' IS NULL OR value->'chunk_ordinal'<>'null'::jsonb
+        OR NOT value ? 'relationship' OR NOT value ? 'byte_length' OR NOT value ? 'source_hash') THEN
+      RAISE EXCEPTION 'nearest memories are not candidates, or hidden memories are: %', enriched;
+    END IF;
+    -- snack-dish is the belief's subject and food every episode's participant, hidden ones included.
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',query_vector,ARRAY['snack-dish','food']);
+    IF (SELECT array_agg((value->>'source_id')||':'||(value->>'revision')||':'||coalesce(value->>'exact','-')
+          ORDER BY ordinal) FROM jsonb_array_elements(enriched) WITH ORDINALITY AS c(value,ordinal))
+        IS DISTINCT FROM ARRAY['episode-x:1:true','memory-x-branch:1:true','memory-x-pending:1:true','belief-x:2:true'] THEN
+      RAISE EXCEPTION 'exact names admitted the wrong memories: %', enriched;
+    END IF;
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',query_vector,ARRAY['snack-dish']);
+    IF (SELECT array_agg((value->>'source_id')||':'||coalesce(value->>'exact','-')||':'||coalesce(value->>'semantic','-')
+          ORDER BY ordinal) FROM jsonb_array_elements(enriched) WITH ORDINALITY AS c(value,ordinal))
+        IS DISTINCT FROM ARRAY['belief-x:true:-','episode-x:-:1','memory-x-branch:-:1','memory-x-pending:-:1'] THEN
+      RAISE EXCEPTION 'exact memories are not first: %', enriched;
+    END IF;
+    -- Without a query embedding the turn falls back to the lexical candidates, exact names unused.
+    IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',NULL,ARRAY['snack-dish'])<>'[]'::jsonb THEN
+      RAISE EXCEPTION 'lexical fallback used the vector path';
+    END IF;
+    PERFORM pg_temp.act_as('tenant-a','principal-a2',talk);
+    IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','telescope',
+      'memory.embedding','test-v1',query_vector,ARRAY['snack-dish','food'])<>'[]'::jsonb THEN
+      RAISE EXCEPTION 'a non-participant recalled memories by meaning';
     END IF;
     PERFORM pg_temp.act_as('tenant-b','principal-b',talk);
     IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',

@@ -460,7 +460,7 @@ CREATE TABLE clockgrove.context_manifests (
     entries jsonb NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 385)))),
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 386)))),
     CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
     CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
@@ -954,24 +954,35 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_source_authorized(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_source_authorized(text,text) TO clockgrove_runtime;
 
--- Turn source candidates use the same publication and membership authorization as source search.
-CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allowed_scopes text[] DEFAULT NULL)
- RETURNS TABLE(source_kind text, source_id text, revision integer, chunk_ordinal integer,
-               content text, byte_length integer, source_hash text, rank integer,
-               relationship integer, scope text)
+-- The ingested source chunks a turn may read: the same publication and membership authorization
+-- as source search, in the allowed scopes.
+CREATE FUNCTION clockgrove.turn_source_readable(t text, sid text, allowed_scopes text[] DEFAULT NULL)
+ RETURNS SETOF clockgrove.cognitive_search
  LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'clockgrove' AS $$
  WITH turn AS MATERIALIZED (
    SELECT s.* FROM clockgrove.conversation_sessions s
     WHERE s.tenant_id=t AND s.session_id=sid AND s.state <> 'deleted'
       AND clockgrove.turn_source_authorized(t,sid)
- ), authorized AS MATERIALIZED (
-   SELECT i.* FROM turn s JOIN clockgrove.cognitive_search i
-     ON i.tenant_id=t AND i.world_id=s.world_id AND i.timeline_id=s.timeline_id
-    WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
-      AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
-      AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
-      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,NULL)
-      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
+ )
+ SELECT i.* FROM turn s JOIN clockgrove.cognitive_search i
+   ON i.tenant_id=t AND i.world_id=s.world_id AND i.timeline_id=s.timeline_id
+  WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
+    AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
+    AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
+    AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,NULL)
+    AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_source_readable(text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_source_readable(text,text,text[]) TO clockgrove_runtime;
+
+-- Turn source candidates rank only the sources the turn may read.
+CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allowed_scopes text[] DEFAULT NULL)
+ RETURNS TABLE(source_kind text, source_id text, revision integer, chunk_ordinal integer,
+               content text, byte_length integer, source_hash text, rank integer,
+               relationship integer, scope text)
+ LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ WITH authorized AS MATERIALIZED (
+   SELECT * FROM clockgrove.turn_source_readable(t,sid,allowed_scopes)
  ), ranked AS (
    SELECT i.*, round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer AS score,
      CASE WHEN i.target_world THEN 'world' ELSE 'space' END AS candidate_scope
@@ -1040,6 +1051,22 @@ CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON
 CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 
+-- Whether a turn may retrieve candidates in a scope at all; every candidate route checks it first.
+CREATE FUNCTION clockgrove.turn_retrieval_authorized(t text,sid text,scope_name text)
+ RETURNS boolean LANGUAGE plpgsql STABLE SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE s clockgrove.conversation_sessions%ROWTYPE;
+BEGIN
+ IF scope_name NOT IN ('actor','space','world') OR NOT clockgrove.has_runtime_context(t)
+  OR NOT clockgrove.runtime_conversation_participant(t,sid) THEN RETURN false; END IF;
+ SELECT * INTO s FROM clockgrove.conversation_sessions
+  WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
+   AND clockgrove.runtime_can_access(tenant_id,privacy_class);
+ IF NOT FOUND OR clockgrove.actor_is_dead(t,s.world_id,s.timeline_id,s.actor_id) THEN RETURN false; END IF;
+ RETURN scope_name='actor' OR clockgrove.turn_source_authorized(t,sid);
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_authorized(text,text,text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.turn_retrieval_candidates_private(t text,sid text,scope_name text,q text)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -1047,13 +1074,8 @@ DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; a
  can_cache boolean := current_setting('transaction_isolation') IN ('read committed','read uncommitted')
                       AND current_setting('transaction_read_only')='off';
 BEGIN
- IF scope_name NOT IN ('actor','space','world') OR NOT clockgrove.has_runtime_context(t)
-  OR NOT clockgrove.runtime_conversation_participant(t,sid) THEN RETURN '[]'::jsonb; END IF;
- SELECT * INTO s FROM clockgrove.conversation_sessions
-  WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
-   AND clockgrove.runtime_can_access(tenant_id,privacy_class);
- IF NOT FOUND OR clockgrove.actor_is_dead(t,s.world_id,s.timeline_id,s.actor_id) THEN RETURN '[]'::jsonb; END IF;
- IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
+ IF NOT clockgrove.turn_retrieval_authorized(t,sid,scope_name) THEN RETURN '[]'::jsonb; END IF;
+ SELECT * INTO s FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
  IF can_cache THEN
   PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
   hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');

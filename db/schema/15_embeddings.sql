@@ -61,11 +61,14 @@ REVOKE ALL ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgrove_runtime;
 -- No runtime table privileges: even a world system principal reads only authorized candidates.
 
+-- Candidates by meaning (issue 1753): the authorized lexical matches with their similarity, joined by
+-- the exactly named and the nearest authorized memories or sources, at most 20 per scope
+-- (RETRIEVAL_CANDIDATE_LIMIT, issue 486). Exact first, then semantic, rank, relationship.
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
- route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
+ route_alias text,route_version text,query_embedding public.vector(1536),exact_ids text[] DEFAULT NULL) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE candidates jsonb; candidate jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
- origin_timeline text; distance double precision; result jsonb := '[]'::jsonb;
+ origin_timeline text; distance double precision; result jsonb := '[]'::jsonb; nearest jsonb;
 BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
  candidates := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
@@ -89,11 +92,53 @@ BEGIN
   result := result || jsonb_build_array(CASE WHEN distance IS NULL THEN candidate
     ELSE candidate || jsonb_build_object('semantic',1-distance) END);
  END LOOP;
+ IF NOT clockgrove.turn_retrieval_authorized(t,sid,scope_name) THEN RETURN '[]'::jsonb; END IF;
+ IF scope_name='actor' THEN
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source_kind',i.source_kind,'source_id',i.source_id,
+    'revision',i.revision,'byte_length',i.byte_length,'source_hash',i.source_hash,'rank',0,
+    'relationship',clockgrove.actor_memory_relationship(t,sid,i.event_id),
+    'disclosure_text',i.content,'scope','actor','chunk_ordinal',NULL)
+    || CASE WHEN r.semantic IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('semantic',r.semantic) END
+    || CASE WHEN r.exact THEN '{"exact":true}'::jsonb ELSE '{}'::jsonb END),'[]'::jsonb) INTO nearest
+  FROM clockgrove.actor_memory_recall(t,sid,route_alias,route_version,query_embedding,exact_ids) r
+  JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=r.event_id;
+ ELSE
+  SELECT coalesce(jsonb_agg(jsonb_build_object('source_kind','source','source_id',n.source_id,
+    'revision',n.revision,'byte_length',n.byte_length,'source_hash',n.source_hash,'rank',0,
+    'relationship',0,'disclosure_text',NULL,'scope',scope_name,'chunk_ordinal',n.chunk_ordinal,
+    'semantic',1-n.distance)),'[]'::jsonb) INTO nearest
+  FROM (
+   SELECT i.source_id,i.revision,i.byte_length,i.source_hash,i.chunk_ordinal,
+    e.embedding OPERATOR(public.<=>) query_embedding AS distance
+   FROM clockgrove.turn_source_readable(t,sid,ARRAY[scope_name]) i
+   JOIN clockgrove.cognitive_embeddings e
+     ON e.tenant_id=t AND e.world_id=i.world_id AND e.timeline_id=i.timeline_id
+    AND e.source_kind=i.source_kind AND e.source_id=i.source_id AND e.revision=i.revision
+    AND e.chunk_ordinal=i.chunk_ordinal AND e.source_hash=i.source_hash
+    AND e.alias=route_alias AND e.version=route_version
+   ORDER BY distance,i.source_id,i.chunk_ordinal LIMIT 20) n;
+ END IF;
+ -- A memory found both ways keeps its lexical rank and gains the exact flag.
+ WITH found AS (
+  SELECT value,0 AS route FROM jsonb_array_elements(result)
+  UNION ALL SELECT value,1 FROM jsonb_array_elements(nearest)
+ ), merged AS (
+  SELECT (array_agg(value ORDER BY route))[1]
+    || CASE WHEN bool_or(value ? 'exact') THEN '{"exact":true}'::jsonb ELSE '{}'::jsonb END AS value
+  FROM found
+  GROUP BY value->>'source_kind',value->>'source_id',value->>'revision',value->>'chunk_ordinal'
+ ), ordered AS (
+  SELECT value,row_number() OVER (ORDER BY value ? 'exact' DESC,(value->>'semantic')::double precision DESC NULLS LAST,
+    (value->>'rank')::integer DESC,(value->>'relationship')::integer DESC,value->>'source_kind',value->>'source_id',
+    (value->>'revision')::integer,(value->>'chunk_ordinal')::integer) AS position
+  FROM merged
+ )
+ SELECT coalesce(jsonb_agg(value ORDER BY position),'[]'::jsonb) INTO result FROM ordered WHERE position<=20;
  RETURN result;
 END
 $$;
-REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,text[]) TO clockgrove_runtime;
 
 -- The recovery cron rotates through ready worlds regardless of whether any private
 -- cognition exists. Only a world's own system reader can resolve pending items.

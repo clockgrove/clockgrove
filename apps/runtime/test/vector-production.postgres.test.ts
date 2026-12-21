@@ -352,7 +352,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         ),
       ).toEqual({ byteStart: 0, byteEnd: 1039 });
       const definition = await sql(
-        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector)'::regprocedure)",
+        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,text[])'::regprocedure)",
       );
       const lookup = definition.match(/SELECT e\.embedding[\s\S]*?e\.version=route_version/)?.[0];
       expect(lookup).toBeDefined();

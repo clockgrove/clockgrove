@@ -135,7 +135,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
         async (memory) => memoryText(memory),
       );
       expect(assembled.entries.length).toBe(CONTEXT_MANIFEST_MAX_ENTRIES);
-      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(385);
+      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(386);
 
       const manifests = new PostgreSqlContextManifests(client);
       const record = (runId: string, entries: ContextManifest["entries"]) =>

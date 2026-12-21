@@ -166,18 +166,23 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         hnsw: approximate,
       });
     }
-    // Ordinary empty result and session nonparticipant use the same scoring adapters.
-    for (const [principal, text] of [
-      ["principal-a", "unmatchedquartz"],
-      ["principal-a2", corpus.queries[0].text],
+    // A query sharing no lexeme still finds the authorized memories by distance (issue 1753), never a
+    // forbidden one; a session nonparticipant finds none. Both use the same scoring adapters.
+    for (const [principal, text, expected] of [
+      ["principal-a", "unmatchedquartz", corpus.authorizedIds],
+      ["principal-a2", corpus.queries[0].text, []],
     ]) {
       const search = `'tenant-a','session-m1','actor',${literal(text)}`;
       const base = `${search},${literal(route.alias)},${literal(route.version)}`;
-      const control = await sql(`BEGIN; ${context(principal)}
+      const control = jsonLine(
+        await sql(`BEGIN; ${context(principal)}
         SELECT jsonb_build_array(clockgrove.turn_retrieval_candidates(${search}),clockgrove.turn_vector_candidates(${base},${literal(JSON.stringify(route.vector))}::public.vector),
           (SELECT count(*) FROM clockgrove.eval_turn_vectors(${base})));
-        ROLLBACK;`);
-      assert.deepEqual(jsonLine(control), [[], [], 0]);
+        ROLLBACK;`),
+      );
+      assert.deepEqual([control[0], control[2]], [[], 0]);
+      assert.deepEqual(control[1].map((item) => item.source_id).sort(), expected.slice().sort());
+      assert.ok(control[1].every((item) => item.rank === 0 && typeof item.semantic === "number"));
     }
     const indexSize = JSON.parse(
       (
