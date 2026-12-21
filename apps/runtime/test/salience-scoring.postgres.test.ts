@@ -1,17 +1,26 @@
 import {
   EpisodeRefusedError,
   executeWorldCommand,
+  placeScoredEpisodes,
   recordedSalienceScores,
   recordWorldPerceptions,
-  replayScoredEpisodes,
   type SalienceScoringCandidate,
+  salienceScoringContext,
 } from "@clockgrove/application";
 import { type CognitiveEventDraft, decodeOpaqueId } from "@clockgrove/contracts";
-import { canonicalBytes, formEpisode, perceptionIdOf, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  cognitionHash,
+  formEpisode,
+  perceptionIdOf,
+  relationshipIdOf,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import { ScriptedDecider, type ScriptedDecisionStep } from "@clockgrove/model-gateway";
 import {
   type PostgreSqlClient,
   PostgreSqlPerceptionStore,
+  PostgreSqlSnapshotStore,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -38,6 +47,7 @@ const KEYRING = JSON.stringify({
 });
 const MODEL = "fixture/salience";
 const ROUTE = `vercel-ai-gateway/${MODEL}`;
+const MODEL_VERSION = MODEL;
 const PERCEIVER = "fixture.dependent";
 const config = (overrides: Record<string, number> = {}) =>
   JSON.stringify({
@@ -97,7 +107,7 @@ it("scores the table's unremembered perceptions, records the accepted score and 
       sourceEventId: string,
       sourceEventType: string,
       reasonCode: string,
-      detailLevel: "full" | "none",
+      detailLevel: "full" | "reduced" | "none",
       actorId: string,
       targetId?: string,
     ): CognitiveEventDraft => {
@@ -126,8 +136,8 @@ it("scores the table's unremembered perceptions, records the accepted score and 
                 simulationTime: Number(at),
                 spaceId,
                 regionIds: [],
-                actorId,
-                ...(targetId === undefined ? {} : { targetId }),
+                ...(detailLevel === "reduced" ? {} : { actorId }),
+                ...(targetId === undefined || detailLevel === "reduced" ? {} : { targetId }),
               },
             }),
       };
@@ -217,17 +227,64 @@ it("scores the table's unremembered perceptions, records the accepted score and 
       PERCEIVER,
     );
 
-    // Entry 4: the table forms the told episode at commit; detail none and testimony are no candidates.
-    const pass = await commit([died, taken, missed, told]);
-    expect(pass.recorded).toBe(5);
+    // A demonstration's recipient seeing it at reduced detail from the space: the table scores 3.
+    const shown = perception(
+      "event:salience-shown",
+      "social.demonstrated",
+      "space-contents",
+      "reduced",
+      "fixture.companion",
+    );
+
+    // Entry 4: the table forms the told episode at commit, the testimony fast path the reduced
+    // demonstration's; detail none and testimony are no candidates.
+    const pass = await commit([died, taken, missed, told, shown]);
+    expect(pass.recorded).toBe(7);
     expect(pass.salienceCandidates).toEqual([
       { commandId, draft: died },
       { commandId, draft: taken },
     ]);
     const table = await episodes("clockgrove-salience@2");
     expect(table.map(({ payload }) => payload.sourceEventId)).toEqual(["event:salience-told"]);
+    expect(
+      (await episodes("clockgrove-testimony-salience@1")).map(({ payload }) => [
+        payload.sourceEventId,
+        payload.salience,
+      ]),
+    ).toEqual([
+      [
+        "event:salience-shown",
+        {
+          policyVersion: "clockgrove-testimony-salience@1",
+          score: 4,
+          threshold: 4,
+          reason: "witness",
+        },
+      ],
+    ]);
     expect(await episodes("clockgrove-salience-model@1")).toEqual([]);
     const candidates = pass.salienceCandidates!;
+
+    // Entry 2: the perceiver's edges to the participants are read by ID, never capped per actor.
+    const requested: { actorIds: readonly string[]; touched: readonly unknown[] }[] = [];
+    await connected((client) =>
+      salienceScoringContext(cognition, scope, candidates, {
+        store: {
+          relationshipHistory: (auth, at, request) => {
+            requested.push(request);
+            return new PostgreSqlPerceptionStore(client).relationshipHistory(auth, at, request);
+          },
+        },
+        snapshots: new PostgreSqlSnapshotStore(client),
+      }),
+    );
+    expect(requested).toHaveLength(1);
+    expect(requested[0]!.actorIds).toEqual([]);
+    expect(requested[0]!.touched).toHaveLength(8);
+    expect(requested[0]!.touched).toContainEqual({
+      actorId: PERCEIVER,
+      relationshipId: relationshipIdOf(worldId, PERCEIVER, "fixture.keeper", "trust"),
+    });
 
     // Entries 1 and 2: confident salient scores form model episodes recording the accepted score.
     const adapter = new ScriptedDecider({ [ROUTE]: [answer("score:7"), answer("score:6")] });
@@ -270,7 +327,10 @@ it("scores the table's unremembered perceptions, records the accepted score and 
         },
       },
     ]);
-    const expected = [formEpisode(died, { score: 7 })!, formEpisode(taken, { score: 6 })!];
+    const expected = [
+      formEpisode(died, { score: 7, modelVersion: MODEL_VERSION })!,
+      formEpisode(taken, { score: 6, modelVersion: MODEL_VERSION })!,
+    ];
     expect(
       results.map(({ status, score, confidenceBp, episodeId }) => ({
         status,
@@ -290,6 +350,10 @@ it("scores the table's unremembered perceptions, records the accepted score and 
         payload: episode.payload,
       })),
     );
+    // The episode names the model that scored it, not a deterministic step.
+    expect(
+      scored.map(({ payload }) => (payload.provenance as { modelVersion: string }).modelVersion),
+    ).toEqual([MODEL_VERSION, MODEL_VERSION]);
     expect(scored.map(({ payload }) => payload.salience)).toEqual([
       { policyVersion: "clockgrove-salience-model@1", score: 7, threshold: 4, reason: "witness" },
       { policyVersion: "clockgrove-salience-model@1", score: 6, threshold: 4, reason: "witness" },
@@ -321,25 +385,15 @@ it("scores the table's unremembered perceptions, records the accepted score and 
       await expect(refused).rejects.toBeInstanceOf(EpisodeRefusedError);
       await expect(refused).rejects.toMatchObject({ code: "episode-salience-unsupported" });
     }
-    const stored = JSON.parse(
-      await sql(
-        `SELECT json_agg(json_build_object('type', event_type, 'eventId', event_id, 'actorId', actor_id,
-                  'schemaVersion', schema_version, 'simulationTime', simulation_time::text,
-                  'privacyClass', privacy_class, 'payload', payload, 'payloadHash', payload_hash)
-                  ORDER BY actor_sequence)
-           FROM clockgrove.cognitive_events WHERE actor_id = '${PERCEIVER}'`,
-      ),
-    ).map((row: CognitiveEventDraft & { simulationTime: string }) => ({
-      ...row,
-      simulationTime: BigInt(row.simulationTime),
-    })) as CognitiveEventDraft[];
-    expect(
-      replayScoredEpisodes(stored, recordedSalienceScores(stored)).map(
-        ({ eventId, payloadHash }) => ({ eventId, payloadHash }),
-      ),
-    ).toEqual(scored.map(({ eventId, payloadHash }) => ({ eventId, payloadHash })));
-    expect(adapter.calls).toHaveLength(2);
-
+    {
+      const payload = {
+        ...expected[0]!.payload,
+        provenance: { ...(expected[0]!.payload.provenance as object), modelVersion: "none" },
+      };
+      const refused = propose({ ...expected[0]!, payload, payloadHash: hashOf(payload) });
+      await expect(refused).rejects.toBeInstanceOf(EpisodeRefusedError);
+      await expect(refused).rejects.toMatchObject({ code: "episode-salience-unsupported" });
+    }
     // Entry 5: every fallback leaves the table's answer (no episode) standing.
     const fresh = await commit([
       perception(
@@ -432,5 +486,31 @@ it("scores the table's unremembered perceptions, records the accepted score and 
       }),
     ).toEqual({ calls: 0, results: [] });
     expect(await episodes("clockgrove-salience-model@1")).toEqual(scored);
+
+    // Entry 3: replay re-forms the scored episodes from their recorded scores with no model call,
+    // each where it was stored, though perceptions of a later command followed them.
+    const stored = JSON.parse(
+      await sql(
+        `SELECT json_agg(json_build_object('type', event_type, 'eventId', event_id, 'actorId', actor_id,
+                  'schemaVersion', schema_version, 'simulationTime', simulation_time::text,
+                  'privacyClass', privacy_class, 'payload', payload, 'payloadHash', payload_hash)
+                  ORDER BY actor_sequence)
+           FROM clockgrove.cognitive_events WHERE actor_id = '${PERCEIVER}'`,
+      ),
+    ).map((row: CognitiveEventDraft & { simulationTime: string }) => ({
+      ...row,
+      simulationTime: BigInt(row.simulationTime),
+    })) as CognitiveEventDraft[];
+    expect(stored.at(-1)!.type).toBe("PerceptionRecorded");
+    const unscored = stored.filter(
+      ({ type, payload }) =>
+        type !== "EpisodeRecorded" ||
+        (payload.salience as { policyVersion: string }).policyVersion !==
+          "clockgrove-salience-model@1",
+    );
+    const replayed = placeScoredEpisodes(unscored, recordedSalienceScores(stored));
+    expect(replayed.map(({ eventId }) => eventId)).toEqual(stored.map(({ eventId }) => eventId));
+    expect(cognitionHash(replayed)).toBe(cognitionHash(stored));
+    expect(adapter.calls).toHaveLength(2);
   });
 }, 60_000);

@@ -11,34 +11,32 @@ stranger taking a friend's food. Code: `MODEL_SALIENCE_POLICY`, `salienceScoring
 
 A perception is scored when its detail is not `none`, it is not testimony (`social.told`,
 `social.taught`, `social.demonstrated`, `guide.read`) and the table scores it below its threshold.
-Detail `none` forms nothing and calls nothing. Directly given testimony always reaches the table
-threshold, so it forms its episode at commit with no call. An episode the table formed is never
-rescored.
+Detail `none` forms nothing and calls nothing. Testimony perceived at any other detail forms its
+episode at commit with no call, under `clockgrove-testimony-salience@1` scoring 4 when the table
+scores it lower. An episode the table formed is never rescored.
 
 ## The call
 
 After a live perception commit, the native owner calls decision point `episode-salience` through the
 shadow decider. It is shown the event type, actor, target, detail level, the perceiver's role
-(`participant` or `witness`), its current relationships to the participants and its personality. It
+(`participant` or `witness`), its latest edges of each type to the participants (read by
+relationship ID) and its personality. It
 answers one of `score:0` … `score:10` or `cant_tell`, with a confidence.
 
 `SALIENCE_SCORING_CONFIG` enables it, with the JSON fields of `BELIEF_CHECK_SHADOW_CONFIG`
-([belief checks](../../../docs/protocols/decision-shadow.md#belief-checks)): `policyVersion`,
-`modelAlias`, `model`, `confidenceThreshold` (basis points), `maxCalls`, `maxBatchMicrousd` and
-`maxCostMicrousd`. It never runs on a branch or preview: the owner schedules no pass there and the
+([belief checks](../../../docs/protocols/decision-shadow.md#belief-checks)). It never runs on a branch or preview: the owner schedules no pass there and the
 receipts query admits only a `live` timeline. No transaction is held while awaiting the model.
-Request evidence and accounting are stored as for belief checks, under feature `salience-scoring`.
+Evidence and accounting are stored as for belief checks (feature `salience-scoring`).
 
 ## The episode
 
-A `picked` answer (confidence at or above the point's threshold) scoring at least 4 forms a
-`direct` episode under `clockgrove-salience-model@1` (scores 0–10, threshold 4), recording the
-score, the threshold and the perceiver's role as its reason. It is offered through
-`PostgreSqlPerceptionStore.proposeEpisode`. With no configuration, a spent budget, a failed call,
-`cant_tell` or low confidence nothing is offered, and the table's answer stands under
-`clockgrove-salience@2`.
+A confident answer scoring at least 4 forms a `direct` episode under `clockgrove-salience-model@1`
+(scores 0–10, threshold 4), recording the score, threshold, the perceiver's role as its reason and
+the answering model as `modelVersion`, offered through `proposeEpisode`. With no configuration, a
+spent budget, a failed call, `cant_tell` or low confidence nothing is offered, and the table's
+answer stands under `clockgrove-salience@2`.
 
-The validator accepts the recorded score for `clockgrove-salience-model@1` instead of recomputing
-it, when the cited perception is a candidate, the score is an integer from 4 to 10, the threshold is
-4 and the reason is the perception's role. `rebuildActorCognition` takes the actor's recorded scores
-(`recordedSalienceScores`) and re-forms those episodes with no model call (`replayScoredEpisodes`).
+The validator accepts the recorded score instead of recomputing it when the cited perception is a candidate, the score is an integer from 4 to 10, the threshold is
+4, the reason is the perception's role and `modelVersion` is not `none`. `rebuildActorCognition`
+takes the actor's recorded scores and positions (`recordedSalienceScores`) and re-forms those
+episodes with no model call, each where it was stored (`placeScoredEpisodes`).

@@ -47,7 +47,8 @@ import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
-  replayScoredEpisodes,
+  placeScoredEpisodes,
+  type RecordedSalience,
   type SalienceScoringCandidate,
   salienceScoringCandidates,
 } from "./salience-scoring.js";
@@ -445,9 +446,10 @@ async function relationshipRevisions(
  * revisions are rebuilt too (`reviseWorldBeliefs`), and under a relationship policy with
  * relationships on its relationship revisions (`reviseWorldRelationships`), every known edge decaying
  * up to the end of each page; a page's relationship revisions follow its other drafts. With
- * `recordedSalience` (perception ID to recorded model score), each page's perceptions the model
- * scored re-form their episodes after the page's drafts, with no model call. Answers the actor's
- * drafts, each once, and their `cognitionHash`.
+ * `recordedSalience` (`recordedSalienceScores` of the actor's stored stream), the perceptions the
+ * model scored re-form their episodes from the recorded scores, with no model call, each where it
+ * was stored (`placeScoredEpisodes`). Answers the actor's drafts, each once, and their
+ * `cognitionHash`.
  */
 export async function rebuildActorCognition(
   authorization: RuntimeAuthorizationContext,
@@ -458,7 +460,7 @@ export async function rebuildActorCognition(
   ports: PerceptionReplayPorts,
   beliefs?: BeliefPolicy,
   relationships?: RelationshipPolicy,
-  recordedSalience?: ReadonlyMap<string, number>,
+  recordedSalience?: ReadonlyMap<string, RecordedSalience>,
 ): Promise<{ readonly drafts: readonly CognitiveEventDraft[]; readonly cognitionHash: string }> {
   const committed = await ports.snapshots.readCommitted(authorization, scope);
   if (committed === undefined) throw new Error("partition has no committed state");
@@ -591,20 +593,15 @@ export async function rebuildActorCognition(
       folded = revised.perceptions;
     }
     folded.push(...related);
-    const scored =
-      recordedSalience === undefined
-        ? []
-        : replayScoredEpisodes(
-            folded.flatMap(({ draft }) => (draft.actorId === actorId ? [draft] : [])),
-            recordedSalience,
-          );
-    for (const draft of [...folded.map(({ draft }) => draft), ...scored]) {
+    for (const { draft } of folded) {
       if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
       seen.add(draft.eventId);
       drafts.push(draft);
     }
   }
-  return { drafts, cognitionHash: cognitionHash(drafts) };
+  const rebuilt =
+    recordedSalience === undefined ? drafts : placeScoredEpisodes(drafts, recordedSalience);
+  return { drafts: rebuilt, cognitionHash: cognitionHash(rebuilt) };
 }
 
 type PhysicalSource =

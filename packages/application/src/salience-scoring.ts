@@ -1,11 +1,16 @@
 import type { CognitiveEventDraft, RelationshipRevisedPayload } from "@clockgrove/contracts";
-import { decodeEpisodeRecorded, decodePerceptionRecorded } from "@clockgrove/contracts";
+import {
+  decodeEpisodeRecorded,
+  decodePerceptionRecorded,
+  RELATIONSHIP_TYPES,
+} from "@clockgrove/contracts";
 import {
   canonicalBytes,
   formEpisode,
   MODEL_SALIENCE_POLICY,
   perceptionSalience,
   type RecordedPerception,
+  relationshipIdOf,
   salienceScoringCandidate,
   sha256Hex,
 } from "@clockgrove/kernel";
@@ -166,7 +171,9 @@ export function salienceScoringSubject(
 
 /**
  * The subjects of a batch's candidates: each perceiver's personality from the committed partition
- * state and its current relationship rows (a `from` past every revision reads the latest of each).
+ * state and the latest revision of each of its edges, of every type, to the perceived event's actor
+ * and target, read by relationship ID however many other edges it holds (a `from` past every
+ * revision reads the latest of each).
  */
 export async function salienceScoringContext(
   authorization: RuntimeAuthorizationContext,
@@ -185,10 +192,21 @@ export async function salienceScoringContext(
     for (const entity of decodePartitionState(committed.stored).state.entities)
       if (entity.personality !== undefined && perceivers.includes(entity.objectId))
         personalities.set(entity.objectId, entity.personality);
+  const touched = new Map<string, { readonly actorId: string; readonly relationshipId: string }>();
+  for (const { draft } of candidates) {
+    const perceiver = draft.actorId;
+    const seen = decodePerceptionRecorded(draft.payload).perceived;
+    for (const participant of [seen?.actorId, seen?.targetId])
+      if (participant !== undefined && participant !== perceiver)
+        for (const type of RELATIONSHIP_TYPES) {
+          const relationshipId = relationshipIdOf(scope.worldId, perceiver, participant, type);
+          touched.set(relationshipId, { actorId: perceiver, relationshipId });
+        }
+  }
   const latest = new Map<string, RelationshipRevisedPayload>();
   for (const { payload } of await ports.store.relationshipHistory(authorization, scope, {
-    actorIds: perceivers,
-    touched: [],
+    actorIds: [],
+    touched: [...touched.values()],
     from: Number.MAX_SAFE_INTEGER,
   })) {
     const held = latest.get(payload.relationshipId);
@@ -266,7 +284,10 @@ export async function runSalienceScoring(
               : "picked";
     let episodeId: string | null = null;
     if (status === "picked" && score !== null && score >= MODEL_SALIENCE_POLICY.threshold) {
-      const episode = formEpisode(subject.perception, { score });
+      const episode = formEpisode(subject.perception, {
+        score,
+        modelVersion: outcome?.status === "completed" ? outcome.model : "",
+      });
       if (episode !== undefined) {
         await propose({ commandId: subject.commandId, draft: episode });
         episodeId = decodeEpisodeRecorded(episode.payload).episodeId;
@@ -291,34 +312,67 @@ export async function runSalienceScoring(
   return results;
 }
 
-/** The model scores recorded in stored episodes, by the perception each cites. */
+/** A model score an episode recorded, its model, and the actor's event it was stored after. */
+export interface RecordedSalience {
+  readonly score: number;
+  readonly modelVersion: string;
+  /** The ID of the actor's previous stored event other than a relationship revision, if any. */
+  readonly after: string | null;
+}
+
+/**
+ * The model scores recorded in an actor's stored stream (in stream order), by the perception each
+ * episode cites, with where each episode stands: after the previous event `cognitionHash` orders
+ * (every event but a relationship revision).
+ */
 export function recordedSalienceScores(
-  episodes: readonly CognitiveEventDraft[],
-): ReadonlyMap<string, number> {
-  const scores = new Map<string, number>();
-  for (const draft of episodes) {
-    if (draft.type !== "EpisodeRecorded") continue;
-    const episode = decodeEpisodeRecorded(draft.payload);
-    if (episode.salience.policyVersion !== MODEL_SALIENCE_POLICY.version) continue;
-    for (const perceptionId of episode.perceptionIds)
-      scores.set(perceptionId, episode.salience.score);
+  stream: readonly CognitiveEventDraft[],
+): ReadonlyMap<string, RecordedSalience> {
+  const scores = new Map<string, RecordedSalience>();
+  let after: string | null = null;
+  for (const draft of stream) {
+    if (draft.type === "RelationshipRevised") continue;
+    if (draft.type === "EpisodeRecorded") {
+      const episode = decodeEpisodeRecorded(draft.payload);
+      if (episode.salience.policyVersion === MODEL_SALIENCE_POLICY.version)
+        for (const perceptionId of episode.perceptionIds)
+          scores.set(perceptionId, {
+            score: episode.salience.score,
+            modelVersion: episode.provenance.modelVersion,
+            after,
+          });
+    }
+    after = draft.eventId;
   }
   return scores;
 }
 
-/** The model episodes of replayed perceptions, re-formed from their recorded scores with no model. */
-export function replayScoredEpisodes(
-  perceptions: readonly CognitiveEventDraft[],
-  recorded: ReadonlyMap<string, number>,
+/**
+ * An actor's replayed stream with the episodes the model scored re-formed from their recorded scores,
+ * with no model call, each where it was stored: after its recorded predecessor, or first when it had
+ * none. An episode whose perception or predecessor the stream does not hold (a replay cut short of
+ * it), or that the stream already holds, is left out.
+ */
+export function placeScoredEpisodes(
+  stream: readonly CognitiveEventDraft[],
+  recorded: ReadonlyMap<string, RecordedSalience>,
 ): CognitiveEventDraft[] {
-  const episodes: CognitiveEventDraft[] = [];
-  if (recorded.size === 0) return episodes;
-  for (const draft of perceptions) {
-    if (draft.type !== "PerceptionRecorded") continue;
-    const score = recorded.get(decodePerceptionRecorded(draft.payload).perceptionId);
-    if (score === undefined) continue;
-    const episode = formEpisode(draft, { score });
-    if (episode !== undefined) episodes.push(episode);
+  const placed = [...stream];
+  if (recorded.size === 0) return placed;
+  const perceptions = new Map<string, CognitiveEventDraft>();
+  for (const draft of stream)
+    if (draft.type === "PerceptionRecorded")
+      perceptions.set(decodePerceptionRecorded(draft.payload).perceptionId, draft);
+  // Recorded entries are in stream order, so a predecessor that is itself a scored episode is placed first.
+  for (const [perceptionId, { score, modelVersion, after }] of recorded) {
+    const perception = perceptions.get(perceptionId);
+    if (perception === undefined) continue;
+    const episode = formEpisode(perception, { score, modelVersion });
+    if (episode === undefined || placed.some(({ eventId }) => eventId === episode.eventId))
+      continue;
+    const at = after === null ? 0 : placed.findIndex(({ eventId }) => eventId === after) + 1;
+    if (at === 0 && after !== null) continue;
+    placed.splice(at, 0, episode);
   }
-  return episodes;
+  return placed;
 }

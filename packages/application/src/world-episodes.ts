@@ -10,6 +10,8 @@ import {
   MODEL_SALIENCE_POLICY,
   perceptionSalience,
   salienceScoringCandidate,
+  TESTIMONY_SALIENCE_POLICY,
+  testimonyFastPath,
 } from "@clockgrove/kernel";
 
 export {
@@ -18,6 +20,7 @@ export {
   MODEL_SALIENCE_POLICY,
   perceptionSalience,
   SALIENCE_POLICY,
+  TESTIMONY_SALIENCE_POLICY,
 } from "@clockgrove/kernel";
 
 /** The typed codes the episode validator refuses with. */
@@ -52,7 +55,10 @@ export interface HeldPerception {
  * and participants each appear in a cited perception; its salience is the one `SALIENCE_POLICY`
  * gives the cited perceptions, at or above the threshold. Under `MODEL_SALIENCE_POLICY` the recorded
  * score is the model's and is not recomputed: it must be an integer from the policy's threshold to its
- * maximum, every cited perception a scoring candidate, and the reason the perceiver's role.
+ * maximum, every cited perception a scoring candidate, the reason the perceiver's role, and its
+ * `modelVersion` the scoring model's, never `none`. Under `TESTIMONY_SALIENCE_POLICY` every cited
+ * perception is directly given testimony the table scores below its threshold, and the score is the
+ * threshold.
  */
 export function episodeRefusal(
   actorId: string,
@@ -136,10 +142,21 @@ export function episodeRefusal(
       score <= MODEL_SALIENCE_POLICY.maxScore &&
       episode.salience.threshold === MODEL_SALIENCE_POLICY.threshold &&
       episode.provenance.policyVersion === MODEL_SALIENCE_POLICY.version &&
+      episode.provenance.modelVersion !== "none" &&
+      episode.provenance.modelVersion !== "" &&
       episode.salience.reason === salience.reason
       ? undefined
       : "episode-salience-unsupported";
   }
+  if (episode.salience.policyVersion === TESTIMONY_SALIENCE_POLICY.version)
+    return perceptions.every(testimonyFastPath) &&
+      episode.salience.score === TESTIMONY_SALIENCE_POLICY.threshold &&
+      episode.salience.threshold === TESTIMONY_SALIENCE_POLICY.threshold &&
+      episode.provenance.policyVersion === TESTIMONY_SALIENCE_POLICY.version &&
+      episode.provenance.modelVersion === "none" &&
+      episode.salience.reason === salience.reason
+      ? undefined
+      : "episode-salience-unsupported";
   // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
   const policy = episodeSaliencePolicy(episode.sourceEventType);
   if (
