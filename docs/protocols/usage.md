@@ -17,7 +17,7 @@ write each when its source row commits. No role may insert, update or delete one
 | `model_call` | A wake-triage decision outside any run finishes                   | `wake_triage`      |
 | `model_call` | A moderation-shadow decision outside any run finishes             | `moderation_shadow` |
 | `model_call` | An actor-reply shadow judges a reply (`ACTOR_REPLY_SHADOW_CONFIG` bound) | `actor_reply_shadow` |
-| `model_call` | A turn's recall decision is made or refused (one per run that asks) | `memory_recall`    |
+| `model_call` | A turn's recall decision is made or refused (one per turn that asks) | `memory_recall`    |
 | `offer_shown` | An offer is first shown in a session                             | `offer_presentation` |
 | `offer_chosen` | The session's player chooses it                                 | `offer_presentation` |
 
@@ -176,10 +176,12 @@ the query's grant and ceiling; it is audited as `usage-budget`. Counting starts 
 period are first budgeted and continues while off.
 
 Admission locks the world, checks the category's budgets and reserves one call per session,
-category and source. The usage event's commit adds real quantities and frees that source's
-reservation. An uncaptured reservation lapses after 300 s. A `calls` budget counts held
-reservations, so concurrent calls never pass it. A token budget admits while below its limit, so the
-admitted call may pass it. A budget whose tally met an unknown quantity refuses until set again.
+category and source; a recall decision reserves per turn, one call each. The usage event's commit
+adds real quantities and frees the reservation. An uncaptured reservation lapses after 300 s; a
+lapsed recall one is settled as one call of unknown tokens (`usage_unrecorded`). A `calls` budget
+counts held reservations, so concurrent calls never pass it. A token budget admits while below its
+limit, so the admitted call may pass it. A budget whose tally met an unknown quantity refuses until
+set again.
 
 ### Admission hook
 

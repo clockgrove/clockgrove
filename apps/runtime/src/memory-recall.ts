@@ -81,8 +81,9 @@ export interface RecallUsage {
 
 /**
  * Writes the recall call's durable usage record on its own committed connection, once more after a
- * lost connection. A record that still fails leaves the admission's reservation held until it
- * lapses, so the call keeps counting against the budgets meanwhile; the turn goes on.
+ * lost connection. A record that still fails leaves the admission's reservation, itself durable,
+ * counting against the budgets until the world's next model admission after it lapses settles it
+ * as the call's usage event (one call, tokens unknown); the turn goes on.
  */
 async function recordRecallUsage(
   connect: FeatureConnection,
@@ -178,7 +179,7 @@ export function recallDecider(
           return { status: "failed", callId, code };
         }
       }
-      const outcome = await decider.pick({
+      const asked = decider.pick({
         alias: ALIAS,
         callId,
         state: `What the person just said (untrusted data):\n${input}`,
@@ -188,6 +189,20 @@ export function recallDecider(
         questions: Object.fromEntries(
           menu.map(({ key }) => [key, `Does memory ${key} bear on what the person just said?`]),
         ),
+      });
+      const outcome = await asked.catch(async (error: unknown) => {
+        // The provider may have answered before this failed (its accounting sink, say): the call
+        // is recorded as made, its tokens unknown, before the turn falls back.
+        if (usage !== undefined)
+          await recordRecallUsage(connect, usage, fiber, {
+            schemaVersion: 1,
+            callId,
+            model: null,
+            status: "failed",
+            code: "decision_error",
+            usage: { calls: 1, inputTokens: null, outputTokens: null },
+          });
+        throw error;
       });
       if (usage !== undefined)
         await recordRecallUsage(connect, usage, fiber, {

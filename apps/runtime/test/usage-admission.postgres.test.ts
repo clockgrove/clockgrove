@@ -4,6 +4,7 @@ import { ScriptedDecider } from "@clockgrove/model-gateway";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
+  PostgreSqlMemoryRecallUsage,
   PostgreSqlRunReader,
   PostgreSqlUsageAdmission,
   WebCryptoKeyring,
@@ -447,5 +448,114 @@ it("meters a turn's recall decision under its own reservation: a budget of one c
     expect(await events()).toBe(
       "memory_recall|completed|1|t,memory_recall|failed|usage_refused|0|t",
     );
+  });
+}, 120_000);
+
+it("keeps a recall dispatch whose usage write was lost counting until its lapsed reservation settles", async () => {
+  await withSpace(async ({ sql, client, store, budget, turn }) => {
+    await store.open(participant, {
+      scope,
+      actorId: decodeOpaqueId("actor", "ObjectId"),
+      voiceMode: "cognitive",
+    });
+    // Setting the budget again acknowledges the cancelled turns' run steps of unknown usage.
+    const limit = () =>
+      budget({
+        scope: "world",
+        category: "model_call",
+        quantity: "calls",
+        period: "day",
+        limit: 2,
+      });
+    await limit();
+    const answer = {
+      kind: "answer",
+      answer: { type: "choice", label: "m1", confidence: 0.9 },
+      answers: { m1: { type: "boolean", label: "true", confidence: 0.9 } },
+    } as const;
+    const decider = new ScriptedDecider({
+      "vercel-ai-gateway/perplexity/pplx-decider-v1.3": [answer, answer, answer],
+    });
+    // The next `failing` connections fail: the gateway's accounting sink first, then the record.
+    let failing = 0;
+    const recall = (f: TurnFiber) =>
+      recallDecider(
+        {},
+        f,
+        async (operation) => {
+          if (failing > 0) {
+            failing--;
+            throw new Error("connection lost");
+          }
+          return operation(client);
+        },
+        decider,
+        {
+          participant,
+          admit: () =>
+            admitSpend(
+              async (op) => op(store),
+              fetch,
+              undefined,
+              participant,
+              f,
+              "model_call",
+              undefined,
+              "memory_recall",
+            ),
+        },
+      )!.pick({ input: "hungry?", menu: [{ key: "m1", text: "episode" }] });
+    const events = () =>
+      sql(`SELECT string_agg(concat_ws('|', source, status, outcome_code, quantities->>'calls',
+            quantities->>'inputTokens'), ',' ORDER BY sequence) FROM clockgrove.usage_events`);
+
+    // The provider answered but its accounting failed: the call is still recorded, tokens unknown.
+    const f1 = await turn("s1", "m1");
+    failing = 1;
+    await expect(recall(f1)).rejects.toThrow("connection lost");
+    expect(decider.calls).toHaveLength(1);
+    expect(await events()).toBe("memory_recall|failed|decision_error|1");
+    // A turn records one recall call: a second admission for it is refused before any call.
+    expect(await recall(f1)).toMatchObject({ code: "usage_refused:recall_recorded" });
+    expect(decider.calls).toHaveLength(1);
+
+    // Accounting and both record writes lost: the reservation stays and counts, so the next
+    // turn's recall in the same session finds the one-call budget left spent and makes no call.
+    const next = async (messageId: string, previous: string) => {
+      await store.cancelTurn(participant, { scope, sessionId: "s1", messageId: previous });
+      await limit();
+      return turn("s1", messageId);
+    };
+    const f2 = await next("m2", "m1");
+    failing = 3;
+    await expect(recall(f2)).rejects.toThrow("connection lost");
+    expect(decider.calls).toHaveLength(2);
+    expect(await sql("SELECT message_id FROM clockgrove.usage_reservations")).toBe("m2");
+    const f3 = await next("m3", "m2");
+    expect(await recall(f3)).toMatchObject({ code: "usage_refused:usage_budget_exhausted" });
+    expect(decider.calls).toHaveLength(2);
+
+    // Once it lapses, the next admission settles it as the call's usage event (tokens unknown).
+    await sql("UPDATE clockgrove.usage_reservations SET expires_at = now() - interval '1 second'");
+    await recall(f3);
+    expect(decider.calls).toHaveLength(2);
+    expect(await sql("SELECT count(*) FROM clockgrove.usage_reservations")).toBe("0");
+    expect(await events()).toContain("memory_recall|failed|usage_unrecorded|1");
+
+    // The record is bound to the turn's own run: an unrelated run id is refused.
+    const record = new PostgreSqlMemoryRecallUsage(client);
+    await expect(
+      record.record(participant, f3, "any-run", {
+        schemaVersion: 1,
+        callId: "x",
+        model: null,
+        status: "failed",
+        code: null,
+        usage: { calls: 0, inputTokens: null, outputTokens: null },
+      }),
+    ).rejects.toThrow("PostgreSQL query failed");
+    expect(
+      await sql("SELECT count(*) FROM clockgrove.memory_recall WHERE run_id = 'any-run'"),
+    ).toBe("0");
   });
 }, 120_000);

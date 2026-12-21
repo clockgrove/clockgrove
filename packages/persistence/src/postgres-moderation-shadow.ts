@@ -117,7 +117,7 @@ export interface MemoryRecallUsageRecord {
 }
 
 /**
- * A turn's recall decision's durable record (issue 1753): one per run that asked, written as the
+ * A turn's recall decision's durable record (issue 1753): one per turn that asked, under its own run, written as the
  * turn's participant, whose commit writes that call's `memory_recall` usage event and frees its
  * reservation, so later admissions count it.
  */

@@ -157,7 +157,7 @@ CREATE TABLE clockgrove.memory_recall (
     simulation_time bigint NOT NULL,
     record jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    PRIMARY KEY (tenant_id, session_id, message_id, run_id),
+    PRIMARY KEY (tenant_id, session_id, message_id),
     FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id)
 );
 
@@ -169,6 +169,12 @@ ALTER TABLE clockgrove.usage_events DROP CONSTRAINT usage_events_source_check;
 ALTER TABLE clockgrove.usage_events ADD CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text, 'memory_recall'::text])));
 ALTER TABLE clockgrove.usage_reservations DROP CONSTRAINT usage_reservations_source_check;
 ALTER TABLE clockgrove.usage_reservations ADD CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'memory_recall'::text])));
+-- A recall reservation is held per turn message, so a new turn's dispatch never replaces one whose
+-- usage is still unsettled; every other source keeps one per session ('').
+ALTER TABLE clockgrove.usage_reservations ADD COLUMN message_id text DEFAULT ''::text NOT NULL;
+ALTER TABLE clockgrove.usage_reservations DROP CONSTRAINT usage_reservations_pkey;
+ALTER TABLE ONLY clockgrove.usage_reservations
+    ADD CONSTRAINT usage_reservations_pkey PRIMARY KEY (tenant_id, session_id, category, source, message_id);
 
 CREATE OR REPLACE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
     LANGUAGE plpgsql SECURITY DEFINER
@@ -234,6 +240,41 @@ BEGIN
    WHERE m.tenant_id = t AND m.world_id = f.world_id AND m.timeline_id = f.timeline_id
      AND m.space_id = sp;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
+  -- A recall reservation is the dispatch's own record until its usage event commits (issue 1753):
+  -- one that lapsed with no record is settled as one call of unknown tokens, and one whose turn
+  -- recorded a call already is let go; a turn records at most one recall call.
+  IF cat = 'model_call' THEN
+    DELETE FROM clockgrove.usage_reservations v
+     WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = 'model_call'
+       AND v.source = 'memory_recall' AND v.expires_at <= statement_timestamp()
+       AND EXISTS (SELECT 1 FROM clockgrove.memory_recall r
+         WHERE r.tenant_id = v.tenant_id AND r.session_id = v.session_id
+           AND r.message_id = v.message_id);
+    INSERT INTO clockgrove.memory_recall AS r (tenant_id, world_id, timeline_id, space_id,
+      actor_id, session_id, message_id, run_id, principal_id, persona_id, simulation_time, record)
+    SELECT v.tenant_id, v.world_id, v.timeline_id, v.space_id, x.actor_id, v.session_id,
+      v.message_id, coalesce(x.run_id, v.session_id || ':' || v.message_id || ':recall'),
+      x.principal_id, x.persona_id, coalesce(p.simulation_time, 0),
+      jsonb_build_object('schemaVersion', 1,
+        'callId', v.session_id || ':' || v.message_id || ':recall', 'model', NULL,
+        'status', 'failed', 'code', 'usage_unrecorded', 'usage',
+        jsonb_build_object('calls', 1, 'inputTokens', NULL, 'outputTokens', NULL))
+      FROM clockgrove.usage_reservations v
+      JOIN clockgrove.conversation_turn_fibers x ON x.tenant_id = v.tenant_id
+       AND x.session_id = v.session_id AND x.message_id = v.message_id
+      JOIN clockgrove.conversation_sessions c ON c.tenant_id = v.tenant_id
+       AND c.session_id = v.session_id
+      LEFT JOIN clockgrove.partition_states p ON p.tenant_id = v.tenant_id
+       AND p.world_id = v.world_id AND p.timeline_id = v.timeline_id
+       AND p.partition_id = c.partition_id
+     WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = 'model_call'
+       AND v.source = 'memory_recall' AND v.expires_at <= statement_timestamp()
+    ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING;
+  END IF;
+  IF why IS NULL AND src = 'memory_recall' AND EXISTS (
+    SELECT 1 FROM clockgrove.memory_recall r
+     WHERE r.tenant_id = t AND r.session_id = sess AND r.message_id = msg
+  ) THEN why := 'recall_recorded'; END IF;
   IF cat = 'model_call' AND NOT EXISTS (
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = t AND tl.world_id = f.world_id
       AND tl.timeline_id = f.timeline_id AND tl.kind = 'live'
@@ -314,8 +355,11 @@ BEGIN
     IF b.quantity = 'calls' THEN
       SELECT count(*) INTO held FROM clockgrove.usage_reservations v
        WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = cat
-         AND v.expires_at > statement_timestamp()
-         AND NOT (v.session_id = sess AND v.source = src)
+         -- A recall reservation counts until its usage event settles it; only this same
+         -- admission's own, for this session's source (and, for recall, this message), is a retry.
+         AND (v.expires_at > statement_timestamp() OR v.source = 'memory_recall')
+         AND NOT (v.session_id = sess AND v.source = src AND v.message_id =
+           CASE WHEN src = 'memory_recall' THEN msg ELSE '' END)
          AND CASE b.scope WHEN 'world' THEN true
            WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
     END IF;
@@ -344,10 +388,10 @@ BEGIN
   END IF;
   IF why IS NULL AND src <> 'actor_reply_shadow' THEN
     INSERT INTO clockgrove.usage_reservations AS v (tenant_id, session_id, category, source,
-      world_id, timeline_id, space_id, principal_id, expires_at)
-    VALUES (t, sess, cat, src, f.world_id, f.timeline_id, sp, f.principal_id,
-      statement_timestamp() + interval '300 seconds')
-    ON CONFLICT (tenant_id, session_id, category, source)
+      message_id, world_id, timeline_id, space_id, principal_id, expires_at)
+    VALUES (t, sess, cat, src, CASE WHEN src = 'memory_recall' THEN msg ELSE '' END, f.world_id,
+      f.timeline_id, sp, f.principal_id, statement_timestamp() + interval '300 seconds')
+    ON CONFLICT (tenant_id, session_id, category, source, message_id)
     DO UPDATE SET world_id = EXCLUDED.world_id, timeline_id = EXCLUDED.timeline_id,
       space_id = EXCLUDED.space_id, principal_id = EXCLUDED.principal_id,
       expires_at = EXCLUDED.expires_at;
@@ -356,6 +400,68 @@ BEGIN
   RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
     hook.hook_id, hook.url, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
     f.actor_id, f.run_id, res, false, budget_snapshots;
+END $$;
+
+-- Another source's usage event frees only its session's own reservation, never a turn's recall one.
+CREATE OR REPLACE FUNCTION clockgrove.capture_usage_admission() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  -- Tokens do not apply to a tool, so a tool call adds zero; an absent model quantity is unknown.
+  c bigint := (NEW.quantities->>'calls')::bigint;
+  i bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'inputTokens')::bigint END;
+  o bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'outputTokens')::bigint END;
+  seen timestamptz := clock_timestamp();
+  snapshots jsonb;
+BEGIN
+  PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
+     AND r.category = NEW.category AND r.source = NEW.source AND r.message_id = '';
+  -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
+  IF NEW.category = 'model_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id
+      AND tl.world_id = NEW.world_id AND tl.timeline_id = NEW.timeline_id AND tl.kind = 'live'
+  ) THEN RETURN NULL; END IF;
+  INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
+    period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
+    input_tokens_unknown_at, output_tokens_unknown_at)
+  SELECT NEW.tenant_id, NEW.world_id, b.scope,
+         CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN NEW.principal_id
+           ELSE NEW.session_id END,
+         NEW.category, b.period,
+         CASE b.period WHEN 'day' THEN (NEW.occurred_at AT TIME ZONE 'UTC')::date
+           ELSE DATE '1970-01-01' END,
+         coalesce(c, 0), coalesce(i, 0), coalesce(o, 0),
+         CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
+         CASE WHEN o IS NULL THEN seen END
+    FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
+           WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
+             AND x.category = NEW.category
+             AND (x.scope <> 'session' OR (NEW.session_id IS NOT NULL
+               AND x.timeline_id = NEW.timeline_id AND x.space_id = NEW.space_id))) b
+  ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
+  DO UPDATE SET calls = u.calls + EXCLUDED.calls,
+                input_tokens = u.input_tokens + EXCLUDED.input_tokens,
+                output_tokens = u.output_tokens + EXCLUDED.output_tokens,
+                calls_unknown_at = coalesce(EXCLUDED.calls_unknown_at, u.calls_unknown_at),
+                input_tokens_unknown_at =
+                  coalesce(EXCLUDED.input_tokens_unknown_at, u.input_tokens_unknown_at),
+                output_tokens_unknown_at =
+                  coalesce(EXCLUDED.output_tokens_unknown_at, u.output_tokens_unknown_at);
+  IF FOUND THEN
+    snapshots := clockgrove.usage_budget_snapshots(NEW.tenant_id, NEW.world_id, NEW.category);
+    IF snapshots <> '[]'::jsonb THEN
+      -- Only the settling connection receives this notice. Export waits for COMMIT.
+      RAISE NOTICE 'usage budgets' USING ERRCODE = 'CGUB1', DETAIL = jsonb_build_object(
+        'admission', jsonb_build_object('worldId', NEW.world_id, 'category', NEW.category),
+        'budgetSnapshots', snapshots)::text;
+    END IF;
+  END IF;
+  RETURN NULL;
 END $$;
 
 CREATE FUNCTION clockgrove.record_memory_recall_usage() RETURNS trigger
@@ -379,12 +485,17 @@ BEGIN
     NEW.actor_id, NEW.session_id, NEW.run_id, clockgrove.shadow_usage_quantities(NEW.record),
     statement_timestamp(), NEW.simulation_time
   ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
+     AND r.category = 'model_call' AND r.source = 'memory_recall'
+     AND r.message_id = NEW.message_id;
   RETURN NULL;
 END;
 $$;
 
--- A turn's recall decision (issue 1753): one contentless record per run that asked, written as the
--- turn's participant right after the call or its refusal; its commit is that call's usage event.
+-- A turn's recall decision (issue 1753): one contentless record per turn, written as the turn's
+-- participant right after the call or its refusal, under the turn's own run (or, before it has one,
+-- its recall call id); its commit is that call's usage event.
 CREATE FUNCTION clockgrove.record_memory_recall(t text, s text, m text, r text, evidence jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -404,6 +515,7 @@ BEGIN
   SELECT * INTO sess FROM clockgrove.conversation_sessions x
    WHERE x.tenant_id = t AND x.session_id = s AND x.state <> 'deleted';
   IF NOT FOUND OR r IS NULL OR octet_length(r) NOT BETWEEN 1 AND 256
+     OR r NOT IN (coalesce(f.run_id, ''), s || ':' || m || ':recall')
      OR jsonb_typeof(evidence) IS DISTINCT FROM 'object' OR octet_length(evidence::text) > 4096
      OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(evidence) = 'object'
        THEN evidence ELSE '{}'::jsonb END) k WHERE k <> ALL(ARRAY[
@@ -425,7 +537,7 @@ BEGIN
     session_id, message_id, run_id, principal_id, persona_id, simulation_time, record)
   VALUES (t, f.world_id, f.timeline_id, sess.space_id, f.actor_id, s, m, r, f.principal_id,
     f.persona_id, sim, evidence)
-  ON CONFLICT (tenant_id, session_id, message_id, run_id) DO NOTHING;
+  ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING;
 END $$;
 
 CREATE CONSTRAINT TRIGGER memory_recall_usage AFTER INSERT ON clockgrove.memory_recall DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_memory_recall_usage();
