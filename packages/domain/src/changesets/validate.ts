@@ -281,6 +281,60 @@ function componentSchema(
 const issuePath = (keys: readonly PropertyKey[]) =>
   keys.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
 
+type ZodIssue = NonNullable<
+  ReturnType<ComponentRegistration<unknown>["schema"]["safeParse"]>["error"]
+>["issues"][number];
+
+const byPathThenMessage = (a: ZodIssue, b: ZodIssue) =>
+  compareUtf16(a.path.map(String).join("."), b.path.map(String).join(".")) ||
+  compareUtf16(a.message, b.message);
+
+/**
+ * The issue a refusal names, with its full path. A union's failure is resolved to the branch the
+ * value comes closest to (fewest literal mismatches, then fewest issues), so the refusal points
+ * at the offending field rather than at the union.
+ */
+function leafIssue(
+  issue: ZodIssue,
+  prefix: readonly PropertyKey[],
+): { issue: ZodIssue; path: PropertyKey[] } {
+  const path = [...prefix, ...issue.path];
+  if (issue.code !== "invalid_union" || issue.errors.length === 0) return { issue, path };
+  const rank = (branch: readonly ZodIssue[]) =>
+    branch.filter((i) => i.code === "invalid_value").length * 1_000_000 + branch.length;
+  const branch = issue.errors.reduce((best, b) => (rank(b) < rank(best) ? b : best));
+  const first = [...branch].sort(byPathThenMessage)[0];
+  return first === undefined ? { issue, path } : leafIssue(first, path);
+}
+
+/**
+ * The first authored key (path-sorted) that a successful parse dropped: a non-strict object
+ * schema strips a field it does not declare instead of reporting it.
+ */
+function strippedKey(
+  authored: unknown,
+  parsed: unknown,
+  path: readonly PropertyKey[],
+): PropertyKey[] | undefined {
+  if (Array.isArray(authored) && Array.isArray(parsed)) {
+    for (let i = 0; i < Math.min(authored.length, parsed.length); i += 1) {
+      const found = strippedKey(authored[i], parsed[i], [...path, i]);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isPlainRecord(authored) || typeof parsed !== "object" || parsed === null) return undefined;
+  for (const key of Object.keys(authored).sort(compareUtf16)) {
+    if (!Object.hasOwn(parsed, key)) return [...path, key];
+    const found = strippedKey(authored[key], (parsed as Record<string, unknown>)[key], [
+      ...path,
+      key,
+    ]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /** Checks `value` against its component type's schema, refusing the first issue at its path. */
 function checkComponentValue(
   registration: ComponentRegistration<unknown>,
@@ -294,22 +348,26 @@ function checkComponentValue(
     // Some schemas (catalog data) assert in a preprocessor and throw instead of reporting.
     return refuse("invalid_type", path, error instanceof Error ? error.message : String(error));
   }
-  if (parsed.success) return;
-  const issue = [...parsed.error.issues].sort(
-    (a, b) =>
-      compareUtf16(a.path.map(String).join("."), b.path.map(String).join(".")) ||
-      compareUtf16(a.message, b.message),
-  )[0]!;
-  const at = `${path}${issuePath(issue.path)}`;
+  if (parsed.success) {
+    const dropped = strippedKey(value, parsed.data, []);
+    if (dropped)
+      refuse("unknown_field", `${path}${issuePath(dropped)}`, "the schema does not declare it");
+    return;
+  }
+  const { issue, path: issueKeys } = leafIssue(
+    [...parsed.error.issues].sort(byPathThenMessage)[0]!,
+    [],
+  );
+  const at = `${path}${issuePath(issueKeys)}`;
   if (issue.code === "unrecognized_keys")
     return refuse("unknown_field", `${at}.${[...issue.keys].sort(compareUtf16)[0]}`, issue.message);
   if (issue.code === "too_big" || issue.code === "too_small")
     return refuse("out_of_range", at, issue.message);
-  if (issue.code === "invalid_type" && issue.path.length > 0) {
+  if (issue.code === "invalid_type" && issueKeys.length > 0) {
     let parent: unknown = value;
-    for (const key of issue.path.slice(0, -1))
+    for (const key of issueKeys.slice(0, -1))
       parent = isPlainRecord(parent) || Array.isArray(parent) ? (parent as never)[key] : undefined;
-    const last = issue.path[issue.path.length - 1]!;
+    const last = issueKeys[issueKeys.length - 1]!;
     if (isPlainRecord(parent) && typeof last === "string" && !Object.hasOwn(parent, last))
       return refuse("missing_field", at, issue.message);
   }
@@ -570,16 +628,24 @@ function collect<T>(out: ChangesetRefusal[], fn: () => T): T | undefined {
 
 /**
  * Every forbidden or credential-bearing key anywhere in the input, except inside a component
- * create or update's `value`, which its registered schema checks exactly instead.
+ * create or update's `value`, which its registered schema checks exactly instead. Only the
+ * elements of the root `operations` array are operations; `role` tracks that by position, never
+ * by the rendered path, so an envelope key spelled `operations[0]` is still scanned.
  */
-function scanForbidden(value: unknown, path: string, out: ChangesetRefusal[]): void {
+function scanForbidden(
+  value: unknown,
+  path: string,
+  out: ChangesetRefusal[],
+  role: "root" | "operations" | "operation" | "data" = "data",
+): void {
   if (Array.isArray(value)) {
-    value.forEach((v, i) => scanForbidden(v, `${path}[${i}]`, out));
+    const each = role === "operations" ? "operation" : "data";
+    value.forEach((v, i) => scanForbidden(v, `${path}[${i}]`, out, each));
     return;
   }
   if (!isPlainRecord(value)) return;
   const schemaChecked =
-    /^changeset\.operations\[\d+\]$/u.test(path) &&
+    role === "operation" &&
     value["target"] === "component" &&
     (value["action"] === "create" || value["action"] === "update");
   for (const key of Object.keys(value)) {
@@ -594,7 +660,13 @@ function scanForbidden(value: unknown, path: string, out: ChangesetRefusal[]): v
             ? "a changeset never carries credentials"
             : "a changeset never carries code, SQL, scripts or prompts",
       });
-    else scanForbidden(value[key], `${path}.${key}`, out);
+    else
+      scanForbidden(
+        value[key],
+        `${path}.${key}`,
+        out,
+        role === "root" && key === "operations" ? "operations" : "data",
+      );
   }
 }
 
@@ -795,7 +867,7 @@ export function validateWorldChangeset(
     ]);
 
   const forbidden: ChangesetRefusal[] = [];
-  scanForbidden(data, ROOT, forbidden);
+  scanForbidden(data, ROOT, forbidden, "root");
   const out: ChangesetRefusal[] = [];
   if (!isPlainRecord(data))
     return refused([{ code: "invalid_type", path: ROOT, message: "expected a record" }]);

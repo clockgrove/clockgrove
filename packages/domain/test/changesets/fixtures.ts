@@ -87,7 +87,30 @@ components.register(
     }),
   ),
 );
-components.register(register("pack.notes", z.record(z.string(), z.unknown())));
+// A free record kept as authored (z.record would drop a `__proto__` key).
+components.register(
+  register(
+    "pack.notes",
+    z.custom<Record<string, unknown>>(
+      (v) => typeof v === "object" && v !== null && !Array.isArray(v),
+    ),
+  ),
+);
+/** A non-strict object strips undeclared keys; a union nests its branches' issues. */
+components.register(register("pack.gauge", z.object({ level: z.int() })));
+components.register(
+  register(
+    "pack.door",
+    z.strictObject({
+      ends: z.array(
+        z.union([
+          z.strictObject({ kind: z.literal("anchor"), anchorId: z.string() }),
+          z.strictObject({ kind: z.literal("region"), regionId: z.string() }),
+        ]),
+      ),
+    }),
+  ),
+);
 
 export const input: ChangesetValidationInput = {
   world,
@@ -95,7 +118,14 @@ export const input: ChangesetValidationInput = {
   components,
   pack: {
     archetypes: ["pack.den@1", "pack.fox@1", "pack.pond@1"],
-    componentTypes: ["pack.water@1", "pack.keypad@1", "pack.notes@1", "pack.lamp@1"],
+    componentTypes: [
+      "pack.water@1",
+      "pack.keypad@1",
+      "pack.notes@1",
+      "pack.gauge@1",
+      "pack.door@1",
+      "pack.lamp@1",
+    ],
     relationshipKinds: ["pack.kin"],
     assets: ["asset.pond-still"],
     policies: ["pack.successor-eldest@1", "pack.successor-youngest@1"],

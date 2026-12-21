@@ -503,6 +503,12 @@ describe("WorldChangeset v1", () => {
     expect(component({ level: 1, sql: "DROP TABLE world_events" }, "pack.water")).toEqual([
       ["unknown_field", `${at}.value.sql`],
     ]);
+    expect(component({ level: 3, password: "abc" }, "pack.gauge")).toEqual([
+      ["unknown_field", `${at}.value.password`],
+    ]);
+    expect(component({ ends: [{ kind: "anchor", anchorId: 3 }] }, "pack.door")).toEqual([
+      ["invalid_type", `${at}.value.ends[0].anchorId`],
+    ]);
     expect(component({}, "pack.lamp")).toEqual([["unknown_component_type", `${at}.componentType`]]);
     const [first, ...rest] = f.addPond.operations;
     expect(
@@ -512,13 +518,21 @@ describe("WorldChangeset v1", () => {
         query: "SELECT 1",
         passwd: "xyzzy",
         operations: [{ ...first, script: "x", sessionToken: "t" }, ...rest],
+        "operations[0]": {
+          target: "component",
+          action: "create",
+          value: { sql: "x", apiKey: "k" },
+        },
       }),
     ).toEqual([
       ["forbidden_content", "changeset.code"],
       ["forbidden_content", "changeset.operations[0].script"],
       ["credential", "changeset.operations[0].sessionToken"],
+      ["credential", "changeset.operations[0].value.apiKey"],
+      ["forbidden_content", "changeset.operations[0].value.sql"],
       ["credential", "changeset.passwd"],
       ["forbidden_content", "changeset.query"],
+      ["unknown_field", "changeset.operations[0]"],
     ]);
   });
 
