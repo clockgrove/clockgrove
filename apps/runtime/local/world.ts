@@ -88,7 +88,15 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
  */
 const EXTERNAL_EFFECTS_RETRIES = 30;
 
+export interface LocalDatabaseFixture {
+  tools: { psql: string };
+  environment: Record<string, string>;
+  withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+}
+
 export interface LocalWorldOptions {
+  /** Caller-owned disposable database with a schema already installed, for restart journeys. */
+  readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
@@ -450,69 +458,74 @@ export async function runLocalWorld(
           }
         : {}),
     };
-    await withDisposableDatabase(
-      async (fixture: {
-        tools: { psql: string };
-        environment: Record<string, string>;
-        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
-      }) => {
-        const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
-        await applyMigrations(fixture.tools, fixture.environment);
-        await sql(
-          `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
+    const provided = options.database;
+    const withDatabase = provided
+      ? (run: (fixture: LocalDatabaseFixture) => Promise<void>) => run(provided.fixture)
+      : withDisposableDatabase;
+    await withDatabase(
+      async (fixture: LocalDatabaseFixture) => {
+        if (!provided) await applyMigrations(fixture.tools, fixture.environment);
+        if (provided?.mode !== "resume") {
+          const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
+          await sql(
+            `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,
-        );
-        for (const tenant of options.qualificationTenants ?? []) {
-          await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(tenant)}, 'wave8-qualification');
-            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(tenant)}, 'principal-wave8-qualification')`);
-        }
-        const authorization = {
-          tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-          principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
-          privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
-        };
-        const client = new HyperdrivePostgreSqlClient(adminConnection(fixture.environment));
-        try {
-          await provisionWorld(
-            { authorization, caseId: `case-${scope.worldId}`, artifact, source },
-            {
-              store: new PostgreSqlWorldProvisioningStore(client),
-              genesis: { seed: async () => ({ ok: true, birth }) },
-              decodeResource,
-            },
           );
-        } finally {
-          await client.close();
-        }
-        const grant = options.grantPlayerMoveObject
-          ? playerSettlementGrant(scope, spaces)
-          : undefined;
-        // psql executes this single --command in one transaction, including the grant's receipt.
-        const provisioned = await sql(
-          [
-            "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
-            localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
-            grant?.sql,
-            ...(testOwner === undefined
-              ? []
-              : [
-                  principalRows(
-                    "test-owner",
-                    TEST_OWNER_PRINCIPAL,
-                    testOwner.issuer.issuer,
-                    testOwner.subject,
-                    scope,
-                    spaces,
-                    OWNER_GRANTS,
-                    OWNER_CEILING,
-                  ),
-                ]),
-          ].join("\n"),
-        );
-        if (grant) {
-          if (!provisioned.split("\n").includes(grant.audit))
-            throw new Error("missing local grant receipt");
-          process.stderr.write(`${grant.audit}\n`);
+          for (const tenant of options.qualificationTenants ?? []) {
+            await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(tenant)}, 'wave8-qualification');
+            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(tenant)}, 'principal-wave8-qualification')`);
+          }
+          const authorization = {
+            tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+            principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+            privacyCeiling: decodePrivacyCeiling({
+              version: 1,
+              allowedCategories: ["public_scene"],
+            }),
+          };
+          const client = new HyperdrivePostgreSqlClient(adminConnection(fixture.environment));
+          try {
+            await provisionWorld(
+              { authorization, caseId: `case-${scope.worldId}`, artifact, source },
+              {
+                store: new PostgreSqlWorldProvisioningStore(client),
+                genesis: { seed: async () => ({ ok: true, birth }) },
+                decodeResource,
+              },
+            );
+          } finally {
+            await client.close();
+          }
+          const grant = options.grantPlayerMoveObject
+            ? playerSettlementGrant(scope, spaces)
+            : undefined;
+          // psql executes this single --command in one transaction, including the grant's receipt.
+          const provisioned = await sql(
+            [
+              "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
+              localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
+              grant?.sql,
+              ...(testOwner === undefined
+                ? []
+                : [
+                    principalRows(
+                      "test-owner",
+                      TEST_OWNER_PRINCIPAL,
+                      testOwner.issuer.issuer,
+                      testOwner.subject,
+                      scope,
+                      spaces,
+                      OWNER_GRANTS,
+                      OWNER_CEILING,
+                    ),
+                  ]),
+            ].join("\n"),
+          );
+          if (grant) {
+            if (!provisioned.split("\n").includes(grant.audit))
+              throw new Error("missing local grant receipt");
+            process.stderr.write(`${grant.audit}\n`);
+          }
         }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);

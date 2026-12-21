@@ -1,0 +1,155 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { migrationArguments } from "../../../scripts/ci/deploy.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { installReleasedSchema } from "../../../scripts/database/verify-releases.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
+import {
+  bundleLocalWorker,
+  type LocalDatabaseFixture,
+  type LocalWorldReady,
+  runLocalWorld,
+} from "../local/world.js";
+import { call } from "./private-game-http.js";
+
+database.needsOwnDatabaseServer("installs a released schema and enables the deploy migrator login");
+
+async function post(
+  { origin, scope, player }: LocalWorldReady,
+  route: string,
+  body: object = { version: 1, ...scope },
+) {
+  const response = await fetch(new URL(`/v1/runtime/${route}`, origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${player.credential}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(200);
+  return JSON.parse(await response.text());
+}
+
+async function snapshot(world: LocalWorldReady, ids: string[]) {
+  const games = [];
+  for (const id of ids) {
+    const read = (suffix: string) => call(world.origin, `/${id}${suffix}`, world.player.credential);
+    games.push({ current: await read(""), journal: await read("/journal") });
+  }
+  return {
+    games,
+    feed: (await post(world, "world-status")).feed,
+    summary: await post(world, "away-summary"),
+  };
+}
+
+it("preserves signed-in games, journal entries and the player's read cursor across a deploy upgrade", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "upgrade-world-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const workerScript = await bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const { tools, environment } = fixture;
+    await installReleasedSchema(tools, environment, 3);
+    const serve = async <T>(
+      mode: "provision" | "resume",
+      play: (world: LocalWorldReady) => Promise<T>,
+    ) => {
+      const stop = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<LocalWorldReady>();
+      const running = runLocalWorld(
+        {
+          database: { fixture, mode },
+          workerScript,
+          pack: path.resolve(import.meta.dirname, "../../../worlds/fixture"),
+          privateGameDirectory: path.join(directory, "games"),
+          port: 0,
+          sessionMs: 5 * 60_000,
+        },
+        ready.resolve,
+        stop.promise,
+        "",
+      );
+      try {
+        return await play(
+          await Promise.race([
+            ready.promise,
+            running.then(() => {
+              throw new Error("Stopped before ready");
+            }),
+          ]),
+        );
+      } finally {
+        stop.resolve();
+        await running;
+      }
+    };
+    const { ids, before } = await serve("provision", async (world) => {
+      const { scope, origin, player } = world;
+      const start = async () => (await call(origin, "", player.credential, {})).answer.gameId;
+      const ids = [await start(), await start()];
+      expect(ids[0]).not.toBe(ids[1]);
+      await call(origin, `/${ids[0]}/act`, player.credential, { kind: "move", exit: "north" });
+      const commandId = "upgrade-rain";
+      const result = await post(world, "commands", {
+        schemaVersion: 1,
+        ...scope,
+        routingEpoch: "1",
+        authorityEpoch: "1",
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId,
+          type: "world.weather.set",
+          target: {
+            version: 1,
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            timelineId: scope.timelineId,
+            kind: "world",
+            id: scope.worldId,
+          },
+          expected: {},
+          issuedAt: "2026-12-01T00:00:00.000Z",
+          context: { version: 1, correlationId: commandId, requestId: commandId },
+          attribution: { effectiveActorId: player.principalId, causalRootActionId: commandId },
+          payload: { schemaVersion: 2, rainIntensity: 1000 },
+        }),
+      });
+      expect(decodeCanonicalNode(result)).toMatchObject({ outcome: "committed" });
+      const readThroughEventId = `${commandId}:event:0`;
+      expect((await post(world, "away-summary")).readThroughEventId).toBe(readThroughEventId);
+      await post(world, "away-summary/read", { version: 1, ...scope, readThroughEventId });
+      const before = await snapshot(world, ids);
+      expect(before.summary.items).toEqual([]);
+      expect(JSON.stringify(before.feed)).toContain(readThroughEventId);
+      expect(before.games[0]?.current.turn).toBe(1);
+      return { ids, before };
+    });
+    await database.psql(
+      tools,
+      environment,
+      `ALTER ROLE clockgrove_migrator LOGIN
+      ${environment.PGPASSWORD === undefined ? "" : `PASSWORD '${database.scramVerifier(environment.PGPASSWORD)}'`}`,
+    );
+    const result = await ownedSubprocess(process.execPath, migrationArguments("development"), {
+      env: { ...environment, PGUSER: "clockgrove_migrator" },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      (
+        await database.psqlQuery(
+          tools,
+          environment,
+          "SELECT version FROM clockgrove_release.schema_upgrades WHERE version=4",
+        )
+      ).trim(),
+    ).toBe("4");
+    expect(await serve("resume", (world) => snapshot(world, ids))).toEqual(before);
+  });
+});
