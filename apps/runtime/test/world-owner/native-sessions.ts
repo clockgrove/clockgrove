@@ -41,7 +41,7 @@ interface Bindings {
 }
 
 export class LearningSessions extends DurableObject<Bindings> {
-  private readonly idle = new Map<Client, string>();
+  private readonly idle = new Map<Client, { url: string; detach: () => void }>();
   constructor(
     private readonly state: { waitUntil(work: Promise<void>): void },
     private readonly bindings: Bindings,
@@ -67,28 +67,37 @@ export class LearningSessions extends DurableObject<Bindings> {
     return new Session(new HyperdrivePostgreSqlClient(url, this));
   }
   take(url: string) {
-    for (const [client, connection] of this.idle) {
-      if (connection === url) {
-        this.idle.delete(client);
-        client.off("error", this.discard);
+    for (const [client, entry] of this.idle) {
+      if (entry.url === url) {
+        entry.detach();
         return client;
       }
     }
     return undefined;
   }
-  private readonly discard = () => {
-    for (const client of this.idle.keys()) void client.end().catch(() => undefined);
-    this.idle.clear();
-  };
   async release(url: string, client: Client) {
     this.state.waitUntil(this.reset(url, client));
   }
   private async reset(url: string, client: Client) {
-    client.on("error", this.discard);
+    let retired = false;
+    const detach = () => {
+      retired = true;
+      this.idle.delete(client);
+      client.off("error", discard);
+      client.off("end", detach);
+    };
+    const discard = () => {
+      if (retired) return;
+      retired = true;
+      this.idle.delete(client);
+      void client.end().catch(() => undefined);
+    };
+    client.on("error", discard);
+    client.once("end", detach);
     const reset = await client.query("DISCARD ALL").catch(() => undefined);
-    // Match the existing native PostgreSQL bridge's connection bound.
-    if (reset && this.idle.size < 16) this.idle.set(client, url);
-    else await client.end();
+    // Reserve half the bridge's 16 slots for active calls across the two learning worlds.
+    if (reset && !retired && this.idle.size < 4) this.idle.set(client, { url, detach });
+    else discard();
   }
 }
 
