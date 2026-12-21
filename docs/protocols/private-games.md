@@ -28,9 +28,10 @@ The hermit and the tinker act by the pack's fixed choices unless the installatio
 choices.
 
 A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
-`lantern` in a dark room while the lit lantern is held, otherwise `dark`. Send `extinguish`
-with the lantern as its `target` to put out a held lit lantern. It is offered wherever `light`
-is: anywhere in a private copy, at home on the shared board.
+`lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
+`extinguish` with the held lantern as its `target` to put it out (another target is refused
+`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
+private copy, at home on the shared board.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
 an action meets is asked of the model before the turn is stored, within the spending cap. A
@@ -185,8 +186,8 @@ Every answer, from start, act, resume, look, undo, restart and copy alike, says 
 is lit. The engine decides `light` as exactly one of `daylight` (the place is not dark),
 `lantern` (a dark place reached by a burning light source the player or the place carries) or
 `dark` (nothing lights it). Any entity with `light: true` that burns counts as `lantern`: in
-this repository the Bellwater and expedition lanterns and the text-world fixture's torch, reed
-lamp and wax type. Switch on `light`; never infer it from names or descriptions. It is part
+this repository the Bellwater lantern and the text-world fixture's torch, reed lamp and wax
+type. An expedition has no place marked dark, so its answers are always `daylight`. Switch on `light`; never infer it from names or descriptions. It is part
 of `PrivateGameAnswer`; decode a lone value with `decodePrivateGameLight`. The set is closed,
 and a new value needs an owner decision.
 

@@ -16,6 +16,7 @@ import type {
   GameEvent,
   Guest,
   PrivateGameDefinition,
+  PrivateGameLight,
   PrivateGamePerception,
   PrivateGamePerson,
   PrivateGameSession,
@@ -159,6 +160,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           description: entity.description,
         })),
       people: present(s, where),
+      // As the cave's own view decides it: a dark room is lit only by the actor's own lit lantern.
+      light: (!room.dark
+        ? "daylight"
+        : holds(s, actor, lightId) && s.lit
+          ? "lantern"
+          : "dark") as PrivateGameLight,
     };
   }
 
@@ -307,9 +314,19 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           command: `recall ${name(objectId)}`,
         };
       }
+      case "extinguish": {
+        const { target } = input;
+        if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
+        if (target !== lightId) return deny("unusable", "That does not light.");
+        return {
+          action: { kind: "extinguish", target },
+          event: { kind: "sensed", sense: "extinguish" },
+          command: "extinguish",
+          refused: (reason) => deny("unusable", reason),
+        };
+      }
       case "put":
       case "touch":
-      case "extinguish":
         return policyDenied("This cave does not allow that.");
       case "referee":
         return deny("referee-off", "The referee is off for this game.");

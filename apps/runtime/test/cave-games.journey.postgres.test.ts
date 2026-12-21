@@ -30,7 +30,7 @@ async function call(path, token, body) {
   if (response.status !== 200) throw new Error(path + " answered " + response.status);
   return response.json();
 }
-const seen = (answer) => ({ place: answer.look.spaceId, light: decodePrivateGameLight(answer.light) });
+const seen = (answer) => ({ place: answer.look.name, light: decodePrivateGameLight(answer.light) });
 const start = await call("", undefined, {});
 const id = start.answer.gameId;
 const hut = seen(start.answer);
@@ -269,9 +269,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         // The packed client decodes the cave's daylight, lantern and dark from its answers.
         const { stdout } = await run(process.execPath, [player, origin], { cwd: directory });
         expect(JSON.parse(stdout)).toEqual({
-          hut: { place: "bellwater.hut", light: "daylight" },
-          carried: { place: "bellwater.kiln", light: "lantern" },
-          dark: { place: "bellwater.kiln", light: "dark" },
+          hut: { place: "Sounding hut", light: "daylight" },
+          carried: { place: "Drowned kiln", light: "lantern" },
+          dark: { place: "Drowned kiln", light: "dark" },
           refused: [],
         });
       },
