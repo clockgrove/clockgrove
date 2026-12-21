@@ -21,7 +21,12 @@ import {
   type TurnToolCall,
 } from "@clockgrove/application";
 import type { ConversationReferral, TalkReceipt, TalkStreamFrame } from "@clockgrove/contracts";
-import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
+import {
+  type ActorWorldCommand,
+  type PreparedModelStep,
+  type PreparedResponder,
+  withBuildUsage,
+} from "./actor-model.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
   type ConversationStores,
@@ -798,6 +803,8 @@ export class TurnFibers {
                 };
               }
             }
+            // The step meters the calls made while it was built, sent or not (issue 1754).
+            response = withBuildUsage(response, prepared?.usage);
             if (response.providerBlocked) {
               const { providerBlocked: _, ...rest } = response;
               response = rest;

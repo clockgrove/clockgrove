@@ -48,11 +48,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql("SELECT count(*) FROM clockgrove.model_calls"),
       ];
       await expect.poll(calls).toEqual(["1", "1", "1"]);
+      // The turn's model step meters its decision: both provider calls are in the usage feed.
+      const metered = `SELECT sum((quantities->>'calls')::int) FROM clockgrove.usage_events
+        WHERE category = 'model_call'`;
+      expect(await owner.sql(metered)).toBe("2");
 
       const replay = await post("/v1/runtime/talk", turn);
       expect(replay.status).toBe(200);
       expect(decodeTalkReceipt(replay.body).reply).toEqual(decodeTalkReceipt(first.body).reply);
       expect(await calls()).toEqual(["1", "1", "1"]);
+      expect(await owner.sql(metered)).toBe("2");
 
       // The stored prompt, as the rerun inspector reads it back from the turn's talk artifact.
       await owner.sql("UPDATE clockgrove.world_memberships SET roles = ARRAY['owner']");

@@ -1538,6 +1538,11 @@
     "seconds": 15,
     "claim": "Native cognitive Talk cites authored component style, reassembles its manifest and returns repeatable style-specific speech."
   },
+  "test/scene-reference-turn.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1.1,
+    "claim": "A talk turn's scene.reference picks are stored with its fiber, so an owner rebuilt between the tool call and the next model step reuses them: one decision per turn."
+  },
   "test/scene-reference.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11,

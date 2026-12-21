@@ -1414,6 +1414,44 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return Object.freeze({ type, protocol, text, resource });
   }
 
+  async recordTurnSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    picks: readonly string[],
+  ): Promise<readonly string[] | undefined> {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, async () => {
+      // The first record wins and is read back for any holder; an overtaken holder records nothing.
+      await this.client.query(
+        `UPDATE clockgrove.conversation_turn_fibers SET scene_reference=$5::jsonb
+          WHERE ${FIBER_KEY} AND lease_epoch=$4 AND scene_reference IS NULL`,
+        [...fiberKey(fiber), fiber.leaseEpoch, JSON.stringify(picks)],
+      );
+      return this.turnSceneReference(fiber);
+    });
+  }
+
+  async readTurnSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<readonly string[] | undefined> {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, () => this.turnSceneReference(fiber));
+  }
+
+  private async turnSceneReference(fiber: TurnFiber): Promise<readonly string[] | undefined> {
+    const { rows } = await this.client.query(
+      `SELECT scene_reference FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
+      fiberKey(fiber),
+    );
+    const row = rows[0] as Row | undefined;
+    if (row === undefined) throw new ConversationRefusedError("turn_not_found");
+    const picks = row.scene_reference as unknown;
+    return Array.isArray(picks)
+      ? Object.freeze(picks.filter((pick): pick is string => typeof pick === "string"))
+      : undefined;
+  }
+
   async fixtureAdmission(
     participant: ConversationParticipant,
     scope: BrowserScope,

@@ -281,6 +281,21 @@ export interface ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
   ): Promise<ConversationReferral | null | undefined>;
+  /**
+   * Records the turn's `scene.reference` picks once (issue 1754), fenced by the fiber's lease
+   * epoch, and returns the turn's recorded picks: an earlier record wins, so every later model step
+   * of the turn, on any owner, reuses one decision. Undefined when a fenced holder recorded nothing.
+   */
+  recordTurnSceneReference?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    picks: readonly string[],
+  ): Promise<readonly string[] | undefined>;
+  /** The turn's recorded `scene.reference` picks; undefined while it has not been decided. */
+  readTurnSceneReference?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<readonly string[] | undefined>;
   /** Reads the admission of a completed declared turn in the participant's session. */
   fixtureAdmission?(
     participant: ConversationParticipant,

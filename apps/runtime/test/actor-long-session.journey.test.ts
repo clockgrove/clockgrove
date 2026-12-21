@@ -636,7 +636,7 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
   for (const pick of ["stranger", "nobody"])
     expect(await referred("wash the bowl", [picking(pick)])).toEqual({ lines: physical, calls: 1 });
   // The engine checks the pick itself, whatever the decider answers.
-  const offMenu = async () => ["stranger", "nobody"];
+  const offMenu = async () => ({ picks: ["stranger", "nobody"] });
   const focus = { actorId: "keeper", message: "wash the bowl" };
   expect(
     (await describeReferredScene(scene, state, focus, undefined, offMenu)).digest.split("\n"),

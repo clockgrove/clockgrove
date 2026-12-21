@@ -352,7 +352,7 @@ BEGIN
        OR NEW.research_reserved_microusd<>0 OR NEW.research_known_cost_microusd<>0
        OR NEW.research_unknown_cost_count<>0 OR NEW.research_max_model_steps IS NOT NULL
        OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL
-       OR NEW.referral_dispatched THEN
+       OR NEW.referral_dispatched OR NEW.scene_reference IS NOT NULL THEN
       RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
@@ -368,6 +368,9 @@ BEGIN
   END IF;
   IF OLD.referral_checked AND (NOT NEW.referral_checked OR NEW.referral IS DISTINCT FROM OLD.referral) THEN
     RAISE EXCEPTION 'a turn records its referral decision once' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.scene_reference IS NOT NULL AND NEW.scene_reference IS DISTINCT FROM OLD.scene_reference THEN
+    RAISE EXCEPTION 'a turn records its scene reference once' USING ERRCODE='CG020';
   END IF;
   IF OLD.referral_dispatched AND NOT NEW.referral_dispatched THEN
     RAISE EXCEPTION 'a turn dispatches its referral judgement once' USING ERRCODE='CG020';
@@ -993,6 +996,10 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     referral_checked boolean DEFAULT false NOT NULL,
     referral jsonb,
     referral_dispatched boolean DEFAULT false NOT NULL,
+    scene_reference jsonb,
+    CONSTRAINT conversation_turn_fibers_scene_reference_check CHECK ((scene_reference IS NULL
+      OR (jsonb_typeof(scene_reference) = 'array'::text AND jsonb_array_length(scene_reference) <= 8
+        AND octet_length(scene_reference::text) <= 4096))),
     CONSTRAINT conversation_turn_fibers_referral_check CHECK ((referral IS NULL OR (referral_checked
       AND jsonb_typeof(referral) = 'object'::text
       AND (referral ?& ARRAY['type'::text, 'protocol'::text, 'text'::text, 'resource'::text])
@@ -1628,6 +1635,8 @@ GRANT UPDATE(referral_checked) ON TABLE clockgrove.conversation_turn_fibers TO c
 GRANT UPDATE(referral) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT UPDATE(referral_dispatched) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(scene_reference) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime;
 

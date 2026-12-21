@@ -9,6 +9,7 @@ import {
   type ConversationResponse,
   contextTokenBudget,
   MODERATION_POLICY_VERSION,
+  type ModelUsage,
   minimumInputLimitTokens,
   PREVIEW_INSPECT_INPUT_SCHEMA,
   promptDisclosure,
@@ -102,6 +103,8 @@ export interface ActorScene {
   readonly revision: string;
   readonly digest: string;
   readonly quote?: { readonly kind: "say" | "emote"; readonly text: string };
+  /** The `scene.reference` decision's usage (issue 1754): the model step that perceived meters it. */
+  readonly usage?: ModelUsage;
 }
 
 /** Whose perception the digest describes, and what the turn's message names (issue 354). */
@@ -121,7 +124,13 @@ export interface PerceptionFocus {
 export type SceneReferrer = (
   menu: readonly { readonly objectId: string; readonly label: string }[],
   message: string,
-) => Promise<readonly string[]>;
+) => Promise<SceneReference>;
+
+/** A `scene.reference` decision's picks, and the usage of its call when this step made it. */
+export interface SceneReference {
+  readonly picks: readonly string[];
+  readonly usage?: ModelUsage;
+}
 
 /**
  * The entities the actor perceives (issue 354), by the kernel resolver's location rule
@@ -303,16 +312,19 @@ export async function describeReferredScene(
     objectId: String(entity.objectId),
     label: entity.presentation.label,
   }));
-  let picks: readonly string[];
+  let reference: SceneReference;
   try {
-    picks = await refer(menu, message);
+    reference = await refer(menu, message);
   } catch {
     return base.scene;
   }
   const onMenu = new Set(menu.map((entry) => entry.objectId));
-  const kept = [...new Set(picks)].filter((id) => onMenu.has(id));
-  if (kept.length === 0) return base.scene;
-  return describeScene(scene, state, { ...focus, referred: kept }, visit);
+  const kept = [...new Set(reference.picks)].filter((id) => onMenu.has(id));
+  const listed =
+    kept.length === 0
+      ? base.scene
+      : describeScene(scene, state, { ...focus, referred: kept }, visit);
+  return reference.usage === undefined ? listed : { ...listed, usage: reference.usage };
 }
 
 function listScene(
@@ -605,6 +617,34 @@ export interface PreparedModelStep {
    * step ends `cost_budget_exhausted` (issue 349). Without it, every fallback route is tried.
    */
   send(reserveFallback?: (microusd: number) => Promise<boolean>): Promise<ConversationResponse>;
+  /** Calls made while the step was built (its `scene.reference` decision): the step meters them. */
+  readonly usage?: ModelUsage;
+}
+
+/** A step's response with the usage of the calls made while it was built added to its own. */
+export function withBuildUsage(
+  response: ConversationResponse,
+  usage: ModelUsage | undefined,
+): ConversationResponse {
+  if (usage === undefined) return response;
+  const own = response.usage;
+  if (own === undefined) return { ...response, usage };
+  const sum = (a: number | null | undefined, b: number | null | undefined) =>
+    a == null || b == null ? null : a + b;
+  return {
+    ...response,
+    usage: {
+      inputTokens: sum(own.inputTokens, usage.inputTokens),
+      outputTokens: sum(own.outputTokens, usage.outputTokens),
+      costMicrousd: sum(own.costMicrousd, usage.costMicrousd),
+      calls: sum(own.calls ?? 0, usage.calls ?? 0),
+      ...(own.cachedInputTokens === undefined ? {} : { cachedInputTokens: own.cachedInputTokens }),
+      ...(own.cacheWriteInputTokens === undefined
+        ? {}
+        : { cacheWriteInputTokens: own.cacheWriteInputTokens }),
+      ...(own.reasoningTokens === undefined ? {} : { reasoningTokens: own.reasoningTokens }),
+    },
+  };
 }
 export type PreparedResponder = (
   ...args: Parameters<ConversationResponder>
@@ -613,7 +653,10 @@ export type PreparedResponder = (
 /** One bounded model step; the durable turn fiber owns research continuation and accounting. */
 export function actorResponder(deps: ActorModelDeps): ConversationResponder {
   const prepare = actorPreparedResponder(deps);
-  return async (...args) => (await prepare(...args)).send();
+  return async (...args) => {
+    const step = await prepare(...args);
+    return withBuildUsage(await step.send(), step.usage);
+  };
 }
 
 /** The actor's model step, built and measured by the gateway's measure before it is sent. */
@@ -707,6 +750,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     );
     return {
       reserveMicrousd,
+      ...(scene?.usage === undefined ? {} : { usage: scene.usage }),
       send: async (reserveFallback) => {
         const trace = modelTrace();
         const step =
