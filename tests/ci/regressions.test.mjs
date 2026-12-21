@@ -171,6 +171,12 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       await put(name);
     await put("scripts/world-deploy.mjs", 'import "./ci/deploy.mjs";');
     await put("scripts/ci/deploy.mjs", "export const disposable = false;");
+    const config = "packages/kernel/vitest.config.ts";
+    const helper = "packages/kernel/settings.ts";
+    const local = "infra/wrangler/local.json";
+    await put(config, 'export { default } from "./settings";');
+    await put(helper, "export default {};");
+    await put(local, "{}");
     // Only the generator embeds the selected toolchain. The client never changes.
     for (const name of ["client", "create-clockgrove"])
       await put(
@@ -201,7 +207,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       import childProcess from "node:child_process";
       import { syncBuiltinESMExports } from "node:module";
       const releases = new Map();
-      for (const dir of ["initial", "deploy"]) {
+      for (const dir of ["initial", "deploy", "docs", "local", "config"]) {
         if (dir === process.argv[3]) break;
         for (const entry of JSON.parse(readFileSync(dir + "/release.json")))
           releases.set(entry.name, { ...entry, path: process.cwd() + "/" + dir + "/" + entry.file });
@@ -249,6 +255,21 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     await put("docs/release.md", "How to deploy");
     commit("docs/release.md");
     expect(await build("docs")).toEqual([]);
+    await put(local, '{"name":"local"}');
+    commit(local);
+    expect(await build("local")).toEqual([]);
+    await put(config, 'import settings from "./settings"; export default { ...settings };');
+    commit(config);
+    expect(await build("config")).toEqual([
+      { name: "clockgrove", version: "0.3.0", file: "clockgrove-0.3.0.tgz" },
+      { name: "create-clockgrove", version: "0.3.0", file: "create-clockgrove-0.3.0.tgz" },
+    ]);
+    await put(helper, 'export default { test: { name: "kernel" } };');
+    commit(helper);
+    expect(await build("helper")).toEqual([
+      { name: "clockgrove", version: "0.4.0", file: "clockgrove-0.4.0.tgz" },
+      { name: "create-clockgrove", version: "0.4.0", file: "create-clockgrove-0.4.0.tgz" },
+    ]);
   }));
 
 it("npm releases reject relative srcset candidates despite an absolute fallback", () =>

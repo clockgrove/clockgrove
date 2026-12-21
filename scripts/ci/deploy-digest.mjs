@@ -34,14 +34,34 @@ const data = new Set([
   "scripts/test-file-limit.json",
   "tests/test-tiers.json",
   "worlds/fixture/manifest.json",
+  "infra/wrangler/ci.json",
+  "infra/wrangler/mcp-fixture.json",
 ]);
 const configuration = [
   /^(?:packages\/[^/]+|apps\/runtime|templates\/game-target)\/package\.json$/u,
   /^db\/schema\/[^/]+\.sql$/u,
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
-  /^infra\/(?:environments|wrangler)\/.*\.json$/u,
+  /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
 ];
+
+// Vitest resolves one config per packages/* project before filtering to cloud.
+const projectConfigs = ["vitest.config", "vite.config"].flatMap((name) =>
+  ["ts", "mts", "cts", "js", "mjs", "cjs"].map((extension) => `${name}.${extension}`),
+);
+
+function* workspaceConfigs(files) {
+  const tracked = new Set(files);
+  const directories = new Set();
+  for (const file of files) {
+    const directory = file.match(/^packages\/[^/]+\//u)?.[0];
+    if (directory) directories.add(directory);
+  }
+  for (const directory of directories) {
+    const config = projectConfigs.find((name) => tracked.has(directory + name));
+    if (config) yield directory + config;
+  }
+}
 
 export async function deployDigest(root, revision) {
   // The release build stamps package versions in place. Hash Git's ordered mode, blob and
@@ -55,6 +75,7 @@ export async function deployDigest(root, revision) {
     absWorkingDir: root,
     entryPoints: [
       ...entries,
+      ...workspaceConfigs(files),
       ...files.filter((file) => /^tests\/cloud\/.*\.test\.mjs$/u.test(file)),
     ],
     tsconfig: "tsconfig.base.json",

@@ -78,10 +78,13 @@ at that commit into `clockgroveDeployDigest`.
   Installation uses `scripts/ci/toolchain.sh`, package manifests, `pnpm-workspace.yaml` and `pnpm-lock.yaml`.
 - Deployment and provisioning use `scripts/world-deploy.mjs`, `scripts/infra-plan.mjs`,
   `scripts/ci/build.mjs`, `scripts/ci/build-metadata.mjs`, `apps/runtime/` Worker entries,
-  TypeScript configuration, `infra/environments/`, `infra/wrangler/`, `infra/opentofu/` modules and provider lock.
+  TypeScript configuration, `infra/environments/`, `infra/opentofu/` modules and provider lock.
+  The build bundles only `infra/wrangler/ci.json` and `infra/wrangler/mcp-fixture.json`.
+  World deployments exclude `local.json`.
 - Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants and `db/schema/*.sql`.
-- Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, Vitest configuration and
-  `worlds/fixture/` manifest, resources and deploy settings.
+- Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, `vitest.workspace.ts` and
+  `worlds/fixture/` manifest, resources and deploy settings. Even with `--project cloud`,
+  Vitest loads project configurations under `packages/*` and their imports.
 
 The digest includes transitive static imports discovered by esbuild. When a deploy step
 starts another process or reads a new data file, add that input to
