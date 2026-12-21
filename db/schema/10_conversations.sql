@@ -352,7 +352,8 @@ BEGIN
        OR NEW.research_reserved_microusd<>0 OR NEW.research_known_cost_microusd<>0
        OR NEW.research_unknown_cost_count<>0 OR NEW.research_max_model_steps IS NOT NULL
        OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL
-       OR NEW.referral_dispatched OR NEW.scene_reference IS NOT NULL THEN
+       OR NEW.referral_dispatched OR NEW.scene_reference IS NOT NULL
+       OR NEW.scene_reference_reserved_microusd IS NOT NULL THEN
       RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
@@ -371,6 +372,10 @@ BEGIN
   END IF;
   IF OLD.scene_reference IS NOT NULL AND NEW.scene_reference IS DISTINCT FROM OLD.scene_reference THEN
     RAISE EXCEPTION 'a turn records its scene reference once' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.scene_reference_reserved_microusd IS NOT NULL
+     AND NEW.scene_reference_reserved_microusd IS DISTINCT FROM OLD.scene_reference_reserved_microusd THEN
+    RAISE EXCEPTION 'a turn dispatches its scene reference decision once' USING ERRCODE='CG020';
   END IF;
   IF OLD.referral_dispatched AND NOT NEW.referral_dispatched THEN
     RAISE EXCEPTION 'a turn dispatches its referral judgement once' USING ERRCODE='CG020';
@@ -527,6 +532,105 @@ CREATE FUNCTION clockgrove.require_delivery_decision() RETURNS trigger
     AND d.principal_id=NEW.principal_id AND d.dedupe_key=NEW.dedupe_key AND d.status='reserved') THEN
     RAISE EXCEPTION 'delivery reservation must have a decision'; END IF;
   RETURN NULL;
+END $$;
+
+CREATE FUNCTION clockgrove.claim_turn_scene_reference(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; tool_cost bigint; held bigint := 0;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR max_cost<=0 OR reserve_cost IS NULL OR reserve_cost<=0 THEN
+    RAISE EXCEPTION 'scene reference claim refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch<>epoch OR f.phase<>'model_running' THEN RETURN 'fenced'; END IF;
+  -- One decision per turn (issue 1754): claimed before its call, so no owner ever sends a second.
+  IF f.scene_reference IS NOT NULL OR f.scene_reference_reserved_microusd IS NOT NULL THEN
+    RETURN 'taken';
+  END IF;
+  -- A research turn reserves the decision's ceiling against its cost cap before the call.
+  IF max_cost IS NOT NULL THEN
+    max_cost:=least(max_cost,coalesce(f.research_max_cost_microusd,max_cost));
+    SELECT coalesce(sum(i.reserved_microusd),0) INTO tool_cost
+      FROM clockgrove.mcp_read_admissions a JOIN clockgrove.effect_intents i
+        USING(tenant_id,world_id,timeline_id,effect_id)
+      WHERE a.tenant_id=t AND a.world_id=f.world_id AND a.timeline_id=f.timeline_id
+        AND a.identity->>'sessionId'=s AND a.identity->>'turnId'=m AND a.admitted;
+    IF reserve_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)-tool_cost THEN
+      RETURN 'cost_budget_exhausted';
+    END IF;
+    held:=reserve_cost;
+  END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET scene_reference_reserved_microusd=held,
+        research_reserved_microusd=research_reserved_microusd+held
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  RETURN 'claimed';
+END $$;
+
+CREATE FUNCTION clockgrove.record_turn_scene_reference(t text, s text, m text, picks jsonb, usage jsonb, res text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
+  sp text;
+  cost bigint := (usage->>'costMicrousd')::bigint;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR jsonb_typeof(picks)<>'array' OR (usage IS NOT NULL AND jsonb_typeof(usage)<>'object')
+     OR cost<0 THEN
+    RAISE EXCEPTION 'scene reference record refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.scene_reference_reserved_microusd IS NULL THEN
+    RAISE EXCEPTION 'scene reference record refused' USING ERRCODE='42501';
+  END IF;
+  -- The claimed decision settles once: its picks, its share of the turn's cost cap, its usage.
+  IF f.scene_reference IS NULL THEN
+    IF f.phase NOT IN ('completed','rejected','cancelled','failed','abandoned') THEN
+      UPDATE clockgrove.conversation_turn_fibers
+        SET scene_reference=picks,
+            research_released_microusd=research_released_microusd+CASE
+              WHEN usage IS NULL THEN f.scene_reference_reserved_microusd
+              WHEN cost IS NULL THEN 0
+              ELSE greatest(0,f.scene_reference_reserved_microusd-cost) END,
+            research_known_cost_microusd=research_known_cost_microusd+CASE
+              WHEN f.scene_reference_reserved_microusd>0 THEN coalesce(cost,0) ELSE 0 END,
+            research_unknown_cost_count=research_unknown_cost_count+CASE
+              WHEN f.scene_reference_reserved_microusd>0 AND usage IS NOT NULL AND cost IS NULL
+              THEN 1 ELSE 0 END
+        WHERE tenant_id=t AND session_id=s AND message_id=m;
+    END IF;
+    -- Its own usage event settles its own `scene_reference` admission (`capture_usage_admission`).
+    IF usage IS NOT NULL THEN
+      SELECT c.space_id INTO STRICT sp FROM clockgrove.conversation_sessions c
+        WHERE c.tenant_id=t AND c.session_id=s;
+      PERFORM clockgrove.usage_feed_lock(t, f.world_id, f.timeline_id);
+      INSERT INTO clockgrove.usage_events (
+        tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+        principal_id, persona_id, actor_id, session_id, run_id, root_run_id, quantities,
+        occurred_at, world_time
+      ) VALUES (
+        t, 'scene_reference:' || encode(sha256(convert_to(jsonb_build_array(s, m)::text, 'UTF8')), 'hex'),
+        f.world_id, f.timeline_id, sp, 'model_call', 'scene_reference', res,
+        coalesce(usage->>'status', 'succeeded'),
+        f.principal_id, f.persona_id, f.actor_id, s, f.run_id,
+        (SELECT r.root_run_id FROM clockgrove.agent_runs r WHERE r.tenant_id=t AND r.run_id=f.run_id),
+        jsonb_build_object('inputTokens', usage->'inputTokens', 'outputTokens', usage->'outputTokens',
+          'calls', usage->'calls'),
+        statement_timestamp(), clockgrove.usage_world_time(t, f.world_id, f.timeline_id, sp)
+      ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+    END IF;
+  END IF;
+  RETURN (SELECT x.scene_reference FROM clockgrove.conversation_turn_fibers x
+    WHERE x.tenant_id=t AND x.session_id=s AND x.message_id=m);
 END $$;
 
 CREATE FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) RETURNS text
@@ -997,6 +1101,8 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     referral jsonb,
     referral_dispatched boolean DEFAULT false NOT NULL,
     scene_reference jsonb,
+    scene_reference_reserved_microusd bigint,
+    CONSTRAINT conversation_turn_fibers_scene_reference_reserved_check CHECK ((scene_reference_reserved_microusd >= 0)),
     CONSTRAINT conversation_turn_fibers_scene_reference_check CHECK ((scene_reference IS NULL
       OR (jsonb_typeof(scene_reference) = 'array'::text AND jsonb_array_length(scene_reference) <= 8
         AND octet_length(scene_reference::text) <= 4096))),
@@ -1551,6 +1657,12 @@ REVOKE ALL ON FUNCTION clockgrove.offer_session(t text, w text, tl text, sess te
 
 REVOKE ALL ON FUNCTION clockgrove.require_delivery_decision() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION clockgrove.claim_turn_scene_reference(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.claim_turn_scene_reference(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.record_turn_scene_reference(t text, s text, m text, picks jsonb, usage jsonb, res text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.record_turn_scene_reference(t text, s text, m text, picks jsonb, usage jsonb, res text) TO clockgrove_runtime;
+
 REVOKE ALL ON FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) TO clockgrove_runtime;
 
@@ -1635,8 +1747,6 @@ GRANT UPDATE(referral_checked) ON TABLE clockgrove.conversation_turn_fibers TO c
 GRANT UPDATE(referral) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT UPDATE(referral_dispatched) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
-
-GRANT UPDATE(scene_reference) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime;
 

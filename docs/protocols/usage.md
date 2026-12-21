@@ -17,6 +17,7 @@ write each when its source row commits. No role may insert, update or delete one
 | `model_call` | A wake-triage decision outside any run finishes                   | `wake_triage`      |
 | `model_call` | A moderation-shadow decision outside any run finishes             | `moderation_shadow` |
 | `model_call` | An actor-reply shadow judges a reply (`ACTOR_REPLY_SHADOW_CONFIG` bound) | `actor_reply_shadow` |
+| `model_call` | A turn's `scene.reference` decision is recorded on its fiber    | `scene_reference`  |
 | `offer_shown` | An offer is first shown in a session                             | `offer_presentation` |
 | `offer_chosen` | The session's player chooses it                                 | `offer_presentation` |
 
@@ -205,7 +206,8 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
                  "sessionId": "…", "runId": "…" } }
 ```
 
-`source` is `run_step`, `wake_triage`, `moderation_shadow` or `actor_reply_shadow`. The hook answers
+`source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow` or
+`scene_reference` (a crowded turn's reference decision, reserved apart from its reply). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 

@@ -14,11 +14,12 @@ import { TurnFibers } from "../src/actor-agent.js";
 import type { SceneReference } from "../src/actor-model.js";
 import type { ConversationStores } from "../src/conversations.js";
 import {
+  SCENE_REFERENCE_CEILING_MICROUSD,
   SceneReferenceTurns,
   sceneReferenceDecider,
   sceneReferrer,
 } from "../src/scene-reference.js";
-import { connect, type DatabaseFixture } from "./world-fixture.js";
+import { connect, type DatabaseFixture, truthOf } from "./world-fixture.js";
 
 it("keeps a turn's one scene.reference decision when its owner is rebuilt between the tool call and the next model step", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -64,8 +65,8 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       { objectId: "cedar", label: "" },
     ];
     // One model step's perception, as the owner's `perceive` hook asks its referrer.
-    const perceive = (owner: SceneReferenceTurns) =>
-      owner.referrer("scene-session", text, (turnAdmit) =>
+    const perceive = (owner: SceneReferenceTurns, session = "scene-session") =>
+      owner.referrer(session, text, (turnAdmit) =>
         sceneReferrer(
           sceneReferenceDecider(
             {},
@@ -88,13 +89,21 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     fiber = (await store.assembleTurn(participant, fiber))!;
     fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
 
-    // Owner a's model step decides, meters the call, and records the picks with the turn.
+    // Owner a's model step claims the decision, makes it and records its picks and its own usage
+    // event with the turn.
     const ownerA = new SceneReferenceTurns(stores);
     ownerA.remember(participant, fiber, text, admit);
-    const decided = await perceive(ownerA);
-    expect(decided.picks).toEqual(["cedar"]);
-    expect(decided.usage?.calls).toBe(1);
     expect(await perceive(ownerA)).toEqual({ picks: ["cedar"] });
+    expect(await perceive(ownerA)).toEqual({ picks: ["cedar"] });
+    expect(await store.readTurnSceneReference(participant, fiber)).toEqual({
+      picks: ["cedar"],
+      claimed: true,
+    });
+    const truth = truthOf(fixture);
+    expect(
+      await truth(`SELECT string_agg(source || ':' || (quantities->>'calls'), ',')
+        FROM clockgrove.usage_events WHERE session_id = 'scene-session'`),
+    ).toBe("scene_reference:1");
     fiber = (await store.answerTurn(participant, fiber, {
       text: "Fetching it",
       command: { capability: "fixture.fetch", input: {} },
@@ -143,7 +152,115 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     // The stored picks, read back with no call and nothing to meter: one decision for the turn.
     expect(resumed).toEqual({ picks: ["cedar"] });
     expect(scripted.calls.length).toBe(1);
-    // An overtaken holder's record changes nothing.
+    // An overtaken holder's record changes nothing, and meters nothing more.
     expect(await store.recordTurnSceneReference(participant, fiber, ["porch"])).toEqual(["cedar"]);
+    expect(
+      await truth(`SELECT count(*) FROM clockgrove.usage_events
+        WHERE session_id = 'scene-session' AND source = 'scene_reference'`),
+    ).toBe("1");
+
+    // A turn in model_running on its own session, as each case below starts one.
+    const started = async (sessionId: string) => {
+      const own = new PostgreSqlConversationStore(
+        client,
+        new PostgreSqlArtifactStore(client, { keyring }),
+        () => sessionId,
+      );
+      await own.open(participant, {
+        scope,
+        actorId: decodeOpaqueId("actor", "ObjectId"),
+        voiceMode: "cognitive",
+      });
+      const turn = await own.acceptTurn(participant, { scope, sessionId, messageId: "m", text });
+      let current = (await own.claimTurn(participant, turn.fiber!, "owner-c", 1))!;
+      current = (await own.assembleTurn(participant, current))!;
+      current = (await own.advanceTurn(participant, current, "model_running"))!;
+      const ownStores: ConversationStores = async (operation) => operation(own);
+      return { own, ownStores, current };
+    };
+    const reserved = (sessionId: string) =>
+      truth(`SELECT research_reserved_microusd - research_released_microusd
+        FROM clockgrove.conversation_turn_fibers WHERE session_id = '${sessionId}'`);
+
+    // A research turn whose cost cap cannot fund the decision's ceiling sends no call.
+    const poor = await started("scene-poor");
+    const poorOwner = new SceneReferenceTurns(poor.ownStores);
+    poorOwner.remember(
+      participant,
+      poor.current,
+      text,
+      admit,
+      SCENE_REFERENCE_CEILING_MICROUSD - 1,
+    );
+    expect(await perceive(poorOwner, "scene-poor")).toEqual({ picks: [] });
+    expect(scripted.calls.length).toBe(1);
+    expect(await reserved("scene-poor")).toBe("0");
+
+    // A funded research turn reserves the ceiling before the call and settles its known cost after.
+    const scriptedCost = new ScriptedDecider({
+      "vercel-ai-gateway/perplexity/pplx-decider-v1.3": [
+        {
+          kind: "answer" as const,
+          answer: { type: "choice" as const, label: "cedar", confidence: 0.9 },
+          costUsd: 0.0002,
+        },
+      ],
+    });
+    const funded = await started("scene-funded");
+    const fundedOwner = new SceneReferenceTurns(funded.ownStores);
+    fundedOwner.remember(participant, funded.current, text, admit, 250_000);
+    let heldBeforeCall: string | undefined;
+    expect(
+      await fundedOwner.referrer("scene-funded", text, (turnAdmit) =>
+        sceneReferrer(
+          sceneReferenceDecider(
+            {},
+            scope,
+            { actorId: "actor" },
+            async () => {},
+            async () => {
+              heldBeforeCall = await reserved("scene-funded");
+              return turnAdmit();
+            },
+            scriptedCost,
+          )!,
+        ),
+      )!(menu, text),
+    ).toEqual({ picks: ["cedar"] });
+    expect(heldBeforeCall).toBe(String(SCENE_REFERENCE_CEILING_MICROUSD));
+    expect(await reserved("scene-funded")).toBe("200");
+    expect(
+      await truth(`SELECT research_known_cost_microusd FROM clockgrove.conversation_turn_fibers
+        WHERE session_id = 'scene-funded'`),
+    ).toBe("200");
+
+    // A storage failure reading the turn's decision is not an undecided turn: no call is sent.
+    const failing = await started("scene-failing");
+    const unreadable = new Proxy(failing.own, {
+      get(target, key) {
+        if (key === "readTurnSceneReference")
+          return async () => {
+            throw new Error("connection reset");
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const failingOwner = new SceneReferenceTurns(async (operation) => operation(unreadable));
+    failingOwner.remember(participant, failing.current, text, admit);
+    expect(await perceive(failingOwner, "scene-failing")).toEqual({ picks: [] });
+    expect(scripted.calls.length).toBe(1);
+
+    // An owner lost after its claim, before any record: a rebuilt owner keeps the physical order
+    // rather than send a second call, and no unrecorded pick steers the turn.
+    expect(
+      await failing.own.claimTurnSceneReference(participant, failing.current, {
+        reserveMicrousd: SCENE_REFERENCE_CEILING_MICROUSD,
+      }),
+    ).toBe("claimed");
+    const rebuilt = new SceneReferenceTurns(failing.ownStores);
+    rebuilt.remember(participant, failing.current, text, admit);
+    expect(await perceive(rebuilt, "scene-failing")).toEqual({ picks: [] });
+    expect(scripted.calls.length).toBe(1);
   });
 });

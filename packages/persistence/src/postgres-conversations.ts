@@ -29,6 +29,7 @@ import {
   type RuntimeAuthorizationContext,
   recordedInputs,
   renderPrompt,
+  type SceneReferenceUsage,
   type SkillValidationContext,
   type StoredCommandProposal,
   sourceHash,
@@ -1414,42 +1415,87 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return Object.freeze({ type, protocol, text, resource });
   }
 
+  async readTurnSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly picks?: readonly string[]; readonly claimed: boolean }> {
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, async () => {
+      const { rows } = await this.client.query(
+        `SELECT scene_reference, scene_reference_reserved_microusd
+           FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
+        fiberKey(fiber),
+      );
+      const row = rows[0] as Row | undefined;
+      if (row === undefined) throw new ConversationRefusedError("turn_not_found");
+      const picks = scenePicks(row.scene_reference);
+      return Object.freeze({
+        ...(picks === undefined ? {} : { picks }),
+        claimed: row.scene_reference_reserved_microusd != null,
+      });
+    });
+  }
+
+  async claimTurnSceneReference(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: { readonly maxCostMicrousd?: number; readonly reserveMicrousd: number },
+  ): Promise<"claimed" | "taken" | "cost_budget_exhausted" | "fenced"> {
+    if (
+      !Number.isSafeInteger(limits.reserveMicrousd) ||
+      limits.reserveMicrousd <= 0 ||
+      (limits.maxCostMicrousd !== undefined &&
+        (!Number.isSafeInteger(limits.maxCostMicrousd) || limits.maxCostMicrousd <= 0))
+    )
+      throw new Error("Invalid scene reference limits");
+    await this.stored(participant, fiber.scope, fiber.sessionId);
+    return this.transaction(participant, async () => {
+      await this.requireTurnSession(fiber.scope, fiber.sessionId);
+      const result = await this.client.query(
+        `SELECT clockgrove.claim_turn_scene_reference($1,$2,$3,$4,$5,$6) AS decision`,
+        [
+          ...fiberKey(fiber),
+          fiber.leaseEpoch,
+          limits.maxCostMicrousd ?? null,
+          limits.reserveMicrousd,
+        ],
+      );
+      return String((result.rows[0] as Row).decision) as
+        | "claimed"
+        | "taken"
+        | "cost_budget_exhausted"
+        | "fenced";
+    });
+  }
+
   async recordTurnSceneReference(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     picks: readonly string[],
-  ): Promise<readonly string[] | undefined> {
+    usage?: SceneReferenceUsage,
+  ): Promise<readonly string[]> {
     await this.stored(participant, fiber.scope, fiber.sessionId);
     return this.transaction(participant, async () => {
-      // The first record wins and is read back for any holder; an overtaken holder records nothing.
-      await this.client.query(
-        `UPDATE clockgrove.conversation_turn_fibers SET scene_reference=$5::jsonb
-          WHERE ${FIBER_KEY} AND lease_epoch=$4 AND scene_reference IS NULL`,
-        [...fiberKey(fiber), fiber.leaseEpoch, JSON.stringify(picks)],
+      // The first record wins and is read back for any holder of the claimed turn.
+      const result = await this.client.query(
+        `SELECT clockgrove.record_turn_scene_reference($1,$2,$3,$4::jsonb,$5::jsonb,$6) AS picks`,
+        [
+          ...fiberKey(fiber),
+          JSON.stringify(picks),
+          usage === undefined
+            ? null
+            : JSON.stringify({
+                status: usage.status,
+                calls: usage.calls,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                costMicrousd: usage.costMicrousd,
+              }),
+          usage?.resource ?? null,
+        ],
       );
-      return this.turnSceneReference(fiber);
+      return scenePicks((result.rows[0] as Row).picks) ?? Object.freeze([]);
     });
-  }
-
-  async readTurnSceneReference(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-  ): Promise<readonly string[] | undefined> {
-    await this.stored(participant, fiber.scope, fiber.sessionId);
-    return this.transaction(participant, () => this.turnSceneReference(fiber));
-  }
-
-  private async turnSceneReference(fiber: TurnFiber): Promise<readonly string[] | undefined> {
-    const { rows } = await this.client.query(
-      `SELECT scene_reference FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
-      fiberKey(fiber),
-    );
-    const row = rows[0] as Row | undefined;
-    if (row === undefined) throw new ConversationRefusedError("turn_not_found");
-    const picks = row.scene_reference as unknown;
-    return Array.isArray(picks)
-      ? Object.freeze(picks.filter((pick): pick is string => typeof pick === "string"))
-      : undefined;
   }
 
   async fixtureAdmission(
@@ -3145,4 +3191,11 @@ function memoryText(memories: ReadonlyMap<string, string>, memory: MemoryCandida
   const text = memories.get(memoryKey(memory));
   if (text === undefined) throw new Error("context memory unreadable");
   return text;
+}
+
+/** A fiber's recorded `scene.reference` picks; undefined while none are recorded. */
+function scenePicks(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value)
+    ? Object.freeze(value.filter((pick): pick is string => typeof pick === "string"))
+    : undefined;
 }

@@ -2520,14 +2520,27 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     input: string,
   ): void {
-    // The turn's own usage admission (`docs/protocols/usage.md`): a refusal makes no call. A
-    // preview's allowance is for the actor's own route, so the decision never draws on it.
-    this.#sceneReferences.remember(participant, fiber, input, async () => {
-      const answer = await this.admit(participant, fiber, "model_call", SCENE_REFERENCE_MODEL);
-      return answer.admitted && answer.reservePreviewRoute !== undefined
-        ? { admitted: false, cause: "preview_model_budget_exhausted" }
-        : answer;
-    });
+    // Its own `scene_reference` usage admission and reservation (`docs/protocols/usage.md`), so
+    // the reply step's admission sees it: a refusal makes no call. A preview's allowance is for the
+    // actor's own route, so the decision never draws on it. A research turn's cost cap bounds it.
+    this.#sceneReferences.remember(
+      participant,
+      fiber,
+      input,
+      async () => {
+        const answer = await this.admit(
+          participant,
+          fiber,
+          "model_call",
+          SCENE_REFERENCE_MODEL,
+          "scene_reference",
+        );
+        return answer.admitted && answer.reservePreviewRoute !== undefined
+          ? { admitted: false, cause: "preview_model_budget_exhausted" }
+          : answer;
+      },
+      this.research()?.policy.maxCostMicrousd,
+    );
   }
 
   /**

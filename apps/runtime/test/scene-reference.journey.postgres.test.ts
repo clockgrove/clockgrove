@@ -48,16 +48,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql("SELECT count(*) FROM clockgrove.model_calls"),
       ];
       await expect.poll(calls).toEqual(["1", "1", "1"]);
-      // The turn's model step meters its decision: both provider calls are in the usage feed.
-      const metered = `SELECT sum((quantities->>'calls')::int) FROM clockgrove.usage_events
-        WHERE category = 'model_call'`;
-      expect(await owner.sql(metered)).toBe("2");
+      // Both provider calls are in the usage feed, the decision as its own `scene_reference` event.
+      const metered = `SELECT string_agg(source || ':' || (quantities->>'calls'), ',' ORDER BY source)
+        FROM clockgrove.usage_events WHERE category = 'model_call'`;
+      expect(await owner.sql(metered)).toBe("run_step:1,scene_reference:1");
 
       const replay = await post("/v1/runtime/talk", turn);
       expect(replay.status).toBe(200);
       expect(decodeTalkReceipt(replay.body).reply).toEqual(decodeTalkReceipt(first.body).reply);
       expect(await calls()).toEqual(["1", "1", "1"]);
-      expect(await owner.sql(metered)).toBe("2");
+      expect(await owner.sql(metered)).toBe("run_step:1,scene_reference:1");
 
       // The stored prompt, as the rerun inspector reads it back from the turn's talk artifact.
       await owner.sql("UPDATE clockgrove.world_memberships SET roles = ARRAY['owner']");
@@ -107,6 +107,35 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql(`SELECT count(*) FROM clockgrove.model_calls
           WHERE evidence->>'feature' = 'talk'`),
       ]).toEqual(["1", "1"]);
+
+      // A session budget with room for exactly one model call: the crowded turn's decision and
+      // reply hold separate reservations, so one provider call goes out, never two.
+      const budgeted = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
+      ).sessionId;
+      await owner.sql(`INSERT INTO clockgrove.usage_budgets (tenant_id, world_id, timeline_id,
+          space_id, scope, category, quantity, period, max_quantity, principal_id)
+        SELECT s.tenant_id, s.world_id, s.timeline_id, s.space_id, 'session', 'model_call',
+          'calls', 'total', 1, f.principal_id
+          FROM clockgrove.conversation_sessions s JOIN clockgrove.conversation_turn_fibers f
+            ON f.tenant_id = s.tenant_id AND f.session_id = '${sessionId}'
+         WHERE s.session_id = '${budgeted}'`);
+      const once = await post("/v1/runtime/talk", { ...turn, sessionId: budgeted });
+      expect(once.status).toBe(200);
+      expect(
+        await owner.sql(`SELECT sum((quantities->>'calls')::int) FROM clockgrove.usage_events
+          WHERE category = 'model_call' AND session_id = '${budgeted}'`),
+      ).toBe("1");
+      const dispatched = async () =>
+        Number(
+          await owner.sql(`SELECT count(*) FROM clockgrove.feature_model_calls
+            WHERE evidence->>'feature' = 'scene-reference'`),
+        ) +
+        Number(
+          await owner.sql(`SELECT count(*) FROM clockgrove.model_calls
+            WHERE evidence->>'feature' = 'talk'`),
+        );
+      await expect.poll(dispatched).toBe(3);
     });
   },
 );

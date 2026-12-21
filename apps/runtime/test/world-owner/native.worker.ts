@@ -67,7 +67,6 @@ import {
   actorPreparedResponder,
   type PreparedResponder,
   type SceneReferrer,
-  withBuildUsage,
 } from "../../src/actor-model.js";
 import { installRuntimeClock, now, offsetClock } from "../../src/clock.js";
 import {
@@ -763,18 +762,13 @@ export class ActorAgentDO extends ProductionActorAgentDO {
         args[5] === undefined ? respond(...args) : { text: `steered: ${args[5]}` };
     const breaker = this.preparedBreaker();
     if ((this.researchEnvironment as { NATIVE_SCRIPTED_BREAKER?: boolean }).NATIVE_SCRIPTED_BREAKER)
-      return async (...args) => {
-        const step = await breaker(...args);
-        return withBuildUsage(await step.send(), step.usage);
-      };
+      return async (...args) => (await breaker(...args)).send();
     return async (...args) => {
       if (args[2] === "fixture:stream-failure")
         return (await this.preparedStreamFailure()(...args)).send();
       if (!args[2].startsWith("fixture:breaker ")) return respond(...args);
       try {
-        // As production's `actorResponder`: the step meters the calls made while it was built.
-        const step = await breaker(...args);
-        return withBuildUsage(await step.send(), step.usage);
+        return await (await breaker(...args)).send();
       } catch {
         return { text: "Scripted route unavailable." };
       }
