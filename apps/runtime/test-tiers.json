@@ -1528,6 +1528,11 @@
     "seconds": 15,
     "claim": "Native cognitive Talk cites authored component style, reassembles its manifest and returns repeatable style-specific speech."
   },
+  "test/scene-reference.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11,
+    "claim": "A crowded native Talk turn keeps the entity its message refers to in the stored prompt's scene digest by one recorded scene.reference decision, and its replay makes none."
+  },
   "test/scenario-client-branch.long-run.test.ts": {
     "tier": 2,
     "seconds": 1200,

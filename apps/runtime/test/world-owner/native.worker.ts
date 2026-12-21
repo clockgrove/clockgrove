@@ -30,6 +30,8 @@ import {
 import {
   type ActorProcessBudget,
   type ActorProcessMode,
+  type BrowserScope,
+  type ConversationSessionParticipant,
   decodeBrowserScope,
   decodeOpaqueId,
   decodePrivacyCategory,
@@ -64,6 +66,7 @@ import {
   actorModelConfiguration,
   actorPreparedResponder,
   type PreparedResponder,
+  type SceneReferrer,
 } from "../../src/actor-model.js";
 import { installRuntimeClock, now, offsetClock } from "../../src/clock.js";
 import {
@@ -91,6 +94,7 @@ import worker, {
   type MessageBatch,
   type RuntimeEnvironment,
   reconcileWorldProvisioning,
+  runtimeConnection,
   sweepPartitionSnapshots,
   type WorldProvisioningEntrypoint,
   workersR2Bucket,
@@ -100,9 +104,15 @@ import { type DecisionRecorder, gatewayShadowDecider } from "../../src/decision-
 import { handleEffectEndpoint, isEffectRoute } from "../../src/effect-endpoint.js";
 import { withHyperdrivePostgreSqlClient } from "../../src/hyperdrive-postgres.js";
 import type { OwnerMailboxBounds } from "../../src/mailbox.js";
+import { shadowAccountingConnection } from "../../src/model-accounting.js";
 import { seedProvisioningBirth } from "../../src/provisioning-birth.js";
 import { ingestionWorkflowInstanceId, stableRuntimeRouteName } from "../../src/routing.js";
 import { signSceneJoin } from "../../src/scene-connections.js";
+import {
+  SCENE_REFERENCE_ALIAS,
+  sceneReferenceDecider,
+  sceneReferrer,
+} from "../../src/scene-reference.js";
 import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-composition.js";
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
@@ -454,6 +464,15 @@ interface NativeEnvironment extends RuntimeEnvironment {
   readonly WORLD_DO: DurableObjectNamespace<WorldDO>;
   readonly ACTOR_AGENT_DO: DurableObjectNamespace<ActorAgentDO>;
 }
+
+/** A talk message → the entity its scripted `scene.reference` decision picks (issue 1754). */
+const SCENE_REFERENCES: Readonly<Record<string, string>> = {
+  "fixture:breaker Bring me the old tree's fruit": "fixture.cedar",
+};
+const SCENE_REFERENCE_ROUTE = decisionAlias({
+  alias: SCENE_REFERENCE_ALIAS,
+  model: "perplexity/pplx-decider-v1.3",
+}).route.id;
 
 /**
  * A real gateway on a scripted provider, so no model is called: an input `fixture:breaker overload`
@@ -1048,6 +1067,37 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       { tenantId: fiber.scope.tenantId, worldId: fiber.scope.worldId, actorId: fiber.actorId },
       recordDecision,
     );
+  }
+  /**
+   * A message of `SCENE_REFERENCES` gets its scripted `scene.reference` pick through the real
+   * decider and accounting; any other message keeps the production referrer.
+   */
+  protected override sceneReferrer(
+    scope: BrowserScope,
+    participant: ConversationSessionParticipant,
+    actorId: string | undefined,
+  ): SceneReferrer | undefined {
+    const production = super.sceneReferrer(scope, participant, actorId);
+    if (actorId === undefined) return production;
+    return async (menu, message) => {
+      const label = SCENE_REFERENCES[message];
+      if (label === undefined) return production === undefined ? [] : production(menu, message);
+      const decider = sceneReferenceDecider(
+        {},
+        scope,
+        { actorId, principalId: participant.principalId, personaId: participant.personaId },
+        shadowAccountingConnection(
+          runtimeConnection(this.researchEnvironment as RuntimeEnvironment),
+          (work) => this.objectState.waitUntil(work),
+        ),
+        new ScriptedDecider({
+          [SCENE_REFERENCE_ROUTE]: [
+            { kind: "answer", answer: { type: "choice", label, confidence: 0.9 }, costUsd: 0.0001 },
+          ],
+        }),
+      );
+      return decider === undefined ? [] : sceneReferrer(decider)(menu, message);
+    };
   }
   /** Keeps each telemetry record, as the production log line carries it, for the test to read. */
   protected override async recordActorReply(
