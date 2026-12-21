@@ -61,18 +61,30 @@ export async function reserveRefereeModelCall(
   visitor: RefereeVisitor,
   ceilingMicrousd: number,
 ): Promise<boolean> {
+  return (
+    (await reserveRefereeModelCallResult(client, authorization, visitor, ceilingMicrousd)) ===
+    "admitted"
+  );
+}
+
+export async function reserveRefereeModelCallResult(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  visitor: RefereeVisitor,
+  ceilingMicrousd: number,
+): Promise<"admitted" | "referee-off" | "referee-budget" | "unavailable"> {
   if (
     authorization.callerKind !== "person" ||
     authorization.authentication?.method !== "issuer-token" ||
     !Number.isSafeInteger(ceilingMicrousd) ||
     ceilingMicrousd <= 0
   )
-    return false;
+    return "unavailable";
   if (joinsWorldCommandGroup(client))
     throw new Error("a referee reservation must commit on its own client");
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
-      "SELECT clockgrove.reserve_referee_model_call($1,$2,$3,$4,$5,$6,$7,$8) AS admitted",
+      "SELECT clockgrove.reserve_referee_model_call_result($1,$2,$3,$4,$5,$6,$7,$8) AS result",
       [
         authorization.tenantId,
         visitor.worldId,
@@ -84,6 +96,9 @@ export async function reserveRefereeModelCall(
         ceilingMicrousd,
       ],
     );
-    return (rows[0] as { admitted: boolean } | undefined)?.admitted === true;
+    const result = (rows[0] as { result: unknown } | undefined)?.result;
+    return result === "admitted" || result === "referee-off" || result === "referee-budget"
+      ? result
+      : "unavailable";
   });
 }

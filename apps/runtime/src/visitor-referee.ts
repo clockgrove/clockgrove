@@ -9,7 +9,7 @@ import {
 import {
   type PostgreSqlClient,
   type RefereeVisitor,
-  reserveRefereeModelCall,
+  reserveRefereeModelCallResult,
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -88,7 +88,12 @@ export async function dispatchVisitorReferee(
   if (!call) return { ok: false, reason: "The referee is unavailable for this action." } as const;
   // As for actor steps, count even a free route against the owner's limit.
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
-  if (!(await reserveRefereeModelCall(client, authorization, visitor, ceiling)))
-    return { ok: false, reason: "The referee is off or has no budget for this action." } as const;
+  const code = await reserveRefereeModelCallResult(client, authorization, visitor, ceiling);
+  if (code === "referee-off")
+    return { ok: false, code, reason: "The referee is off for this game." } as const;
+  if (code === "referee-budget")
+    return { ok: false, code, reason: "The referee has no budget left for this action." } as const;
+  if (code !== "admitted")
+    return { ok: false, reason: "The referee is unavailable for this action." } as const;
   return { ok: true, reply: await call.send(signal) } as const;
 }
