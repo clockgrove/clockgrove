@@ -583,6 +583,8 @@ BEGIN
     OR (OLD.manifest_hash IS NOT NULL AND NEW.manifest_hash IS DISTINCT FROM OLD.manifest_hash)
     OR (OLD.summary IS NOT NULL AND NEW.summary IS DISTINCT FROM OLD.summary)
     OR (NEW.summary IS DISTINCT FROM OLD.summary AND NOT (OLD.state = 'manifested' AND NEW.state = 'decided'))
+    OR (OLD.claim_checks IS NOT NULL AND NEW.claim_checks IS DISTINCT FROM OLD.claim_checks)
+    OR (NEW.claim_checks IS DISTINCT FROM OLD.claim_checks AND NOT (OLD.state = 'manifested' AND NEW.state IN ('decided','failed')))
     OR (OLD.proposals IS NOT NULL AND NEW.proposals IS DISTINCT FROM OLD.proposals)
     OR (OLD.proposals_hash IS NOT NULL AND NEW.proposals_hash IS DISTINCT FROM OLD.proposals_hash) THEN
     RAISE EXCEPTION 'consolidation job identity and frozen inputs are immutable' USING ERRCODE = 'CG006';
@@ -1342,6 +1344,7 @@ CREATE TABLE clockgrove.consolidation_jobs (
     rebuild_version integer CHECK (rebuild_version BETWEEN 1 AND 1000),
     CHECK ((rebuild_document_id IS NULL) = (rebuild_version IS NULL)),
     summary jsonb CHECK (jsonb_typeof(summary) = 'object' AND octet_length(summary::text) <= 16384),
+    claim_checks jsonb CHECK (jsonb_typeof(claim_checks) = 'array' AND octet_length(claim_checks::text) <= 262144),
     proposals_hash text,
     committed_event_ids jsonb,
     command_id text,
