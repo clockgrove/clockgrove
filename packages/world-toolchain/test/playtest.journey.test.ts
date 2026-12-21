@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { caveFixture } from "../../simulator/test/cave-fixture.js";
-import { installRuntime } from "./installed-runtime.js";
+import { installRuntime, installToolchain } from "./installed-runtime.js";
 
 const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.meta.url)).resolve(
   "@modelcontextprotocol/client",
@@ -53,9 +53,11 @@ const {gameId,token} = await call("start_game",{});
 await call("look",{gameId,token:"a"});
 await call("look",{gameId,token});
 if(win) for(const action of ${JSON.stringify(route)}) await call("act",{gameId,token,action});
+else await call("start_game",{});
 await client.close();
 if (win) process.exitCode = 1;
-else console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!"}));
+else console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!",
+  total_cost_usd:0.1234567, usage:{input_tokens:10,cache_read_input_tokens:2,cache_creation_input_tokens:3,output_tokens:4}}));
 `;
 
 it("records isolated guest cave runs through the installed CLI and fails when none wins", async () => {
@@ -110,12 +112,50 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     await readFile(join(cwd, "node_modules/clockgrove/package.json"), "utf8"),
   ).version;
   const games = new Map();
+  const sets = new Map<string, number>();
   for (const file of files) {
     expect(file).toMatch(/\.json$/u);
     const text = await readFile(join(folder, file), "utf8");
     expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
     const record = JSON.parse(text);
     games.set(record.calls[0].answer.gameId, record.won);
+    expect(record.setId).toEqual(expect.any(String));
+    sets.set(record.setId, (sets.get(record.setId) ?? 0) + 1);
+    const world = {
+      calls: 0,
+      knownCostMicrousd: 0,
+      unknownCalls: 0,
+      lowerBound: false,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      reasoningTokens: 0,
+    };
+    const gameIds = [record.calls[0].answer.gameId];
+    if (!record.won) {
+      const second = record.calls[3].answer.gameId;
+      expect(second).toEqual(expect.any(String));
+      expect(second).not.toBe(gameIds[0]);
+      gameIds.push(second);
+    }
+    expect(record.games).toEqual(gameIds.map((gameId) => ({ gameId, world })));
+    expect(record).toMatchObject({
+      gameId: record.calls[0].answer.gameId,
+      costs: {
+        agent: record.won
+          ? null
+          : {
+              calls: 1,
+              knownCostMicrousd: 123457,
+              unknownCalls: 0,
+              inputTokens: 15,
+              outputTokens: 4,
+            },
+        world,
+        judges: [],
+      },
+    });
     expect(record).toMatchObject({
       app: "claude-code",
       model: "scripted-player",
@@ -135,9 +175,92 @@ it("records isolated guest cave runs through the installed CLI and fails when no
               input: { action },
               answer: { outcome: i === 4 ? "won" : "playing" },
             }))
-          : []),
+          : [{ name: "start_game", answer: { answer: { outcome: "playing" } } }]),
       ],
     });
   }
+  expect([...sets.values()].sort()).toEqual([1, 2]);
   expect([...games.values()].sort()).toEqual([false, false, true]);
+});
+
+it("prints exact agent, world and judge totals for a saved two-run set offline", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "playtest-cost-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  await installToolchain(cwd);
+  const folder = join(cwd, "playtests");
+  await mkdir(folder);
+  const total = { calls: 1, unknownCalls: 0, inputTokens: 3, outputTokens: 2 };
+  await writeFile(
+    join(folder, "a.json"),
+    JSON.stringify({
+      setId: "sample",
+      runId: "a",
+      gameId: "first",
+      costs: {
+        agent: { ...total, knownCostMicrousd: 120000, inputTokens: 8 },
+        world: { ...total, knownCostMicrousd: 3456 },
+        judges: [
+          { ...total, knownCostMicrousd: 100 },
+          { ...total, knownCostMicrousd: 200 },
+        ],
+      },
+    }),
+  );
+  await writeFile(
+    join(folder, "b.json"),
+    JSON.stringify({
+      setId: "sample",
+      runId: "b",
+      gameId: "second",
+      costs: {
+        agent: { ...total, knownCostMicrousd: 0, unknownCalls: 1 },
+        world: { ...total, knownCostMicrousd: 500 },
+        judges: [],
+      },
+    }),
+  );
+  await writeFile(
+    join(folder, "c.json"),
+    JSON.stringify({
+      setId: "multiple",
+      runId: "c",
+      gameId: "one",
+      games: [
+        { gameId: "one", world: { ...total, knownCostMicrousd: 1000 } },
+        { gameId: "two", world: { ...total, knownCostMicrousd: 2000 } },
+      ],
+      costs: {
+        agent: { ...total, knownCostMicrousd: 4000 },
+        world: { ...total, knownCostMicrousd: 1000 },
+        judges: [{ ...total, knownCostMicrousd: 8000 }],
+      },
+    }),
+  );
+  const report = (set: string) =>
+    promisify(execFile)(
+      process.execPath,
+      ["node_modules/.bin/clockgrove", "world", "playtest", "cost", "--set", set],
+      { cwd },
+    );
+  expect((await report("sample")).stdout).toBe(
+    [
+      "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens",
+      "set sample\tat least $0.120000\t15\t$0.003956\t10\t$0.000300\t10\tat least $0.124256\t35",
+      "run a\t$0.120000\t10\t$0.003456\t5\t$0.000300\t10\t$0.123756\t25",
+      "run b\tunknown\t5\t$0.000500\t5\t$0.000000\t0\tat least $0.000500\t10",
+      "game first\t$0.120000\t10\t$0.003456\t5\t$0.000300\t10\t$0.123756\t25",
+      "game second\tunknown\t5\t$0.000500\t5\t$0.000000\t0\tat least $0.000500\t10",
+      "",
+    ].join("\n"),
+  );
+  expect((await report("multiple")).stdout).toBe(
+    [
+      "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens",
+      "set multiple\t$0.004000\t5\t$0.003000\t10\t$0.008000\t5\t$0.015000\t20",
+      "run c\t$0.004000\t5\t$0.003000\t10\t$0.008000\t5\t$0.015000\t20",
+      "game one\tunknown\tunknown\t$0.001000\t5\tunknown\tunknown\tat least $0.001000\tat least 5",
+      "game two\tunknown\tunknown\t$0.002000\t5\tunknown\tunknown\tat least $0.002000\tat least 5",
+      "",
+    ].join("\n"),
+  );
 });
