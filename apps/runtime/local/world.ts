@@ -97,6 +97,12 @@ export interface LocalWorldOptions {
    * builds while each world's database starts.
    */
   readonly workerScript?: string | Promise<string>;
+  /** In-process fixture for sequential guest traffic in a paused local world. */
+  readonly onGuestFixture?: (fixture: {
+    runtime: HyperdrivePostgreSqlClient;
+    management: PostgreSqlManagementReaders;
+    world: PostgreSqlWorldAuthorizationReader;
+  }) => void;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
@@ -454,7 +460,10 @@ export async function runLocalWorld(
       async (fixture: {
         tools: { psql: string };
         environment: Record<string, string>;
-        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+        withLoopbackTransport<T>(
+          operation: (port: number) => Promise<T>,
+          options?: { reuseSessions: boolean },
+        ): Promise<T>;
       }) => {
         const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
         await applyMigrations(fixture.tools, fixture.environment);
@@ -520,7 +529,7 @@ export async function runLocalWorld(
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
-        await fixture.withLoopbackTransport(async (port) => {
+        const serve = async (port: number) => {
           const managementUrl = connection(
             fixture.environment,
             port,
@@ -762,7 +771,20 @@ export async function runLocalWorld(
               },
             }),
           );
+          const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (options.onGuestFixture) {
+              const open = (url: string) => {
+                const client = new HyperdrivePostgreSqlClient(url);
+                clients.push(client);
+                return client;
+              };
+              options.onGuestFixture({
+                runtime: open(adminConnection(fixture.environment)),
+                management: new PostgreSqlManagementReaders(open(managementUrl)),
+                world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
+              });
+            }
             origin = new URL((await runtime.ready) as URL).origin;
             const scene = new URL("/v1/projection", origin);
             scene.protocol = "ws:";
@@ -843,9 +865,10 @@ export async function runLocalWorld(
             ]);
             clearTimeout(bound);
           } finally {
-            await runtime.dispose();
+            await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }
-        });
+        };
+        await fixture.withLoopbackTransport(serve, { reuseSessions: !!options.onGuestFixture });
       },
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );

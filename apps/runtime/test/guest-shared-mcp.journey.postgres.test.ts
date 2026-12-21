@@ -6,14 +6,10 @@ import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import {
-  decodeBrowserScope,
-  decodeVisitorReceipt,
-  type VisitorAction,
-  visitorRequest,
-} from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+
+import { type GuestFixture, guestBackground } from "./guest-background.js";
 
 const REFUSED = "This world does not let guests join its shared space.";
 
@@ -42,9 +38,15 @@ async function startWorld(
   if (!plain) await writeFile(join(pack, "manifest.json"), encodeResource(manifest));
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
+  let fixture: GuestFixture | undefined;
   const running = runLocalWorld(
     {
       pack,
+      ...(sharedGuests && {
+        onGuestFixture: (value: GuestFixture) => {
+          fixture = value;
+        },
+      }),
       workerScript,
       port: 0,
       privateGameDirectory: join(work, "state"),
@@ -89,7 +91,7 @@ async function startWorld(
     stop.resolve();
     await running;
   };
-  return { world, call, close, client };
+  return { world, call, close, client, fixture };
 }
 
 it("lets guests with no account play beside each other in a shared world that allows them", {
@@ -303,23 +305,14 @@ it("lets guests with no account play beside each other in a shared world that al
   const mover = a;
   const speaker = b;
   const away = c;
-  // Generate background traffic through visitor commands without a look and feed read per act.
-  const visitor = (token: string, identity: Record<string, string>) => {
-    return async (action: VisitorAction) => {
-      const { body } = visitorRequest(decodeBrowserScope(scope), identity, action);
-      const response = await post("/v1/runtime/commands", body, token);
-      const receipt = decodeVisitorReceipt(await response.json());
-      identity.partitionRevision = receipt.revision;
-      return receipt.commandId;
-    };
-  };
-  const move = visitor(mover.token, context);
+  const visitor = guestBackground(open.fixture!, world.origin, scope);
+  const move = await visitor(mover.token, context);
   const speakerContext = await post(
     "/v1/runtime/visitors/context",
     { version: 1, ...scope },
     speaker.token,
   );
-  const say = visitor(speaker.token, (await speakerContext.json()) as Record<string, string>);
+  const say = await visitor(speaker.token, (await speakerContext.json()) as Record<string, string>);
   let firstMove: string | undefined;
   const expected: { category: string; text: string }[] = [];
   for (let step = 0; step < 40; step++) {
