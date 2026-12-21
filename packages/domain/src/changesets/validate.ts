@@ -23,7 +23,15 @@ import {
   type WorldChangeset,
 } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
-import { canonicalSerialize, compareUtf16, immutableCopy } from "../components/registry/index.js";
+import { createInitialComponentRegistry } from "../component-world-adapter.js";
+import {
+  type ComponentRegistration,
+  type ComponentRegistry,
+  CompositionError,
+  canonicalSerialize,
+  compareUtf16,
+  immutableCopy,
+} from "../components/registry/index.js";
 import {
   type RuleCommandCatalogEntry,
   type RuleDefinition,
@@ -63,6 +71,8 @@ export interface ChangesetValidationInput {
   readonly commands: readonly RuleCommandCatalogEntry[];
   /** What each command may cause, for the rule-cycle check; an absent command causes nothing. */
   readonly commandEffects: readonly ChangesetCommandEffect[];
+  /** The registered component types whose schemas check component values; defaults to the production registry. */
+  readonly components?: ComponentRegistry;
 }
 
 const ROOT = "changeset";
@@ -250,6 +260,62 @@ function plainValue(value: unknown, path: string, depth: number): unknown {
   return value;
 }
 
+let productionComponents: ComponentRegistry | undefined;
+
+function componentSchema(
+  input: ChangesetValidationInput,
+  type: string,
+  version: number,
+  path: string,
+): ComponentRegistration<unknown> {
+  const registry = input.components ?? (productionComponents ??= createInitialComponentRegistry());
+  try {
+    return registry.lookup(type, version);
+  } catch (error) {
+    if (error instanceof CompositionError)
+      return refuse("unknown_component_type", path, `${type}@${version} has no registered schema`);
+    throw error;
+  }
+}
+
+const issuePath = (keys: readonly PropertyKey[]) =>
+  keys.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
+
+/** Checks `value` against its component type's schema, refusing the first issue at its path. */
+function checkComponentValue(
+  registration: ComponentRegistration<unknown>,
+  value: unknown,
+  path: string,
+): void {
+  let parsed: ReturnType<typeof registration.schema.safeParse>;
+  try {
+    parsed = registration.schema.safeParse(value);
+  } catch (error) {
+    // Some schemas (catalog data) assert in a preprocessor and throw instead of reporting.
+    return refuse("invalid_type", path, error instanceof Error ? error.message : String(error));
+  }
+  if (parsed.success) return;
+  const issue = [...parsed.error.issues].sort(
+    (a, b) =>
+      compareUtf16(a.path.map(String).join("."), b.path.map(String).join(".")) ||
+      compareUtf16(a.message, b.message),
+  )[0]!;
+  const at = `${path}${issuePath(issue.path)}`;
+  if (issue.code === "unrecognized_keys")
+    return refuse("unknown_field", `${at}.${[...issue.keys].sort(compareUtf16)[0]}`, issue.message);
+  if (issue.code === "too_big" || issue.code === "too_small")
+    return refuse("out_of_range", at, issue.message);
+  if (issue.code === "invalid_type" && issue.path.length > 0) {
+    let parent: unknown = value;
+    for (const key of issue.path.slice(0, -1))
+      parent = isPlainRecord(parent) || Array.isArray(parent) ? (parent as never)[key] : undefined;
+    const last = issue.path[issue.path.length - 1]!;
+    if (isPlainRecord(parent) && typeof last === "string" && !Object.hasOwn(parent, last))
+      return refuse("missing_field", at, issue.message);
+  }
+  return refuse("invalid_type", at, issue.message);
+}
+
 function inCatalog(
   value: string,
   catalog: readonly string[],
@@ -315,11 +381,20 @@ function targetFields(
         "unknown_component_type",
         `${p}.componentType`,
       );
+      const registration = componentSchema(
+        input,
+        componentType,
+        componentVersion,
+        `${p}.componentType`,
+      );
+      // The authored copy is what is normalized and hashed, not the schema's parse output.
+      const value = plainValue(r["value"], `${p}.value`, 1);
+      checkComponentValue(registration, value, `${p}.value`);
       return {
         entityId: ref(r["entityId"], `${p}.entityId`),
         componentType,
         componentVersion,
-        value: plainValue(r["value"], `${p}.value`, 1),
+        value,
       };
     }
     case "relationship":
@@ -493,14 +568,22 @@ function collect<T>(out: ChangesetRefusal[], fn: () => T): T | undefined {
   }
 }
 
-/** Every forbidden or credential-bearing key anywhere in the input. */
+/**
+ * Every forbidden or credential-bearing key anywhere in the input, except inside a component
+ * create or update's `value`, which its registered schema checks exactly instead.
+ */
 function scanForbidden(value: unknown, path: string, out: ChangesetRefusal[]): void {
   if (Array.isArray(value)) {
     value.forEach((v, i) => scanForbidden(v, `${path}[${i}]`, out));
     return;
   }
   if (!isPlainRecord(value)) return;
+  const schemaChecked =
+    /^changeset\.operations\[\d+\]$/u.test(path) &&
+    value["target"] === "component" &&
+    (value["action"] === "create" || value["action"] === "update");
   for (const key of Object.keys(value)) {
+    if (schemaChecked && key === "value") continue;
     const code = forbiddenCode(key);
     if (code !== undefined)
       out.push({

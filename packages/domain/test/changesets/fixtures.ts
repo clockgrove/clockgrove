@@ -1,5 +1,11 @@
 // Hand-authored changesets for the Wave 7 plan's scenarios (§18), against one small base world.
-import { type ChangesetValidationInput, createWorldState } from "../../src/index.js";
+import { z } from "zod";
+import {
+  type ChangesetValidationInput,
+  createCanonicalCodec,
+  createInitialComponentRegistry,
+  createWorldState,
+} from "../../src/index.js";
 
 const frame = { frameId: "frame.ground", frameVersion: 1 };
 const groundFrame = {
@@ -59,12 +65,37 @@ export const heads = [
   { partitionId: "partition-b", revision: 7n },
 ];
 
+const register = (type: string, schema: z.ZodType<unknown>) => ({
+  type,
+  version: 1,
+  schema,
+  canonicalCodec: createCanonicalCodec(type, 1, schema),
+  validateState: () => [],
+  redact: (value: unknown) => value,
+});
+/** The production registry plus the pack's own types; a keypad's fields are its data, not code. */
+const components = createInitialComponentRegistry();
+components.register(register("pack.water", z.strictObject({ level: z.int() })));
+components.register(
+  register(
+    "pack.keypad",
+    z.strictObject({
+      code: z.string().optional(),
+      password: z.string().optional(),
+      secret: z.string().optional(),
+      prizeToken: z.int().optional(),
+    }),
+  ),
+);
+components.register(register("pack.notes", z.record(z.string(), z.unknown())));
+
 export const input: ChangesetValidationInput = {
   world,
   heads,
+  components,
   pack: {
     archetypes: ["pack.den@1", "pack.fox@1", "pack.pond@1"],
-    componentTypes: ["pack.water@1"],
+    componentTypes: ["pack.water@1", "pack.keypad@1", "pack.notes@1", "pack.lamp@1"],
     relationshipKinds: ["pack.kin"],
     assets: ["asset.pond-still"],
     policies: ["pack.successor-eldest@1", "pack.successor-youngest@1"],
