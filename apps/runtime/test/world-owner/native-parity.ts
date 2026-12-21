@@ -17,6 +17,7 @@ import {
   type WorldKernelInput,
   type WorldKernelOutcome,
 } from "@clockgrove/kernel";
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import {
   runScenario,
   type ScenarioKernelCallContext,
@@ -193,7 +194,7 @@ export class NativeDriver implements ScenarioKernelDriver {
     // Discovery has finished inserting the cut's work. Wait for its durable outcome before the
     // next physical command reads learned cognition. A request never synthesizes a cadence hint.
     const scope = this.owner.scope;
-    await this.owner.withSqlClient(async (client) => {
+    const waitForConsolidation = async (client: PostgreSqlClient) => {
       const deadline = performance.now() + 30_000;
       for (;;) {
         const pending = await client.query(
@@ -209,7 +210,9 @@ export class NativeDriver implements ScenarioKernelDriver {
           );
         await delay(20);
       }
-    });
+    };
+    if (this.owner.consolidationReader) await waitForConsolidation(this.owner.consolidationReader);
+    else await this.owner.withSqlClient(waitForConsolidation);
   }
 
   async restart(): Promise<void> {

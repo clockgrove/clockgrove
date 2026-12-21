@@ -264,6 +264,8 @@ export interface NativeWorldOwner {
    * sends its request as it is.
    */
   token(credential?: string): Promise<string>;
+  /** A journey-scoped reader for settlement probes, independent of fault transactions. */
+  readonly consolidationReader?: PostgreSqlClient;
   withSqlClient<T>(operation: (client: PostgreSqlClient) => Promise<T>): Promise<T>;
   submit(
     command: CommandEnvelope<string, unknown>,
