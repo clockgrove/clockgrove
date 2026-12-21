@@ -351,7 +351,17 @@ export async function readScenePerceptions(
   reader: PostgreSqlWorldOwnerReader,
   context: TrustedExecutionContext,
   attachment: SceneConnectionAttachment,
-  request: SceneFeedRequest,
+  request: SceneFeedRequest & {
+    readonly guestEvidence?: {
+      joined(sequence: bigint): void;
+      perceived(
+        frame: ScenePerception,
+        sequence: bigint,
+        source: { eventId: string; causationId?: string },
+        category: string,
+      ): void;
+    };
+  },
 ): Promise<SceneFeedResult> {
   const { audience } = attachment;
   const { worldMembershipId, personaId, principalId, tenantId } = context;
@@ -536,6 +546,16 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
+  // Only the guest read needs journal references. Keep them out of the scene wire format.
+  function emit(
+    sequence: bigint,
+    source: { eventId: string; causationId?: string },
+    category: string,
+    frame: ScenePerception,
+  ) {
+    frames.push(frame);
+    request.guestEvidence?.perceived(frame, sequence, source, category);
+  }
   const finish = (spaceId: SpaceId) => ({
     cursor,
     start: { cursor, spaceId, state },
@@ -561,6 +581,7 @@ export async function readScenePerceptions(
       : await anchorAt(after);
   const observerId = `scene:${personaId}`;
   const hearings: {
+    eventId: string;
     sequence: bigint;
     simulationTime: bigint;
     description: string;
@@ -582,15 +603,21 @@ export async function readScenePerceptions(
         change.text.length <= available
           ? change.text
           : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
-      hearings.push({ sequence, simulationTime, spaceId, description: text + suffix });
+      hearings.push({
+        eventId: change.eventId,
+        sequence,
+        simulationTime,
+        spaceId,
+        description: text + suffix,
+      });
     },
   );
   // Merge private evidence with public events before advancing the socket cursor.
   let nextHearing = 0;
   const hearThrough = (through: bigint) => {
     while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
-      const { sequence, simulationTime, description, spaceId } = hearings[nextHearing++]!;
-      frames.push({
+      const { eventId, sequence, simulationTime, description, spaceId } = hearings[nextHearing++]!;
+      emit(sequence, { eventId }, "hearing", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(sequence),
@@ -648,7 +675,7 @@ export async function readScenePerceptions(
         !perceivesVisitor(at, policy, anchor, event.eventId, modality)
       )
         continue;
-      frames.push({
+      emit(event.partitionSequence, event, kind, {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
@@ -669,7 +696,9 @@ export async function readScenePerceptions(
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
       ) {
-        spaceId = decodeVisitorTransition(event).spaceId;
+        const visit = decodeVisitorTransition(event);
+        if (visit.kind === "joined") request.guestEvidence?.joined(event.partitionSequence);
+        spaceId = visit.spaceId;
       } else if (request.after !== undefined && event.attribution.personaId && !dark) {
         const visit = decodeVisitorTransition(event);
         const action =
@@ -681,7 +710,7 @@ export async function readScenePerceptions(
               ? "left"
               : undefined;
         if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
-          frames.push({
+          emit(event.partitionSequence, event, visit.kind === "joined" ? "join" : "movement", {
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
@@ -741,7 +770,11 @@ export async function readScenePerceptions(
             type: kernelEvent?.type ?? VISITOR_USE,
           });
     if (sensed.detailLevel === "reduced") {
-      frames.push({ ...common, detailLevel: "reduced", description });
+      emit(event.partitionSequence, event, modality, {
+        ...common,
+        detailLevel: "reduced",
+        description,
+      });
       continue;
     }
     if (kernelEvent && effects.length) {
@@ -754,7 +787,7 @@ export async function readScenePerceptions(
           .trimEnd()}…`;
       description += suffix;
     }
-    frames.push({
+    emit(event.partitionSequence, event, modality, {
       ...common,
       detailLevel: "full",
       description,
