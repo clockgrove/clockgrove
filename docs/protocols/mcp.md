@@ -228,14 +228,13 @@ Only fixture staging's `apps/runtime/src/hosted-mcp.ts` may omit pinning, for
 fixture addresses. Strict public fetch blocks private, loopback and link-local connections without
 own-zone overrides or custom Host headers; DNS checks cannot identify the connected IP.
 
-- Only HTTPS URLs without user info, fragment or query are accepted.
-- Private, loopback, link-local, metadata and special-purpose addresses are refused, literal or
-  resolved, with fixed codes.
-- DNS is checked before and after each hop on every adapter. A changed address set is refused.
-- Redirects must keep origin and method (307/308). Credentials never cross origins.
-- A URL that contains the bearer, raw or decoded, is refused before any request
-  (`credential_url_refused`).
-- Remote error text never becomes an error message.
+- Require HTTPS without user info, fragments or queries.
+- Reject literal or resolved private, loopback, link-local, metadata and special-purpose addresses
+  with fixed codes.
+- Every adapter checks DNS before and after each hop, rejecting changed address sets.
+- Redirects preserve origin and method (307/308). Credentials never cross origins.
+- Reject URLs containing raw or decoded bearers before dispatch (`credential_url_refused`).
+- Errors omit remote error text.
 
 `MCP_HTTP_LIMITS`: 3 redirects, 15 seconds and 1 MiB per request.
 
@@ -247,13 +246,12 @@ with pagination; a persistent SSE stream fails at the deadline. Server identity,
 instructions are untrusted. Discovery has no `tools/call` or `resources/read`.
 
 Discovery limits are 256 candidates, 16 pages per listing, depth 16,
-16,384 nodes per value and 16,384 characters per string. Initialization plus four listings
-allow 66 requests total. Only code changes can raise limits.
+16,384 nodes per value and 16,384 characters per string. Initialization and four listings
+allow 66 requests total. Raising limits requires code changes.
 
-Every candidate starts `enabled: false` with `effectClass: external-write`, whatever the server
-hints. Tool schemas must use a bounded subset; remote references and executable or regex keywords
-fail the whole discovery. Hashes are SHA-256 over JSON with sorted keys. Tool hashes cover input and
-output schemas.
+Candidates start `enabled: false` with `effectClass: external-write` regardless of server hints.
+Tool schemas must fit a bounded subset. Remote references, executable keywords or regex keywords
+fail discovery. SHA-256 hashes cover key-sorted JSON, including tool input and output schemas.
 
 ## Credential boundary
 
