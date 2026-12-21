@@ -474,6 +474,7 @@ function sharedWorld(commands: number[], observations: number[], speech: string[
           name: "Lighthouse hall",
           exits: [],
           enterable: ["south"],
+          people: [{ id: "persona-guest-abcdef", name: "Guest Robin" }],
         });
       const acted = unread;
       unread = [];
@@ -604,6 +605,18 @@ it("returns a command's outcome even when the observation after it fails", async
   const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
   expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
   expect(done.unobserved).toMatchObject({ status: 503 });
+
+  const whisper = await sharedWorld([200], [200, 503]).call("shared_whisper", {
+    token: "guest-token",
+    personId: "persona-guest-abcdef",
+    text: "Psst.",
+  });
+  expect(whisper.outcome).toEqual({
+    status: "committed",
+    placeId: "beacon.hall",
+    text: "You whispered to Guest Robin: Psst.",
+  });
+  expect(whisper.unobserved).toMatchObject({ status: 503 });
 });
 
 it("preserves unread speech when a resumed guest's look fails", async () => {
