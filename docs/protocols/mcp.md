@@ -96,7 +96,7 @@ of an owner tool, and any request with a bearer, take the token path. A no-beare
 
 | Tool | Returns |
 | --- | --- |
-| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
+| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer, howTo, suggestions}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
 | `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
 | `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
 
@@ -105,8 +105,8 @@ expires with the game after 14 idle days. A failed call is a tool error `{ok: fa
 error}`. On a `won` outcome, `look` and `act` add `You have won.`
 
 In Claude: Settings → Connectors → Add custom connector; paste `RUNTIME_ORIGIN` + `/mcp` and leave
-OAuth empty; the Claude phone app reaches it too. Claude calls `start_game`, `look` and `act` and
-writes prose or passes on the world's text.
+OAuth empty; the Claude phone app reaches it too. Hosts relay `howTo` and `suggestions` (typed actions from `look`)
+in the first reply.
 
 ## Token authentication
 

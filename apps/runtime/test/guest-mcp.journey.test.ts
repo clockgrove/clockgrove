@@ -206,6 +206,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       answer: { gameId: player.gameId, turn: 0, outcome: "playing" },
     });
     expect(player.token).toEqual(expect.any(String));
+    expect(player.started.suggestions).toEqual([{ kind: "listen" }, { kind: "touch" }]);
   }
   expect(a.gameId).not.toBe(b.gameId);
 
@@ -346,6 +347,25 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   const other = await guest(world, "2025-11-25");
   const otherBefore = (await other.look()).value;
   expect(otherBefore.things.length).toBeGreaterThan(0);
+  expect(other.client.getInstructions()).toContain(
+    "In your first reply, pass on the howTo and suggestions to the player.",
+  );
+  const { howTo, suggestions } = other.started;
+  expect(howTo.trim()).not.toBe("");
+  expect(howTo.trim().split(/\s+/u).length).toBeLessThan(80);
+  expect(suggestions).toEqual([
+    { kind: "talk", characterId: "cave.hermit" },
+    { kind: "pickup", objectId: "cave.lantern" },
+  ]);
+  for (const action of suggestions) {
+    expect(otherBefore.actions).toContainEqual(action);
+    const [list, operand] = action.exit
+      ? [otherBefore.exits, action.exit]
+      : action.objectId
+        ? [otherBefore.things, action.objectId]
+        : [otherBefore.people, action.characterId];
+    expect(list).toContainEqual(expect.objectContaining({ id: operand }));
+  }
   const visited = new Set<string>();
   let last: Awaited<ReturnType<Guest["act"]>> | undefined;
   for (let turn = 0; turn < 40 && last?.value.outcome !== "won"; turn++) {

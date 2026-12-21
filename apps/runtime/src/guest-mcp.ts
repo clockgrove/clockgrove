@@ -1,4 +1,5 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { firstMoves } from "./first-moves.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
 export const GUEST_MCP_TOOLS = ["start_game", "look", "act"] as const;
@@ -125,7 +126,7 @@ export async function handleGuestMcpRequest(
           fail(text);
           return { content: [{ type: "text" as const, text }], isError: true };
         }
-        const result = pick(value);
+        const result = await pick(value);
         const content = [{ type: "text" as const, text: JSON.stringify(result) }];
         const played = message(value.answer) ?? value;
         if (played.outcome === "won") content.push({ type: "text", text: "You have won." });
@@ -135,17 +136,27 @@ export async function handleGuestMcpRequest(
         "start_game",
         {
           description:
-            "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, and the first answer.",
+            "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, the first answer, howTo and playable suggestions.",
           inputSchema: fromJsonSchema(object({})),
           annotations: { readOnlyHint: false },
         },
         async () =>
-          answer(await call("", undefined, { method: "POST", body: "{}" }), (body) => ({
-            gameId: message(body.answer)?.gameId,
-            token: body.token,
-            ...(body.opening !== undefined && { opening: body.opening }),
-            answer: body.answer,
-          })),
+          answer(await call("", undefined, { method: "POST", body: "{}" }), async (body) => {
+            const gameId = message(body.answer)?.gameId;
+            const token = body.token as string;
+            const look = await call(`/${gameId}/look`, token);
+            return {
+              gameId,
+              token,
+              ...(body.opening !== undefined && { opening: body.opening }),
+              answer: body.answer,
+              ...firstMoves(
+                look.ok
+                  ? ((await look.json()) as Parameters<typeof firstMoves>[0])
+                  : { actions: [] },
+              ),
+            };
+          }),
       );
       server.registerTool(
         "look",
@@ -199,7 +210,7 @@ export async function handleGuestMcpRequest(
     {
       name: "clockgrove-world-guest",
       instructions:
-        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands.",
+        "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. In your first reply, pass on the howTo and suggestions to the player. Act only on ids a look returned; there are no free-text commands.",
     },
   );
   const headers = new Headers(response.headers);
