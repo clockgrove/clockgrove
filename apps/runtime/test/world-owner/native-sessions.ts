@@ -34,6 +34,7 @@ class Session extends RpcTarget {
 }
 
 interface Bindings {
+  LEARNING_IDLE_LIMIT: number;
   HYPERDRIVE: { connectionString: string };
   MANAGEMENT_DATABASE_URL: string;
   WORLD_AUTHORIZATION_DATABASE_URL: string;
@@ -41,7 +42,10 @@ interface Bindings {
 }
 
 export class LearningSessions extends DurableObject<Bindings> {
-  private readonly idle = new Map<Client, { url: string; detach: () => void }>();
+  private readonly idle = new Map<
+    Client,
+    { url: string; detach: () => void; discard: () => void }
+  >();
   constructor(
     private readonly state: { waitUntil(work: Promise<void>): void },
     private readonly bindings: Bindings,
@@ -95,9 +99,10 @@ export class LearningSessions extends DurableObject<Bindings> {
     client.on("error", discard);
     client.once("end", detach);
     const reset = await client.query("DISCARD ALL").catch(() => undefined);
-    // Reserve half the bridge's 16 slots for active calls across the two learning worlds.
-    if (reset && !retired && this.idle.size < 4) this.idle.set(client, { url, detach });
-    else discard();
+    if (!reset || retired) return discard();
+    if (this.idle.size >= this.bindings.LEARNING_IDLE_LIMIT)
+      this.idle.values().next().value?.discard();
+    this.idle.set(client, { url, detach, discard });
   }
 }
 
