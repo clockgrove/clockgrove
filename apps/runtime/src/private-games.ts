@@ -522,6 +522,37 @@ export function openPrivateGames(options: {
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    // Only the MCP adapter sends this path over the private games binding. It is
+    // outside /v1/private-games so neither public router forwards it.
+    const observation = /^\/internal\/private-game-events\/([a-f0-9-]{36})$/u.exec(path);
+    if (observation && request.method === "GET") {
+      const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+      if (!player || player.callerKind === "service") return denied();
+      const owner = await viewerId(player);
+      const saved = store.observe(observation[1]!, owner);
+      if (!saved) return denied();
+      const { status, turn } = saved;
+      if (searchParams.has("place")) {
+        const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
+        const game = createPrivateGameWorld(options.definition, issuer).resume(
+          issuer,
+          saved.journal(),
+        );
+        const { place, exits } = game.scene();
+        return json({ status, turn, place, exits, light: game.read().light });
+      }
+      if (!searchParams.has("after")) return json({ status, turn });
+      const after = Number(searchParams.get("after"));
+      const perceptions = saved
+        .journal()
+        .flatMap((entry, index) =>
+          entry.kind === "perception" && index + 1 > after
+            ? [{ position: index + 1, perception: entry.perception }]
+            : [],
+        );
+      return json({ status, turn, perceptions });
+    }
     if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
     // after an empty wake measures the time left against it.

@@ -762,7 +762,7 @@ export async function handleGuestMcpRequest(
     },
     {
       name: "clockgrove-world-guest",
-      events: () => guestEvents(call, guest.runtime, shared.scopeOf),
+      events: () => guestEvents(guest.games, base, guest.runtime, shared.scopeOf),
       instructions:
         "Play this world as a guest. Call start_game once, then pass its gameId and token on every look and act call. Act only on ids a look returned; there are no free-text commands. In a world that lets guests into its shared space, call shared_join once and pass its token to shared_look, shared_go, shared_say, shared_whisper, shared_wait and shared_retry.",
     },

@@ -71,7 +71,8 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
 }
 
 export function guestEvents(
-  call: (path: string, token: string) => Promise<Response>,
+  games: ((request: Request) => Promise<Response>) | undefined,
+  base: string,
   runtime: ((request: Request) => Promise<Response>) | undefined,
   scopeOf: (token: string) => Promise<Record<string, unknown>>,
 ) {
@@ -81,16 +82,8 @@ export function guestEvents(
     async (name, { token, gameId }, cursor, max) => {
       if (!token) throw new EventsError("invalidParams", "Missing guest token");
       if (gameId) {
-        const read = async (path: string) => {
-          const response = await call(`/${gameId}/${path}`, token);
-          if (!response.ok)
-            throw new EventsError(
-              response.status === 429 ? "resourceExhausted" : "forbidden",
-              "Private game unavailable",
-            );
-          return await response.json();
-        };
-        return privateEvents(read, gameId, name, cursor, max);
+        if (!games) throw new EventsError("forbidden", "Private game unavailable");
+        return privateEvents(games, base, token, gameId, name, cursor, max);
       }
       if (!runtime || name === "visitor.outcome")
         throw new EventsError("forbidden", "Requires a private game");
@@ -104,49 +97,60 @@ export function guestEvents(
 
 type PerceptionRow = { position: number; perception: PrivateGamePerception };
 async function privateEvents(
-  read: (path: string) => Promise<unknown>,
+  games: (request: Request) => Promise<Response>,
+  base: string,
+  token: string,
   gameId: string,
   name: string,
   cursor: string | null,
   max: number,
 ): Promise<EventResult> {
-  const { answer, place, exits } = (await read("look")) as {
-    answer: { turn: number; outcome: string; light: string };
+  if (cursor === "won" || cursor === "ended") throw new EventsError("forbidden", "Game ended");
+  const url = new URL(`/internal/private-game-events/${gameId}`, base);
+  const outcome = name === "visitor.outcome";
+  const after = Number(cursor ?? 0);
+  if (name === "visitor.place") url.searchParams.set("place", "1");
+  else if (!outcome) {
+    if (!Number.isSafeInteger(after) || after < 0)
+      throw new EventsError("invalidParams", "Invalid game cursor");
+    url.searchParams.set("after", String(after));
+  }
+  const response = await games(new Request(url, { headers: { authorization: `Bearer ${token}` } }));
+  if (!response.ok)
+    throw new EventsError(
+      response.status === 429 ? "resourceExhausted" : "forbidden",
+      "Private game unavailable",
+    );
+  const { status, turn, place, exits, light, perceptions } = (await response.json()) as {
+    status: string;
+    turn: number;
     place?: { id: string };
-    exits: unknown;
+    exits?: unknown;
+    light?: string;
+    perceptions?: PerceptionRow[];
   };
-  if (cursor === "won" || (answer.outcome === "won" && cursor === null))
-    throw new EventsError("forbidden", "Game ended");
-  if (name === "visitor.outcome" || name === "visitor.place") {
-    const outcome = name === "visitor.outcome";
+  const ended = status !== "playing";
+  if (ended && cursor === null) throw new EventsError("forbidden", "Game ended");
+  if (outcome || name === "visitor.place") {
     const next = outcome
-      ? answer.outcome
-      : sha256Hex(new TextEncoder().encode(JSON.stringify([place, exits, answer.light])));
-    const changed =
-      cursor !== null &&
-      cursor !== next &&
-      (outcome ? answer.outcome === "won" : place !== undefined);
+      ? status
+      : sha256Hex(new TextEncoder().encode(JSON.stringify([place, exits, light])));
+    const changed = cursor !== null && cursor !== next && (outcome ? ended : place !== undefined);
     return {
-      cursor: answer.outcome === "won" ? "won" : next,
+      cursor: ended ? status : next,
       events: changed
         ? [
             {
-              eventId: `${gameId}-${name}-${answer.turn}`,
-              data: outcome ? { outcome: answer.outcome } : { placeId: place?.id },
+              eventId: `${gameId}-${name}-${turn}`,
+              data: outcome ? { outcome: status } : { placeId: place?.id },
             },
           ]
         : [],
     };
   }
-  const after = Number(cursor ?? 0);
-  if (!Number.isSafeInteger(after) || after < 0)
-    throw new EventsError("invalidParams", "Invalid game cursor");
-  const { perceptions } = (await read(`perceptions?after=${after}`)) as {
-    perceptions: PerceptionRow[];
-  };
   const events: EventResult["events"] = [];
   let last = after;
-  for (const { position, perception } of perceptions) {
+  for (const { position, perception } of perceptions ?? []) {
     if (cursor !== null && name === `visitor.${perception.kind}` && perception.kind !== "act") {
       if (events.length === max) return { events, cursor: String(last), hasMore: true };
       const data =
@@ -157,5 +161,5 @@ async function privateEvents(
     }
     last = position;
   }
-  return { events, cursor: answer.outcome === "won" ? "won" : String(last) };
+  return { events, cursor: ended ? status : String(last) };
 }
