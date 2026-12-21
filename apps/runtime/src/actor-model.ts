@@ -125,8 +125,8 @@ export type SceneReferrer = (
 ) => Promise<SceneReference>;
 
 /**
- * A `scene.reference` decision's picks, and the usage of its call when one was sent, which is
- * recorded with the turn as its own `scene_reference` usage event, never with the reply's step.
+ * A `scene.reference` decision's picks and its usage (zero calls when none was sent), recorded
+ * with the turn as its own `scene_reference` usage event, never with the reply's step.
  */
 export interface SceneReference {
   readonly picks: readonly string[];

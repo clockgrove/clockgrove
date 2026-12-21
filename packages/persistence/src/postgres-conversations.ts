@@ -1422,7 +1422,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     await this.stored(participant, fiber.scope, fiber.sessionId);
     return this.transaction(participant, async () => {
       const { rows } = await this.client.query(
-        `SELECT scene_reference, scene_reference_reserved_microusd
+        `SELECT scene_reference, scene_reference_dispatch
            FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
         fiberKey(fiber),
       );
@@ -1431,7 +1431,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       const picks = scenePicks(row.scene_reference);
       return Object.freeze({
         ...(picks === undefined ? {} : { picks }),
-        claimed: row.scene_reference_reserved_microusd != null,
+        claimed: row.scene_reference_dispatch != null,
       });
     });
   }
@@ -1439,7 +1439,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async claimTurnSceneReference(
     participant: ConversationParticipant,
     fiber: TurnFiber,
-    limits: { readonly maxCostMicrousd?: number; readonly reserveMicrousd: number },
+    limits: {
+      readonly maxCostMicrousd?: number;
+      readonly reserveMicrousd: number;
+      readonly resource: string;
+    },
   ): Promise<"claimed" | "taken" | "cost_budget_exhausted" | "fenced"> {
     if (
       !Number.isSafeInteger(limits.reserveMicrousd) ||
@@ -1452,12 +1456,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return this.transaction(participant, async () => {
       await this.requireTurnSession(fiber.scope, fiber.sessionId);
       const result = await this.client.query(
-        `SELECT clockgrove.claim_turn_scene_reference($1,$2,$3,$4,$5,$6) AS decision`,
+        `SELECT clockgrove.claim_turn_scene_reference($1,$2,$3,$4,$5,$6,$7) AS decision`,
         [
           ...fiberKey(fiber),
           fiber.leaseEpoch,
           limits.maxCostMicrousd ?? null,
           limits.reserveMicrousd,
+          limits.resource,
         ],
       );
       return String((result.rows[0] as Row).decision) as
@@ -1472,26 +1477,24 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     picks: readonly string[],
-    usage?: SceneReferenceUsage,
+    usage: SceneReferenceUsage,
   ): Promise<readonly string[]> {
     await this.stored(participant, fiber.scope, fiber.sessionId);
     return this.transaction(participant, async () => {
       // The first record wins and is read back for any holder of the claimed turn.
       const result = await this.client.query(
-        `SELECT clockgrove.record_turn_scene_reference($1,$2,$3,$4::jsonb,$5::jsonb,$6) AS picks`,
+        `SELECT clockgrove.record_turn_scene_reference($1,$2,$3,$4,$5::jsonb,$6::jsonb) AS picks`,
         [
           ...fiberKey(fiber),
+          fiber.leaseEpoch,
           JSON.stringify(picks),
-          usage === undefined
-            ? null
-            : JSON.stringify({
-                status: usage.status,
-                calls: usage.calls,
-                inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                costMicrousd: usage.costMicrousd,
-              }),
-          usage?.resource ?? null,
+          JSON.stringify({
+            status: usage.status,
+            calls: usage.calls,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            costMicrousd: usage.costMicrousd,
+          }),
         ],
       );
       return scenePicks((result.rows[0] as Row).picks) ?? Object.freeze([]);

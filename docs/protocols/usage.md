@@ -17,7 +17,7 @@ write each when its source row commits. No role may insert, update or delete one
 | `model_call` | A wake-triage decision outside any run finishes                   | `wake_triage`      |
 | `model_call` | A moderation-shadow decision outside any run finishes             | `moderation_shadow` |
 | `model_call` | An actor-reply shadow judges a reply (`ACTOR_REPLY_SHADOW_CONFIG` bound) | `actor_reply_shadow` |
-| `model_call` | A turn's `scene.reference` decision is recorded on its fiber    | `scene_reference`  |
+| `model_call` | A turn's claimed `scene.reference` decision is recorded, or its turn ends | `scene_reference`  |
 | `offer_shown` | An offer is first shown in a session                             | `offer_presentation` |
 | `offer_chosen` | The session's player chooses it                                 | `offer_presentation` |
 

@@ -1,4 +1,4 @@
-import type { ConversationParticipant } from "@clockgrove/application";
+import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedDecider } from "@clockgrove/model-gateway";
 import {
@@ -15,10 +15,12 @@ import type { SceneReference } from "../src/actor-model.js";
 import type { ConversationStores } from "../src/conversations.js";
 import {
   SCENE_REFERENCE_CEILING_MICROUSD,
+  SCENE_REFERENCE_MODEL,
   SceneReferenceTurns,
   sceneReferenceDecider,
   sceneReferrer,
 } from "../src/scene-reference.js";
+import { type AdmissionAnswer, admitSpend } from "../src/usage-admission.js";
 import { connect, type DatabaseFixture, truthOf } from "./world-fixture.js";
 
 it("keeps a turn's one scene.reference decision when its owner is rebuilt between the tool call and the next model step", async () => {
@@ -58,7 +60,26 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
         answer: { type: "choice" as const, label, confidence: 0.9 },
       })),
     });
-    const admit = async () => ({ admitted: true as const });
+    // The decision's own `scene_reference` admission, as the runtime asks it before the call.
+    const admitIn =
+      (own: ConversationStores, current: () => TurnFiber) => (): Promise<AdmissionAnswer> =>
+        admitSpend(
+          own,
+          fetch,
+          undefined,
+          participant,
+          current(),
+          "model_call",
+          SCENE_REFERENCE_MODEL,
+          "scene_reference",
+        );
+    const sent = {
+      status: "succeeded" as const,
+      calls: 1,
+      inputTokens: 10,
+      outputTokens: 1,
+      costMicrousd: 100,
+    };
     const text = "Bring me the old tree's fruit";
     const menu = [
       { objectId: "porch", label: "Porch" },
@@ -92,7 +113,12 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     // Owner a's model step claims the decision, makes it and records its picks and its own usage
     // event with the turn.
     const ownerA = new SceneReferenceTurns(stores);
-    ownerA.remember(participant, fiber, text, admit);
+    ownerA.remember(
+      participant,
+      fiber,
+      text,
+      admitIn(stores, () => fiber),
+    );
     expect(await perceive(ownerA)).toEqual({ picks: ["cedar"] });
     expect(await perceive(ownerA)).toEqual({ picks: ["cedar"] });
     expect(await store.readTurnSceneReference(participant, fiber)).toEqual({
@@ -122,7 +148,12 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       actorId: "actor",
       stores,
       beforeModel: async (member, current, input) => {
-        ownerB.remember(member, current, input.input, admit);
+        ownerB.remember(
+          member,
+          current,
+          input.input,
+          admitIn(stores, () => current),
+        );
         return undefined;
       },
       respond: async () => {
@@ -153,7 +184,9 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     expect(resumed).toEqual({ picks: ["cedar"] });
     expect(scripted.calls.length).toBe(1);
     // An overtaken holder's record changes nothing, and meters nothing more.
-    expect(await store.recordTurnSceneReference(participant, fiber, ["porch"])).toEqual(["cedar"]);
+    expect(await store.recordTurnSceneReference(participant, fiber, ["porch"], sent)).toEqual([
+      "cedar",
+    ]);
     expect(
       await truth(`SELECT count(*) FROM clockgrove.usage_events
         WHERE session_id = 'scene-session' AND source = 'scene_reference'`),
@@ -176,7 +209,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       current = (await own.assembleTurn(participant, current))!;
       current = (await own.advanceTurn(participant, current, "model_running"))!;
       const ownStores: ConversationStores = async (operation) => operation(own);
-      return { own, ownStores, current };
+      return { own, ownStores, current, admit: admitIn(ownStores, () => current) };
     };
     const reserved = (sessionId: string) =>
       truth(`SELECT research_reserved_microusd - research_released_microusd
@@ -189,7 +222,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       participant,
       poor.current,
       text,
-      admit,
+      poor.admit,
       SCENE_REFERENCE_CEILING_MICROUSD - 1,
     );
     expect(await perceive(poorOwner, "scene-poor")).toEqual({ picks: [] });
@@ -208,7 +241,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     });
     const funded = await started("scene-funded");
     const fundedOwner = new SceneReferenceTurns(funded.ownStores);
-    fundedOwner.remember(participant, funded.current, text, admit, 250_000);
+    fundedOwner.remember(participant, funded.current, text, funded.admit, 250_000);
     let heldBeforeCall: string | undefined;
     expect(
       await fundedOwner.referrer("scene-funded", text, (turnAdmit) =>
@@ -247,7 +280,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       },
     });
     const failingOwner = new SceneReferenceTurns(async (operation) => operation(unreadable));
-    failingOwner.remember(participant, failing.current, text, admit);
+    failingOwner.remember(participant, failing.current, text, failing.admit);
     expect(await perceive(failingOwner, "scene-failing")).toEqual({ picks: [] });
     expect(scripted.calls.length).toBe(1);
 
@@ -256,11 +289,137 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     expect(
       await failing.own.claimTurnSceneReference(participant, failing.current, {
         reserveMicrousd: SCENE_REFERENCE_CEILING_MICROUSD,
+        resource: SCENE_REFERENCE_MODEL,
       }),
     ).toBe("claimed");
     const rebuilt = new SceneReferenceTurns(failing.ownStores);
-    rebuilt.remember(participant, failing.current, text, admit);
+    rebuilt.remember(participant, failing.current, text, failing.admit);
     expect(await perceive(rebuilt, "scene-failing")).toEqual({ picks: [] });
     expect(scripted.calls.length).toBe(1);
+
+    const reservations = (sessionId: string) =>
+      truth(`SELECT count(*) FROM clockgrove.usage_reservations
+        WHERE session_id = '${sessionId}' AND source = 'scene_reference'`);
+    const metered = (sessionId: string) =>
+      truth(`SELECT string_agg(status || ':' || coalesce(quantities->>'calls', 'unknown') || ':'
+          || coalesce(quantities->>'inputTokens', 'unknown') || ':' || coalesce(run_id, 'none'), ',')
+        FROM clockgrove.usage_events WHERE session_id = '${sessionId}' AND source = 'scene_reference'`);
+
+    // A decision refused after its admission reserved (the hook's refusal) sends no call and settles
+    // its reservation with zero quantities, so the reply's admission does not count it.
+    const hooked = await started("scene-hooked");
+    const hookedOwner = new SceneReferenceTurns(hooked.ownStores);
+    hookedOwner.remember(participant, hooked.current, text, async () => {
+      expect(await hooked.admit()).toEqual({ admitted: true });
+      expect(await reservations("scene-hooked")).toBe("1");
+      return { admitted: false, cause: "usage_admission_refused:lapsed" };
+    });
+    expect(await perceive(hookedOwner, "scene-hooked")).toEqual({ picks: [] });
+    expect(scripted.calls.length).toBe(1);
+    expect(await reservations("scene-hooked")).toBe("0");
+    expect((await metered("scene-hooked"))?.startsWith("failed:0:0:")).toBe(true);
+
+    // A provider answer whose record fails is no lost spend: its reservation stays held while its turn
+    // is open, and the turn ends metering one call of unknown tokens.
+    const lost = await started("scene-lost");
+    const unrecordable = new Proxy(lost.own, {
+      get(target, key) {
+        if (key === "recordTurnSceneReference")
+          return async () => {
+            throw new Error("connection reset");
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const lostOwner = new SceneReferenceTurns(async (operation) => operation(unrecordable));
+    lostOwner.remember(participant, lost.current, text, lost.admit);
+    const lostScripted = new ScriptedDecider({
+      "vercel-ai-gateway/perplexity/pplx-decider-v1.3": [
+        { kind: "answer", answer: { type: "choice", label: "cedar", confidence: 0.9 } },
+      ],
+    });
+    expect(
+      await lostOwner.referrer("scene-lost", text, (turnAdmit) =>
+        sceneReferrer(
+          sceneReferenceDecider(
+            {},
+            scope,
+            { actorId: "actor" },
+            async () => {},
+            turnAdmit,
+            lostScripted,
+          )!,
+        ),
+      )!(menu, text),
+    ).toEqual({ picks: [] });
+    expect(lostScripted.calls.length).toBe(1);
+    expect(await metered("scene-lost")).toBe("");
+    expect(await reservations("scene-lost")).toBe("1");
+    // The session takes no next turn (and so no next decision) until this one ends.
+    await expect(
+      lost.own.acceptTurn(participant, { scope, sessionId: "scene-lost", messageId: "m2", text }),
+    ).rejects.toThrow("conversation_busy");
+    const lostRun = lost.current.runId;
+    await lost.own.endTurn(participant, lost.current, "failed", "model_unavailable");
+    expect(await metered("scene-lost")).toBe(`unsettled:1:unknown:${lostRun}`);
+    expect(await reservations("scene-lost")).toBe("0");
+
+    // A lease overtaken by another owner's claim settles the call it sent under its own dispatch,
+    // and writes no picks or cost into the successor's turn.
+    const overtaken = await started("scene-overtaken");
+    expect(await overtaken.admit()).toEqual({ admitted: true });
+    expect(
+      await overtaken.own.claimTurnSceneReference(participant, overtaken.current, {
+        maxCostMicrousd: 250_000,
+        reserveMicrousd: SCENE_REFERENCE_CEILING_MICROUSD,
+        resource: SCENE_REFERENCE_MODEL,
+      }),
+    ).toBe("claimed");
+    const successor = (await overtaken.own.claimTurn(
+      participant,
+      overtaken.current,
+      "owner-d",
+      1,
+    ))!;
+    expect(successor.leaseEpoch).toBeGreaterThan(overtaken.current.leaseEpoch);
+    const counters = () =>
+      truth(`SELECT research_reserved_microusd || ':' || research_released_microusd || ':'
+          || research_known_cost_microusd || ':' || scene_reference_settled
+        FROM clockgrove.conversation_turn_fibers WHERE session_id = 'scene-overtaken'`);
+    expect(await counters()).toBe(`${SCENE_REFERENCE_CEILING_MICROUSD}:0:0:false`);
+    expect(
+      await overtaken.own.recordTurnSceneReference(participant, overtaken.current, ["cedar"], sent),
+    ).toEqual([]);
+    expect(await overtaken.own.readTurnSceneReference(participant, successor)).toEqual({
+      claimed: true,
+    });
+    expect(await counters()).toBe(`${SCENE_REFERENCE_CEILING_MICROUSD}:0:0:true`);
+    expect(await metered("scene-overtaken")).toBe(
+      `succeeded:1:10:${overtaken.current.runId ?? "none"}`,
+    );
+
+    // Settlement is bound to the admitted decision: a call reported without its admission is
+    // refused, and a claim meters one call at most, its quantities bounded as a shadow's are.
+    const unadmitted = await started("scene-unadmitted");
+    expect(
+      await unadmitted.own.claimTurnSceneReference(participant, unadmitted.current, {
+        reserveMicrousd: SCENE_REFERENCE_CEILING_MICROUSD,
+        resource: SCENE_REFERENCE_MODEL,
+      }),
+    ).toBe("claimed");
+    await expect(
+      unadmitted.own.recordTurnSceneReference(participant, unadmitted.current, ["cedar"], {
+        ...sent,
+        calls: 200,
+      }),
+    ).rejects.toThrow();
+    expect(await metered("scene-unadmitted")).toBe("");
+    expect(await unadmitted.admit()).toEqual({ admitted: true });
+    await unadmitted.own.recordTurnSceneReference(participant, unadmitted.current, ["cedar"], {
+      ...sent,
+      calls: 200,
+    });
+    expect((await metered("scene-unadmitted"))?.startsWith("succeeded:unknown:10:")).toBe(true);
   });
 });
