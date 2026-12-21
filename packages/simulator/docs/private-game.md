@@ -123,6 +123,8 @@ Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The 
 `found` list gives each new name and public handle. Use those handles in inventory actions.
 To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
 `extinguish` with the same target to put it out. Successful sense actions take a turn.
+Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
+light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.
 
 With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
@@ -270,7 +272,8 @@ its guarded exit. Use distinct item names and unambiguous tool and target pairs.
 Caves supply their own movement, visibility and use rules. Leave ordinary mobility,
 standing sounds, state conditions, entry restrictions and special visitor uses unset.
 
-The view gives the current room, exits, visible names, inventory, load, legal commands,
+The view gives the current room, exits, visible names, inventory, load, `lit`, `light`
+(`daylight`, `lantern` or `dark`, as for private-game answers), legal commands,
 goal, total score, personal credit and remaining treasures. Reading it costs no turn.
 Commands ignore case and repeated spaces. An ambiguous group such as `take the stone`
 asks which one. A refusal leaves the whole position unchanged.
@@ -278,7 +281,8 @@ asks which one. A refusal leaves the whole position unchanged.
 - `take NAME` picks up a loose item. At home, `drop NAME` sets one down and
   `deposit NAME` banks a treasure permanently for one point. The last deposit ends play.
 - `go EXIT` checks the directed guard and requires a carried, burning lantern to
-  enter darkness. `light` lasts until the lantern leaves your hands. A carried key
+  enter darkness. `light` lasts until the lantern leaves your hands or `extinguish`
+  puts it out. Without it you can still leave darkness for a daylit room. A carried key
   permits passage, weight includes every carried item, and `use TOOL on TARGET`
   opens that passage permanently. Trying to use a missing tool names what to hold.
 - `listen` points along a shortest path to the choir, even if a puzzle bars the way.

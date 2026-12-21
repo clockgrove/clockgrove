@@ -1,10 +1,12 @@
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempDisposableSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { openCaveBoard } from "../local/cave-boards.js";
@@ -13,10 +15,54 @@ import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { call } from "./private-game-http.js";
 
+const run = promisify(execFile);
+
+// Played under Node beside the packed client, so the light is decoded by what `@clockgrove/client` publishes.
+const lightPlayer = `
+import { decodePrivateGameLight } from "@clockgrove/client";
+const origin = process.argv[2];
+async function call(path, token, body) {
+  const response = await fetch(origin + "/v1/private-games" + path, {
+    method: body ? "POST" : "GET",
+    ...(token ? { headers: { authorization: "Bearer " + token } } : {}),
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (response.status !== 200) throw new Error(path + " answered " + response.status);
+  return response.json();
+}
+const seen = (answer) => ({ place: answer.look.name, light: decodePrivateGameLight(answer.light) });
+const start = await call("", undefined, {});
+const id = start.answer.gameId;
+const hut = seen(start.answer);
+const refused = [];
+const lantern = "bellwater.lantern";
+for (const action of [
+  { kind: "pickup", objectId: lantern },
+  { kind: "pickup", objectId: "bellwater.key" },
+  ...["mouth", "stairs", "ledge", "gallery", "span"].map((exit) => ({ kind: "move", exit })),
+  { kind: "light", target: lantern },
+  { kind: "move", exit: "kiln" },
+]) {
+  if ((await call("/" + id + "/act", start.token, action)).refusal) refused.push(action.kind);
+}
+const carried = seen(await call("/" + id, start.token));
+const out = await call("/" + id + "/act", start.token, { kind: "extinguish", target: lantern });
+if (out.refusal) refused.push("extinguish");
+console.log(JSON.stringify({ hut, carried, dark: seen(out), refused }));
+`;
+
 it("isolates private caves and journals one signed-in winner of a shared treasure race across restarts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cave-world-"));
   try {
     const workerScript = await bundleLocalWorker(directory);
+    const build = join(import.meta.dirname, "../../../packages/client/release/pack.mjs");
+    const { stdout: packed } = await run(process.execPath, [build, join(directory, "out")]);
+    const installed = join(directory, "node_modules/@clockgrove/client");
+    await mkdir(installed, { recursive: true });
+    const tarball = packed.trim().split("\n").at(-1) ?? "";
+    await run("tar", ["-xzf", tarball, "--strip-components=1", "-C", installed]);
+    const player = join(directory, "light.mjs");
+    await writeFile(player, lightPlayer);
     const store = join(directory, "state");
     const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
     async function install(
@@ -219,6 +265,15 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
         expect(JSON.stringify(journal)).not.toContain("secret");
         const recap = await call(origin, `/${id}/recap`, guest);
         expect(JSON.stringify(recap)).toContain("My secret plan.");
+
+        // The packed client decodes the cave's daylight, lantern and dark from its answers.
+        const { stdout } = await run(process.execPath, [player, origin], { cwd: directory });
+        expect(JSON.parse(stdout)).toEqual({
+          hut: { place: "Sounding hut", light: "daylight" },
+          carried: { place: "Drowned kiln", light: "lantern" },
+          dark: { place: "Drowned kiln", light: "dark" },
+          refused: [],
+        });
       },
       undefined,
       false,

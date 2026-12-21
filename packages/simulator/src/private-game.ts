@@ -209,6 +209,8 @@ export interface EarnedPoint {
 
 export type Refusal = { readonly code: string; readonly reason: string };
 
+export type PrivateGameLight = "daylight" | "lantern" | "dark";
+
 export interface GameAnswer extends Guest {
   readonly turn: number;
   readonly score: number;
@@ -216,6 +218,7 @@ export interface GameAnswer extends Guest {
   readonly rank?: string;
   readonly outcome: Turn["outcome"];
   readonly look: ReturnType<typeof lookAsVisitor>;
+  readonly light: PrivateGameLight;
   readonly inventory: readonly {
     readonly id: ObjectId;
     readonly name: string;
@@ -477,6 +480,11 @@ export function createPrivateGameWorld(
         ...(rank && { rank }),
         outcome,
         look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+        light: !policy.spaces.find((space) => space.id === spaceId)?.dark
+          ? "daylight"
+          : visitorDark(policy, spaceId, state, senses)
+            ? "dark"
+            : "lantern",
         inventory: carried(),
         people: [],
         ...(hasSounds

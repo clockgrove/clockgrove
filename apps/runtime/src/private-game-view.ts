@@ -74,6 +74,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
           entities: look.entities.map(({ id, name, description }) => ({ id, name, description })),
         }
       : look,
+    light: answer.light,
   };
 }
 

@@ -252,6 +252,12 @@ function look(value: unknown, path: string) {
   )(value, path);
 }
 
+const light = choice("daylight", "lantern", "dark");
+export function decodePrivateGameLight(value: unknown, path = "light") {
+  return light(value, path);
+}
+export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
+
 export const decodePrivateGamePerson = fields({
   id: string,
   name: string,
@@ -311,6 +317,7 @@ export const decodePrivateGameAnswer = fields(
     turn: nonNegativeInteger,
     outcome: choice("playing", "won"),
     look,
+    light: decodePrivateGameLight,
     inventory: list(fields({ id: string, name: string, description: string })),
     people: list(decodePrivateGamePerson),
   },
