@@ -1240,6 +1240,12 @@
     "seconds": 3.9,
     "claim": "MCP commands carry trusted provenance, retry exactly and need current inspector authority"
   },
+  "test/world-mcp-model-events.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 6.3,
+    "claim": "Model failures and cumulative spend crossings push only scoped identifiers under current inspector authority",
+    "reason": "Exercises SDK push and cursor resumption against the native Worker and PostgreSQL across three real Talk turns."
+  },
   "test/world-mcp-operations.postgres.test.ts": {
     "tier": 0,
     "seconds": 4.2,

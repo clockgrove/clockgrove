@@ -50,14 +50,27 @@ Tenant/world/timeline IDs specify untrusted scope.
 ### Owner events
 
 Only authenticated current clients use SDK Events (`io.modelcontextprotocol/events`, SEP-3415).
-`events/list` offers `world.journal` push via `events/stream`. Supply `tenantId`, `worldId`,
-`timelineId`, `spaceId` and exact journal `kind`. Matches return only scope IDs,
-`eventId` (`event_why`) and `commandId` (`command_receipt`).
+`events/list` offers push via `events/stream`. Supply `tenantId`, `worldId`, `timelineId`
+and `spaceId`. Opening and 15-second checks incur audited, rate-limited reads with the
+original credential until disconnect or revocation. Each event requires its read tool's
+`runtime:world-inspect` grant and `operator_evidence` ceiling. Start at head or resume
+with the cursor for the same event, scope and parameters.
 
-Opening and 15-second checks incur audited, rate-limited `world_journal`
-reads with the original credential until disconnect or revocation. Start at head
-or resume the same filter and scope by cursor. Each check scans the next 100
-partition positions in order.
+- `world.journal` requires an exact journal `kind`. Each `world_journal` check scans
+  the next 100 partition positions in order. Matches return only scope IDs,
+  `eventId` (`event_why`) and `commandId` (`command_receipt`).
+- `model.failed` matches once per failed or refused call, including calls that
+  recover from a failed provider attempt through fallback.
+- `spend.crossed` requires a positive safe integer `capMicrousd` and a `fraction`
+  greater than zero and at most one. It identifies the first call to bring visible
+  spend since subscription to or above that fraction of the cap. Unknown costs
+  count at the reserved amount.
+
+Both model events read one `model_call_search` page per check. They return only
+scope IDs, `callId`, `traceId` (search by trace), nullable `runId` (`run_receipt`)
+and nullable `commandId` (`command_receipt`). Bursts can take multiple checks.
+Failure pages arrive newest page first, with calls in chronological order within
+each page. Spend checks work back to the oldest unseen page before adding charges.
 
 ### Command attribution and receipts
 
