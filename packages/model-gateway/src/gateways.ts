@@ -37,20 +37,21 @@ export function modelGatewayName(value: string | undefined): ModelGatewayName {
 /**
  * The alias routes as the chosen gateway serves them: a Vercel AI Gateway route is moved to that
  * gateway, a scripted route or one already on the chosen gateway is kept, and any other route is
- * dropped so no call leaves the gateway.
+ * dropped so no call leaves the gateway. An alias left with no route is dropped too: it is then
+ * an unknown alias, refused before any budget is reserved.
  */
 export function aliasesThroughGateway(
   aliases: readonly ModelAliasDefinition[],
   name: ModelGatewayName,
 ): readonly ModelAliasDefinition[] {
   if (name === "vercel") return aliases;
-  return aliases.map((alias) => ({
-    ...alias,
-    routes: alias.routes.flatMap((route) => {
+  return aliases.flatMap((alias) => {
+    const routes = alias.routes.flatMap((route) => {
       const moved = routeThroughGateway(route, name);
       return moved === undefined ? [] : [moved];
-    }),
-  }));
+    });
+    return routes.length === 0 ? [] : [{ ...alias, routes }];
+  });
 }
 
 /** A decision alias's route as the chosen gateway serves it; a scripted route is kept. */
@@ -68,15 +69,16 @@ export function decisionAliasThroughGateway(
 }
 
 /**
- * A route already on the chosen gateway, or scripted, is kept as configured. A Vercel AI Gateway
- * route moves with its model and price, but never its endpoint override: the chosen gateway's
- * key must reach only that gateway's own endpoint.
+ * A scripted route is kept as configured. A route already on the chosen gateway, or a Vercel AI
+ * Gateway route moved to it with its model and price, never keeps an endpoint override: the
+ * chosen gateway's key must reach only that gateway's own endpoint.
  */
 function routeThroughGateway(route: ModelRoute, name: ModelGatewayName): ModelRoute | undefined {
   const { provider, credential } = MODEL_GATEWAYS[name];
-  if (route.provider === "scripted" || route.provider === provider) return route;
+  if (route.provider === "scripted") return route;
+  const { baseURL: _configuredEndpoint, ...moved } = route;
+  if (route.provider === provider) return { ...moved, credential };
   if (route.provider !== MODEL_GATEWAYS.vercel.provider) return undefined;
-  const { baseURL: _previousEndpoint, ...moved } = route;
   const prefix = `${MODEL_GATEWAYS.vercel.provider}/`;
   return {
     ...moved,

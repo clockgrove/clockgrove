@@ -17,6 +17,7 @@ import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
   z,
 } from "@clockgrove/model-gateway";
@@ -31,11 +32,11 @@ import { now } from "./clock.js";
 import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { policyWakeInputSets } from "./policy-wakes.js";
 
-interface WakeTriageEnvironment {
-  readonly VERCEL_AI_GATEWAY_API_KEY?: string;
+interface WakeTriageEnvironment extends ModelGatewayEnvironment {
   readonly RUNTIME_SIGNING_SECRET?: string;
 }
 
@@ -78,27 +79,30 @@ export function wakeTriagePolicy(source: string | undefined): WakeTriagePolicy |
     .parse(JSON.parse(source));
 }
 export function wakeTriageDecider(
-  environment: Pick<WakeTriageEnvironment, "VERCEL_AI_GATEWAY_API_KEY" | "RUNTIME_SIGNING_SECRET">,
+  environment: WakeTriageEnvironment,
   policy: WakeTriagePolicy,
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
   recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
-  if (!adapter && !environment.VERCEL_AI_GATEWAY_API_KEY) return undefined;
-  const alias = decisionAlias({
-    provider: adapter?.scripted ? "scripted" : "vercel-ai-gateway",
-    alias: policy.modelAlias,
-    model: policy.model,
-    maxCostMicrousd: policy.maxCostMicrousd,
-  });
+  const choice = worldModelGateway(environment);
+  if (!adapter && !choice.key) return undefined;
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({
+      provider: adapter?.scripted ? "scripted" : "vercel-ai-gateway",
+      alias: policy.modelAlias,
+      model: policy.model,
+      maxCostMicrousd: policy.maxCostMicrousd,
+    }),
+    choice.name,
+  );
   const gateway = engineGateway("wake-triage", {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]:
-        adapter ?? new AiSdkDecisionAdapter(() => environment.VERCEL_AI_GATEWAY_API_KEY),
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: featureAccounting(connect, fiber.scope, "wake-triage"),

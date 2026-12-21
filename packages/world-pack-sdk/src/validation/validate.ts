@@ -1482,7 +1482,7 @@ function checkGraphExtractionPolicy(value: Record<string, unknown>, loc: string)
       !isRecord(route) ||
       !keys(route, ["id", "provider", "model", "credential", "priceUsdPerMTok"]) ||
       !text(route.id) ||
-      route.provider !== "vercel-ai-gateway" ||
+      (route.provider !== "vercel-ai-gateway" && route.provider !== "openrouter") ||
       !text(route.model) ||
       !(route.credential === null || text(route.credential)) ||
       !isRecord(route.priceUsdPerMTok) ||
