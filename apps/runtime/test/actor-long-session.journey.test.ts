@@ -12,6 +12,7 @@ import {
   tokensOfBytes,
 } from "@clockgrove/application";
 import {
+  type BrowserScope,
   type ConversationSession,
   type LivingScene,
   MAX_DOCUMENT_OCTETS,
@@ -19,10 +20,13 @@ import {
 import type { WorldState } from "@clockgrove/domain";
 import {
   createModelGateway,
+  decisionAlias,
   InMemoryModelBudget,
   inputTokenBound,
   type ModelCallRecord,
   PRODUCTION_ALIASES,
+  ScriptedDecider,
+  type ScriptedDecisionStep,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
@@ -36,8 +40,12 @@ import {
   actorModelConfiguration,
   actorPreparedResponder,
   actorSystem,
+  describeReferredScene,
   describeScene,
 } from "../src/actor-model.js";
+import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import { featureAccounting } from "../src/model-accounting.js";
+import { sceneReferenceDecider, sceneReferrer } from "../src/scene-reference.js";
 
 const SESSION = "session-long";
 const TURNS = 24;
@@ -521,7 +529,7 @@ it("a tool catalog of any size stays within the request's fixed parts", async ()
   expect(entries.length - 1).toBeGreaterThan(0);
 });
 
-it("an actor's prompt lists what it perceives, named and nearest first, in a crowded yard", () => {
+it("an actor's prompt lists what it perceives, named and nearest first, in a crowded yard", async () => {
   // A 30-entity yard: the keeper, 28 stones (stone-27 nearest), a dead one, and the offerable bowl
   // created last and farthest away; a stranger stands in another space.
   const at = (x: number) => ({ frameId: "yard", frameVersion: 1, coordinates: [BigInt(x), 0n] });
@@ -542,7 +550,12 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
     },
     { objectId: "stranger", spaceId: "street", pose: at(2) },
   ];
-  const label = (id: string) => (id === "zz-bowl" ? "Water Bowl" : id);
+  const labels: Record<string, string> = {
+    "zz-bowl": "Water Bowl",
+    "stone-01": "Ash",
+    "stone-02": "Ant",
+  };
+  const label = (id: string) => labels[id] ?? id;
   const scene = {
     revision: "9",
     weather: { rainIntensity: 0 },
@@ -567,6 +580,85 @@ it("an actor's prompt lists what it perceives, named and nearest first, in a cro
   ]);
   // Replay reads the same state and message, and perceives the same order.
   expect(describeScene(scene, state, { actorId: "keeper", message }).digest).toBe(digest);
+
+  // Issue 1754: a label inside another word names nothing; one scene.reference decision may only
+  // reorder what is perceived, and without a usable decision the digest keeps the physical order.
+  const scope = { tenantId: "tenant-yard", worldId: "world-yard" } as BrowserScope;
+  const route = "vercel-ai-gateway/perplexity/pplx-decider-v1.3";
+  const picking = (label: string) => ({
+    kind: "answer" as const,
+    answer: { type: "choice" as const, label, confidence: 0.9 },
+  });
+  const referred = async (
+    text: string,
+    steps: readonly ScriptedDecisionStep[] | null,
+    budget = 1_000,
+    yard = scene,
+  ) => {
+    const decider = new ScriptedDecider({ [route]: steps ?? [] });
+    const gateway = createModelGateway({
+      aliases: [],
+      adapters: {},
+      budget: new InMemoryModelBudget(() => budget),
+      accounting: featureAccounting(async () => {}, scope, "scene-reference"),
+      decisionAliases: [
+        decisionAlias({ alias: "scene.reference", model: "perplexity/pplx-decider-v1.3" }),
+      ],
+      decisionAdapters: { "vercel-ai-gateway": decider },
+    });
+    // The production decider has its own $0.001 ceiling; a spent budget needs a gateway of its own.
+    const shadow =
+      budget > 0
+        ? sceneReferenceDecider({}, scope, { actorId: "keeper" }, async () => {}, decider)!
+        : gatewayShadowDecider(gateway, { ...scope, actorId: "keeper" });
+    const refer = steps === null ? undefined : sceneReferrer(shadow);
+    const focus = { actorId: "keeper", message: text };
+    const listed = await describeReferredScene(yard, state, focus, undefined, refer);
+    return { lines: listed.digest.split("\n"), calls: decider.calls.length };
+  };
+  const line = (id: string) => `- ${id}: ${label(id)} (thing)`;
+  const nearest = (count: number) =>
+    Array.from({ length: count }, (_, i) => line(`stone-${String(27 - i).padStart(2, "0")}`));
+  const header = "Scene revision 9, rain intensity 0:";
+  const cut = "(6 more perceived, not listed)";
+  const physical = [header, line("keeper"), ...nearest(23), cut];
+  const first = (id: string) => [header, line(id), line("keeper"), ...nearest(22), cut];
+  expect(await referred("wash the bowl", [picking("zz-bowl")])).toEqual({
+    lines: digest.split("\n"),
+    calls: 1,
+  });
+  expect(await referred("I want water", null)).toEqual({ lines: physical, calls: 0 });
+  expect(await referred("I want water", [picking("stone-00")])).toEqual({
+    lines: first("stone-00"),
+    calls: 1,
+  });
+  for (const pick of ["stranger", "nobody"])
+    expect(await referred("wash the bowl", [picking(pick)])).toEqual({ lines: physical, calls: 1 });
+  // The engine checks the pick itself, whatever the decider answers.
+  const offMenu = async () => ["stranger", "nobody"];
+  const focus = { actorId: "keeper", message: "wash the bowl" };
+  expect(
+    (await describeReferredScene(scene, state, focus, undefined, offMenu)).digest.split("\n"),
+  ).toEqual(physical);
+  expect(await referred(message, [])).toEqual({ lines: digest.split("\n"), calls: 0 });
+  expect(await referred("Anything new, stone-01?", [])).toEqual({
+    lines: first("stone-01"),
+    calls: 0,
+  });
+  expect(await referred("wash the bowl", [{ kind: "http", status: 503 }])).toEqual({
+    lines: physical,
+    calls: 1,
+  });
+  expect(await referred("wash the bowl", [picking("zz-bowl")], 0)).toEqual({
+    lines: physical,
+    calls: 0,
+  });
+  const small = new Set(["keeper", "stone-27", "stone-26", "stone-25", "stone-24"]);
+  const fits = { ...scene, entities: scene.entities.filter(({ objectId }) => small.has(objectId)) };
+  expect(await referred("wash the bowl", [picking("stone-24")], 1_000, fits)).toEqual({
+    lines: [header, line("keeper"), ...nearest(4)],
+    calls: 0,
+  });
 });
 
 it("a world's context settings and reserved shares keep history and the summary beside a full working document", async () => {
