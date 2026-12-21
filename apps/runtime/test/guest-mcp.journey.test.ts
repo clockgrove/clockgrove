@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { base64url, decodeJwt } from "jose";
@@ -400,6 +401,9 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   // With one request left in the caller's budget, the owner call spends it once and still gets
   // today's answer, not a 429 from charging the same request twice.
   const last = await start("last", true, 1);
+  // Miniflare resets the budget on the wall-clock minute. Leave both calls in one window.
+  const untilReset = 60_000 - (Date.now() % 60_000);
+  if (untilReset < 2_000) await delay(untilReset + 1);
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);
