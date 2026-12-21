@@ -1,4 +1,6 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { WORLD_MCP_READ_TOOLS } from "../src/world-mcp-reads.js";
@@ -7,6 +9,7 @@ import { advanceCommand } from "./world-fixture.js";
 import { nativeMcpApplication, nativeMcpCases, nativeMcpClient } from "./world-owner/mcp.js";
 import {
   canonicalResponse,
+  type NativeWorldOwner,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
@@ -142,6 +145,7 @@ fixtureIt(
           error: true,
           value: { ok: false, status: 400, code: "invalid_tool_input" },
         });
+        await checkInterventions(owner, action.messageId);
         await owner.sql(
           "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='local-subject'",
         );
@@ -155,3 +159,75 @@ fixtureIt(
   },
   180_000,
 );
+
+async function checkInterventions(owner: NativeWorldOwner, messageId: string) {
+  const events = new EventsClientExtension();
+  const client = new Client(
+    { name: "intervention-reader", version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [events] },
+  );
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
+        authProvider: { token: () => owner.token("local-reader-session") },
+        fetch: (url, init) => owner.fetchStream(new Request(url, init)),
+      }),
+    );
+    const name = "runtime.intervention";
+    expect((await events.list()).events).toContainEqual(
+      expect.objectContaining({ name, delivery: expect.arrayContaining(["push"]) }),
+    );
+    const gaps: (string | null)[] = [];
+    const subscribe = (cursor: string | null) =>
+      events.subscribe({
+        name,
+        arguments: { ...owner.scope },
+        delivery: "push",
+        cursor,
+        onGap: (position) => gaps.push(position),
+      });
+    const resume = async (cursor: string | null, action?: string) => {
+      const subscription = await subscribe(cursor);
+      try {
+        if (action) {
+          const event = await subscription[Symbol.asyncIterator]().next();
+          expect(event.done).toBe(false);
+          expect(event.value.data).toEqual({ ...owner.scope, messageId, action });
+        }
+        expect(subscription.cursor).not.toBeNull();
+        expect(gaps).toEqual([]);
+        return subscription.cursor;
+      } finally {
+        await subscription.cancel();
+      }
+    };
+
+    const pending = await resume(null);
+    await owner.sql(`UPDATE clockgrove.event_dispatches SET next_attempt_at=now()-interval '6 minutes'
+      WHERE dispatch_id='${messageId}';
+      UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}'`);
+    expect(await resume(pending)).toEqual(pending);
+    await owner.sql(`UPDATE clockgrove.world_memberships SET
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
+    const overdue = await resume(pending, "reconcile-publication");
+    await owner.sql(`UPDATE clockgrove.event_dispatches SET status='delivered', settled_at=now(),
+      dead_lettered_at=now(), dead_letter_class='internal' WHERE dispatch_id='${messageId}'`);
+    const deadLettered = await resume(overdue, "replay-message");
+    await owner.sql(`UPDATE clockgrove.event_dispatches SET status='failed', attempts=attempts+1,
+      last_error_class='permanent', dead_lettered_at=NULL, dead_letter_class=NULL
+      WHERE dispatch_id='${messageId}'`);
+    const failed = await resume(deadLettered, "repair-publication");
+    await owner.sql(`UPDATE clockgrove.world_memberships SET
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'`);
+    await expect(subscribe(null)).rejects.toMatchObject({ kind: "forbidden" });
+    await owner.sql(`UPDATE clockgrove.world_memberships SET
+      privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}',
+      grants=array_remove(grants,'runtime:world-inspect')`);
+    await expect(subscribe(failed)).rejects.toMatchObject({ kind: "forbidden" });
+    await owner.sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
+    );
+  } finally {
+    await client.close();
+  }
+}
