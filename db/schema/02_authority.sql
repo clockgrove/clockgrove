@@ -419,7 +419,8 @@ $$;
 -- world that lets guests in as a distinct visitor of every space of one live timeline. Everything is
 -- derived from h = hex(sha256(issuer || LF || subject)), so the same guest is the same visitor on
 -- every admission: principal 'guest:' || h, identity 'identity-guest-' || h, persona
--- 'persona-guest-' || left(h, 16) and membership 'membership-guest-' || left(h, 16) || '-' || n.
+-- 'persona-guest-' || left(h, 16) and membership 'membership-guest-' || left(h, 16) || '-' || the
+-- first 8 hex of sha256(space id).
 -- Re-admission adds only the spaces the guest still lacks; an existing membership, revoked or
 -- banned, is never touched. A pair already linked to another principal, a revoked guest, an empty
 -- or padded issuer or subject, or a world that is not ready or a timeline that is not live and
@@ -435,7 +436,7 @@ DECLARE
   guest text;
   persona text;
   linked text;
-  held integer;
+  fresh integer;
 BEGIN
   IF coalesce(guest_issuer, '') = '' OR coalesce(guest_subject, '') = ''
      OR btrim(guest_issuer) <> guest_issuer OR btrim(guest_subject) <> guest_subject THEN
@@ -451,18 +452,20 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'guest admission needs a ready world and a live timeline' USING ERRCODE = '22023';
   END IF;
-  h := encode(sha256(convert_to(guest_issuer || chr(10) || guest_subject, 'UTF8')), 'hex');
+  h := encode(sha256(convert_to(guest_issuer || E'\n' || guest_subject, 'UTF8')), 'hex');
   guest := 'guest:' || h;
   persona := 'persona-guest-' || left(h, 16);
   -- Admissions to one timeline queue, so concurrent guests cannot pass the cap together.
   PERFORM pg_advisory_xact_lock(hashtextextended(
-    'admit_world_guest' || chr(10) || guest_tenant_id || chr(10) || guest_world_id || chr(10) || guest_timeline_id, 0));
+    'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
   INSERT INTO clockgrove_management.principals (principal_id, revoked_at) VALUES (guest, NULL)
     ON CONFLICT ON CONSTRAINT principals_pkey DO NOTHING;
   INSERT INTO clockgrove_management.identity_links
       (issuer, subject, external_identity_id, principal_id, linked_by_issuer, linked_by_subject)
     VALUES (guest_issuer, guest_subject, 'identity-guest-' || h, guest, guest_issuer, guest_subject)
     ON CONFLICT ON CONSTRAINT identity_links_pkey DO NOTHING;
+  -- A new link is a new guest: only a new guest counts against the cap.
+  GET DIAGNOSTICS fresh = ROW_COUNT;
   SELECT link.principal_id INTO linked FROM clockgrove_management.identity_links AS link
     JOIN clockgrove_management.principals AS principal USING (principal_id)
     WHERE link.issuer = guest_issuer AND link.subject = guest_subject
@@ -470,10 +473,7 @@ BEGIN
   IF linked IS DISTINCT FROM guest THEN
     RAISE EXCEPTION 'guest identity is linked elsewhere or revoked' USING ERRCODE = '22023';
   END IF;
-  SELECT count(*) INTO held FROM clockgrove.world_memberships AS m
-    WHERE m.tenant_id = guest_tenant_id AND m.world_id = guest_world_id
-      AND m.timeline_id = guest_timeline_id AND m.principal_id = guest;
-  IF held = 0 AND (
+  IF fresh = 1 AND (
        SELECT count(DISTINCT m.principal_id) FROM clockgrove.world_memberships AS m
         WHERE m.tenant_id = guest_tenant_id AND m.world_id = guest_world_id
           AND m.timeline_id = guest_timeline_id AND 'world-guest' = ANY (m.roles)
@@ -482,22 +482,18 @@ BEGIN
   END IF;
   INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (guest_tenant_id, guest)
     ON CONFLICT ON CONSTRAINT tenant_principals_pkey DO NOTHING;
-  -- Numbering continues past the memberships held, so a space added later never reuses an id.
+  -- A space the guest already has a membership of, revoked or banned included, keeps it untouched.
   INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
       membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
-    SELECT guest_tenant_id, guest_world_id, guest_timeline_id, missing.space_id, guest,
-        'membership-guest-' || left(h, 16) || '-' || (held + row_number() OVER (ORDER BY missing.space_id COLLATE "C")),
+    SELECT DISTINCT guest_tenant_id, guest_world_id, guest_timeline_id, p.space_id, guest,
+        'membership-guest-' || left(h, 16) || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
         persona, ARRAY['world-member', 'world-guest'],
         ARRAY['runtime:world-observe', 'runtime:world-command'],
         '{"version":1,"allowedCategories":["public_scene"]}'::jsonb, now()
-      FROM (SELECT DISTINCT p.space_id FROM clockgrove.timeline_partitions AS p
-             WHERE p.tenant_id = guest_tenant_id AND p.world_id = guest_world_id
-               AND p.timeline_id = guest_timeline_id
-               AND NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships AS m
-                 WHERE m.tenant_id = p.tenant_id AND m.world_id = p.world_id
-                   AND m.timeline_id = p.timeline_id AND m.space_id = p.space_id
-                   AND m.principal_id = guest)) AS missing
-    ON CONFLICT ON CONSTRAINT world_memberships_pkey DO NOTHING;
+      FROM clockgrove.timeline_partitions AS p
+      WHERE p.tenant_id = guest_tenant_id AND p.world_id = guest_world_id
+        AND p.timeline_id = guest_timeline_id
+    ON CONFLICT DO NOTHING;
   RETURN QUERY SELECT guest, persona;
 END;
 $$;
