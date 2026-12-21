@@ -987,3 +987,38 @@ it("names a referee discovery in the dark and never offers a strike the shared w
     refusal: { code: "no-effect" },
   });
 });
+
+it("settles a words-only mark with a carried public handle and replays the selected pair", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch" } : item,
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  const toolId = decodeOpaqueId("visitor-object-5", "ObjectId");
+  const targetId = decodeOpaqueId("beacon.desk", "ObjectId");
+  game.act({ kind: "pickup", objectId: toolId });
+  const action = "Scratch the desk with the hammer.";
+  const ruling = { kind: "mark", grade: 1, toolId, targetId } as const;
+  for (const hint of [{}, { toolId }, { targetId }]) {
+    const menu = game.referee({ action, ...hint });
+    if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+    expect(menu.request.offers).toContainEqual(expect.objectContaining(ruling));
+    expect(JSON.stringify(menu.request)).not.toContain("beacon.hammer");
+  }
+  const before = game.snapshot();
+  expect(
+    game.act({ kind: "referee", action, ruling: { ...ruling, toolId: hammer } }),
+  ).toMatchObject({
+    refusal: { code: "referee-unavailable" },
+  });
+  expect(game.snapshot()).toStrictEqual(before);
+  expect(game.act({ kind: "referee", action, ruling })).toMatchObject({
+    turn: 3,
+    ruling: { changed: true, mark: 1, toolId, targetId },
+  });
+  const snapshot = game.snapshot();
+  expect(world.replay(snapshot.journal)).toStrictEqual(snapshot);
+});

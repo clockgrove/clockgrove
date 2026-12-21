@@ -114,7 +114,12 @@ type CharacterFact =
 
 export type RefereeProposal =
   | { readonly kind: "none" }
-  | { readonly kind: "mark"; readonly grade: 1 | 2 | 3 }
+  | {
+      readonly kind: "mark";
+      readonly grade: 1 | 2 | 3;
+      readonly toolId?: string;
+      readonly targetId?: string;
+    }
   | { readonly kind: "found"; readonly thing: string };
 
 export type RefereeRuling =
@@ -127,7 +132,10 @@ export interface RefereeMenu {
   readonly tool?: string;
   readonly target?: string;
   readonly conditions: ReturnType<typeof visitorRefereeDiscoveryChoices>["conditions"];
-  readonly offers: readonly Exclude<RefereeProposal, { kind: "none" }>[];
+  readonly offers: readonly (Exclude<RefereeProposal, { kind: "none" }> & {
+    readonly tool?: string;
+    readonly target?: string;
+  })[];
 }
 
 type RefereeInput = Pick<
@@ -141,6 +149,8 @@ interface RefereeAnswer {
   readonly changed: boolean;
   readonly reason: string;
   readonly mark?: 1 | 2 | 3;
+  readonly toolId?: string;
+  readonly targetId?: string;
 }
 
 const noEffect = "That action has no supported effect here.";
@@ -712,54 +722,81 @@ export function createPrivateGameWorld(
         !action.isWellFormed()
       )
         throw new Error("Invalid referee action text");
-      if ((toolId === undefined) !== (targetId === undefined))
-        throw new Error("Referee tool and target go together");
       const refused = (refusal: Refusal) => ({ ok: false, refusal }) as const;
       const stop = blocked();
       if (stop) return refused(stop);
       const before = current();
       const visitor = visitorOf(before);
-      let pair: { toolId: ObjectId; targetId: ObjectId } | undefined;
-      let menu: Pick<RefereeMenu, "conditions"> & {
-        offers: readonly ({ kind: string } & Partial<{ grade: 1 | 2 | 3; thing: string }>)[];
-      };
+      const resolve = resolverOf(before);
+      type Pair = { toolId: ObjectId; targetId: ObjectId };
+      type Offer = RefereeMenu["offers"][number];
+      const offers: Offer[] = [];
+      const pairs = new Map<Offer, Pair>();
+      function marks(
+        pair: Pair,
+        choices: Extract<ReturnType<typeof visitorRefereeChoices>, { ok: true }>,
+        details?: { toolId: string; targetId: string; tool: string; target: string },
+      ) {
+        // Private games have no confirmation step for irreversible strikes.
+        const rule = policy.entities.find((item) => item.id === pair.targetId);
+        if (rule?.irreversible || rule?.irreversibleUses?.includes("strike")) return;
+        for (const choice of choices.offers) {
+          if (choice.kind !== "mark") continue;
+          const offer = { ...choice, ...details };
+          offers.push(offer);
+          pairs.set(offer, pair);
+        }
+      }
+      const describe = (item: { name: string; description: string }) =>
+        `${item.name}: ${item.description}`;
+      let menu;
+      let descriptions;
       if (toolId !== undefined && targetId !== undefined) {
-        const resolve = resolverOf(before);
         const tool = resolve(toolId);
         const target = resolve(targetId);
         if (!target.ok && target.code === "group") return refused(target);
         if (!tool.ok) return refused(tool);
         if (!target.ok) return refused(target);
-        pair = { toolId: tool.objectId, targetId: target.objectId };
+        const pair = { toolId: tool.objectId, targetId: target.objectId };
         const choices = visitorRefereeChoices(policy, before, visitor, pair);
         if (!choices.ok) return refused(choices);
         menu = choices;
-      } else menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
-      // The shared world asks to confirm a strike on an irreversible target; a private game has no
-      // confirmation step, so its referee never offers one.
-      const rule = pair && policy.entities.find((item) => item.id === pair.targetId);
-      const confirm = !!(rule?.irreversible || rule?.irreversibleUses?.includes("strike"));
-      const offers = menu.offers.flatMap((offer): RefereeMenu["offers"] =>
-        offer.kind === "mark"
-          ? confirm
-            ? []
-            : [{ kind: "mark", grade: offer.grade! }]
-          : offer.kind === "found"
-            ? [{ kind: "found", thing: offer.thing! }]
-            : [],
-      );
+        marks(pair, choices);
+        descriptions = {
+          tool: describe(policy.entities.find((item) => item.id === pair.toolId)!),
+          target: describe(policy.entities.find((item) => item.id === pair.targetId)!),
+        };
+      } else {
+        menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
+        const { look, inventory } = read();
+        const things = [...(look.ok ? look.entities : []), ...inventory].flatMap((item) => {
+          const resolved = resolve(item.id);
+          if (!resolved.ok) return [];
+          const rule = policy.entities.find((entity) => entity.id === resolved.objectId);
+          return [{ item, id: resolved.objectId, rule }];
+        });
+        for (const tool of things) {
+          if (!tool.rule?.toolUses?.includes("strike")) continue;
+          if (toolId !== undefined && tool.item.id !== toolId) continue;
+          for (const target of things) {
+            if (!target.rule?.targetUses?.includes("strike")) continue;
+            if (targetId !== undefined && target.item.id !== targetId) continue;
+            const pair = { toolId: tool.id, targetId: target.id };
+            const choices = visitorRefereeChoices(policy, before, visitor, pair);
+            if (choices.ok)
+              marks(pair, choices, {
+                toolId: tool.item.id,
+                targetId: target.item.id,
+                tool: describe(tool.item),
+                target: describe(target.item),
+              });
+          }
+        }
+      }
+      for (const offer of menu.offers) if (offer.kind === "found") offers.push(offer);
       if (!offers.length) return refused({ code: "no-effect", reason: noEffect });
-      const description = (id: ObjectId) => {
-        const item = policy.entities.find((item) => item.id === id)!;
-        return `${item.name}: ${item.description}`;
-      };
-      const request: RefereeMenu = {
-        action,
-        ...(pair && { tool: description(pair.toolId), target: description(pair.targetId) }),
-        conditions: menu.conditions,
-        offers,
-      };
-      return { ok: true, request, pair } as const;
+      const request: RefereeMenu = { action, ...descriptions, conditions: menu.conditions, offers };
+      return { ok: true, request, pairs } as const;
     }
     function referee(input: RefereeInput) {
       const menu = refereeMenu(input);
@@ -914,21 +951,30 @@ export function createPrivateGameWorld(
               code: given.refused,
               reason: refereeRefusals[given.refused],
             } as const;
+          const offer = menu.request.offers.find((choice) =>
+            choice.kind === "mark"
+              ? given.kind === "mark" &&
+                given.grade === choice.grade &&
+                given.toolId === choice.toolId &&
+                given.targetId === choice.targetId
+              : given.kind === "found" && given.thing === choice.thing,
+          );
+          if (given.kind !== "none" && !offer)
+            return {
+              ok: false,
+              code: "referee-unavailable",
+              reason: refereeRefusals["referee-unavailable"],
+            } as const;
+          const selected =
+            offer?.kind === "mark" && offer.toolId !== undefined
+              ? { toolId: offer.toolId, targetId: offer.targetId! }
+              : undefined;
           const proposal: RefereeProposal =
             given.kind === "mark"
-              ? { kind: "mark", grade: given.grade }
+              ? { kind: "mark", grade: given.grade, ...selected }
               : given.kind === "found"
                 ? { kind: "found", thing: given.thing }
                 : { kind: "none" };
-          if (
-            proposal.kind !== "none" &&
-            !menu.request.offers.some((offer) =>
-              offer.kind === "mark"
-                ? proposal.kind === "mark" && proposal.grade === offer.grade
-                : proposal.kind === "found" && proposal.thing === offer.thing,
-            )
-          )
-            throw new Error("Referee ruling was not offered");
           action = {
             kind,
             action: input.action,
@@ -944,9 +990,9 @@ export function createPrivateGameWorld(
               policy,
               before,
               visitor,
-              menu.pair!,
+              menu.pairs.get(offer!)!,
               eventId,
-              proposal,
+              { kind: "mark", grade: proposal.grade },
             );
             if (result.changed) {
               state = result.state;
@@ -954,6 +1000,7 @@ export function createPrivateGameWorld(
                 changed: true,
                 reason: "The tool left a mark on the target.",
                 mark: proposal.grade,
+                ...selected,
               };
             } else ruling = { changed: false, reason: result.reason };
           } else if (proposal.kind === "found") {
