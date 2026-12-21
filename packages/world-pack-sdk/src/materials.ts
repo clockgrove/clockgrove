@@ -1,0 +1,131 @@
+import {
+  DEFAULT_MATERIAL_CLASS,
+  isMaterialClass,
+  MATERIAL_CLASS_NAMES,
+  type MaterialClass,
+} from "@clockgrove/domain";
+import { fail } from "./errors.js";
+import type {
+  MaterialClassRecord,
+  MaterialDecisionPort,
+  TraitDefinitionDocument,
+} from "./manifest/types.js";
+import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
+
+const PHYSICS = "clockgrove.physics";
+
+/** The physics state of a trait or archetype document, if it declares one. */
+function physicsOf(document: TraitDefinitionDocument): Record<string, unknown> | undefined {
+  const component = document.components[PHYSICS];
+  return isRecord(component) && isRecord(component.state) ? component.state : undefined;
+}
+
+/** `manifest.materialClasses`: one entry per free-text material, sorted by material. */
+export function parseMaterialClasses(manifest: Record<string, unknown>): MaterialClassRecord[] {
+  if (!Object.hasOwn(manifest, "materialClasses")) return [];
+  const entries = array(manifest.materialClasses, "manifest.materialClasses").map(
+    (raw, index): MaterialClassRecord => {
+      const loc = `manifest.materialClasses[${index}]`;
+      const entry = exact(raw, ["material", "class", "classified"], [], loc);
+      const material = text(entry.material, `${loc}.material`);
+      if (material.length > 512 || isMaterialClass(material))
+        fail("MALFORMED_SOURCE", `${loc}.material`, "expected a free-text physics material");
+      if (typeof entry.class !== "string" || !isMaterialClass(entry.class))
+        fail("MALFORMED_SOURCE", `${loc}.class`, "expected a material class");
+      if (typeof entry.classified !== "boolean")
+        fail("MALFORMED_SOURCE", `${loc}.classified`, "expected a boolean");
+      return { material, class: entry.class as MaterialClass, classified: entry.classified };
+    },
+  );
+  entries.forEach((entry, index) => {
+    const order = index === 0 ? 1 : compareText(entry.material, entries[index - 1]!.material);
+    if (order === 0)
+      fail("DUPLICATE_IDENTITY", `manifest.materialClasses[${index}]`, "duplicate material");
+    if (order < 0)
+      fail("MALFORMED_SOURCE", `manifest.materialClasses[${index}].material`, "not sorted");
+  });
+  return entries;
+}
+
+/** Fills `surface` from each classified entry; documents without a match are returned as is. */
+export function applyMaterialClasses(
+  documents: readonly TraitDefinitionDocument[],
+  record: readonly MaterialClassRecord[],
+): TraitDefinitionDocument[] {
+  const classes = new Map(
+    record.filter((entry) => entry.classified).map((entry) => [entry.material, entry.class]),
+  );
+  return documents.map((document) => {
+    const state = physicsOf(document);
+    const surface =
+      state && !Object.hasOwn(state, "surface") && typeof state.material === "string"
+        ? classes.get(state.material)
+        : undefined;
+    if (surface === undefined) return document;
+    const component = document.components[PHYSICS] as Record<string, unknown>;
+    return {
+      ...document,
+      components: {
+        ...document.components,
+        [PHYSICS]: { ...component, state: { ...state, surface } },
+      },
+    };
+  });
+}
+
+/** Distinct, sorted materials no declared surface or exact class name already settles. */
+export function freeTextMaterials(documents: readonly TraitDefinitionDocument[]): string[] {
+  const materials = new Set<string>();
+  for (const document of documents) {
+    const state = physicsOf(document);
+    if (
+      state &&
+      !Object.hasOwn(state, "surface") &&
+      typeof state.material === "string" &&
+      !isMaterialClass(state.material)
+    )
+      materials.add(state.material);
+  }
+  return [...materials].sort(compareText);
+}
+
+/**
+ * One decision call per material the record has not classified, while the budget lasts. Anything
+ * but a class from the list leaves the default class, recorded as not classified.
+ */
+export async function classifyMaterials(
+  materials: readonly string[],
+  record: readonly MaterialClassRecord[],
+  port: MaterialDecisionPort | undefined,
+): Promise<MaterialClassRecord[]> {
+  const known = new Map(
+    record.filter((entry) => entry.classified).map((entry) => [entry.material, entry]),
+  );
+  if (port && !(Number.isSafeInteger(port.budget) && port.budget >= 0))
+    fail("MALFORMED_SOURCE", "ports.materialDecision.budget", "expected a nonnegative integer");
+  let calls = 0;
+  const result: MaterialClassRecord[] = [];
+  for (const material of materials) {
+    const reused = known.get(material);
+    if (reused) {
+      result.push({ ...reused });
+      continue;
+    }
+    let chosen: MaterialClass | undefined;
+    if (port && calls < port.budget) {
+      calls += 1;
+      try {
+        const decision = await port.decide({ material, classes: MATERIAL_CLASS_NAMES });
+        if (decision.kind === "chosen" && isMaterialClass(decision.label)) chosen = decision.label;
+      } catch {
+        chosen = undefined;
+      }
+    }
+    result.push(
+      chosen === undefined
+        ? { material, class: DEFAULT_MATERIAL_CLASS, classified: false }
+        : { material, class: chosen, classified: true },
+    );
+  }
+  return result;
+}

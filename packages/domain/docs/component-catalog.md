@@ -50,11 +50,9 @@ Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../
 
 ## Physics surface
 
-`surface` declares how the object slides and bounces. It is either a class name from the closed
-list below (`MATERIAL_CLASSES` in `src/components/catalog/surface.ts`) or
-`{frictionMilli, restitutionMilli}` in integer thousandths: `frictionMilli` 0–2000,
-`restitutionMilli` 0–1000. Any other name or number refuses with `invalid-state` at
-`state.surface` or the field below it. The numbers are typical engine values, recorded in #1759.
+`surface` is a class from the closed list below (`MATERIAL_CLASSES`) or `{frictionMilli,
+restitutionMilli}` in integer thousandths (0–2000 and 0–1000). Anything else refuses with
+`invalid-state` at its path. The numbers are a #1759 decision: typical engine values.
 
 | Class | Friction | Restitution |
 | --- | --- | --- |
@@ -69,11 +67,10 @@ list below (`MATERIAL_CLASSES` in `src/components/catalog/surface.ts`) or
 | `soil` | 0.8 | 0.05 |
 | `plastic` | 0.4 | 0.4 |
 
-`physicsSurface(state)` resolves, in order: declared numbers, declared class, a `material` exactly
-equal to a class name, then `generic`. A free-text material that names no class is classified at
-pack build (see the world-pack SDK); otherwise it gets `generic`. `livingPhysics(state)` gives the
-scene shape: the other physics fields plus `friction` and `restitution` as decimals, without
-`surface`.
+`physicsSurface(state)` takes declared numbers, then a declared class, then a `material` equal to a
+class name, then `generic`. The pack build classifies other materials
+([world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md#physics-materials)).
+`livingPhysics(state)` gives the scene's `friction` and `restitution` as decimals.
 
 ## Canonical codec
 

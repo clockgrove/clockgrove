@@ -175,3 +175,16 @@ memory access and knowledge remain restricted.
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
+
+## Physics materials
+
+A physics state may declare a [`surface`](../../domain/docs/component-catalog.md#physics-surface).
+A `material` equal to a class name uses that class. `buildWorldPack` classifies each other
+material lacking a `surface`: one `ports.materialDecision.decide` call (`MaterialDecisionPort`)
+offers the class list, within its call `budget`. A listed pick records `classified: true`; anything
+else, or no port or budget, records `generic`, `classified: false`.
+
+`WorldPackBuild.materialClasses` (`MaterialClassRecord[]`, sorted by material) is hashed into the
+content when nonempty. Whoever stores the pack writes it to the manifest's `materialClasses`;
+rebuilds reuse classified entries without calls, keeping the hash, and validation fills their
+`surface`. Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).

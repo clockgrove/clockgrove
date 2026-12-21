@@ -39,6 +39,8 @@ export type {
   CrisisReferralPolicy,
   CueBinding,
   DefinitionRef,
+  MaterialClassRecord,
+  MaterialDecisionPort,
   MaterialityPolicy,
   MigrationEntry,
   MigrationStep,

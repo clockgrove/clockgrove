@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { livingPhysics, type PhysicsState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  buildWorldPack,
   encodeResource,
+  type MaterialDecisionPort,
   NAMED_RANDOM_ALGORITHM,
   validateWorldPack,
   type WorldPackPorts,
@@ -22,7 +25,27 @@ const authored = {
   breakable: false,
 };
 
-async function source(state?: unknown, type = "clockgrove.physics") {
+/** `traits` adds one physics trait per state; `materialClasses` goes into the manifest as given. */
+async function source(
+  state?: unknown,
+  type = "clockgrove.physics",
+  extra: { traits?: unknown[]; materialClasses?: unknown } = {},
+) {
+  const traits = await Promise.all(
+    (extra.traits ?? []).map(async (trait, index) => {
+      const bytes = encodeResource({
+        id: `unit.t${index}`,
+        version: 1,
+        traits: [],
+        components: { [type]: { type, version: 1, state: trait } },
+      });
+      const path = `t${index}.json`;
+      return {
+        bytes,
+        entry: { id: `unit.t${index}`, version: 1, path, sha256: await ports.sha256(bytes) },
+      };
+    }),
+  );
   const archetype = encodeResource({
     id: "unit.rock",
     version: 1,
@@ -52,7 +75,7 @@ async function source(state?: unknown, type = "clockgrove.physics") {
           sha256: await ports.sha256(archetype),
         },
       ],
-      traits: [],
+      traits: traits.map((trait) => trait.entry),
       actors: [],
       spaces: [],
       rules: [],
@@ -75,8 +98,13 @@ async function source(state?: unknown, type = "clockgrove.physics") {
       seedCommands: [],
       migrations: [],
       expectedSeedProjectionHash: "0".repeat(64),
+      ...(extra.materialClasses === undefined ? {} : { materialClasses: extra.materialClasses }),
     },
-    resources: { "rock.json": archetype, "clock.json": clock },
+    resources: {
+      "rock.json": archetype,
+      "clock.json": clock,
+      ...Object.fromEntries(traits.map((trait) => [trait.entry.path, trait.bytes])),
+    },
     dependencyArtifacts: [],
   };
 }
@@ -141,4 +169,135 @@ it("validates physics even on unreferenced traits", async () => {
       message: expect.any(String),
     },
   });
+});
+
+it("validates a declared surface class or numbers and refuses others at their path", async () => {
+  for (const surface of ["ice", { frictionMilli: 2000, restitutionMilli: 0 }]) {
+    const result = await validateWorldPack(await source({ ...authored, surface }), ports);
+    expect(result.ok).toBe(true);
+  }
+  for (const [surface, field] of [
+    ["lava", ""],
+    [{ frictionMilli: 2001, restitutionMilli: 0 }, ".frictionMilli"],
+    [{ frictionMilli: 0, restitutionMilli: 1001 }, ".restitutionMilli"],
+  ] as const) {
+    expect(await validateWorldPack(await source({ ...authored, surface }), ports)).toEqual({
+      ok: false,
+      error: {
+        code: "INVALID_STATE",
+        path: `manifest.archetypes[0]#archetype.components["clockgrove.physics"].state.surface${field}`,
+        message: expect.any(String),
+      },
+    });
+  }
+});
+
+const materials = (...names: string[]) => names.map((material) => ({ ...authored, material }));
+const classes = { "icy pond surface": "ice", "rubber-coated iron": "rubber", "steel wool": "lava" };
+type Decide = MaterialDecisionPort["decide"];
+function scripted(
+  budget: number,
+  answer: (material: string) => Awaited<ReturnType<Decide>> = (material) => ({
+    kind: "chosen",
+    label: classes[material as keyof typeof classes],
+  }),
+) {
+  const asked: string[] = [];
+  const port: MaterialDecisionPort = {
+    budget,
+    async decide(request) {
+      expect(request.classes).toContain("ice");
+      asked.push(request.material);
+      return answer(request.material);
+    },
+  };
+  return { asked, port };
+}
+const freeText = () =>
+  source(materials("icy pond surface")[0], undefined, {
+    traits: materials("rubber-coated iron", "wood", "steel wool"),
+  });
+const unclassified = (material: string) => ({ material, class: "generic", classified: false });
+
+it("classifies free-text materials once at build and reuses the recorded classes", async () => {
+  const { asked, port } = scripted(10);
+  const built = await buildWorldPack(await freeText(), { ...ports, materialDecision: port });
+  const record = [
+    { material: "icy pond surface", class: "ice", classified: true },
+    { material: "rubber-coated iron", class: "rubber", classified: true },
+    unclassified("steel wool"),
+  ];
+  expect(asked).toEqual(["icy pond surface", "rubber-coated iron", "steel wool"]);
+  expect(built.ok && built.value.materialClasses).toEqual(record);
+  expect(built.ok && new TextDecoder().decode(built.value.bytes.content)).toContain(
+    '"materialClasses":[{"class":"ice","classified":true,"material":"icy pond surface"}',
+  );
+
+  const recorded = await source(materials("icy pond surface")[0], undefined, {
+    traits: materials("rubber-coated iron", "wood", "steel wool"),
+    materialClasses: record,
+  });
+  const rebuilt = await buildWorldPack(recorded, ports);
+  expect(rebuilt.ok && rebuilt.value.artifact).toEqual(built.ok && built.value.artifact);
+  const again = scripted(10);
+  await buildWorldPack(recorded, { ...ports, materialDecision: again.port });
+  expect(again.asked).toEqual(["steel wool"]);
+
+  const validated = await validateWorldPack(recorded, ports);
+  const states = validated.ok
+    ? [...validated.value.definitions.archetypes, ...validated.value.definitions.traits].map(
+        (definition) =>
+          (definition.components["clockgrove.physics"] as { state: PhysicsState }).state,
+      )
+    : [];
+  expect(
+    states.map((state) => [
+      state.surface,
+      livingPhysics(state).friction,
+      livingPhysics(state).restitution,
+    ]),
+  ).toEqual([
+    ["ice", 0.03, 0.1],
+    ["rubber", 0.9, 0.8],
+    [undefined, 0.5, 0.3],
+    [undefined, 0.5, 0.2],
+  ]);
+});
+
+it("gives the default class, unclassified, without a port, budget or answer", async () => {
+  const pack = await source(materials("icy pond surface")[0], undefined, {
+    traits: materials("steel wool"),
+  });
+  const fallback = [unclassified("icy pond surface"), unclassified("steel wool")];
+  const failing = [
+    scripted(0),
+    scripted(10, () => ({ kind: "failed", code: "timeout" })),
+    scripted(10, () => {
+      throw new Error("gateway down");
+    }),
+  ];
+  for (const port of [undefined, ...failing.map((item) => item.port)]) {
+    const built = await buildWorldPack(pack, port ? { ...ports, materialDecision: port } : ports);
+    expect(built.ok && built.value.materialClasses).toEqual(fallback);
+  }
+  expect(failing.map((item) => item.asked.length)).toEqual([0, 2, 2]);
+});
+
+it("refuses a malformed material record at its path", async () => {
+  const icy = { material: "icy pond surface", class: "ice", classified: true };
+  for (const [materialClasses, path] of [
+    [[{ ...icy, class: "lava" }], "manifest.materialClasses[0].class"],
+    [[{ ...icy, material: "ice" }], "manifest.materialClasses[0].material"],
+    [[icy, { ...icy, material: "a" }], "manifest.materialClasses[1].material"],
+  ] as const) {
+    const result = await validateWorldPack(
+      await source(authored, undefined, { materialClasses }),
+      ports,
+    );
+    expect(result.ok || result.error).toEqual({
+      code: "MALFORMED_SOURCE",
+      path,
+      message: expect.any(String),
+    });
+  }
 });

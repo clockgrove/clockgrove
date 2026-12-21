@@ -1,5 +1,6 @@
 import type {
   AnchorGraph,
+  MaterialClass,
   RuleDefinition,
   SpatialFrame,
   SpatialRegion,
@@ -51,6 +52,28 @@ export interface WorldPackPorts {
   readonly commandCatalog?: readonly { type: string; version: number }[];
   /** Size bounds the world's owner raises above DEFAULT_WORLD_PACK_LIMITS; never lowered. */
   readonly limits?: Partial<WorldPackLimits>;
+  /** Classifies free-text physics materials at build; without it they get the default class. */
+  readonly materialDecision?: MaterialDecisionPort;
+}
+
+/** Chooses one class from the engine's closed list for a free-text material. */
+export interface MaterialDecisionPort {
+  decide(request: {
+    readonly material: string;
+    readonly classes: readonly MaterialClass[];
+  }): Promise<
+    | { readonly kind: "chosen"; readonly label: string }
+    | { readonly kind: "failed"; readonly code: string }
+  >;
+  /** How many calls one build may make: a nonnegative safe integer. */
+  readonly budget: number;
+}
+
+/** The class a build gave a free-text material; `classified` is false for the default fallback. */
+export interface MaterialClassRecord {
+  readonly material: string;
+  readonly class: MaterialClass;
+  readonly classified: boolean;
 }
 
 export const BEHAVIOR_POLICY_TYPE = "clockgrove.world-behavior-policy";
