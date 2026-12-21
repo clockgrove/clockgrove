@@ -87,14 +87,16 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
 Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, narrator, opening?, answer}`
   ([answer](private-games.md#play), policy-dependent opening).
 - `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
   Place and exits supply `{id, name, description}` (move by exit id), reachable things
   `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
   Actions reflect current availability regardless of assists.
 - `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
-  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
+  Includes cave `deposit`, `talk`, `give` and `{kind:"attempt", text, toolId?, targetId?}`.
+  For an attempt, send the player's words. Only use optional hints from the current look's
+  things. The server checks them before sending a private game `referee` action.
   Returns the next answer with world text or `refusal:{code, reason}`.
 
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
@@ -109,17 +111,28 @@ Failures return `{ok: false, status, error}`. Winning `look` and `act` append `Y
 In Claude (including mobile), choose Settings → Connectors → Add custom connector,
 enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
 
+The guest server instructions give the default voice. Both `start_game` and `shared_join`
+return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator) declaration
+or `null` if absent. The host narrates in that voice without adding facts, quotes speech exactly,
+never writes or paraphrases another player's words, never mocks terse input and takes tool
+fields only from what the player said. The world returns a decision in `ruling` (shared play
+uses `outcome.ruling`) with its AI disclosure, including when nothing changes. Successful tool
+results include the JSON answer as both text and `structuredContent`.
+
 ## Guest shared play
 
 Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
 `sharedGuests: true`. By default every shared tool refuses
 "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
-With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
+`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, narrator, look, perceived}`.
+With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_attempt {text}`,
+`shared_emote {text}`, `shared_whisper {personId, text}` and
 `shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
 people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
+Attempts send only the player's words to the visitor referee. Emotes appear with attribution
+in other guests’ perceptions. The whisper confirmation uses the listener's name from the look.
 With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
 since the last call, unread on `pending` or `refused`.
