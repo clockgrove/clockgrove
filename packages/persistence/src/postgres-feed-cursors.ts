@@ -127,3 +127,76 @@ export class PostgreSqlFeedCursors {
     });
   }
 }
+
+type GuestSceneScope = {
+  readonly worldId: WorldId;
+  readonly timelineId: TimelineId;
+  readonly partitionId: string;
+};
+
+/**
+ * A shared guest's place in one partition's scene perceptions (issue 1761): the partition sequence
+ * of the public event its feed checkpoint names exactly, or null before its first read (or when the
+ * checkpoint names no event of this partition). A guest reads no away summary, so its checkpoint is
+ * this place alone.
+ */
+export function guestScenePosition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope,
+): Promise<bigint | null> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT e.partition_sequence::text FROM clockgrove.member_feed_cursors c
+       JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.timeline_id=c.timeline_id
+         AND e.transaction_id=c.transaction_id AND e.journal_position=c.journal_position
+       WHERE c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=$1 AND c.timeline_id=$2
+         AND c.principal_id=clockgrove.runtime_principal_id() AND e.world_id=$1
+         AND e.partition_id=$3 AND e.privacy_class='public_scene'`,
+      [scope.worldId, scope.timelineId, scope.partitionId],
+    );
+    const row = rows[0] as { partition_sequence: string } | undefined;
+    return row ? BigInt(row.partition_sequence) : null;
+  });
+}
+
+/**
+ * Moves a shared guest's place to the latest public event of the partition through `through`; a
+ * checkpoint never moves back, so an earlier one stays where it is.
+ */
+export async function advanceGuestScenePosition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope,
+  through: bigint,
+): Promise<void> {
+  const latest = await withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT transaction_id::text,journal_position::text,simulation_time::text
+       FROM clockgrove.events
+       WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+         AND partition_id=$3 AND partition_sequence<=$4 AND privacy_class='public_scene'
+       ORDER BY partition_sequence DESC LIMIT 1`,
+      [scope.worldId, scope.timelineId, scope.partitionId, through.toString()],
+    );
+    return rows[0] as
+      | { transaction_id: string; journal_position: string; simulation_time: string }
+      | undefined;
+  });
+  if (latest === undefined) return;
+  try {
+    await new PostgreSqlFeedCursors(client).advanceCheckpoint(
+      authorization,
+      scope.worldId,
+      scope.timelineId,
+      {
+        transactionId: BigInt(latest.transaction_id),
+        journalPosition: BigInt(latest.journal_position),
+      },
+      BigInt(latest.simulation_time),
+    );
+  } catch (error) {
+    // Already there (or past it): nothing to move.
+    if (!(error instanceof AuthorizationRefusedError)) throw error;
+  }
+}

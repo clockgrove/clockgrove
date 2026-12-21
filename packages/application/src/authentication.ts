@@ -130,7 +130,9 @@ export interface IdentityLinkPort {
     issuer: string,
     subject: string,
     scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
-  ): Promise<{ readonly principalId: PrincipalId; readonly personaId: string } | "world-full">;
+  ): Promise<
+    { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
+  >;
 }
 
 /**

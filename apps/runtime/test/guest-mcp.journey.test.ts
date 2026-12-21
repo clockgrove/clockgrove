@@ -203,7 +203,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "act",
       "look",
-      ...["go", "join", "look", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
+      ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
       "start_game",
     ]);
     expect(player.started).toMatchObject({

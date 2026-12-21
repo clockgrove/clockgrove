@@ -41,6 +41,7 @@ import {
   safeMcpNetworkRefusal,
   sweepDispatches,
   WorldMcpAdmission,
+  WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
 import {
   type ActorMuteRequest,
@@ -164,6 +165,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { readGuestPerceptions } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
@@ -1955,6 +1957,41 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
   );
 }
 
+/**
+ * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
+ * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
+ * world-mcp-admission.ts), besides the request budget its address is charged. A refusal is returned.
+ */
+export function guestMcpCharge(env: RuntimeEnvironment) {
+  return async (
+    token: string,
+    bodyBytes: number,
+  ): Promise<{ readonly status: number; readonly error: string } | undefined> => {
+    const { authentication } = composeRuntime(env);
+    const connection = env.HYPERDRIVE?.connectionString ?? "";
+    const admission = new WorldMcpAdmission({
+      provider: authentication.provider,
+      mapping: authentication.mapping,
+      store: {
+        reserve: (principalId, phase, work) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
+          ),
+      },
+    });
+    try {
+      await admission.chargeBody(await admission.begin(token), bodyBytes);
+      return undefined;
+    } catch (error) {
+      if (error instanceof AuthenticationRefusedError)
+        return { status: 401, error: "authentication_refused" };
+      if (error instanceof WorldMcpAdmissionRefusedError && error.code === "mcp_rate_limited")
+        return { status: 429, error: "mcp_rate_limited" };
+      return { status: 503, error: "mcp_admission_unavailable" };
+    }
+  };
+}
+
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
@@ -3296,6 +3333,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorMap(scope, context),
           );
         },
+        // A shared guest plays only the live timeline it was admitted to.
+        guestPerceptions: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readGuestPerceptions(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+            ),
+          ),
         prepare: (input, principalId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
             const authorization = {
@@ -3407,9 +3455,10 @@ export default {
     const guestMcp =
       url.pathname === "/mcp" &&
       request.method !== "OPTIONS" &&
-      !request.headers.has("authorization") &&
-      games !== undefined &&
-      Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
+      !request.headers.has("authorization");
+    // A world with no private games (no visitor policy) still refuses guest shared play plainly.
+    const guestGames =
+      games !== undefined && Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
     // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
     // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
     // which alone holds the guest issuer's key.
@@ -3431,11 +3480,19 @@ export default {
       async () =>
         refusePlainHttp(request, env) ??
         withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
-          if (!guestMcp || games === undefined)
-            return (
-              (await admitRequest(request, env, verifyCaller(env), verifyTicketCaller(env))) ??
-              runtimeFetch(request, env)
-            );
+          const today = async (inner: Request) =>
+            (await admitRequest(inner, env, verifyCaller(env), verifyTicketCaller(env))) ??
+            runtimeFetch(inner, env);
+          if (!guestMcp) return today(request);
+          if (!guestGames || games === undefined) {
+            // Only a shared_* call is answered here, with the world's refusal; anything else is
+            // handed back unchanged to today's path and its challenge.
+            const guest = await handleGuestMcpRequest(request, {
+              ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+              clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+            });
+            return guest instanceof Response ? guest : today(guest);
+          }
           // Charged here once for the whole exchange, an owner tool's fallback included.
           const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
           if (admitted instanceof Response) return admitted;
@@ -3447,8 +3504,10 @@ export default {
                 durableObject(env, games, digest),
               );
             },
-            // Shared play's runtime calls, admitted above with the rest of the exchange.
+            // Shared play's runtime calls, admitted above with the rest of the exchange; each
+            // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
+            charge: guestMcpCharge(env),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

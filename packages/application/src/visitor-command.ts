@@ -48,7 +48,8 @@ interface Speech {
   readonly recipientPersonaId?: WorldPersonaId;
 }
 
-function validSpeechText(text: unknown): text is string {
+/** Visitor speech the runtime accepts: 1 to 512 well-formed characters, not only spaces, no NUL. */
+export function validSpeechText(text: unknown): text is string {
   return (
     typeof text === "string" &&
     text.length <= 512 &&

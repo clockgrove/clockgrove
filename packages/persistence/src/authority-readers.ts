@@ -48,12 +48,17 @@ export class PostgreSqlManagementReaders
     return linked ? "linked" : "taken";
   }
 
-  /** Admits a guest to every space of a live timeline through `admit_world_guest`; 53400 is its cap. */
+  /**
+   * Admits a guest to every space of a live timeline through `admit_world_guest`; 53400 is its cap,
+   * 42501 a world or issuer that does not let guests in.
+   */
   async admitGuest(
     issuer: string,
     subject: string,
     scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
-  ): Promise<{ readonly principalId: PrincipalId; readonly personaId: string } | "world-full"> {
+  ): Promise<
+    { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
+  > {
     try {
       const row = await withClientTransaction(this.client, {}, () =>
         one(
@@ -69,7 +74,9 @@ export class PostgreSqlManagementReaders
         personaId: decodeOpaqueId(row.admitted_persona_id, "WorldPersonaId"),
       };
     } catch (error) {
-      if ((error as { code?: unknown } | null)?.code === "53400") return "world-full";
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "53400") return "world-full";
+      if (code === "42501") return "not-shared";
       throw error;
     }
   }

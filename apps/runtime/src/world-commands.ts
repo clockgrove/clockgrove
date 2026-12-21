@@ -86,6 +86,7 @@ import {
 import {
   audibleStandingSounds,
   burningSpaces,
+  decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
   lookAsVisitor,
@@ -428,7 +429,7 @@ class PreviewKernelProbe extends Error {
 const GUEST_PERSONA = /^persona-guest-([0-9a-f]{6})/u;
 
 /** A persona `admit_world_guest` made: a guest of the world's shared space. */
-function isGuestPersona(personaId: string) {
+export function isGuestPersona(personaId: string) {
   return GUEST_PERSONA.test(personaId);
 }
 
@@ -518,6 +519,8 @@ export class PostgreSqlCommandOwner {
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
       /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
       readonly people?: readonly { readonly id: string; readonly name: string }[];
+      /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+      readonly enterable?: readonly string[];
     }
   > {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
@@ -549,9 +552,24 @@ export class PostgreSqlCommandOwner {
             state.coveredHeadSequence,
             view.spaceId,
           );
+    // The same decision a move makes, so a guest is offered only the ways it may take now.
+    const enterable = isGuestPersona(personaId)
+      ? view.exits
+          .filter(
+            ({ name }) =>
+              decideVisitorAction(
+                policy,
+                view.spaceId,
+                { kind: "move", exit: name },
+                { ...observer, state: state.document.state },
+              ).ok,
+          )
+          .map(({ name }) => name)
+      : undefined;
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
+      ...(enterable && { enterable }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,

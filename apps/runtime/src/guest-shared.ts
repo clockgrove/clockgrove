@@ -17,6 +17,12 @@ import type { TrustedIssuerPort } from "./trusted-issuers.js";
 
 export const GUEST_JOIN_ROUTE = "/v1/runtime/guests/join";
 export const GUEST_PATH = "/v1/private-games/guest";
+export const GUEST_PERCEPTIONS_ROUTE = "/v1/runtime/guests/perceptions";
+
+/** A principal `admit_world_guest` made: a guest of a world's shared space, with no account. */
+export function isGuestPrincipal(principalId: string) {
+  return principalId.startsWith("guest:");
+}
 
 type GuestScope = {
   readonly tenantId: string;
@@ -143,6 +149,14 @@ export async function guestJoin(
   } catch {
     note.outcome = "unavailable";
     return answer(503, { error: "guests_unavailable" });
+  }
+  if (admitted === "not-shared") {
+    note.authorization = "denied";
+    note.outcome = "refused";
+    return answer(403, {
+      error: "guests-not-shared",
+      reason: "This world does not let guests join its shared space.",
+    });
   }
   if (admitted === "world-full") {
     note.outcome = "conflict";

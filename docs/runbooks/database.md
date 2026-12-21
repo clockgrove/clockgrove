@@ -59,7 +59,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_migrator` | Owns the schema and applies the baseline; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
-| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
+| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only two `SECURITY DEFINER` functions write: `clockgrove_management.link_identity`, linking identities to live principals with attribution and timestamp, and `clockgrove_management.admit_world_guest`, admitting a private-game guest only of a world whose installed visitor policy sets `sharedGuests` |
 | `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |

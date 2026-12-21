@@ -512,11 +512,12 @@ export async function readScenePerceptions(
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
   const finish = (spaceId: SpaceId) => ({ cursor, start: { cursor, spaceId, state }, frames });
-  if (!request.cursor || request.cursor === cursor) return finish(await anchorAt(head));
-  const floor = head > windowSize ? head - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  const requested = request.after === undefined ? request.cursor : position(request.after);
+  if (!requested || requested === cursor) return finish(await anchorAt(head));
+  const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
+  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
   const previous = parts ? BigInt(parts[1]!) : -1n;
-  if (previous < 0n || previous > head || position(previous) !== request.cursor) {
+  if (previous < 0n || previous > head || position(previous) !== requested) {
     frames.push(gap);
     return finish(await anchorAt(head));
   }
@@ -526,7 +527,7 @@ export async function readScenePerceptions(
     after = floor;
   }
   let spaceId =
-    after === previous && request.start?.cursor === request.cursor
+    after === previous && request.start?.cursor === requested
       ? request.start.spaceId
       : await anchorAt(after);
   const observerId = `scene:${personaId}`;

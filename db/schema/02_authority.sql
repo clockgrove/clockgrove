@@ -426,7 +426,10 @@ $$;
 -- or padded issuer or subject, or a world that is not ready or a timeline that is not live and
 -- active raises 22023. A timeline holding 1024 guests in force refuses a further guest with 53400
 -- 'world-full': 1024 is the private-game store's capacity (apps/runtime/src/private-game-store.ts,
--- MAX_GAMES). The definer (the migrator) bypasses row-level security.
+-- MAX_GAMES). Only a world whose installed pack's visitor policy sets "sharedGuests": true admits a
+-- guest, and only of a private-game guest issuer (`urn:clockgrove:private-games` or an origin's
+-- `/private-games`): any other world or issuer raises 42501. The definer (the migrator) bypasses
+-- row-level security.
 CREATE FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) RETURNS TABLE(admitted_principal_id text, admitted_persona_id text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -451,6 +454,20 @@ BEGIN
     FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'guest admission needs a ready world and a live timeline' USING ERRCODE = '22023';
+  END IF;
+  IF guest_issuer <> 'urn:clockgrove:private-games'
+     AND guest_issuer !~ '^https://[^/?#[:space:]]+/private-games$' THEN
+    RAISE EXCEPTION 'guest admission needs a private-game guest issuer' USING ERRCODE = '42501';
+  END IF;
+  -- The world's own opt-in, as its installed pack declares it: never the caller's word.
+  PERFORM 1 FROM clockgrove_birth.pack_installations AS installation
+    JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+    WHERE installation.tenant_id = guest_tenant_id AND installation.world_id = guest_world_id
+      AND resource.resource_kind = 'policies'
+      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
+      AND convert_from(resource.content, 'UTF8')::jsonb->'sharedGuests' = 'true'::jsonb;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'this world does not let guests join its shared space' USING ERRCODE = '42501';
   END IF;
   h := encode(sha256(convert_to(guest_issuer || E'\n' || guest_subject, 'UTF8')), 'hex');
   guest := 'guest:' || h;

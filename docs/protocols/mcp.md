@@ -104,27 +104,32 @@ writes prose or passes on the world's text.
 
 A world whose [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) sets
 `sharedGuests: true` (default off) lets a no-bearer `/mcp` caller play in its shared space beside
-other visitors. Elsewhere every shared tool is a tool error with `"reason": "This world does not
-let guests join its shared space."`.
+other visitors. Elsewhere, a world with no visitor policy included, every shared tool is a tool
+error with `"reason": "This world does not let guests join its shared space."`.
 
 | Tool | Returns |
 | --- | --- |
-| `shared_join` `{}` | A new guest: `{token, personaId, look}`; pass `token` to the others. |
-| `shared_look` `{token}` | `{place, exits, things, people, actions, perceived}`: exits `{id, name, to}` (`id` is what `shared_go` takes), things and the other visitors here `{id, name}` (none in the dark), `actions` accepted now. |
+| `shared_join` `{token?}` | A new guest, or `token`'s again: `{token, personaId, look}`. A refusal after admission carries `token`. |
+| `shared_look` `{token}` | `{place, exits, things, people, actions, perceived}`: exits `{id, name, to}`, things and the other visitors here `{id, name}` (none in the dark), and `actions` accepted now (a `go` only through an exit a move would pass). |
 | `shared_go` `{token, exit}` | `visitor.move`. |
 | `shared_say` `{token, text}` | `visitor.say`, heard by everyone here. |
 | `shared_whisper` `{token, personId, text}` | `visitor.whisper` to a person the look lists (else `unknown-id`). |
 | `shared_wait` `{token}` | No command. |
+| `shared_retry` `{token, retry}` | A `pending` command's exact bytes again. |
 
-Acting tools return `{outcome, look, perceived}`: the receipt (`committed`, `placeId`) or the
-runtime's `{status: "refused", code, reason}`, and the text of the guest's unread
-[away summary](living-yard-observation.md#away-summaries), then marked read.
+Acting tools return `{outcome, look, perceived}`. `outcome` is the receipt (`committed`,
+`placeId`, `text`: the guest's own act in words) or `{status: "refused", code, reason}`. A 5xx is
+retried with the same bytes; still unanswered, it is `pending` with a `retry` for `shared_retry`,
+which never applies a command twice. `perceived` is the world's text of the guest's
+[scene perceptions](scene-protocol.md) since its last call, characters' included:
+`POST /v1/runtime/guests/perceptions` keeps the guest's place, from the head at joining.
 
 The token is a [private-game guest token](private-games.md#hosted), which an opted-in world's
 runtime trusts as verified by its store. `POST /v1/runtime/guests/join` admits it as principal
-`guest:<sha256>` with persona `persona-guest-…`, a distinct visitor in the journal and Why. Limits
-are a signed-in visitor's (grants, `public_scene` ceiling, 512-character speech), the per-IP budget
-charged once per exchange, and 1,024 guests per world (`world-full`).
+`guest:<sha256>` with persona `persona-guest-…`, a distinct visitor in the journal and Why. It
+submits only visitor commands. Limits are a signed-in visitor's: grants, `public_scene` ceiling,
+512-character speech, the [MCP budgets](#input-and-principal-limits) of the guest's own principal, the per-IP
+budget, and 1,024 guests per world (`world-full`).
 
 ## Token authentication
 
@@ -153,7 +158,7 @@ native client that sends no `Origin` is admitted on its token.
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
 | `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker and a real SDK client with no token on both protocol versions: guest tool list, a dark cave and a sealed cave (`deposit`) won by ids from `look`, isolated guests, owner tool refusal. |
-| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world and a real SDK client with no token: three guests see and hear each other, a private whisper, a move, refused 513-character speech, unlisted ids and forged tokens, per-guest journal attribution; a world without the opt-in refuses every shared tool. |
+| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world and a real SDK client with no token: three guests see and hear each other, a private whisper, a move, refused 513-character speech, unlisted ids and forged tokens, per-guest journal attribution; a world without the opt-in or a visitor policy refuses every shared tool; no `go` through a closed door; joining again resumes; another actor's command is refused. |
 
 ## Remote MCP installation
 

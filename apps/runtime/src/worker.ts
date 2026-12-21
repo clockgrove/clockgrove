@@ -237,7 +237,12 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
-import { GUEST_JOIN_ROUTE, guestJoin } from "./guest-shared.js";
+import {
+  GUEST_JOIN_ROUTE,
+  GUEST_PERCEPTIONS_ROUTE,
+  guestJoin,
+  isGuestPrincipal,
+} from "./guest-shared.js";
 import { identityLink } from "./identity-links.js";
 import type { IngestionAccepted } from "./ingestion.js";
 import {
@@ -437,6 +442,11 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorMap"]>;
+    /** A shared guest's perceptions since its last read (issue 1761). */
+    guestPerceptions?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<typeof import("./guest-perceptions.js").readGuestPerceptions>;
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
@@ -1028,6 +1038,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorContext"),
       );
+    if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "guestPerceptions"),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/map")
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorMap"),
@@ -1548,7 +1562,7 @@ export class RuntimeWorker {
   private async visitorRead(
     request: Request,
     note: RequestNote,
-    kind: "look" | "visitorMap" | "visitorContext",
+    kind: "look" | "visitorMap" | "visitorContext" | "guestPerceptions",
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1801,6 +1815,12 @@ export class RuntimeWorker {
         throw decoded.resourceError;
       }
       input = decoded.input;
+      // A shared guest only ever acts as its own visitor: no other command, and so no command
+      // naming another actor, is accepted from it (issue 1761).
+      if (isGuestPrincipal(identified.principalId) && !isVisitorCommand(input.command.type)) {
+        note.authorization = "denied";
+        return refusal(note, "authorization_refused", 403);
+      }
       note.ids = {
         ...input.scope,
         correlationId: input.command.context.correlationId,

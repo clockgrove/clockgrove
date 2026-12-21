@@ -18,6 +18,11 @@ export const SCENE_FEED_WINDOW = 128;
 
 export interface SceneFeedRequest {
   readonly cursor?: string;
+  /**
+   * Read after this partition sequence instead of `cursor`, with no replay window: a shared guest's
+   * MCP read (issue 1761), whose place the server keeps, reports everything since its last call.
+   */
+  readonly after?: bigint;
   readonly start?: SceneFeedStart;
   readonly stored?: HydratedWorldOwner;
   readonly artifacts?: ArtifactStore;
