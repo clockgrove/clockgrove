@@ -1,4 +1,9 @@
 {
+  "test/playtest.journey.test.ts": {
+    "tier": 0,
+    "seconds": 25,
+    "claim": "Installed playtest records wins and losses over guest cave MCP without retaining credentials"
+  },
   "test/package.journey.test.ts": {
     "tier": 0,
     "seconds": 10,
