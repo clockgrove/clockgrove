@@ -46,6 +46,11 @@ import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import {
+  replayScoredEpisodes,
+  type SalienceScoringCandidate,
+  salienceScoringCandidates,
+} from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
@@ -190,6 +195,8 @@ export interface WorldCognitionPolicies {
   readonly beliefs?: BeliefPolicy;
   readonly relationships?: RelationshipPolicy;
   readonly observeBeliefChecks?: boolean;
+  /** Return the batch's perceptions the decision model may score (`salienceScoringCandidates`). */
+  readonly observeSalience?: boolean;
 }
 
 interface RevisedBatch {
@@ -437,8 +444,10 @@ async function relationshipRevisions(
  * the perception cursor), one replay page at a time. Under a belief policy the actor's belief
  * revisions are rebuilt too (`reviseWorldBeliefs`), and under a relationship policy with
  * relationships on its relationship revisions (`reviseWorldRelationships`), every known edge decaying
- * up to the end of each page; a page's relationship revisions follow its other drafts. Answers the
- * actor's drafts, each once, and their `cognitionHash`.
+ * up to the end of each page; a page's relationship revisions follow its other drafts. With
+ * `recordedSalience` (perception ID to recorded model score), each page's perceptions the model
+ * scored re-form their episodes after the page's drafts, with no model call. Answers the actor's
+ * drafts, each once, and their `cognitionHash`.
  */
 export async function rebuildActorCognition(
   authorization: RuntimeAuthorizationContext,
@@ -449,6 +458,7 @@ export async function rebuildActorCognition(
   ports: PerceptionReplayPorts,
   beliefs?: BeliefPolicy,
   relationships?: RelationshipPolicy,
+  recordedSalience?: ReadonlyMap<string, number>,
 ): Promise<{ readonly drafts: readonly CognitiveEventDraft[]; readonly cognitionHash: string }> {
   const committed = await ports.snapshots.readCommitted(authorization, scope);
   if (committed === undefined) throw new Error("partition has no committed state");
@@ -581,7 +591,14 @@ export async function rebuildActorCognition(
       folded = revised.perceptions;
     }
     folded.push(...related);
-    for (const { draft } of folded) {
+    const scored =
+      recordedSalience === undefined
+        ? []
+        : replayScoredEpisodes(
+            folded.flatMap(({ draft }) => (draft.actorId === actorId ? [draft] : [])),
+            recordedSalience,
+          );
+    for (const draft of [...folded.map(({ draft }) => draft), ...scored]) {
       if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
       seen.add(draft.eventId);
       drafts.push(draft);
@@ -731,6 +748,7 @@ export async function recordWorldPerceptions(
   readonly trailing: boolean;
   readonly progressed: boolean;
   readonly beliefChecks?: readonly BeliefCheckSubject[];
+  readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
   const { store } = ports;
   const partition = {
@@ -781,6 +799,7 @@ export async function recordWorldPerceptions(
         trailing: false,
         progressed: true,
         ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
+        ...salienceOf(batch, cognition),
       };
     }
     if (cursor >= live.to)
@@ -862,5 +881,15 @@ export async function recordWorldPerceptions(
     trailing: target < (live?.to ?? head),
     progressed: true,
     ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
+    ...salienceOf(batch, cognition),
   };
+}
+
+function salienceOf(
+  batch: RevisedBatch,
+  cognition: WorldCognitionPolicies,
+): { readonly salienceCandidates?: readonly SalienceScoringCandidate[] } {
+  if (cognition.observeSalience !== true) return {};
+  const candidates = salienceScoringCandidates(batch.drafts);
+  return candidates.length === 0 ? {} : { salienceCandidates: candidates };
 }

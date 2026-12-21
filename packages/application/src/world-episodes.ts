@@ -5,9 +5,20 @@ import {
   type EpisodeRecordedPayload,
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
-import { episodeSaliencePolicy, perceptionSalience } from "@clockgrove/kernel";
+import {
+  episodeSaliencePolicy,
+  MODEL_SALIENCE_POLICY,
+  perceptionSalience,
+  salienceScoringCandidate,
+} from "@clockgrove/kernel";
 
-export { episodeIdOf, formEpisode, perceptionSalience, SALIENCE_POLICY } from "@clockgrove/kernel";
+export {
+  episodeIdOf,
+  formEpisode,
+  MODEL_SALIENCE_POLICY,
+  perceptionSalience,
+  SALIENCE_POLICY,
+} from "@clockgrove/kernel";
 
 /** The typed codes the episode validator refuses with. */
 export type EpisodeRefusalCode =
@@ -39,7 +50,9 @@ export interface HeldPerception {
  * has direct provenance and rests only on direct perceptions; every cited perception perceived the
  * episode's one source event (its ID, type and revision, the only event source), and its time, place
  * and participants each appear in a cited perception; its salience is the one `SALIENCE_POLICY`
- * gives the cited perceptions, at or above the threshold.
+ * gives the cited perceptions, at or above the threshold. Under `MODEL_SALIENCE_POLICY` the recorded
+ * score is the model's and is not recomputed: it must be an integer from the policy's threshold to its
+ * maximum, every cited perception a scoring candidate, and the reason the perceiver's role.
  */
 export function episodeRefusal(
   actorId: string,
@@ -112,11 +125,23 @@ export function episodeRefusal(
       seen.some((perceived) => perceived.actorId === id || perceived.targetId === id),
     );
   if (!supported) return "episode-assertion-unsupported";
-  // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
-  const policy = episodeSaliencePolicy(episode.sourceEventType);
   const salience = perceptions
     .map(perceptionSalience)
     .reduce((best, next) => (next.score > best.score ? next : best));
+  if (episode.salience.policyVersion === MODEL_SALIENCE_POLICY.version) {
+    const { score } = episode.salience;
+    return perceptions.every(salienceScoringCandidate) &&
+      Number.isInteger(score) &&
+      score >= MODEL_SALIENCE_POLICY.threshold &&
+      score <= MODEL_SALIENCE_POLICY.maxScore &&
+      episode.salience.threshold === MODEL_SALIENCE_POLICY.threshold &&
+      episode.provenance.policyVersion === MODEL_SALIENCE_POLICY.version &&
+      episode.salience.reason === salience.reason
+      ? undefined
+      : "episode-salience-unsupported";
+  }
+  // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
+  const policy = episodeSaliencePolicy(episode.sourceEventType);
   if (
     salience.score < policy.threshold ||
     episode.salience.policyVersion !== policy.version ||
