@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Play the world</title>
+    <style>
+      :root { color-scheme: light dark; font: 1.125rem/1.5 system-ui, sans-serif; }
+      main { max-width: 36rem; margin: auto; padding: 1rem; }
+      #choices { display: grid; gap: .75rem; }
+      button { font: inherit; padding: 1rem; cursor: pointer; }
+      p { white-space: pre-line; }
+    </style>
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Play the world</h1>
+      <p id="opening"></p>
+      <p id="scene" role="status">Starting a game…</p>
+      <div id="choices"></div>
+    </main>
+  </body>
+</html>

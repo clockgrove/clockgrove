@@ -49,7 +49,14 @@ expired while a character chose answers 404 `unknown-game`.
 
 A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
 with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
-member's own credential and returns `{answer, identity}` with no token; every answer is marked
+member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
+As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
+read-only actions selected from this member's current view. `status` and `inventory` take the
+member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
+visible, `examine` takes the first
+`answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
+answer without spending a turn, even on a won board. An action outside the current suggestions
+for these three kinds returns 400 `invalid-action`. Every answer is marked
 `mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
 `GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
 `cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
