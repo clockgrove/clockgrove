@@ -193,6 +193,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { memorySelector } from "./memory-selection.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
@@ -770,7 +771,7 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            pairedFixture
+            pairedFixture || !worldModelGateway(modelBindings).key
               ? undefined
               : async (text, signal, principal) => {
                   // The turn's principal is the cause: the vendor sees its safety identifier.
@@ -790,6 +791,8 @@ export function composeConversations(
                 },
             pairedFixture?.providerBindingPresent,
             now,
+            true,
+            pairedFixture ? undefined : memorySelector(modelBindings, operation => withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation)),
           ),
         );
       },

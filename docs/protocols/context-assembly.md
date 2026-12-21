@@ -173,7 +173,7 @@ Before opening a run, each attempt assembles participant-authorized context.
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
    budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
    prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
-4. **Read.** Only admitted text: documents in one query under RLS, memories in one keyed read
+4. **Prompt reads.** Only admitted text: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
 5. **Prompt sections.**
@@ -263,7 +263,20 @@ Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
 Cosine distance ranks disclosed memories and published chunks before each 20-row cap.
 Lexical score breaks ties, then available lexical relationship rank, then identity.
 Spare slots record exclusions. Offline word counts preserve lexical order.
-Missing embeddings preserve lexical ranking. Route failure adds `vector_unavailable` and continues lexically.
+Missing embeddings preserve lexical ranking. On Talk, an exact object id or label with
+disclosed memories bypasses both model calls. An exact miss continues to the configured
+embedding route. With no route or a failed embedding, Talk records `vector_unavailable`
+and uses lexical search.
+
+When semantic candidates overflow the remaining memory budget, one `memory.selection`
+choice picks the most relevant memory that individually fits. The menu reads only those
+disclosed candidates under the participant's authorization. Each option uses the first 256
+UTF-16 units so 60 short memories can share the scene reference route's 32 KiB ceiling.
+Each model step has one third of the statement deadline, leaving a third for SQL and recovery.
+The retrieval marker `memory_selection` records the call id as its label and the rule
+`selection_recorded`. Unchosen memories record `not_selected`. An invalid choice, spent
+budget or failed call restores lexical ranking with `vector_unavailable` on the marker.
+Reassembly reuses the recorded exclusions and call id without invoking either model.
 
 Lexical `score` is `ts_rank` in millionths. Relationship sums familiarity and affection toward a
 belief’s subject or closest other episode participant in basis points, zero when unavailable or hidden.

@@ -9,6 +9,7 @@ import {
   type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
   type SkillValidationContext,
+  type TurnFiber,
   tokensOfBytes,
 } from "@clockgrove/application";
 import {
@@ -35,6 +36,7 @@ import {
   withholdingRule,
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
+import {exactMemoryRows} from "./exact-memory.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -47,6 +49,14 @@ import {
 
 type Row = Record<string, unknown>;
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
+
+export type MemorySelector = (
+  request: Pick<TurnFiber,"scope"|"actorId"|"principalId"|"personaId">,
+  callId:string,
+  query:string,
+  menu:readonly string[],
+  signal:AbortSignal,
+) => Promise<string | undefined>;
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
 export type QueryEmbedding = (
@@ -638,6 +648,7 @@ export class PostgreSqlActorDocuments {
     disclosure?: ActorDisclosure,
     signal: AbortSignal = new AbortController().signal,
     principalId?: string,
+    turn?: {request:TurnFiber; select:MemorySelector|undefined},
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
@@ -645,6 +656,7 @@ export class PostgreSqlActorDocuments {
         readonly manifestEntries?: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
+        readonly selectionCallId?:string;
       }
     | "unavailable"
   > {
@@ -663,19 +675,21 @@ export class PostgreSqlActorDocuments {
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
-      let vectorUnavailable = false;
+      const exact = turn ? await exactMemoryRows(this.client,tenantId,sessionId,query,scopes,disclosure) : [];
+      let vectorUnavailable = !!turn && !this.embedQuery && !exact.length;
+      // Reserve a third of the statement deadline for the SQL reads and lexical recovery.
+      const modelSignal = () => AbortSignal.any([signal, AbortSignal.timeout(Math.floor(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs/3))]);
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
-      if (this.embedQuery !== undefined) {
+      if (!exact.length && this.embedQuery !== undefined) {
         try {
           embedding = await this.embedQuery(
             query,
-            signal,
+            turn ? modelSignal() : signal,
             principalId === undefined ? undefined : { tenantId, principalId },
           );
           signal.throwIfAborted();
         } catch (error) {
           signal.throwIfAborted();
-          if (error instanceof Error && error.name === "AbortError") throw error;
           vectorUnavailable = true;
         }
       }
@@ -711,7 +725,7 @@ export class PostgreSqlActorDocuments {
         }
         return rows;
       };
-      let rows: Row[] | undefined;
+      let rows: Row[] | undefined = exact.length ? exact : undefined;
       if (embedding !== undefined) {
         await this.client.query("SAVEPOINT turn_vector_ranking");
         try {
@@ -723,8 +737,7 @@ export class PostgreSqlActorDocuments {
         }
         await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
-      rows ??= await ranked();
-      const manifestEntries: RankedMemoryCandidate[] = rows.map((row) => {
+      const candidate = (row:Row):RankedMemoryCandidate => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
           disclosure?.retrievalScopes !== undefined &&
@@ -749,16 +762,44 @@ export class PostgreSqlActorDocuments {
           ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
-      });
+      };
+      let manifestEntries = (rows ?? await ranked()).map(candidate);
+      const disclosed = () => manifestEntries.filter(item => item.withheldBy === undefined);
+      let selectionCallId:string|undefined;
+      if (turn && embedding && !vectorUnavailable && disclosed().some(item=>item.semantic !== undefined) && admit(disclosed()).length < disclosed().length) {
+        const menu = disclosed().filter(item => admit([item]).length);
+        let picked:RankedMemoryCandidate|undefined;
+        if(menu.length && turn.select){
+          await bound();
+          const texts = await this.memories(tenantId,sessionId,menu);
+          const options = menu.map(item => texts.get(memoryKey(item)));
+          if(options.every((text):text is string=>text !== undefined)){
+            selectionCallId = `memory-selection:${crypto.randomUUID()}`;
+            try {
+              const answer = await turn.select(turn.request,selectionCallId,query,options,modelSignal());
+              picked = menu.find((_,index)=>answer === `m${index}`);
+            } catch {
+              signal.throwIfAborted();
+            }
+          }
+        }
+        if(picked){
+          manifestEntries = manifestEntries.map(item => item === picked || item.withheldBy !== undefined ? item : {...item,notSelected:true});
+        } else {
+          vectorUnavailable = true;
+          manifestEntries = (await ranked()).map(candidate);
+        }
+      }
       await bound();
-      const candidates = manifestEntries.filter((candidate) => candidate.withheldBy === undefined);
+      const candidates = disclosed();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
       return {
         candidates,
         ...(manifestEntries.length > candidates.length ? { manifestEntries } : {}),
         texts,
-        ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+        ...(selectionCallId ? {selectionCallId}:{}),
+        ...(vectorUnavailable && (turn || candidates.length > 0) ? { vectorUnavailable: true } : {}),
       };
     } catch (error) {
       signal.throwIfAborted();

@@ -340,6 +340,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
      * false for an operator's effect retry, whose turn then never delivers the warning.
      */
     private readonly conveysWarnings = true,
+    private readonly selectMemory?: import("./postgres-actor-documents.js").MemorySelector,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
@@ -2232,7 +2233,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
       );
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
-      // Only the memories that fit are read, after their metadata is decided (issue 486).
+      // The overflow menu may read each disclosed memory that fits individually.
       const retrieval = await this.documents.retrieve(
         tenantId,
         request.sessionId,
@@ -2244,6 +2245,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
+        {request, select:this.selectMemory},
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
@@ -2251,6 +2253,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             inputs: {
               ...inputs,
               retrieved: retrieval.manifestEntries ?? retrieval.candidates,
+              ...(retrieval.selectionCallId ? {selectionCallId:retrieval.selectionCallId}:{}),
               ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
             },
             messages,
