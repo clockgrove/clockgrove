@@ -8,7 +8,7 @@ afterAll(scratch.removeScratchWorlds);
 
 it("plans two world repositories in one zone, each owning only its own host's record and route", async () => {
   const worlds = [scratch.harbour, scratch.cove];
-  // Both plan at once: each candidate build waits for the other's fixed bundle directory.
+  // Both plan at once, each candidate build in its own bundle directory.
   const results = await Promise.all(
     worlds.map(async (world) =>
       scratch.planDeploy(
