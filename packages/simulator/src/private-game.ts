@@ -256,6 +256,8 @@ export interface PrivateGameSession {
    * `rebind`, it replays their choices against the menus regenerated for this game's guest.
    */
   act(action: GameAction, decisions?: readonly LiveDecisionRecord[], rebind?: boolean): GameAnswer;
+  /** Whether a cave or an expedition would take `action` now; an ordinary game answers its own. */
+  accepts?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /** The recorded choices behind the action at a journal position, when it recorded any. */
@@ -298,6 +300,8 @@ export interface PrivateGameScene {
     readonly description: string;
   }[];
   readonly things: readonly SceneThing[];
+  /** The world's inhabitants here, by the id `talk` and `give` take. */
+  readonly people?: readonly { readonly id: string; readonly name: string }[];
   readonly actions: ReturnType<typeof availableActions>;
 }
 
@@ -305,7 +309,10 @@ export interface PrivateGameScene {
  * A cave or an expedition plays no referee actions and offers no assists; it refuses rather
  * than fails.
  */
-function caveSession(cave: PrivateGameSession): PlayableGameSession {
+function caveSession(
+  cave: PrivateGameSession,
+  placeId: (spaceId: string) => string,
+): PlayableGameSession {
   const off: Refusal = { code: "referee-off", reason: refereeRefusals["referee-off"] };
   const { decide } = cave;
   return {
@@ -323,7 +330,67 @@ function caveSession(cave: PrivateGameSession): PlayableGameSession {
     referee: () => ({ ok: false, refusal: off }),
     wayBack: () => null,
     availableActions: () => [],
-    scene: () => ({ exits: [], things: [], actions: [] }),
+    scene: () => playedScene(cave, placeId),
+  };
+}
+
+/**
+ * A cave's or an expedition's look: its answer's place, exits, things and people, each by the
+ * pack id its own actions take, and the typed actions it would take now.
+ */
+function playedScene(
+  game: PrivateGameSession,
+  placeId: (spaceId: string) => string,
+): PrivateGameScene {
+  const { look, inventory, people } = game.read();
+  if (!look.ok) return { exits: [], things: [], actions: [] };
+  const things: SceneThing[] = [
+    ...look.entities.map(({ id, name, description }) => ({
+      id,
+      name,
+      description,
+      carried: false,
+    })),
+    ...inventory.map(({ id, name, description }) => ({ id, name, description, carried: true })),
+  ];
+  const inhabitants = people.filter(({ kind }) => kind === "inhabitant");
+  const candidates: GameAction[] = [
+    ...look.exits.map(({ name }) => ({ kind: "move" as const, exit: name })),
+    { kind: "listen" },
+    { kind: "touch" },
+    { kind: "wait" },
+    ...inhabitants.map(({ id }) => ({ kind: "talk" as const, characterId: id })),
+  ];
+  for (const { id, carried } of things) {
+    const objectId = decodeOpaqueId(id, "ObjectId");
+    if (!carried) {
+      candidates.push({ kind: "pickup", objectId });
+      continue;
+    }
+    candidates.push(
+      { kind: "drop", objectId },
+      { kind: "deposit", objectId },
+      { kind: "light", target: objectId },
+      { kind: "extinguish", target: objectId },
+    );
+    for (const { id: target } of things)
+      candidates.push({
+        kind: "use",
+        toolId: objectId,
+        targetId: decodeOpaqueId(target, "ObjectId"),
+        use: "open",
+      });
+    for (const { id: characterId } of inhabitants)
+      candidates.push({ kind: "give", objectId, characterId });
+  }
+  const accepts = game.accepts?.bind(game);
+  return {
+    place: { id: placeId(look.spaceId), name: look.name, description: look.description },
+    // An exit by the name `move` takes; where it leads stays the player's to find.
+    exits: look.exits.map(({ name }) => ({ id: name, name, description: `The way ${name}.` })),
+    things,
+    people: inhabitants.map(({ id, name }) => ({ id, name })),
+    actions: accepts ? candidates.filter((action) => accepts(action)) : [],
   };
 }
 
@@ -532,6 +599,49 @@ export function createPrivateGameWorld(
         return { code: "turn-limit", reason: "Undo or start over to continue." };
       return undefined;
     }
+    const handles = new WeakMap<
+      Turn,
+      { readonly issued: ReadonlyMap<string, ObjectId>; readonly lost: ReadonlySet<string> }
+    >();
+    /**
+     * The handle the world issues each thing here that the visitor's resolution reaches (in a world
+     * with hidden things, or a light) when its public id does not resolve to exactly it (another
+     * thing's name is that id, say), as hidden things get theirs; a name never stands in for an
+     * id. `lost` holds each such thing no handle reaches (shut in a container, say).
+     */
+    function handlesOf(before: Turn) {
+      const known = handles.get(before);
+      if (known) return known;
+      const visitor = { personaId, senses: before.senses, spaceId: before.spaceId };
+      const lit = !visitorDark(policy, before.spaceId, before.state, before.senses);
+      const here = new Set<string>(
+        before.state.entities
+          .filter((entity) => entity.spaceId === before.spaceId)
+          .map((entity) => entity.objectId),
+      );
+      const taken = new Set(policy.entities.flatMap((item) => [item.id, item.name]));
+      const issued = new Map<string, ObjectId>();
+      policy.entities.forEach((item, index) => {
+        if (!here.has(item.id) || (lit && item.group) || !(protectedItems || item.light)) return;
+        const view = visitorItem(policy, visitor, item, lit);
+        if (!view) return;
+        const resolved = resolveVisitorTarget(policy, before, visitor, view.id);
+        if (resolved.ok && resolved.objectId === item.id) return;
+        let handle = `visitor-object-${index}`;
+        for (let n = 1; taken.has(handle); n++) handle = `visitor-object-${index}-${n}`;
+        issued.set(handle, decodeOpaqueId(item.id, "ObjectId"));
+      });
+      const lost = new Set<string>();
+      for (const [handle, id] of issued) {
+        const resolved = resolveVisitorTarget(policy, before, { ...visitor, issued }, handle);
+        if (resolved.ok && resolved.objectId === id) continue;
+        issued.delete(handle);
+        lost.add(id);
+      }
+      const result = { issued, lost };
+      handles.set(before, result);
+      return result;
+    }
     function visitorOf(before: Turn) {
       return {
         personaId,
@@ -539,14 +649,16 @@ export function createPrivateGameWorld(
         spaceId: before.spaceId,
         roles: ["visitor"],
         presentPersonas: [],
+        issued: handlesOf(before).issued,
       };
     }
     function resolverOf(before: Turn) {
       const visitor = visitorOf(before);
-      return (objectId: ObjectId) =>
-        protectedItems
-          ? resolveVisitorTarget(policy, before, visitor, objectId)
-          : { ok: true as const, objectId };
+      return (objectId: ObjectId) => {
+        if (protectedItems) return resolveVisitorTarget(policy, before, visitor, objectId);
+        const issued = visitor.issued.get(objectId);
+        return { ok: true as const, objectId: issued ?? objectId };
+      };
     }
     function refereeMenu(input: RefereeInput) {
       const { action, toolId, targetId } = input;
@@ -962,6 +1074,9 @@ export function createPrivateGameWorld(
       const visitor = { personaId, spaceId, senses };
       const exits = rooms.exits(spaceId);
       const answer = read();
+      const { issued: byHandle, lost } = handlesOf(before);
+      const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
+      for (const [handle, id] of byHandle) issued.set(id, handle);
       return {
         spaceId,
         answer,
@@ -973,10 +1088,7 @@ export function createPrivateGameWorld(
           policy,
           state,
           visitor,
-          (target, itemId) => {
-            const resolved = resolveVisitorTarget(policy, before, visitor, target);
-            return resolved.ok && resolved.objectId === itemId;
-          },
+          (itemId) => issued.get(itemId),
           protectedItems,
           (action) => decide(action).ok,
         ),
@@ -1002,7 +1114,7 @@ export function createPrivateGameWorld(
         const { look } = answer;
         // Public handles only: a place by its pack position, an exit by the name `move` takes.
         const place = look.ok && {
-          id: `visitor-place-${policy.spaces.findIndex(({ id }) => id === spaceId)}`,
+          id: placeId(spaceId),
           name: look.name,
           description: look.description,
         };
@@ -1031,16 +1143,19 @@ export function createPrivateGameWorld(
     };
   }
 
+  /** A place's public handle: its position in the pack, never its id. */
+  const placeId = (spaceId: string) =>
+    `visitor-place-${policy.spaces.findIndex(({ id }) => id === spaceId)}`;
   let caves: ReturnType<typeof caveSessions> | undefined;
   let expeditions: ReturnType<typeof expeditionSessions> | undefined;
   function restore(history: readonly GameEvent[]): PlayableGameSession {
     if (policy.game?.expedition) {
       expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
-      return caveSession(expeditions.restore(history));
+      return caveSession(expeditions.restore(history), placeId);
     }
     if (policy.game?.cave) {
       caves ??= caveSessions({ policy, state }, origin.spaceId);
-      return caveSession(caves.restore(history));
+      return caveSession(caves.restore(history), placeId);
     }
     const start = history[0];
     if (start?.kind !== "started") throw new Error("Missing game start");
@@ -1112,11 +1227,11 @@ export function createPrivateGameWorld(
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       if (policy.game?.cave) {
         caves ??= caveSessions({ policy, state }, origin.spaceId);
-        return caveSession(caves.start(issuer.issue()));
+        return caveSession(caves.start(issuer.issue()), placeId);
       }
       if (policy.game?.expedition) {
         expeditions ??= expeditionSessions({ policy, state }, origin.spaceId);
-        return caveSession(expeditions.start(issuer.issue()));
+        return caveSession(expeditions.start(issuer.issue()), placeId);
       }
       return session(issuer.issue());
     },

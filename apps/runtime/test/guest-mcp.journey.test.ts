@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
@@ -30,8 +31,12 @@ const APP = "https://app.example";
 
 let owner: string;
 let script: string;
-let definition: Uint8Array;
-let digest: string;
+interface Pack {
+  readonly definition: Uint8Array;
+  readonly digest: string;
+}
+let lighthouse: Pack;
+let sealedCave: Pack;
 const running = new Set<World>();
 
 beforeAll(async () => {
@@ -54,14 +59,17 @@ beforeAll(async () => {
       win: { points: ["felt", "hammer", "charts"] },
     },
   }));
-  const [bundled, published] = await Promise.all([
+  const pack = async (from: unknown): Promise<Pack> => {
+    const published = await privateGameDefinition(from as never);
+    if (!published) throw new Error("the pack defines no private game");
+    const definition = serializePrivateGameDefinition(published.definition);
+    return { definition, digest: createHash("sha256").update(definition).digest("hex") };
+  };
+  [script, lighthouse, sealedCave] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
-    privateGameDefinition(source as never),
+    pack(source),
+    caveFixture().then(({ source }) => pack(source)),
   ]);
-  if (!published) throw new Error("the cave defines no private game");
-  script = bundled;
-  definition = serializePrivateGameDefinition(published.definition);
-  digest = createHash("sha256").update(definition).digest("hex");
 }, 60_000);
 
 afterAll(async () => {
@@ -70,7 +78,12 @@ afterAll(async () => {
 });
 
 /** The hosted entry in workerd as a deployed world binds it; `games: false` serves no game. */
-async function start(persistence: string, games = true, budget?: number): Promise<World> {
+async function start(
+  persistence: string,
+  games = true,
+  budget?: number,
+  { definition, digest }: Pack = lighthouse,
+): Promise<World> {
   const world = new Miniflare(
     convertV4MiniflareOptions({
       name: "guest-mcp",
@@ -325,4 +338,40 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const last = await start("last", true, 1);
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
+}, 60_000);
+
+it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
+  const world = await start("sealed", true, undefined, sealedCave);
+  const player = await guest(world, "2026-07-28");
+  const other = await guest(world, "2025-11-25");
+  const otherBefore = (await other.look()).value;
+  expect(otherBefore.things.length).toBeGreaterThan(0);
+  const visited = new Set<string>();
+  let last: Awaited<ReturnType<Guest["act"]>> | undefined;
+  for (let turn = 0; turn < 40 && last?.value.outcome !== "won"; turn++) {
+    const { value: view } = await player.look();
+    const ids = view.things.map(({ id }: { id: string }) => id);
+    const exits = view.exits.map(({ id }: { id: string }) => id);
+    const people = view.people.map(({ id }: { id: string }) => id);
+    const actions: { kind: string; exit?: string }[] = view.actions;
+    for (const action of actions)
+      for (const [key, operand] of Object.entries(action))
+        if (key !== "kind" && key !== "use")
+          expect(key === "exit" ? exits : key === "characterId" ? people : ids).toContain(operand);
+    const fresh = (action: { kind: string; exit?: string }) =>
+      action.kind !== "move" || !visited.has(`${view.place.id}:${action.exit}`);
+    const pick =
+      ["deposit", "pickup", "move"]
+        .flatMap((kind) => actions.filter((action) => action.kind === kind))
+        .find(fresh) ?? actions.find(({ kind }) => kind === "move");
+    expect(pick, JSON.stringify(view)).toBeDefined();
+    if (pick!.kind === "move") visited.add(`${view.place.id}:${pick!.exit}`);
+    last = await player.act(pick!);
+    expect(last.error).toBe(false);
+    expect(last.value.refusal).toBeUndefined();
+  }
+  expect(last?.value).toMatchObject({ outcome: "won", score: 1, maximumScore: 1 });
+  expect(last?.texts).toContain("You have won.");
+  expect((await other.look()).value).toEqual(otherBefore);
+  await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);

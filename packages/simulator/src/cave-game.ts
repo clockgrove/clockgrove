@@ -507,9 +507,20 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       journal.push({ kind: "start-over" });
       return remember(journal.length, read());
     }
+    /** Whether the cave would accept `input` now, its characters choosing their fallbacks. */
+    function accepts(input: GameAction) {
+      const { state: s } = current();
+      if (blocked(s)) return false;
+      const planned = plan(input, s, actor);
+      if ("code" in planned) return false;
+      return run(cave.steps(s, planned.command, actor), (point) =>
+        resolveLiveDecision(point, undefined),
+      ).result.ok;
+    }
     return {
       read: () => read(),
       act,
+      accepts,
       decide,
       explanations: (position: number) => reasons.get(position),
       undo,

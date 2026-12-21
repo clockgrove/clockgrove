@@ -29,7 +29,7 @@ const game = {
 const action: JsonSchemaType = {
   oneOf: [
     object({ kind: kind("move"), exit: text }),
-    object({ kind: kind("take", "pickup", "drop"), objectId: text }),
+    object({ kind: kind("take", "pickup", "drop", "deposit", "recall"), objectId: text }),
     object({ kind: kind("put"), objectId: text, containerId: text }),
     object({
       kind: kind("use"),
@@ -40,6 +40,9 @@ const action: JsonSchemaType = {
     object({ kind: kind("light", "put-out", "extinguish"), target: text }),
     object({ kind: kind("listen") }),
     object({ kind: kind("touch") }),
+    object({ kind: kind("wait") }),
+    object({ kind: kind("talk"), characterId: text }),
+    object({ kind: kind("give"), objectId: text, characterId: text }),
   ],
 };
 
@@ -52,15 +55,16 @@ const ids = (list: unknown) =>
   new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
 
 /**
- * The first thing `action` names that is not a thing's id `look` listed. An exit's id is the name
- * `move` takes, so a move goes to the world, which refuses an exit it does not offer (`too-dark`,
- * `no-exit`) itself.
+ * The first thing or person `action` names that is not an id `look` listed: a person by the id in
+ * its `people`, a thing by the id in its `things`. An exit's id is the name `move` takes, so a move
+ * goes to the world, which refuses an exit it does not offer (`too-dark`, `no-exit`) itself.
  */
 function unlistedOperand(action: unknown, look: Record<string, unknown> | undefined) {
   const things = ids(look?.things);
+  const people = ids(look?.people);
   for (const [field, value] of Object.entries(message(action) ?? {})) {
     if (field === "kind" || field === "use" || field === "exit") continue;
-    if (!things.has(value)) return String(value);
+    if (!(field === "characterId" ? people : things).has(value)) return String(value);
   }
   return undefined;
 }
@@ -147,7 +151,7 @@ export async function handleGuestMcpRequest(
         "look",
         {
           description:
-            "Everything you can act on now: the place, exits, visible things, your inventory (id, name, description) and the typed actions accepted now.",
+            "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name) and the typed actions accepted now.",
           inputSchema: fromJsonSchema(object(game)),
           annotations: { readOnlyHint: true },
         },

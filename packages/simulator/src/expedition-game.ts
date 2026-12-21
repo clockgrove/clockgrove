@@ -209,8 +209,15 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       journal.push({ kind: "start-over" });
       return remember(read());
     }
+    /** Whether the expedition would take `action` now as a command, not a refusal. */
+    function accepts(action: GameAction) {
+      const { state: s, prompt, commands } = game.view();
+      if (s.won || turn >= SCENARIO_LIMITS.steps) return false;
+      return typeof command(action, prompt ? bound.actions(s) : commands) === "string";
+    }
     return {
       read: () => read(),
+      accepts,
       act: (action) => act(action),
       undo,
       startOver,

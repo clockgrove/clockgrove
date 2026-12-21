@@ -38,7 +38,14 @@ export interface VisitorObserver {
   readonly personaId: WorldPersonaId;
   readonly senses: VisitorSenses;
 }
-type Here = VisitorObserver & { readonly spaceId: SpaceId };
+type Here = VisitorObserver & {
+  readonly spaceId: SpaceId;
+  /**
+   * Handles a world issued for things whose public handle is ambiguous or does not resolve. Each
+   * resolves to exactly its thing while it is in reach, before any id or name is matched.
+   */
+  readonly issued?: ReadonlyMap<string, ObjectId>;
+};
 
 export function remembersPassage(
   visitor: VisitorObserver,
@@ -218,6 +225,9 @@ export function resolveVisitorTarget(
 ) {
   const local = reachable(policy, current, visitor, true);
   if (!local) return unknown;
+  const issued = visitor.issued?.get(target);
+  if (issued !== undefined)
+    return local.has(issued) ? ({ ok: true, objectId: issued } as const) : unknown;
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
   for (const item of policy.entities) {

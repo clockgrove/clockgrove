@@ -79,7 +79,8 @@ export function actionScene(
   policy: PrivateGameDefinition["policy"],
   state: PrivateGameDefinition["state"],
   visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
-  resolves: (target: string, itemId: string) => boolean,
+  /** The handle the world issued a thing whose public handle does not resolve to exactly it. */
+  issued: (itemId: string) => string | null | undefined,
   protectedItems: boolean,
   accepts: (action: GameAction) => boolean,
 ) {
@@ -108,16 +109,14 @@ export function actionScene(
     if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
       return [];
     const held = carried.has(view.id);
-    const operand = () => {
-      if (resolves(view.id, item.id)) return view.id;
-      if (view.name.trim() === view.name && resolves(view.name, item.id))
-        return decodeOpaqueId(view.name, "ObjectId");
-      return undefined;
-    };
+    // One handle per thing, resolving to exactly it: its public id, else the one the world issued;
+    // a thing with neither (`null`) is out of reach.
+    const handle = issued(item.id);
+    if (handle === null) return [];
+    const id = decodeOpaqueId(handle ?? view.id, "ObjectId");
     // Light commands always use visitor resolution, even in worlds with no hidden items.
-    const target = protectedItems || item.light ? operand() : undefined;
-    const id = protectedItems ? target : view.id;
-    return id ? [{ item, id, held, target, view }] : [];
+    const target = protectedItems || item.light ? id : undefined;
+    return [{ item, id, held, target, view }];
   });
   for (const { item, id: objectId, held, target, view } of items) {
     things.push({ id: objectId, name: view.name, description: view.description, carried: held });

@@ -164,7 +164,10 @@ Neither spends a turn or changes the journal.
 - `game.scene()` returns `{ place, exits, things, actions }`: the place as `{ id, name,
   description }` with a public `visitor-place-<n>` id, the exits the player can take now (a
   lit one even in the dark) as `{ id, name, description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
-  including things found in the dark and after winning, and `availableActions()`.
+  including things found in the dark and after winning, and `availableActions()`. A thing whose
+  public id would not resolve to exactly it (another thing's name is that id) gets a world-issued
+  `visitor-object-<n>` handle, as hidden things do; no name stands in. A cave or an expedition
+  lists its answer's place, exits, things and `people` by pack id, and the actions it would take.
 
 ## Request a hint
 
