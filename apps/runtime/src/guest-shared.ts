@@ -34,6 +34,14 @@ type GuestScope = {
 /** The shared-space scope each token verified by a guest issuer was issued for. */
 const guestScopes = new WeakMap<VerifiedToken, GuestScope>();
 
+/**
+ * Whether a guest issuer verified `token`. A guest identity is reserved for guest admission: it is
+ * never linked to another principal.
+ */
+export function isGuestToken(token: object) {
+  return guestScopes.has(token as VerifiedToken);
+}
+
 const SCOPE_KEYS = ["spaceId", "tenantId", "timelineId", "worldId"];
 const MAX_BODY_BYTES = 2048;
 

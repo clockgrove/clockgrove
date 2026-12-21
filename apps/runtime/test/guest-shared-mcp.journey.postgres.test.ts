@@ -117,11 +117,14 @@ it("lets guests with no account play beside each other in a shared world that al
   const c = (await call("shared_join")).value;
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
   expect(a.personaId).toMatch(/^persona-guest-/u);
-  // Joining again with its token resumes the same guest: no second visitor, no second cap place.
-  expect((await call("shared_join", { token: a.token })).value).toMatchObject({
-    token: a.token,
-    personaId: a.personaId,
-  });
+  // A first join reports nothing from before it.
+  expect(a.perceived).toEqual([]);
+  // Joining again with its token resumes the same guest: no second visitor, no second cap place,
+  // and what it perceived since its last call is reported, not dropped.
+  await call("shared_say", { token: c.token, text: "Before the resume." });
+  const resumed = (await call("shared_join", { token: a.token })).value;
+  expect(resumed).toMatchObject({ token: a.token, personaId: a.personaId });
+  expect(resumed.perceived).toContain(`${c.personaId} said: Before the resume.`);
   const hall = (await call("shared_look", { token: a.token })).value;
   expect(hall).toMatchObject({
     place: { id: "beacon.hall", name: "Lighthouse hall" },

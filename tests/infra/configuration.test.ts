@@ -22,6 +22,7 @@ import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
+  assertSharedGuestsServed,
   boundedDeploymentPhase,
   cloudflareAccountEnv,
   demoGatewayKey,
@@ -215,6 +216,13 @@ it("always writes the private game definition, empty when the pack declares no v
   expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
     PRIVATE_GAME_DEFINITION: "",
   });
+});
+
+it("refuses a pack that lets guests into its shared space when the Worker binds no private games", () => {
+  const bound = { durable_objects: { bindings: [{ name: "PRIVATE_GAME_DO" }] } };
+  expect(() => assertSharedGuestsServed(true, {})).toThrow(/sharedGuests.*PRIVATE_GAME_DO/u);
+  expect(() => assertSharedGuestsServed(true, bound)).not.toThrow();
+  expect(() => assertSharedGuestsServed(false, {})).not.toThrow();
 });
 
 it("names the world's Cloudflare account to deployment phases once its configuration is read", () => {

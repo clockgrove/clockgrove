@@ -38,6 +38,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
+  type InstalledWorldResources,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   scenePossessions,
@@ -215,6 +216,30 @@ export function perceivesVisitor(
     senseSubject(state, policy, anchor, undefined, eventId, modality),
     anchor.observerId,
   );
+}
+
+/**
+ * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
+ * visitor without a perception policy, else only with its full sight (the roster's rule).
+ */
+export function seesVisitorsAt(
+  state: WorldState,
+  installed: Pick<InstalledWorldResources, "resources">,
+  spaceId: SpaceId,
+  personaId: string,
+) {
+  const policy = perceptionPolicyOf(
+    installed.resources
+      .filter((r) => r.kind === "policies")
+      .map(({ id, version, content, path }) => ({
+        id,
+        version,
+        value: decodeResource(content, path),
+      })),
+  );
+  if (!policy) return true;
+  const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
+  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");
 }
 
 // Visitors share the reader's room origin. Give the resolver a read-only target

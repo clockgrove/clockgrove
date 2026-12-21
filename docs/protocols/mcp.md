@@ -115,20 +115,19 @@ A world whose [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) s
 `sharedGuests: true` (default off) lets a no-bearer caller join its shared space; elsewhere every
 shared tool refuses: "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins, or resumes `token`'s guest: `{token, personaId, look}`. Then, with
-`token`: `shared_look`; `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}`
-and `shared_wait`, each returning `{outcome, look, perceived}`; and `shared_retry {retry}`, which
-resubmits a `pending` command unchanged. A look lists place, exits, things, people and `actions`,
-by id. `outcome` is `committed` with `text` (the guest's own acts, as
-journaled), `refused` with `code` and `reason`, or `pending` with `retry` after 3 attempts answered
-5xx. `perceived` is the world's text of the guest's [scene perceptions](scene-protocol.md) since its
-last call.
+`shared_join {token?}` joins, or resumes `token`'s guest: `{token, personaId, look, perceived}`.
+With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
+`shared_wait` return `{outcome, look, perceived}`; `shared_look` a look; `shared_retry {retry}`
+resends its own `pending` command. Looks list place, exits, things, people and `actions`
+by id. `outcome` is `committed` with `text` (its journaled acts), `refused` with `code`,
+`reason`, or `pending` with `retry` after 3 5xx attempts. `perceived` is the world's text of its
+[scene perceptions](scene-protocol.md) since its last call, unread on `pending` or `refused`.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
-persona (`persona-guest-…`) in the journal and Why, admitted only by the `clockgrove_guest_admission`
-role. It submits only visitor commands, with a signed-in visitor's grants, `public_scene` ceiling,
-512-character speech, [MCP budgets](#input-and-principal-limits) and per-IP budget; a world takes
-1,024 guests (`world-full`).
+persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
+identity-linked. It submits only visitor commands, with a visitor's grants,
+`public_scene` ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits)
+and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Token authentication
 

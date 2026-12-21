@@ -1987,7 +1987,6 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
     });
     try {
       await admission.chargeBody(await admission.begin(token), bodyBytes);
-      return undefined;
     } catch (error) {
       if (error instanceof AuthenticationRefusedError)
         return { status: 401, error: "authentication_refused" };
@@ -1995,6 +1994,19 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
         return { status: 429, error: "mcp_rate_limited" };
       return { status: 503, error: "mcp_admission_unavailable" };
     }
+    // The world's request budget too, keyed by the verified guest (issuer, subject) as a signed-in
+    // visitor's is: the exchange's own charge is by address, which a guest can change.
+    const refused = await admitRequest(
+      new Request(env.RUNTIME_ORIGIN ?? "https://runtime.invalid", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      env,
+      (credential) =>
+        composeTrustedIssuers(env, async () => undefined, { guest: guestIssuer(env) }).verifyToken(
+          credential,
+        ),
+    );
+    return refused === undefined ? undefined : { status: 429, error: "rate_limited" };
   };
 }
 
@@ -3529,13 +3541,21 @@ export default {
             runtimeFetch(inner, env);
           if (!guestMcp) return today(request);
           if (!guestGames || games === undefined) {
-            // Only a shared_* call is answered here, with the world's refusal; anything else is
-            // handed back unchanged to today's path and its challenge.
+            // Admitted first, as every request is, and charged once: only a shared_* call is
+            // answered here, with the world's refusal; anything else is handed back unchanged to
+            // today's path and its challenge.
+            const refused = await admitRequest(
+              request,
+              env,
+              verifyCaller(env),
+              verifyTicketCaller(env),
+            );
+            if (refused !== undefined) return refused;
             const guest = await handleGuestMcpRequest(request, {
               ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
               clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
             });
-            return guest instanceof Response ? guest : today(guest);
+            return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
           // Charged here once for the whole exchange, an owner tool's fallback included.
           const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));

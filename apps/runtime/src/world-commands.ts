@@ -129,6 +129,7 @@ import {
   PURCHASE_GRANT,
 } from "./purchases.js";
 import { recordCommittedRuleFirings } from "./rule-firings.js";
+import { seesVisitorsAt } from "./scene-perceptions.js";
 import {
   RuntimeEpochConflictError,
   type RuntimeEpochs,
@@ -428,9 +429,12 @@ class PreviewKernelProbe extends Error {
 
 const GUEST_PERSONA = /^persona-guest-([0-9a-f]{6})/u;
 
-/** A persona `admit_world_guest` made: a guest of the world's shared space. */
-export function isGuestPersona(personaId: string) {
-  return GUEST_PERSONA.test(personaId);
+/**
+ * A caller `admit_world_guest` admitted: a guest of the world's shared space, by the authenticated
+ * `world-guest` role of its membership, never by its persona's name.
+ */
+export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
+  return context.roles.map(String).includes("world-guest");
 }
 
 /** A visitor as others see them: no account name, only the persona's public id. */
@@ -454,15 +458,15 @@ export class PostgreSqlCommandOwner {
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const installed = installedVisitors(
-      await this.reader.installedResources(authorization, scope, "policies"),
-    );
+    const resources = await this.reader.installedResources(authorization, scope, "policies");
+    const installed = installedVisitors(resources);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
       authorization,
       state,
       installed,
+      resources,
       visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
     };
   }
@@ -523,8 +527,12 @@ export class PostgreSqlCommandOwner {
       readonly enterable?: readonly string[];
     }
   > {
-    const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
+    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
+      scope,
+      context,
+    );
     const { personaId } = visitor;
+    const guest = isWorldGuest(context);
     const { anchor, possessions } = await currentVisitorView(
       this.client,
       authorization,
@@ -540,10 +548,12 @@ export class PostgreSqlCommandOwner {
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
     // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
-    // existing shape and never names another visitor's persona.
+    // existing shape and never names another visitor's persona. The guest sees them only as a
+    // scene observer would: not in the dark, and with the perception policy's full sight.
     const people =
-      !isGuestPersona(personaId) ||
-      visitorDark(policy, view.spaceId, state.document.state, observer.senses)
+      !guest ||
+      visitorDark(policy, view.spaceId, state.document.state, observer.senses) ||
+      !seesVisitorsAt(state.document.state, resources, view.spaceId, personaId)
         ? []
         : await presentVisitors(
             this.client,
@@ -553,7 +563,7 @@ export class PostgreSqlCommandOwner {
             view.spaceId,
           );
     // The same decision a move makes, so a guest is offered only the ways it may take now.
-    const enterable = isGuestPersona(personaId)
+    const enterable = guest
       ? view.exits
           .filter(
             ({ name }) =>

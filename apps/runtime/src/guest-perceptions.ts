@@ -15,7 +15,7 @@ import {
 } from "@clockgrove/persistence";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
-import { isGuestPersona, worldAuthorization } from "./world-commands.js";
+import { isWorldGuest, worldAuthorization } from "./world-commands.js";
 
 const verbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
 
@@ -35,7 +35,7 @@ export async function readGuestPerceptions(
   readonly acted: readonly string[];
 }> {
   const { personaId, worldMembershipId } = context;
-  if (!personaId || !worldMembershipId || !isGuestPersona(personaId))
+  if (!personaId || !worldMembershipId || !isWorldGuest(context))
     throw new AuthorizationRefusedError("only a shared guest reads its perceptions here");
   const authorization = worldAuthorization(context);
   const stored = await reader.hydrate(authorization, scope);

@@ -334,11 +334,20 @@ async function linkHostedTestOwner(
  */
 export async function hostedPrivateGameDefinition(
   pack: string,
-): Promise<{ readonly bytes: Uint8Array; readonly digest: string } | undefined> {
+): Promise<
+  | { readonly bytes: Uint8Array; readonly digest: string; readonly sharedGuests: boolean }
+  | undefined
+> {
   const { source, birth } = await packWorld(pack);
   const published = await privateGameDefinition(source, birth);
   if (!published) return undefined;
-  return { bytes: serializePrivateGameDefinition(published.definition), digest: published.digest };
+  return {
+    bytes: serializePrivateGameDefinition(published.definition),
+    digest: published.digest,
+    // The definition's policy is the pack's parsed visitor policy, opt-in included.
+    sharedGuests:
+      (published.definition.policy as { readonly sharedGuests?: boolean }).sharedGuests === true,
+  };
 }
 
 export async function mintTestOwnerToken(

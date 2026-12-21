@@ -345,9 +345,29 @@ export function privateGameDefinitionArguments(bucket, digest, file) {
   ];
 }
 
+// A pack that lets guests into its shared space needs the Worker's `PRIVATE_GAME_DO`: its guest
+// issuer lives there, and without it every shared call would answer the opt-out refusal.
+export function assertSharedGuestsServed(sharedGuests, wrangler) {
+  const bound = (wrangler.durable_objects?.bindings ?? []).some(
+    ({ name }) => name === "PRIVATE_GAME_DO",
+  );
+  assert(
+    !sharedGuests || bound,
+    "the world pack sets sharedGuests but the Worker binds no PRIVATE_GAME_DO",
+  );
+}
+
 // Publishes the world pack's private game definition when it declares a visitor policy and answers
 // its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
-export async function publishPrivateGameDefinition(phase, executable, directory, bucket, work) {
+// A definition that lets guests in with no `PRIVATE_GAME_DO` in `wrangler` is refused first.
+export async function publishPrivateGameDefinition(
+  phase,
+  executable,
+  directory,
+  bucket,
+  work,
+  wrangler,
+) {
   let published;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
@@ -361,6 +381,7 @@ export async function publishPrivateGameDefinition(phase, executable, directory,
     });
   }
   if (!published) return undefined;
+  assertSharedGuestsServed(published.sharedGuests, wrangler);
   const file = path.join(work, "private-game-definition.json");
   await writeFile(file, published.bytes);
   await phase(
@@ -1086,6 +1107,7 @@ export async function runDeployment() {
         world.directory,
         config.resources.buckets.assets,
         work,
+        wrangler,
       );
       if (definition) output.log(`private game definition: ${definition}`);
       wrangler.vars = privateGameVariables(wrangler.vars, definition);
