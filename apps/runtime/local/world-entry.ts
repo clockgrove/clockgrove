@@ -244,6 +244,7 @@ export default {
             ...(games && {
               games: (inner: Request) => games.fetch(inner),
               runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
+              retrySecret: env.RUNTIME_SIGNING_SECRET,
               charge: guestMcpCharge(runtimeEnv),
             }),
             ownOrigin: origin,

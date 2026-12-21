@@ -5,11 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
+import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
 
@@ -436,6 +438,7 @@ function sharedWorld(commands: number[], observations: number[]) {
   let unread: string[] = [];
   const guest: GuestMcp = {
     ownOrigin: WORLD,
+    retrySecret: crypto.randomUUID(),
     games: async () => Response.json({ scope: SCOPE }),
     runtime: async (request) => {
       const path = new URL(request.url).pathname;
@@ -531,7 +534,26 @@ it("resubmits only the guest's own visitor command in its own space, within the 
       token: "guest-token",
       retry: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value)))),
     });
+  const signed = said.outcome.retry as string;
+  const [header, , mac] = signed.split(".");
+  const edited = { ...decodeJwt(signed), bytes: bytes.replace("Hello.", "Edited.") };
+  expect(edited.bytes).not.toBe(bytes);
+  const invalid = { refused: { ok: false, status: 422, error: "invalid-retry" } };
+  expect(
+    await call("shared_retry", {
+      token: "guest-token",
+      retry: [header, base64url.encode(JSON.stringify(edited)), mac].join("."),
+    }),
+  ).toEqual(invalid);
+  expect(await call("shared_retry", { token: "other-guest", retry: signed })).toEqual(invalid);
+  installRuntimeClock(offsetClock(() => 5 * 60_000));
+  try {
+    expect(await call("shared_retry", { token: "guest-token", retry: signed })).toEqual(invalid);
+  } finally {
+    installRuntimeClock(undefined);
+  }
   const forged = [
+    envelope,
     // A command no guest tool sends, such as a referee's, which would spend the world's budget.
     { ...envelope, command: encodeCanonicalNode({ ...command, type: "visitor.referee" }) },
     // Another visitor's command.

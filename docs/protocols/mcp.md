@@ -111,17 +111,18 @@ enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world t
 
 ## Guest shared play
 
-A world whose [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) sets
-`sharedGuests: true` (default off) lets a no-bearer caller join its shared space; elsewhere every
-shared tool refuses: "This world does not let guests join its shared space."
+Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
+`sharedGuests: true`. By default every shared tool refuses
+"This world does not let guests join its shared space."
 
-`shared_join {token?}` joins, or resumes `token`'s guest: `{token, personaId, look, perceived}`.
+`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
 With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived}`; `shared_look` a look; `shared_retry {retry}`
-resends its own `pending` command. Looks list place, exits, things, people and `actions`
-by id. `outcome` is `committed` with `text` (its journaled acts), `refused` with `code`,
-`reason`, or `pending` with `retry` after 3 5xx attempts. `perceived` is the world's text of its
-[scene perceptions](scene-protocol.md) since its last call, unread on `pending` or `refused`.
+`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
+people and `actions` by id. Outcomes include `committed` with journaled `text`,
+`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
+With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
+otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
+since the last call, unread on `pending` or `refused`.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
 persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never

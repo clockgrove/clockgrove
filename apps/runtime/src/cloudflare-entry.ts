@@ -3578,6 +3578,7 @@ export default {
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
+            retrySecret: env.RUNTIME_SIGNING_SECRET,
             charge: guestMcpCharge(env),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),

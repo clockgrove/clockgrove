@@ -1,6 +1,8 @@
 import { validSpeechText } from "@clockgrove/application";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "./guest-shared.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
@@ -40,6 +42,7 @@ export interface GuestMcp {
     token: string,
     bodyBytes: number,
   ) => Promise<{ readonly status: number; readonly error: string } | undefined>;
+  readonly retrySecret?: string | undefined;
   readonly ownOrigin: string;
   /** The browser origins the deployment names (`CLIENT_ORIGINS`), admitted besides its own. */
   readonly clientOrigins?: ReadonlySet<string>;
@@ -163,6 +166,11 @@ const INVALID_RETRY = { ok: false, status: 422, error: "invalid-retry" };
 
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
 const COMMAND_ATTEMPTS = 3;
+const RETRY_TYPE = "clockgrove-guest-retry+jwt";
+// Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
+const RETRY_SECONDS = 5 * 60;
+const encoder = new TextEncoder();
+const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
 
 /**
  * Shared play: the guest token is the private-game guest identity of a world that lets guests into
@@ -236,6 +244,8 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
    * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
    */
   async function submit(token: string, bytes: string) {
+    if (!guest.retrySecret)
+      throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
@@ -266,7 +276,11 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
         code: error?.error ?? `http-${status}`,
         reason:
           "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
-        retry: btoa(String.fromCharCode(...new TextEncoder().encode(bytes))),
+        retry: await new SignJWT({ bytes })
+          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+          .setSubject(retrySubject(token))
+          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+          .sign(encoder.encode(guest.retrySecret)),
       };
     return {
       status: "refused",
@@ -431,9 +445,16 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
       let envelope: Fields | undefined;
       let sent: Fields | undefined;
       try {
-        bytes = new TextDecoder("utf-8", { fatal: true }).decode(
-          Uint8Array.from(atob(retry), (c) => c.charCodeAt(0)),
-        );
+        if (!guest.retrySecret) throw new SharedRefusal(INVALID_RETRY);
+        const { payload } = await jwtVerify(retry, encoder.encode(guest.retrySecret), {
+          algorithms: ["HS256"],
+          typ: RETRY_TYPE,
+          subject: retrySubject(token),
+          requiredClaims: ["exp"],
+          currentDate: nowDate(),
+        });
+        if (typeof payload.bytes !== "string") throw new SharedRefusal(INVALID_RETRY);
+        bytes = payload.bytes;
         envelope = message(JSON.parse(bytes));
         sent = message(decodeCanonicalNode(envelope?.command));
       } catch {
