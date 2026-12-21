@@ -29,7 +29,9 @@ answers one of `score:0` … `score:10` or `cant_tell`, with a confidence.
 `SALIENCE_SCORING_CONFIG` enables it, with the JSON fields of `BELIEF_CHECK_SHADOW_CONFIG`
 ([belief checks](../../../docs/protocols/decision-shadow.md#belief-checks)). It never runs on a branch or preview: the owner schedules no pass there and the
 receipts query admits only a `live` timeline. No transaction is held while awaiting the model.
-Evidence and accounting are stored as for belief checks (feature `salience-scoring`).
+Calls follow belief-check accounting (`salience-scoring`). For each scored candidate without an
+episode, a durable private cognition artifact records the perception, request IDs and outcome,
+including `over-budget` with detail `calls` when the call limit prevents a request.
 
 ## The episode
 
