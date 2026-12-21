@@ -89,31 +89,27 @@ error categories escape. Tools never call models or billable actions.
 
 ## Guest play
 
-A world serving private games ([hosted](private-games.md#hosted) or `pnpm dev:world`) answers a no-bearer `/mcp` POST with a stateless guest server on
-both protocol versions, listing only the guest tools; no 401 or challenge. A no-bearer `tools/call`
-of an owner tool, and any request with a bearer, take the token path. A no-bearer non-POST answers
-405. The Origin rule and per-IP budget apply, charging a guest request once.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
+tools on bearerless `POST /mcp` across both versions, without 401 or challenge. Owner tool
+calls and bearer requests use token authentication. Other bearerless methods return 405.
+Origin checks apply. Each guest request counts once against the per-IP budget.
 
 | Tool | Returns |
 | --- | --- |
-| `start_game` `{}` | A new guest's game (`POST /v1/private-games`): `{gameId, token, opening?, answer, howTo, suggestions}`, `opening` if the policy gives one, `answer` the [private-game answer](private-games.md#play). |
-| `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
-| `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
+| `start_game` `{}` | `POST /v1/private-games` creates `{gameId,token,opening?,answer,howTo,suggestions}` with [player answer](private-games.md#play) and policy opening if present. |
+| `look` `{gameId,token}` | `GET .../{gameId}/look` with guest additions gives `{answer,place,exits,things,people,actions}`. Place and exits use `{id,name,description}`. Move by exit ID. Reachable things (even in darkness) use `{id,name,description,carried}` with unique IDs. People use `{id,name}`. Actions are currently accepted regardless of assists. |
+| `act` `{gameId,token,action}` | Typed actions include cave `deposit`, `talk`, `give`, excluding `say` and `referee`. Use current `look` IDs for things and people (else `unknown-id`). Returns world text in the next answer or `refusal: {code,reason}`. |
 
-The guest server derives its suggestions from the opening answer. Each `look` lists the
-player in `people` as `you` with `answer.guestId` and offers `status` and `inventory` with that
-`characterId`, even in darkness. If there is a visible object, it also offers `examine` with
-the first `answer.look.entities` entry's `id` as `objectId`. These reads through `act` return
-the current answer with an `observation` string. They spend no turn and reveal only what is
-already in the answer. A suggestion never selects a puzzle move such as taking an object.
+Hosts relay `howTo` and `suggestions` in their first reply. Suggestions come from the opening answer and match actions in `look`. These puzzle-safe
+actions spend no turn and return the unchanged answer with an `observation` string drawn solely from it.
+Even in darkness, `status` and `inventory` target `you` in `people` by `characterId`
+(`answer.guestId`). If an object is visible, `examine` targets `answer.look.entities[0].id` by `objectId`.
 
-The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
-expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,
-error}`. On a `won` outcome, `look` and `act` add `You have won.`
+Secret tokens expire with their game after 14 idle days. Other games appear unknown.
+Failures return tool errors `{ok:false,status,error}`. When `won`, `look` and `act` append `You have won.`
 
-In Claude: Settings → Connectors → Add custom connector; paste `RUNTIME_ORIGIN` + `/mcp` and leave
-OAuth empty; the Claude phone app reaches it too. Hosts relay `howTo` and `suggestions` (typed actions from `look`)
-in the first reply.
+In Claude, open Settings → Connectors → Add custom connector, enter
+`RUNTIME_ORIGIN` + `/mcp` and leave OAuth empty. The Claude phone app can use it too.
 
 ## Token authentication
 
