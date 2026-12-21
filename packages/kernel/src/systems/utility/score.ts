@@ -22,6 +22,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
 import { utilityPolicyVersion } from "./registry.js";
@@ -322,6 +323,23 @@ function contradictedFor(
   );
 }
 
+function targetPerception(
+  state: WorldState,
+  actor: WorldEntity,
+  position: readonly bigint[],
+  range: bigint,
+  declaration: WorldBehaviorPolicy["resourcePerception"],
+): (target: WorldEntity) => boolean {
+  let senses: ReturnType<typeof resourceSenses> | undefined;
+  return (target) => {
+    if (!sameFrameAs(target, actor, position)) return false;
+    if (distanceFloor(position, target.pose.coordinates) <= range) return true;
+    if (!declaration || !(isActiveFood(target) || isActiveWater(target))) return false;
+    senses ??= resourceSenses(state, actor, position, declaration);
+    return senses(target);
+  };
+}
+
 type UnseenJudgement = "believed" | "disbelieved" | undefined;
 
 function judgeUnseen(
@@ -351,7 +369,16 @@ export function unseenFoodJudgement(
   if (target.resource?.kind !== "food") return undefined;
   const position = actorPosition(actor, time);
   if (!sameFrameAs(target, actor, position)) return undefined;
-  if (distanceFloor(position, target.pose.coordinates) <= utility.perceptionRange) return undefined;
+  if (
+    targetPerception(
+      state,
+      actor,
+      position,
+      utility.perceptionRange,
+      policy.resourcePerception,
+    )(target)
+  )
+    return undefined;
   const effective = effectiveCognition(state, actor, time, learned).filter(
     (item) => item.targetObjectId === target.objectId,
   );
@@ -427,9 +454,13 @@ export function scoreUtility(
       );
     return plans.get(target.objectId);
   };
-  const perceivedTarget = (target: WorldEntity): boolean =>
-    sameFrameAs(target, actor, position) &&
-    distanceFloor(position, target.pose.coordinates) <= utility.perceptionRange;
+  const perceivedTarget = targetPerception(
+    state,
+    actor,
+    position,
+    utility.perceptionRange,
+    policy.resourcePerception,
+  );
   const targetEvidence = (target: WorldEntity) =>
     cognition.filter((item) => item.targetObjectId === target.objectId);
 
