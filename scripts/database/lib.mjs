@@ -439,7 +439,7 @@ async function pendingUpgrades(found, stamp) {
     input.push(
       sql,
       Buffer.from(
-        `\n;\nINSERT INTO clockgrove.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
+        `\n;\nINSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
       ),
     );
   }
@@ -508,7 +508,7 @@ export async function applyMigrations(tools, environment, options = {}) {
       ...(recreate ? [`--command=${dropClockgroveSchemas}`] : []),
       ...(upgrade
         ? [
-            "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove.schema_upgrades'))",
+            "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove_release.schema_upgrades'))",
             `--command=DO $$ BEGIN
               IF obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS DISTINCT FROM ${literal(found)} THEN
                 RAISE EXCEPTION 'clockgrove schema changed during deployment';
