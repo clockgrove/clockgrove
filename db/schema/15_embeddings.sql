@@ -83,7 +83,7 @@ BEGIN
   RETURN result;
  END IF;
 
- -- Word buckets are a lexical fixture, not a semantic model.
+ -- Word buckets annotate the lexical fixture without changing its cached order.
  SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
  FROM clockgrove.embedding_routes
  WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
@@ -132,9 +132,9 @@ BEGIN
     AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version
   ) AS matched ON true
   WHERE ordinal IS NOT NULL OR distance IS NOT NULL
-  ORDER BY CASE WHEN expand_search THEN distance END ASC NULLS LAST,
+  ORDER BY CASE WHEN expand_search THEN distance ELSE ordinal END,
            (candidate->>'rank')::integer DESC,(candidate->>'relationship')::integer DESC,
-           distance ASC NULLS LAST,candidate->>'source_kind',candidate->>'source_id',
+           candidate->>'source_kind',candidate->>'source_id',
            (candidate->>'chunk_ordinal')::integer
   LIMIT 20
  )

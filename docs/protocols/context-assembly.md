@@ -262,7 +262,7 @@ Optional `semantic` encodes cosine similarity as round-trippable decimal text.
 Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
 Cosine distance ranks authorized memories and published chunks before each scope's 20-row limit.
 Lexical score breaks ties, then available lexical relationship rank, then identity.
-Admission skips withheld rows. Offline word counts only break lexical ties.
+Admission skips withheld rows. Offline word counts preserve lexical order.
 Missing embeddings preserve lexical ranking. Route failure adds `vector_unavailable` and continues lexically.
 
 Lexical `score` is `ts_rank` in millionths. Relationship sums familiarity and affection toward a
