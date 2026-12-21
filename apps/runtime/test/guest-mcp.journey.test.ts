@@ -7,7 +7,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { guestAct, mountPlayView } from "../../../templates/play-view/index.js";
+import { guestAct, mountPlayView, sceneText } from "../../../templates/play-view/index.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
@@ -482,11 +482,12 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   expect(result?.isError).not.toBe(true);
   expect(buttons).toHaveLength(0);
   const content = result?.content as { text: string }[];
-  expect(JSON.parse(content[0]!.text)).toEqual({
-    ...otherBefore.answer,
-    observation: otherBefore.things.find(({ id }: { id: string }) => id === "cave.lantern")
-      .description,
-  });
+  const answer = JSON.parse(content[0]!.text);
+  const observation = otherBefore.things.find(
+    ({ id }: { id: string }) => id === "cave.lantern",
+  ).description;
+  expect(answer).toEqual({ ...otherBefore.answer, observation });
+  expect(sceneText(answer)).toBe(`${observation}\n${otherBefore.answer.look.description}`);
   expect((await other.look()).value).toEqual(otherBefore);
   await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);

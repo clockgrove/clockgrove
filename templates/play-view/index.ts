@@ -40,6 +40,24 @@ function label(
   }
 }
 
+export function sceneText(answer: {
+  observation?: string;
+  refusal?: { reason: string };
+  sounds?: readonly string[];
+  look: { description: string };
+  outcome: string;
+}) {
+  return [
+    answer.observation,
+    answer.refusal?.reason,
+    ...(answer.sounds ?? []),
+    answer.look.description,
+    answer.outcome === "won" && "You have won.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 type Button = EventTarget & { type: string; textContent: string | null };
 
 export async function mountPlayView<B, A extends Suggestion, R>(

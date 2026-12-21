@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { guestAct, mountPlayView } from "./index.js";
+import { guestAct, mountPlayView, sceneText } from "./index.js";
 
 const scene = document.querySelector<HTMLElement>("#scene")!;
 const choices = document.querySelector<HTMLElement>("#choices")!;
@@ -21,17 +21,8 @@ async function play() {
   let result = await mountPlayView(choices, start, act);
   while (result) {
     const answer = read(result);
-    const won = answer.outcome === "won";
-    scene.textContent = [
-      answer.observation,
-      answer.refusal?.reason,
-      ...answer.sounds,
-      answer.look.description,
-      won && "You have won.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    if (won) return;
+    scene.textContent = sceneText(answer);
+    if (answer.outcome === "won") return;
     const view = read(await client.callTool({ name: "look", arguments: { gameId, token } }));
     result = await mountPlayView(
       choices,
