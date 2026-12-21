@@ -50,8 +50,8 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
 - `runtime.intervention` tracks `runtime_state`’s 20 oldest unresolved reactions
-  with `public_scene` visibility. After opening, new or returning interventions
-  and changes in action, attempts or dead-letter time return scope, `messageId`, `action`.
+  with `public_scene` visibility. After opening, new/returning interventions and changed actions,
+  attempts, overdue deadlines or dead-letter times emit scope, `messageId`, `action`.
   Failed publications suggest `repair-publication`, dead-lettered deliveries
   `replay-message`, pending/leased publications ≥5 minutes past due/lease expiry
   `reconcile-publication`. Recheck `runtime_state` before `runtime_action`, which

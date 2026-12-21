@@ -8,12 +8,13 @@ import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
 
 const id = z.string().min(1).max(1024);
 const scope = z.strictObject({ tenantId: id, worldId: id, timelineId: id, spaceId: id });
+const messageId = z.string().min(1);
 const payload = scope.extend({
-  messageId: id,
+  messageId,
   action: z.enum(["repair-publication", "replay-message", "reconcile-publication"]),
 });
 const reaction = z.object({
-  messageId: z.string().min(1),
+  messageId,
   status: z.enum(["pending", "leased", "failed", "delivered"]),
   attempts: z.int().nonnegative(),
   nextAttemptAt: z.int(),
@@ -79,7 +80,10 @@ export function registerRuntimeEvents(
         const action = intervention(row, observedAt);
         if (!action) continue;
         const data = { ...args, action, messageId: row.messageId };
-        const eventId = sha256Hex(canonicalBytes([data, row.attempts, row.deadLetter?.at ?? null]));
+        // A lease can settle for retry without incrementing attempts.
+        const transitionAt =
+          action === "reconcile-publication" ? row.nextAttemptAt : (row.deadLetter?.at ?? null);
+        const eventId = sha256Hex(canonicalBytes([data, row.attempts, transitionAt]));
         current.push(eventId);
         if (previous && !previous.has(eventId))
           events.push({ eventId, timestamp: new Date(observedAt).toISOString(), data });
