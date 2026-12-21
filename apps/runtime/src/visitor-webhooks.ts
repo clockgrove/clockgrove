@@ -50,7 +50,7 @@ export function visitorWebhooks(
         }
         await leases.put(record);
         current = record;
-        application.waitUntil?.(
+        application.retainWebhookLease?.(
           new Promise<void>((resolve) =>
             setTimeout(resolve, Math.max(0, record.expiresAt - now()) + 1000),
           ).then(async () => {

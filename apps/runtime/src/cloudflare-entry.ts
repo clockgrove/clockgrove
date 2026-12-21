@@ -3497,7 +3497,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           },
         }),
       application: (clientId) => ({
-        waitUntil,
+        retainWebhookLease: waitUntil,
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
