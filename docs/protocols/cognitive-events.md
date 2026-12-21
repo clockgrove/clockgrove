@@ -215,12 +215,14 @@ A reader needs a `private_cognition` ceiling, or participation in a session that
 `clockgrove.actor_memory_candidates(tenant, session, query)` is a turn's search. Its scope
 (`clockgrove.actor_memory_scope`) is the session actor's own rows on the session's timeline and its
 fork ancestry. An ancestor's rows count only up to the actor's head in the child's fork manifest
-(`cognitiveHeads`, [timelines](timelines.md#the-manifest)). A sibling branch is never read. Only a
-belief's latest revision and only `direct` episodes are kept.
+(`cognitiveHeads`, [timelines](timelines.md#the-manifest)). A sibling branch is never read. Only latest
+belief revisions and `direct` episodes are kept.
 
-`clockgrove.actor_memory_matches` applies the scope and the lexeme match in one indexed WHERE clause.
-It reads past RLS and returns event IDs only. The search then reads each match by key under RLS and
-ranks them (`ts_rank`, in millionths), at most 20.
+`clockgrove.actor_memory_matches` applies scope and lexeme match in one indexed WHERE
+clause, past RLS, returning event IDs only. The search reads each by key under RLS, ranking
+them (`ts_rank`, millionths), at most 20. With an embedding route,
+`clockgrove.turn_vector_candidates(…, exact_ids)` adds, under those checks, memories naming an
+`exact_ids` entity and the nearest.
 
 ### Pass failure and timing
 

@@ -276,5 +276,6 @@ provider.
 
 ## Embedding route
 
-`memory.embedding` selects `google/gemini-embedding-001` with `VERCEL_AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.
+`memory.embedding` selects `google/gemini-embedding-001` with `VERCEL_AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Failure falls back lexically (`vector_unavailable`).
 Under `openrouter` it uses OpenRouter's `textEmbeddingModel` and `OPENROUTER_API_KEY`.
+Overflowing memories get one `memory.recall` decision, wake triage's defaults ([context](../../../docs/protocols/context-assembly.md#the-manifest)).

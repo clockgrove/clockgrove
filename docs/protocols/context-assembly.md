@@ -19,8 +19,8 @@ Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
-Use literal paths and skill names matching `[a-z0-9-]{1,64}`. Unlisted paths, including `./policy.md`,
-`Policy.md` and `skills/Snack/SKILL.md`, receive `document_path_invalid`.
+Paths are literal; skill names match `[a-z0-9-]{1,64}`. Other paths, such as `./policy.md` or
+`Policy.md`, receive `document_path_invalid`.
 
 ### Change sets
 
@@ -51,8 +51,6 @@ The `SECURITY DEFINER` guard `guard_actor_document_version` enforces these rules
 | A version follows its document's head; an archived document never changes | `CG024` |
 | An actor holds at most 256 documents | `CG022` |
 
-Models cannot write protected/governed documents except their validated skills.
-
 ### Operator mute
 
 `POST /v1/runtime/actor-mute` takes version 1, the flat authorized scope, `actorId`, `sessionId` (a
@@ -64,10 +62,9 @@ conversation of that actor, or `null` for the whole actor) and `muted`.
   change. Unmuting what was never muted answers `muted: false`, `version: 0`.
 - **Not found:** an actor with no conversation session in the timeline, or a session not the
   actor's, answers `404 conversation_not_found`.
-- **Limits:** not held to the inspector rate limit. Each change is appended to `actor_mute_changes`
-  in its transaction. That log allows 300 changes per principal per hour (`429
-  inspection_rate_limited` beyond) and keeps 90 days. A refused request is audited in
-  `inspector_accesses` as `actor-mute`.
+- **Limits:** no inspector rate limit. Each change appends to `actor_mute_changes` in its
+  transaction; that log allows 300 changes per principal per hour (`429 inspection_rate_limited`
+  beyond) and keeps 90 days. Refusals are audited in `inspector_accesses` as `actor-mute`.
 
 Each start checks committed `actor_mutes` transactionally through `clockgrove.actor_muted`:
 
@@ -90,18 +87,16 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
 - **Initial goals.** Before play, an independently authorized operator posts flat scope,
   `actorId` and `initialize: "pack-goals"` to the same route. On the active live timeline,
   setup creates governed `goals.md` from the installed actor’s `initialGoals` in its declared
-  space. Missing declarations return `document_not_found`. Ordinary creates and setup compete
-  for one version. A create that loses or finds an existing goal receives `document_exists`. Setup retries
-  return the original version-one receipt even after editing or archiving, or the recorded
-  refusal while retained.
+  space; missing declarations return `document_not_found`. Setup and ordinary creates compete for
+  version one; a create that loses or finds a goal receives `document_exists`. Setup retries return
+  the original receipt even after editing or archiving, or the recorded refusal while retained.
   The reserved change-set ID is `pack-goals:` plus SHA-256 of the UTF-8 JSON array
-  `[tenantId, worldId, timelineId, actorId]`. URL-namespace UUIDv5 of
-  `urn:clockgrove:<changeSetId>` reproduces citations in fresh copies of that world and timeline.
+  `[tenantId, worldId, timelineId, actorId]`; URL-namespace UUIDv5 of
+  `urn:clockgrove:<changeSetId>` reproduces citations in fresh copies.
   Other creates use UUIDs. Fixtures may initialize actors before sessions.
-- **Model:** the turn's model may return one document proposal (a path and content). The store
-  creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
-  a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail
-  the turn. The scripted fixture (`scriptedConversationReply`) proposes when the text's first line is
+- **Model:** the turn's model may return one document proposal, a path and content. The store
+  applies it in the turn's transaction as change set `<runId>:documents`, recording a `validation`
+  step (`succeeded`, or `failed` with the refusal code); a refusal does not fail the turn. The scripted fixture (`scriptedConversationReply`) proposes when the text's first line is
   `fixture:propose <path>` (`+<n>` after the path appends `n` dots); no production path parses message text into a proposal.
 - **`document.write`:** the model can also call this capability
   ([capabilities](capabilities.md#self-capabilities)) with `path` and `content`. Its grant, call
@@ -123,14 +118,14 @@ through the change set above, only once `skillRefusal` (`@clockgrove/application
 Size/version limits apply. Refusal writes nothing, fails `validation` and completes the turn.
 Only operators archive skills (`runtime:actor-govern`); assembly excludes them `document_archived`.
 
-An adopted skill can include a bounded [compiled policy](learning.md) that reads recorded inputs and
-returns a typed action proposal or sends the situation back to cognition.
+An adopted skill can include a bounded [compiled policy](learning.md): from recorded inputs it
+returns a typed action proposal or defers to cognition.
 
 Outside the manifest, the next prompt carries:
 
 - `UNTRUSTED SELF CAPABILITY RESULTS`: its newest recorded self capability results;
 - `UNTRUSTED STANDING CONFIGURATIONS`: its own subscriptions and intentions, with IDs, from its
-  activation policy. A failed read fails the step, so the section is never silently missing;
+  activation policy; a failed read fails the step;
 - `You perceive:`: the active entities of the actor's own space, within the member's authorized
   scene (the `space-contents` rule of [perception](../../packages/kernel/docs/perception.md)).
 
@@ -164,19 +159,18 @@ Before opening a run, each attempt assembles participant-authorized context.
      that session's own summary. Other sessions' summaries leave no candidate or exclusion entry.
    - History: the session's newest messages at or before its input revision, up to the world's
      history window. The turn's input is a candidate too.
-   - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
-     the session actor, timeline and fork ancestry
+   - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme or
+     [its meaning](#the-manifest), scoped to the session actor, timeline and fork ancestry
      ([search projection](cognitive-events.md#the-search-projection)).
-   - The search runs in a savepoint under the runtime's statement bound
-     (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s), shared with step 4's read. Any failure or
-     cancellation (`57014`) records one excluded entry: `source: "retrieval"`,
-     `sourceId: "actor_memory"`, `version: 0`, rule `retrieval_unavailable`. The turn goes on without
-     memories.
+   - The search runs in a savepoint under the runtime's 10 s statement bound
+     (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), shared with step 4's read. A failure or
+     cancellation (`57014`) records one excluded `retrieval` entry, `sourceId: "actor_memory"`,
+     `version: 0`, rule `retrieval_unavailable`; the turn goes on without memories.
 2. **Authorization, before any text is read.** An archived visible document records
    `document_archived`; its text is never read.
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
-   budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
-   prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
+   budgeting, recorded `disclosure_withheld` with the matching `policyRule` ID; the prompt omits
+   their text. A source over [the budget](#the-budget) is excluded `token_budget`.
 4. **Read.** Only admitted text: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
@@ -195,9 +189,9 @@ manifestHash, protected, governed, untrusted }`. Each part is `{ source, version
 Disclosure policies' `withheld` counts omit memory identities.
 
 Prompts with documents, memories or a positive withholding count use the `private_cognition`
-artifact class. The runtime extends the participant's ceiling for that write alone. The
-[run inspector](runs.md#inspector-api) requires both `conversation` and `private_cognition` to read
-the prompt. Other prompts use `conversation`.
+artifact class, the participant's ceiling extended for that write alone; the
+[run inspector](runs.md#inspector-api) needs `conversation` and `private_cognition` to read them.
+Other prompts use `conversation`.
 
 ### The budget
 
@@ -243,9 +237,10 @@ One immutable `context_manifests` row per run, written in the run's opening tran
 
 - `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 384,
-  `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input, 20 candidates each for actor, space and world, two empty-scope markers, and one vector-availability marker.
+- `entries`, in candidate order. A database CHECK allows at most 386,
+  `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, 64 messages (the
+  largest window), the input, Personality, 20 memories each for actor, space and world, and four
+  markers (two empty-scope, vector, recall).
   `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
 
 Entry fields:
@@ -264,9 +259,15 @@ Entry fields:
 
 Optional `semantic` encodes cosine similarity as round-trippable decimal text.
 Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
-Semantic follows lexical and relationship rank.
-Missing embeddings preserve lexical ranking. An unavailable embedding route retains
-lexical results and adds a retrieval entry with rule `vector_unavailable`; the turn completes.
+Missing embeddings keep lexical ranking; a missing or failed route keeps lexical results and adds
+a `retrieval` entry, rule `vector_unavailable`.
+
+With an embedding route, memories are recalled by meaning: exact entity matches (an input word
+naming an object ID or visitor-policy name), then the nearest, then lexical matches. If the rest
+overflow the budget, one `memory.recall` decision picks among keys `m1`…`mN`; the others record
+`recall_not_chosen`, and a `retrieval` marker `recall_decided` cites the call ID. A failed call,
+spent budget, no decider or off-menu key records `recall_decision_unavailable`
+(`sourceId: "recall"`) and admits lexically. Replay calls no model.
 
 Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
 toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
@@ -276,21 +277,20 @@ Indexed hashes and ranks can reveal cognition by enumeration. Manifest access re
 the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_search_reader`).
 An `operator_evidence` inspector lacking access gets `404 manifest_not_found`.
 
-`manifestHash` hashes `canonicalBytes` (`@clockgrove/kernel`) of session, input message, input revision,
-recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECISION_RULES` in order:
-`shares` (reserved budgets), then `whole_budget` (every document against the full budget).
-Return the first matching hash, or the `shares` hash if neither matches.
+`manifestHash` is the SHA-256 of `canonicalBytes` (`@clockgrove/kernel`) of session, input message,
+input revision, recorded `tokenBudget` and entries. Reassembly tries `CONTEXT_DECISION_RULES` in
+order, `shares` (reserved budgets) then `whole_budget` (every document against the full budget),
+returning the first matching hash, else the `shares` hash.
 
 `POST /v1/runtime/context/inspect` accepts `runId` or `sessionId` with `turn`.
 
 - **Authority:** `runtime:world-inspect` and `operator_evidence`. Branch reads require committed
   branch membership. Timeline-scoped reads share the inspector rate limit and
   `context-manifest` audit.
-- **Answer:** `{ manifest, reassembledHash }`. Only participants with `conversation` receive a
-  reassembly hash. Otherwise `null`.
-- **Reassembly:** Reuse recorded metadata, document versions, input and messages through its
-  revision. Read cited memories by kind, ID and revision under RLS. Verify hashes and estimates
-  without rerunning search. Matching manifest and reassembly hashes confirm replay.
+- **Answer:** `{ manifest, reassembledHash }`, the hash `null` without `conversation`.
+- **Reassembly:** reuses recorded metadata, document versions, input and messages through its
+  revision, and reads cited memories by kind, ID and revision under RLS, verifying hashes and
+  estimates without rerunning search. Matching hashes confirm replay.
 - **Errors:** `404 manifest_not_found`. Missing `ARTIFACT_KEYRING` returns `503 inspector_unavailable`
   for document and context routes.
 
@@ -327,16 +327,16 @@ Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
-Authorize before lexical ranking: session, actor-private, relationship/group, current authority
+Authorize before ranking: session, actor-private, relationship/group, current authority
 space and ancestors, neighbourhood, world. Current space is a partition root; scene regions grant
 no membership. Deferred relationship/neighbourhood writers yield `scope_empty` with context
 candidates. Bare inputs omit `scope_empty`.
 
 Ingested chunks cite `source`, request ID, index version and `chunkOrdinal`. Space/world candidates
 require canonical publication targets, live exact-space membership admitting privacy, and the
-participant's runtime ceiling. Credential/operator evidence is excluded. Each scope ranks at most
-20 matches. Admission and keyed reassembly verify indexed text hash/length. Source text is untrusted;
-prompts containing it use private cognition storage.
+participant's runtime ceiling. Credential/operator evidence is excluded. Admission and keyed
+reassembly verify indexed text hash/length. Source text is untrusted; prompts containing it use
+private cognition storage.
 
 Actor `retrievalScopes` may select `session`, `actor`, `relationship`, `space`, `neighbourhood`,
 `world`. Omission retains all; an empty list excludes memories/chunks. Removed scopes skip ranking,
@@ -346,14 +346,14 @@ Denied relationship/neighbourhood scopes record `scope_policy`, including bare i
 Policy grants no membership, privacy category or private-record access.
 
 World system caches by actor, scope and query hash for ten minutes. READ COMMITTED writes evict
-transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`.
-Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
+transactionally; REPEATABLE READ/SERIALIZABLE writes fail with `25000`. Read-only or fixed-snapshot
+reads bypass the cache. Reads reauthorize before reuse.
 
-The additive `retrievePage` port accepts a 1–60 limit, caller-owned 32-byte key and optional cursor.
-Opaque jose cursors use HS256 signatures
-inside A256GCM encryption, binding tenant, session, query, policy, limit and index-format version.
-They capture at most three scopes' twenty candidates without retaining server-side cursor rows.
-Resume preserves order across unrelated writes, reauthorizes exact versions, and drops missing,
-retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.
+The `retrievePage` port takes a 1–60 limit, a caller-owned 32-byte key and an optional cursor: an
+opaque jose HS256-signed, A256GCM-encrypted token binding tenant, session, query, policy, limit and
+index-format version, holding at most three scopes' twenty candidates and no server-side rows.
+Resume keeps order across unrelated writes, reauthorizes exact versions and drops missing, retired
+or hash-changed sources without reranking. `indexVersion` survives reassembly. Invalid cursors
+return `unavailable`.
 
 [Personality](conversation-fibers.md#personality-in-talk)

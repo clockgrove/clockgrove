@@ -31,8 +31,9 @@ With `--hnsw`, the session participant populates a temporary index using the
 ordinary candidate authorization function and the projection's full lookup key,
 including origin timeline, revision, chunk ordinal and source hash. Two sibling
 branches independently revise the same inherited belief at the same revision.
-Only the caller's branch enters the comparison. A query without matches and a
-nonparticipant return no candidates in either mode. EXPLAIN verifies the
+Only the caller's branch enters the comparison. A nonparticipant gets no
+candidates in either mode; a query without lexical matches still gets its
+nearest authorized candidates on the vector path. EXPLAIN verifies the
 approximate query uses HNSW. Its recall compares full item keys (kind, ID,
 revision, chunk ordinal, source hash) with an exact cosine sort of those same
 authorized rows. All temporary indexes roll back. The small corpus supplies
