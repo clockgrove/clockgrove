@@ -228,7 +228,13 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
 
       if (configured === "recorded") {
         let turn = 0;
-        const recall = async (text: string, id: string | undefined, calls: number, embeds = 1) => {
+        const recall = async (
+          text: string,
+          id: string | undefined,
+          calls: number,
+          embeds = 1,
+          marker = "memory_selection",
+        ) => {
           const session = await open(WITNESS);
           const before = [gatewayCalls, decisions];
           await ask(session, `recall-${++turn}`, text);
@@ -245,7 +251,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
               result.entries.map((e) => [e.sourceId, e.rule, e.tokens, e.rank?.semantic]),
             ]),
           ).toEqual(id ? [id] : []);
-          return result.entries.find((e) => e.sourceId === "memory_selection")?.rule;
+          return result.entries.find((e) => e.sourceId === marker)?.rule;
         };
         await seedEpisode(owner, "resource.offered");
         recorded = 0;
@@ -266,6 +272,10 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
         expect(await recall("beacon.larder", "episode-a", 0, 0)).toBeUndefined();
         expect(await recall("Larder", "episode-a", 0, 0)).toBeUndefined();
+        // A maximum-size ASCII message spends 256 of 512 tokens. Neither episode fits.
+        expect(await recall(question.padEnd(1024, "?"), undefined, 0, 1, "vector")).toBe(
+          "vector_unavailable",
+        );
         return;
       }
 
