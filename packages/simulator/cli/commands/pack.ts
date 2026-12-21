@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstatSync, readFileSync, renameSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildWorldPack,
@@ -49,9 +50,11 @@ function recordedFiles(
 
 /**
  * Replaces the pack's `manifest.json` with `manifest`, all or nothing, and only while it still holds
- * the bytes the build read and is a file of its own. The replacement is written beside it and
- * renamed into place, so a failed write leaves the author's manifest as it was. Returns why it
- * refused, or null once the manifest is replaced.
+ * the bytes the build read and is a file of its own. The replacement is first written to a temp
+ * file beside it; then a synchronous re-read and byte compare and a synchronous rename commit it
+ * with no `await` between them, so a failed write leaves the author's manifest as it was and an
+ * edit saved during the build is refused, never overwritten. The temp file is always removed.
+ * Returns why it refused, or null once the manifest is replaced.
  */
 async function replaceManifest(
   directory: string,
@@ -59,17 +62,19 @@ async function replaceManifest(
   manifest: Uint8Array,
 ): Promise<string | null> {
   const path = join(directory, "manifest.json");
-  if ((await lstat(path)).isSymbolicLink()) return "the pack manifest is a symbolic link";
-  if (Buffer.compare(await readFile(path), read) !== 0)
-    return "the pack manifest changed during the build";
   const staged = join(directory, `.manifest.json.${randomBytes(8).toString("hex")}.tmp`);
   try {
     await writeFile(staged, manifest, { flag: "wx" });
-    await rename(staged, path);
+    // From here to the rename nothing awaits: the check and the commit run with no gap in which
+    // this process yields, so an edit saved before the check is seen and refused.
+    if (lstatSync(path).isSymbolicLink()) return "the pack manifest is a symbolic link";
+    if (Buffer.compare(readFileSync(path), read) !== 0)
+      return "the pack manifest changed during the build";
+    renameSync(staged, path);
+    return null;
   } finally {
     await rm(staged, { force: true });
   }
-  return null;
 }
 
 /**
