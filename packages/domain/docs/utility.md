@@ -6,6 +6,7 @@
 | --- | --- |
 | `scorer`, `scorerVersion` | `"clockgrove.routine-utility"`, `1` |
 | `thirstWeight`, `expectationWeight`, `travelWeight` | integer basis points, 0 to 10000 |
+| `scaleExpectationByNeed` (optional) | boolean, defaults to false. When true, scale the expectation term by the actor’s need for the seek target. |
 | `unitsPerSecond` | positive fixed-point bigint |
 | `perceptionRange` | nonnegative fixed-point bigint |
 | `biteQuantity` | positive safe integer |

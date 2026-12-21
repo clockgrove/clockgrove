@@ -8,6 +8,7 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | --- | --- |
 | `schemaVersion`, `scorer`, `scorerVersion` | `1`, `"clockgrove.routine-utility"`, `1` |
 | `thirstWeight`, `expectationWeight`, `travelWeight` | basis points, 0 to 10000 |
+| `scaleExpectationByNeed` | optional boolean, defaults to false |
 | `unitsPerSecond` | positive fixed-point bigint |
 | `perceptionRange` | non-negative fixed-point bigint |
 | `biteQuantity` | positive safe integer |
@@ -92,6 +93,11 @@ where `need` is:
 - food: `hunger*hungerWeight*freshness/10000`;
 - water: `thirst*thirstWeight`;
 - shelter: `(wetness+rain)*protection*shelterWeight/10000`.
+
+When `scaleExpectationByNeed` is true, replace only `expectation*expectationWeight` with
+`floor(expectation*expectationWeight*needBps/10000)`. Use `hunger` for food, `thirst` for water
+and `min(10000, wetness + rain)` for shelter as `needBps`. These are the raw needs before
+weights, freshness, protection or urgency. The recorded `expectation` feature stays unchanged.
 
 Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.

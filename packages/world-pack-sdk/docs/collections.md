@@ -241,6 +241,18 @@ positive quantity. It journals the trip atomically. Omit the list for a tight wo
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges) and
 [kernel containment](../../kernel/docs/containment.md#finite-boundary-trips).
 
+### Routine utility
+
+For `clockgrove.routine-utility`, set `"scaleExpectationByNeed": true` in `policy.utility` to
+make a belief count in proportion to the actor's need for each seek target. The expectation term
+becomes `floor(expectation * expectationWeight * needBps / 10000)`. Use the actor's hunger for
+food, thirst for water and `min(10000, wetness + rainIntensity)` for shelter, before any weights
+or target quality adjustments. A dry actor in clear weather gets no shelter bonus from a
+`shelters` belief. At 5000 basis points of need the bonus halves, rounded down, and at 10000
+it counts in full. Omit the option or set it to `false` to always use
+`expectation * expectationWeight`. All other [score terms](../../kernel/docs/utility-decisions.md)
+stay the same.
+
 ### Routine repertoire
 
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
