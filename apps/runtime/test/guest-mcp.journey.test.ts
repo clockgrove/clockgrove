@@ -55,6 +55,18 @@ beforeAll(async () => {
       item.id === "beacon.hammer" ? { ...item, discoverBy: "touch", light: true } : item,
     ),
     game: {
+      hints: {
+        policy: "authored",
+        cost: 1,
+        points: [
+          {
+            point: "felt",
+            nudge: "Try another sense.",
+            pointer: "What can you feel?",
+            answer: "Touch.",
+          },
+        ],
+      },
       points: [
         { id: "felt", when: { kind: "sensed", sense: "touch" } },
         { id: "hammer", when: { kind: "pickup", objectId: "beacon.hammer" } },
@@ -221,9 +233,14 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
+      "hint",
       "look",
-      ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
+      "recap",
+      ...["go", "join", "look", "open", "retry", "say", "wait", "whisper"].map(
+        (tool) => `shared_${tool}`,
+      ),
       "start_game",
+      "why",
     ]);
     expect(player.started).toMatchObject({
       opening: "You wake in a dark cave.",
@@ -383,6 +400,68 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);
+
+it("explains only perceived cave events and previews escalating hints without writing a turn", async () => {
+  const world = await start("read-cave", true, undefined, sealedCave);
+  const cave = await guest(world, "2026-07-28");
+  const session = { gameId: cave.gameId, token: cave.token };
+  const record = async (world: World, player: Guest, path = "journal") => {
+    const response = await world.dispatchFetch(
+      `${ORIGIN}/v1/private-games/${player.gameId}/${path}`,
+      { headers: { authorization: `Bearer ${player.token}` } },
+    );
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const talk = { kind: "talk", characterId: "cave.hermit" };
+  await cave.act(talk);
+  expect(await record(world, cave, "why?decisions=2")).toMatchObject({
+    explanations: expect.arrayContaining([
+      "cave.tinker walked to cave.seep, the next stop on his patrol.",
+    ]),
+  });
+  const before = await record(world, cave);
+  const why = (await cave.call("why", { ...session, event: 3 })).value;
+  const recap = (await cave.call("recap", session)).value;
+  const action = { position: 2, kind: "action", action: talk };
+  const heard = {
+    position: 3,
+    kind: "perception",
+    cause: 2,
+    perception: { kind: "speech", speaker: { id: "cave.hermit" } },
+  };
+  expect(why.chain).toMatchObject([heard, action]);
+  expect(recap).toMatchObject({
+    place: (await cave.look()).value.place,
+    carried: [],
+    score: 0,
+    goals: [{ kind: "deposit", count: 1 }],
+    answers: [{ position: 1 }, { ...action, turn: 1 }, heard],
+  });
+  expect(JSON.stringify([why, recap])).not.toMatch(/tinker|cave[.]seep|singing stone/i);
+  expect(await record(world, cave)).toEqual(before);
+  const darkWorld = await start("read-dark");
+  const dark = await guest(darkWorld, "2025-11-25");
+  const game = { gameId: dark.gameId, token: dark.token };
+  await dark.act({ kind: "move", exit: "north" });
+  const original = await record(darkWorld, dark);
+  expect((await dark.call("why", { ...game, topic: "refusal" })).value).toEqual({
+    refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+  });
+  for (const [level, text] of [
+    ["nudge", "Try another sense."],
+    ["pointer", "What can you feel?"],
+    ["answer", "Touch."],
+  ])
+    expect((await dark.call("hint", { ...game, level })).value).toEqual({ hint: { level, text } });
+  expect(await record(darkWorld, dark)).toEqual(original);
+  expect((await dark.look()).value.answer).toMatchObject({ turn: 0, score: 0 });
+  await dark.act({ kind: "touch" });
+  expect((await dark.call("why", { ...game, topic: "score" })).value.points).toMatchObject([
+    { cause: 2, chain: [{ position: 2, action: { kind: "touch" } }] },
+  ]);
+  await Promise.all([cave.client.close(), dark.client.close()]);
+});
 
 it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
   const world = await start("sealed", true, undefined, sealedCave);
