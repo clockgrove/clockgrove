@@ -28,6 +28,7 @@ export const USAGE_SOURCES = [
   "moderation_shadow",
   "offer_presentation",
   "actor_reply_shadow",
+  "scene_reference",
 ] as const;
 export type UsageSource = (typeof USAGE_SOURCES)[number];
 

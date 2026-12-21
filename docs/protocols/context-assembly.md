@@ -135,9 +135,9 @@ Outside the manifest, the next prompt carries:
   scene (the `space-contents` rule of [perception](../../packages/kernel/docs/perception.md)).
 
 The actor's space supplies its range; runtime worlds declare no modality ranges. Non-entity actors
-perceive the whole scene. Named entities (case-insensitive ID/label) precede nearest same-frame
-entities, then other frames; object IDs break ties. The digest lists at most 24 entities/8 KiB
-and counts the rest.
+perceive everything. Whole-word ID/label matches lead. If the 24-entity/8 KiB digest cuts
+some, none matching, one metered `scene.reference` decision per turn, stored on its fiber, picks
+one next; nearest, then IDs follow.
 
 ### Reading a document
 

@@ -494,6 +494,25 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       ]),
     ),
   },
+  // Issue 1754: 18 empty nooks (as the soak's) west of the porch, each nearer the keeper than the
+  // cedar and further than the sky, the nth further than the (n-1)th, so the cedar is the first
+  // entity of the keeper's 33 the 24-entity scene digest omits.
+  "fixture/reference+crowded": {
+    base: "fixture/reference",
+    expectedSeedProjectionHash: "bc1c23b288256f5e30e663b460d8c12d7dfd350ec3791c4b0758738ecf1c4636",
+    extraActors: Array.from({ length: 18 }, (_, index) => ({
+      archetype: { id: "fixture.hollow-kind", version: 1 },
+      capabilities: [],
+      id: `crowd.nook-${String(index + 1).padStart(2, "0")}`,
+      overrides: [{ type: "clockgrove.shelter", version: 1, state: { rainProtection: 0 } }],
+      traits: [],
+      placement: {
+        space: { id: "fixture.neighborhood", version: 1 },
+        coordinates: [4000n, 8000n + 400n * BigInt(index)],
+      },
+    })),
+    rewrites: {},
+  },
   "fixture/reference+north-star": {
     base: "fixture/reference",
     rewrites: {

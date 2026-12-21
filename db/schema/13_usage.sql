@@ -93,7 +93,8 @@ DECLARE
   reservation bigint;
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
-     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow')
+     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
+       'scene_reference')
      OR (src <> 'run_step' AND cat <> 'model_call')
      OR NOT clockgrove.runtime_can_access(t, 'conversation')
      OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
@@ -731,7 +732,7 @@ CREATE TABLE clockgrove.usage_events (
     CONSTRAINT usage_events_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
     CONSTRAINT usage_events_quantities_check CHECK ((jsonb_typeof(quantities) = 'object'::text)),
     CONSTRAINT usage_events_resource_check CHECK (((octet_length(resource) >= 1) AND (octet_length(resource) <= 4096))),
-    CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text]))),
+    CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text, 'scene_reference'::text]))),
     CONSTRAINT usage_events_status_check CHECK ((status ~ '^[a-z_]{1,64}$'::text))
 );
 
@@ -757,7 +758,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;
