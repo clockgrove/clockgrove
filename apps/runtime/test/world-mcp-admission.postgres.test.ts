@@ -116,7 +116,8 @@ fixtureIt(
       expect((await raw(catalog, "outsider-session-token")).status).toBe(200);
       expect(await counters()).toBe("60|120");
       await owner.sql(
-        `INSERT INTO clockgrove_management.identity_links VALUES ('${TEST_ISSUER}', 'guest-subject', 'identity-runtime-guest', 'guest:admission', NULL)`,
+        `INSERT INTO clockgrove_management.principals (principal_id) VALUES ('guest:admission');
+         INSERT INTO clockgrove_management.identity_links VALUES ('${TEST_ISSUER}', 'guest-subject', 'identity-runtime-guest', 'guest:admission', NULL)`,
       );
       const feed = new EventsClientExtension();
       const guest = new Client(
