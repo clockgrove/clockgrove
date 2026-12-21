@@ -1,4 +1,5 @@
 {
+  "clockgrove_schema.upgrades": "bounded: one row for the baseline a database was created from and one per schema upgrade applied since, kept for the life of the database as its schema version history (issue 1748)",
   "sqlite.games": "Private game state including journal and refusal (issue 1537): delete on the next private-game access, or hosted at the store's Durable Object alarm (issue 1691), once 14 days for a guest or 365 days for a signed-in player have elapsed since the player's last read or action, initially creation.",
   "sqlite.read_audit": "Private game reads and denied player ledger reads (issue 1538): retain the viewer digest, optional game ID, operation, decision and timestamp across game expiry until the operator removes the world's private game directory.",
   "sqlite.game_calls": "Private game calls and their model inputs (issues 1539 and 1639) cascade on deletion of sqlite.games at the next private-game access or hosted store alarm after 14 days of guest inactivity or 365 days of signed-in player inactivity. Inspection does not refresh the timer.",

@@ -13,6 +13,7 @@
     "goldens:regenerate": "node scripts/regenerate-goldens.mjs",
     "format": "biome check --write .",
     "db:migrate": "node scripts/database/migrate.mjs",
+    "db:release-schema": "node scripts/database/release-schema.mjs",
     "db:verify": "node scripts/database/verify.mjs",
     "test": "turbo run test --cache-dir=.turbo/cache --concurrency=25%",
     "test:soak": "node packages/testkit/src/soak/suite.mjs",
