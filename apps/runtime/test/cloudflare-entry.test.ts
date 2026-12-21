@@ -280,6 +280,41 @@ it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
   }
 });
 
+it("charges ordinary guest bearer requests to the verified guest subject", async () => {
+  const issuer = "urn:clockgrove:private-games";
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(issuer)
+    .sign(randomBytes(32));
+  const limit = vi.fn(async () => ({ success: false }));
+  const env = {
+    RUNTIME_ORIGIN: "https://world.test",
+    REQUEST_LIMIT: { limit },
+    PRIVATE_GAMES: {
+      fetch: async () =>
+        Response.json({
+          issuer,
+          subject: "visitor",
+          audience: ["world"],
+          issuedAt: 1,
+          expiresAt: 2,
+          scope: { tenantId: "tenant", worldId: "world", timelineId: "timeline", spaceId: "space" },
+        }),
+    },
+  } as unknown as native.RuntimeEnvironment;
+  const response = await native.default.fetch(
+    new Request("https://world.test/v1/runtime/commands", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    env,
+  );
+  expect(response.status).toBe(429);
+  expect(limit).toHaveBeenCalledWith({
+    key: "https://world.test sub:urn:clockgrove:private-games visitor",
+  });
+});
+
 it("admits guests only over the guest admission role's own connection", () => {
   const env = {
     ...identityEnvironment("staging"),

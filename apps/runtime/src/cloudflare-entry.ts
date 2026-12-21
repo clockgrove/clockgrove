@@ -2008,10 +2008,7 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
         headers: { authorization: `Bearer ${token}` },
       }),
       env,
-      (credential) =>
-        composeTrustedIssuers(env, async () => undefined, { guest: guestIssuer(env) }).verifyToken(
-          credential,
-        ),
+      verifyCaller(env, guestIssuer(env)),
     );
     return refused === undefined ? undefined : { status: 429, error: "rate_limited" };
   };
@@ -3500,9 +3497,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
  * does (signature, issuer, audience, expiry), with no identity link needed to count it.
  */
 const verifyCaller =
-  (env: RuntimeEnvironment): CallerVerifier =>
+  (env: RuntimeEnvironment, guest?: TrustedIssuerPort): CallerVerifier =>
   (credential) =>
-    composeTrustedIssuers(env, async () => undefined).verifyToken(credential);
+    composeTrustedIssuers(env, async () => undefined, { guest }).verifyToken(credential);
 
 /** A scene upgrade's caller check: its connection ticket, signed with the runtime's own secret. */
 const verifyTicketCaller =
@@ -3544,8 +3541,12 @@ export default {
         refusePlainHttp(request, env) ??
         withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
           const today = async (inner: Request) =>
-            (await admitRequest(inner, env, verifyCaller(env), verifyTicketCaller(env))) ??
-            runtimeFetch(inner, env);
+            (await admitRequest(
+              inner,
+              env,
+              verifyCaller(env, guestIssuer(env)),
+              verifyTicketCaller(env),
+            )) ?? runtimeFetch(inner, env);
           if (!guestMcp) return today(request);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is

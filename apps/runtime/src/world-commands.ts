@@ -562,9 +562,9 @@ export class PostgreSqlCommandOwner {
             state.coveredHeadSequence,
             view.spaceId,
           );
-    // The same decision a move makes, so a guest is offered only the ways it may take now.
+    // Darkness hides destinations, but a lit or remembered passage may still be usable.
     const enterable = guest
-      ? view.exits
+      ? (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
           .filter(
             ({ name }) =>
               decideVisitorAction(
