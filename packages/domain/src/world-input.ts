@@ -932,9 +932,11 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "thirstReliefPerUnit",
     ],
     path,
-    ["ambiguity", "decisionPoints", "repertoire", "familySafety"],
+    ["ambiguity", "decisionPoints", "repertoire", "familySafety", "scaleExpectationByNeed"],
   );
   version(raw, path);
+  if (raw.scaleExpectationByNeed !== undefined && typeof raw.scaleExpectationByNeed !== "boolean")
+    fail(`${path}.scaleExpectationByNeed`, "expected a boolean");
   if (raw.scorer !== "clockgrove.routine-utility") fail(`${path}.scorer`, "unsupported scorer");
   if (raw.scorerVersion !== 1) fail(`${path}.scorerVersion`, "unsupported scorer version");
   return {
@@ -943,6 +945,9 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     scorerVersion: 1,
     thirstWeight: integer(raw.thirstWeight, `${path}.thirstWeight`),
     expectationWeight: integer(raw.expectationWeight, `${path}.expectationWeight`),
+    ...(raw.scaleExpectationByNeed === undefined
+      ? {}
+      : { scaleExpectationByNeed: raw.scaleExpectationByNeed }),
     travelWeight: integer(raw.travelWeight, `${path}.travelWeight`),
     unitsPerSecond: decimal(raw.unitsPerSecond, `${path}.unitsPerSecond`),
     perceptionRange: decimal(raw.perceptionRange, `${path}.perceptionRange`),

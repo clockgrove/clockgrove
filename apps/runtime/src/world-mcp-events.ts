@@ -1,0 +1,83 @@
+import type { BrowserScope } from "@clockgrove/contracts";
+import { fromJsonSchema } from "@modelcontextprotocol/server";
+import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import type { JournalPage } from "./journal-inspector.js";
+import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+
+function fields<T>(...keys: (keyof T & string)[]) {
+  return fromJsonSchema<T>({
+    type: "object",
+    properties: Object.fromEntries(
+      keys.map((key) => [key, { type: "string" as const, minLength: 1 }]),
+    ),
+    required: keys,
+    additionalProperties: false,
+  });
+}
+
+// PostgreSqlObjectHistoryReader.read scans 100 partition positions, including hidden rows.
+const journalWindow = 100n;
+const scopeFields = ["tenantId", "worldId", "timelineId", "spaceId"] as const;
+const journalFilter = fields<BrowserScope & { kind: string }>(...scopeFields, "kind");
+const journalReference = fields<BrowserScope & { eventId: string; commandId: string }>(
+  ...scopeFields,
+  "eventId",
+  "commandId",
+);
+
+export function worldMcpEvents(
+  application: WorldMcpReadApplication,
+  credential: string,
+): EventsExtension {
+  // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
+  const extension = new EventsExtension({ checkIntervalMs: 15_000 });
+  extension.registerEvent("world.journal", {
+    description:
+      "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
+    inputSchema: journalFilter,
+    payloadSchema: journalReference,
+    delivery: { poll: false, webhook: false },
+    // The SDK awaits the first check before acknowledging a new or resumed stream.
+    async check(_ctx, { kind, ...scope }, cursor) {
+      if (cursor !== null && !/^(0|[1-9][0-9]{0,18})$/u.test(cursor))
+        throw new EventsError("invalidParams", "Invalid journal cursor");
+      const after = cursor === null ? null : BigInt(cursor);
+      const end = after === null ? null : after + journalWindow;
+      const result = await readWorldMcpTool(
+        application,
+        {
+          name: "world_journal",
+          arguments: {
+            schemaVersion: 1,
+            ...scope,
+            // The inspector clamps this exclusive bound to head + 1.
+            ...(end === null || end + 1n >= 10n ** 19n ? {} : { beforeSequence: String(end + 1n) }),
+          },
+        },
+        credential,
+      );
+      if (!result.ok)
+        throw new EventsError(
+          result.status === 429 ? "resourceExhausted" : "forbidden",
+          result.code,
+        );
+      const page = result.value as JournalPage;
+      const head = BigInt(page.journalHead);
+      if (after === null) return { events: [], cursor: page.journalHead };
+      if (after > head) throw new EventsError("invalidParams", "Invalid journal cursor");
+      const events = page.events
+        .filter((event) => event.type === kind && BigInt(event.partitionSequence) > after)
+        .reverse()
+        .map(({ eventId, commandId, recordedAt }) => ({
+          eventId,
+          timestamp: recordedAt,
+          data: { ...scope, eventId, commandId },
+        }));
+      return {
+        events,
+        cursor: end !== null && end < head ? String(end) : page.journalHead,
+      };
+    },
+  });
+  return extension;
+}

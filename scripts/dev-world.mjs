@@ -16,6 +16,7 @@
 // same; only a SIGKILL of the child itself leaves its database directory behind.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -27,7 +28,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
-                     [--grant-player-move-object]
+                     [--grant-player-move-object] [--referee-script <file>]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
@@ -36,6 +37,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
+  --referee-script
+              private-game rulings keyed by exact attempt text in a JSON file; no key needed
   --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
               through ordinary protocol requests before it is ready
   --client-origin
@@ -56,6 +59,7 @@ else await launch();
 
 async function launch() {
   let options;
+  let refereeScript;
   try {
     const { values } = parseArgs({
       options: {
@@ -65,6 +69,7 @@ async function launch() {
         port: { type: "string" },
         hours: { type: "string" },
         "spend-cap": { type: "string" },
+        "referee-script": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
         "grant-player-move-object": { type: "boolean" },
@@ -77,6 +82,22 @@ async function launch() {
     if (values.help) {
       process.stdout.write(usage);
       process.exit(0);
+    }
+    if (values["referee-script"] !== undefined) {
+      const { z } = await import("zod");
+      const grade = z.literal([1, 2, 3]);
+      const id = z.string().min(1);
+      const ruling = z.union([
+        z.strictObject({ kind: z.literal("none") }),
+        z.strictObject({ kind: z.literal("found"), thing: id }),
+        z.strictObject({ kind: z.literal("mark"), grade }),
+        z.strictObject({ kind: z.literal("mark"), grade, toolId: id, targetId: id }),
+        z.strictObject({
+          refused: z.enum(["referee-off", "referee-budget", "referee-unavailable"]),
+        }),
+      ]);
+      const json = await readFile(values["referee-script"], "utf8");
+      refereeScript = z.record(z.string(), ruling).parse(JSON.parse(json));
     }
     const cap = values["spend-cap"];
     if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
@@ -174,7 +195,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey });
+  world.send({ gatewayKey, refereeScript });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -216,7 +237,7 @@ async function child(options) {
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
   try {
     await runLocalWorld(
-      options,
+      { ...options, refereeScript: startup.refereeScript },
       (ready) => !stopping && process.send?.(ready),
       stop,
       startup.gatewayKey,

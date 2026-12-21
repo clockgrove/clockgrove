@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
 const scratch = "Pry at the desk drawer with the hammer claw, scratching the wood.";
@@ -45,6 +45,16 @@ console.log(JSON.stringify({
   decoded: decodeRefereeRuling(marked.ruling), position, why
 }));
 `;
+const words = `
+import { PrivateGameClient } from "@clockgrove/client";
+const client = new PrivateGameClient(process.argv[2]);
+const { answer, token } = await client.start();
+const game = [answer.gameId, token];
+const marked = await client.act(...game, { kind: "referee", action: ${JSON.stringify(scratch)} });
+const refused = await client.act(...game, { kind: "referee", action: ${JSON.stringify(gold)} });
+const { journal } = await client.journal(...game);
+console.log(JSON.stringify({ marked, refused, journal }));
+`;
 const replay = `
 import { PrivateGameClient } from "@clockgrove/client";
 const client = new PrivateGameClient(process.argv[2]);
@@ -77,6 +87,7 @@ it("rules a free-text referee action through the packed client and replays it wi
     installed,
   ]);
   await writeFile(join(work, "live.mjs"), live);
+  await writeFile(join(work, "words.mjs"), words);
   await writeFile(join(work, "replay.mjs"), replay);
 
   const prompts: string[] = [];
@@ -84,8 +95,17 @@ it("rules a free-text referee action through the packed client and replays it wi
     let body = "";
     for await (const chunk of req) body += chunk;
     prompts.push(body);
-    const choice = body.includes("scratching") ? "mark_1" : "none";
-    const labels = Object.keys(JSON.parse(body).questions.q.criteria);
+    const request = JSON.parse(body);
+    const labels = Object.keys(request.questions.q.criteria);
+    const { action, offers } = JSON.parse(request.stateParts[0].text);
+    let choice = action === scratch ? "mark_1" : "none";
+    if (offers) {
+      const index = offers.findIndex(
+        (offer: { grade?: number; toolId?: string; targetId?: string }) =>
+          offer.grade === 1 && offer.toolId === pair.toolId && offer.targetId === pair.targetId,
+      );
+      choice = action === scratch ? `mark_1_${index}` : "outside_the_menu";
+    }
     const probabilities = Object.fromEntries(labels.map((label) => [label, +(label === choice)]));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
@@ -101,13 +121,19 @@ it("rules a free-text referee action through the packed client and replays it wi
   const address = gateway.address();
   if (!address || typeof address === "string") throw new Error("missing gateway port");
 
-  async function world(script: string, args: string[], gatewayOrigin?: string) {
+  async function world(
+    script: string,
+    args: string[],
+    gatewayOrigin?: string,
+    refereeScript?: LocalWorldOptions["refereeScript"],
+  ) {
     const ready = Promise.withResolvers<LocalWorldReady>();
     const stop = Promise.withResolvers<void>();
     const running = runLocalWorld(
       {
         pack,
         port: 0,
+        ...(refereeScript && { refereeScript }),
         privateGameDirectory: join(work, "state"),
         sessionMs: 5 * 60_000,
         // Loopback tariff (spend.ts): 50 per output token, reserve 1,024 after one one-token reply.
@@ -203,4 +229,29 @@ it("rules a free-text referee action through the packed client and replays it wi
   expect(second.after).toEqual(second.current);
   expect(desk(second.after)).toEqual(marked);
   expect(prompts).toHaveLength(2);
+
+  const recorded = await world("words.mjs", [], `http://127.0.0.1:${address.port}`);
+  expect(prompts).toHaveLength(4);
+  const offline = await world("words.mjs", [], undefined, {
+    [scratch]: { kind: "mark", grade: 1, ...pair },
+  });
+  expect(prompts).toHaveLength(4);
+  for (const result of [recorded, offline]) {
+    expect(result.marked.ruling).toEqual({ ...ruling, ...pair });
+    expect(desk(result.marked)).toEqual(marked);
+    expect(result.refused).toMatchObject({
+      turn: 1,
+      refusal: { code: "referee-unavailable", reason: "The referee could not decide this action." },
+    });
+    expect(result.refused).not.toHaveProperty("ruling");
+    expect(desk(result.refused)).toEqual(marked);
+    expect(result.journal.filter((entry: { kind: string }) => entry.kind === "action")).toEqual([
+      {
+        kind: "action",
+        action: { kind: "referee", action: scratch },
+        place: "Lighthouse hall",
+        ruling: { ...ruling, ...pair },
+      },
+    ]);
+  }
 }, 240_000);
