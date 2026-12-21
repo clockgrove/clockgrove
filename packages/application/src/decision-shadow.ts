@@ -126,6 +126,11 @@ export interface ShadowDecider {
        * any provider call; a larger request fails without a call.
        */
       maxInputBytes?: number;
+      /**
+       * The request and answer are not stored as decision evidence: their state is private text
+       * (a field guide's draft) that evidence readers may not see (issue 1758).
+       */
+      withholdEvidence?: boolean;
     }>,
   ): Promise<ShadowModelOutcome>;
 }
