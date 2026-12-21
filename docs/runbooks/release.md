@@ -78,3 +78,36 @@ covers these commands. The `prepublishOnly` hook refuses publication from source
 as do engine workspaces. The packed manifest records the source commit. The
 [distribution contract](../../packages/world-toolchain/docs/distribution.md) defines its surface.
 Registry publishing belongs to release operations; this command only creates an artifact.
+
+### What counts as a deploy change
+
+A world calls `.github/workflows/deploy.yml` at the commit named by its pinned
+`clockgrove` package's `clockgroveRevision`. A change to that workflow or the
+files it uses therefore needs a new npm pin even when the bundled CLI is unchanged.
+
+At pack time, `scripts/ci/deploy-digest.mjs` hashes tracked paths, file modes and
+Git blob IDs at that revision into the manifest's `clockgroveDeployDigest`.
+The digest covers the workflow, the following entry points and their transitive
+imports, and the data files they read.
+
+- `scripts/ci/select-candidate.mjs` controls admission. `scripts/ci/toolchain.sh`,
+  package manifests, `pnpm-workspace.yaml` and `pnpm-lock.yaml` determine what gets installed.
+- `scripts/world-deploy.mjs`, `scripts/infra-plan.mjs` and their imports build the
+  worker and provision resources. The digest includes `scripts/ci/build.mjs`,
+  `scripts/ci/build-metadata.mjs`, the Worker entries in `apps/runtime/`, TypeScript
+  configuration, `infra/environments/`, `infra/wrangler/` and the OpenTofu modules
+  and provider lock in `infra/opentofu/`.
+- Database setup uses `scripts/database/migrate.mjs`, grant SQL in `scripts/database/`
+  and `db/schema/*.sql`. Candidate checks depend on the evidence schema and checklist.
+- `scripts/test-cloud.mjs`, the checks under `tests/cloud/` and their Vitest
+  configuration determine whether the deployed world passes verification. The
+  checks also exercise the manifest, resources and deploy settings in `worlds/fixture/`.
+
+When a deploy step starts another process or reads a new data file, add that
+input to `scripts/ci/deploy-digest.mjs`. Static imports are discovered by esbuild.
+
+The release comparison keeps the digest. A changed digest stages a new toolchain
+and a generator embedding that archive. The first comparison with a release that
+lacks the digest also stages both once. After that, changes confined to unrelated
+workflows, tests or documentation leave the digest unchanged and skip publication
+when the package contents are otherwise identical.

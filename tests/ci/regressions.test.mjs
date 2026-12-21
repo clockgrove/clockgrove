@@ -4,7 +4,7 @@
 // expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -105,6 +105,150 @@ it("npm releases raise the minor version only when contents beyond the stamped f
     const changed = await archive("changed", { name: "clockgrove", version: "0.8.0" }, "2");
     expect(await sameContents(restamped, released, directory)).toBe(true);
     expect(await sameContents(changed, released, directory)).toBe(false);
+  }));
+
+it("npm build stages a new world pin for a deploy-only change and none for docs", () =>
+  inTemporary("clockgrove-deploy-release-", async (directory) => {
+    const file = (name) => path.join(directory, name);
+    const put = async (name, body = "") => {
+      await mkdir(path.dirname(file(name)), { recursive: true });
+      await writeFile(file(name), body);
+    };
+    const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim();
+    const commit = (name) => {
+      git("add", name);
+      git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", name);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q");
+    await symlink(path.join(root, "node_modules"), file("node_modules"), "dir");
+    // Run the real toolchain packer with tiny, fixed bundle inputs.
+    for (const name of [
+      "scripts/ci/npm-release.mjs",
+      "scripts/ci/deploy-digest.mjs",
+      "packages/world-toolchain/release/pack.mjs",
+      "packages/world-toolchain/package.json",
+      "packages/client/package.json",
+      "packages/create-clockgrove/package.json",
+      "package.json",
+    ])
+      await put(name, await readFile(path.join(root, name)));
+    await put("tsconfig.base.json", "{}");
+    await put(
+      "packages/contracts/src/scene-versions.ts",
+      "export const SCENE_PROTOCOL_VERSION = 1;",
+    );
+    await put(
+      "packages/world-toolchain/release/local-world.mjs",
+      "export function stageLocalWorld() {}",
+    );
+    for (const name of [
+      "scripts/ci/select-candidate.mjs",
+      "scripts/infra-plan.mjs",
+      "scripts/test-cloud.mjs",
+      "scripts/ci/build.mjs",
+      "scripts/ci/build-metadata.mjs",
+      "scripts/database/migrate.mjs",
+      "apps/runtime/src/cloudflare-entry.ts",
+      "apps/runtime/local/mcp-fixture-entry.ts",
+      "vitest.workspace.ts",
+      "scripts/test-file-limit.mjs",
+      "packages/world-toolchain/src/clockgrove.mjs",
+      "packages/world-toolchain/src/web.mjs",
+      "packages/world-toolchain/README.md",
+      "packages/simulator/cli/worker.ts",
+      "templates/game-target/src/main.ts",
+      "templates/game-target/index.html",
+      "worlds/fixture/manifest.json",
+      "worlds/fixture/README.md",
+      "worlds/fixture/resources/pack.json",
+      "worlds/fixture/reference/runtime.json",
+      "LICENSE",
+      "LICENSES/PostgreSQL.txt",
+      "packages/client/release/verify.mjs",
+      "packages/client/release/check.mjs",
+    ])
+      await put(name);
+    await put("scripts/world-deploy.mjs", 'import "./ci/deploy.mjs";');
+    await put("scripts/ci/deploy.mjs", "export const disposable = false;");
+    // Only the generator embeds the selected toolchain. The client never changes.
+    for (const name of ["client", "create-clockgrove"])
+      await put(
+        `packages/${name}/release/pack.mjs`,
+        `
+        import { execFileSync } from "node:child_process";
+        import { createHash } from "node:crypto";
+        import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+        const [, , output, toolchain] = process.argv;
+        const { name, version, repository } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+        const manifest = { name, version, repository };
+        mkdirSync(output + "/package", { recursive: true });
+        if (toolchain) {
+          copyFileSync(toolchain, output + "/package/toolchain.tgz");
+          manifest.dependencies = { clockgrove: JSON.parse(execFileSync("tar", ["-xzOf", toolchain, "package/package.json"])).version };
+        }
+        writeFileSync(output + "/package/package.json", JSON.stringify(manifest));
+        const archive = name.replace("@", "").replace("/", "-") + "-" + version + ".tgz";
+        execFileSync("tar", ["-czf", archive, "package"], { cwd: output });
+        const digest = createHash("sha256").update(readFileSync(output + "/" + archive)).digest("hex");
+        writeFileSync(output + "/" + archive + ".sha256", digest + "  " + archive + "\\n");
+      `,
+      );
+    await put(
+      "registry.mjs",
+      `
+      import { readFileSync } from "node:fs";
+      import childProcess from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      const releases = new Map();
+      for (const dir of ["initial", "deploy"]) {
+        if (dir === process.argv[3]) break;
+        for (const entry of JSON.parse(readFileSync(dir + "/release.json")))
+          releases.set(entry.name, { ...entry, path: process.cwd() + "/" + dir + "/" + entry.file });
+      }
+      globalThis.fetch = async url => {
+        const name = decodeURIComponent(new URL(url).pathname.slice(1));
+        const latest = releases.get(name);
+        return Response.json({ name, versions: latest ? { [latest.version]: {} } : {} });
+      };
+      const run = childProcess.execFileSync;
+      childProcess.execFileSync = (command, args, options) => {
+        if (command !== "npm") return run(command, args, options);
+        const latest = [...releases.values()].find(r => args[1] === r.name + "@" + r.version);
+        run("cp", [latest.path, options.cwd]);
+        return latest.file;
+      };
+      syncBuiltinESMExports();
+    `,
+    );
+    const build = async (output) => {
+      execFileSync(
+        process.execPath,
+        ["--import", "./registry.mjs", "scripts/ci/npm-release.mjs", "build", output],
+        {
+          cwd: directory,
+          env: { ...process.env, GITHUB_OUTPUT: file("output"), npm_config_offline: "true" },
+        },
+      );
+      return JSON.parse(await readFile(file(`${output}/release.json`)));
+    };
+    commit(".");
+    await build("initial");
+    await put("scripts/ci/deploy.mjs", "export const disposable = true;");
+    const revision = commit("scripts/ci/deploy.mjs");
+    expect(await build("deploy")).toEqual([
+      { name: "clockgrove", version: "0.2.0", file: "clockgrove-0.2.0.tgz" },
+      { name: "create-clockgrove", version: "0.2.0", file: "create-clockgrove-0.2.0.tgz" },
+    ]);
+    const manifest = execFileSync("tar", [
+      "-xzOf",
+      file("deploy/clockgrove-0.2.0.tgz"),
+      "package/package.json",
+    ]);
+    expect(JSON.parse(manifest).clockgroveRevision).toBe(revision);
+    await put("docs/release.md", "How to deploy");
+    commit("docs/release.md");
+    expect(await build("docs")).toEqual([]);
   }));
 
 it("npm releases reject relative srcset candidates despite an absolute fallback", () =>
