@@ -87,61 +87,60 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 ## Guest play
 
 [Hosted](private-games.md#hosted) and `pnpm dev:world` private games expose stateless guest-only
-tools on both versions. Bearerless `POST /mcp` skips the 401 challenge.
-Other bearerless methods return 405. Owner `tools/call` requests and all bearer requests
-require token verification. Origin checks apply. Requests cost one IP-budget unit.
+tools on both versions. Bearerless `POST /mcp` bypasses 401 (other methods return 405).
+Owner `tools/call` and bearer requests require token verification. Origin checks and one
+IP-budget unit apply per request.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, narrator, opening?, answer, howTo, suggestions}`
+- `start_game {}` calls `POST /v1/private-games` for `{gameId,token,narrator,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` extends `GET .../{gameId}/look` to return
-  `{answer, place, exits, things, people, actions}`. Place and exits have `{id, name, description}`
-  (move by exit id), reachable things add `carried` and retain unique ids even in darkness,
-  and people have `{id, name}`. Actions reflect availability regardless of assists.
-- `act {gameId, token, action}` requires current thing/person ids (`unknown-id` otherwise).
-  Cave supports `deposit`, `talk` and `give`. For unlisted actions, pass
-  `{kind:"attempt", text, toolId?, targetId?}` with the player's exact words to the private
-  referee. Unlisted hints fail before dispatch. Direct `say` and `referee` remain excluded.
-  Answers include world text or `refusal:{code, reason}`.
+- `look {gameId,token}` extends `GET .../{gameId}/look` with
+  `{answer,place,exits,things,people,actions}`. Place and exits have `{id,name,description}`
+  (move by exit id), reachable things add `carried` and retain unique ids in darkness,
+  people have `{id,name}`. Actions reflect availability regardless of assists.
+- `act {gameId,token,action}` returns world text or `refusal:{code,reason}`. Unlisted thing/person
+  ids, including hints, fail before dispatch (`unknown-id`). Cave supports `deposit`, `talk`
+  and `give`. For unlisted actions send the private referee `{kind:"attempt",text,toolId?,targetId?}`
+  with the player's exact words. No direct `say` or `referee`.
 
-Hosts relay `howTo` and `suggestions` in their first reply. Suggestions match `look` actions.
+Hosts relay `howTo` and `suggestions` (matching `look` actions) in their first reply.
 Puzzle-safe reads cost no turn and add only an `observation` string from the unchanged answer.
-Even in darkness, `status` and `inventory` target `you` in `people` (`characterId` = `answer.guestId`).
-For visible objects, `examine` uses `answer.look.entities[0].id` as `objectId`.
+Even in darkness, `status` and `inventory` target `you` in `people` (`characterId=answer.guestId`).
+For visible objects, `examine` uses `objectId=answer.look.entities[0].id`.
 
-Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. These share game credentials.
-`view_state` mirrors `look`. `view_act` dispatches only exact current actions to `act` (otherwise
-`unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+Hosts hide app-only tools (`_meta.ui.visibility=["app"]`) from models. These share game credentials.
+`view_state` mirrors `look`. `view_act` forwards only exact current actions to `act` (otherwise
+`unlisted-action`). `view_perceptions {gameId,token,after,waitMs?}` resumes the
 [feed](private-games.md#characters) after journal position `after` (last received on reconnect,
 `waitMs` 0–30000, default 0).
 
-Secret tokens cover one game (others unknown), expiring after 14 idle days.
-Tool errors return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+Secret single-game tokens expire after 14 idle days (other games unknown).
+Errors return `{ok:false,status,error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (including mobile), add `RUNTIME_ORIGIN/mcp` under Settings → Connectors → Add custom connector.
-Leave OAuth empty. Instructions give the default voice. Start and join return the pack's
+Claude (including mobile) accepts `RUNTIME_ORIGIN/mcp` under Settings → Connectors → Add custom connector
+without OAuth. Instructions give the default voice. Start and join return the pack's
 [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator) or `null`. Hosts narrate
 in that voice, add no facts, quote speech exactly, never write or paraphrase another player's
-words or mock terse input, and fill fields only from player input. JSON answers appear as
-text and `structuredContent`. Even unchanged decisions include AI disclosure in `ruling`
+words or mock terse input, and fill fields only from player input. JSON answers use
+text and `structuredContent`. Even unchanged outcomes disclose AI in `ruling`
 (shared `outcome.ruling`).
 
 ## Guest shared play
 
-[Visitor policy](../../packages/world-pack-sdk/docs/visitors.md) `sharedGuests: true` enables guest play. Otherwise tools refuse
-"This world does not let guests join its shared space."
+[Visitor policy](../../packages/world-pack-sdk/docs/visitors.md) requires `sharedGuests:true`.
+Otherwise tools refuse "This world does not let guests join its shared space."
 
-`shared_join {token?}` returns `{token, personaId, narrator, look, perceived, howTo, suggestions}` on join or resume.
-Suggestions target the current `placeId`, optional for `shared_look` and `shared_wait`.
+`shared_join {token?}` joins or resumes, returning `{token,personaId,narrator,look,perceived,howTo,suggestions}`.
+Suggestions target current `placeId`, optional for `shared_look` and `shared_wait`.
 With `token`, `shared_go {exit}`, `shared_say {text}`,
-`shared_attempt {text}` (the player's words alone for the visitor referee),
+`shared_attempt {text}` (visitor referee, player's words only),
 `shared_emote {text}` (attributed in others' perceptions),
-`shared_whisper {personId, text}` (confirms by listener name) and
-`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
-people and `actions` by id. Outcomes include `committed` with journaled `text`,
-`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-`shared_retry {token, retry}` accepts that guest's exact command for five minutes,
-otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`.
+`shared_whisper {personId,text}` (confirms by listener name) and
+`shared_wait` return `{outcome,look,perceived}`. `shared_look` lists place, exits, things,
+people and `actions` by id. Outcomes include `committed` (journaled `text`),
+`refused` (`{code,reason}`) or `pending` (signed `retry` after three 5xx responses).
+`shared_retry {token,retry}` accepts that guest's exact command for five minutes,
+otherwise `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
+since last call, unread on `pending` or `refused`.
 
 Each [guest token](private-games.md#hosted) identifies a distinct journal and Why principal
 (`guest:<sha256>`) and persona (`persona-guest-…`) via `clockgrove_guest_admission` only,
