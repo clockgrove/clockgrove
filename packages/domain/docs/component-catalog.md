@@ -19,7 +19,7 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.conversation-mode` | 1 | `mode: "cognitive" \| "interpreted" \| "canonical"` ([Conversation mode](#conversation-mode-component-rw-0501)) |
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative). Declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that Euclidean distance (inclusive) |
 | `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component-rw-0803)) |
-| `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean` |
+| `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean`, optional `surface`: a material class or `{frictionMilli, restitutionMilli}` ([Physics surface](#physics-surface)) |
 | `clockgrove.obstacle` | 1 | `blockingRadius: FixedPoint` (nonnegative bigint). Blocks [walking](spatial.md) through the boundary and interior. |
 
 Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../docs/protocols/world-presentation.md).
@@ -43,10 +43,37 @@ Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../
   `(2^63 - 1) * 100,000,000`.
 - Containment `capacity` ranges from 1 through 9,007,199,254,740,991. Resource `quantity` starts at
   0 with the same maximum. Only `food` and `water` qualify.
-- Physics has no defaults. Mass in grams must be a positive safe integer, even for immovable objects.
-  Material requires 1–512 UTF-16 code units without outer whitespace. Shape specifies a collision
-  primitive. Breakability alone causes no damage.
+- Physics requires every field except `surface`. Mass in grams must be a positive safe integer, even
+  for immovable objects. Material requires 1–512 UTF-16 code units without outer whitespace. Shape
+  specifies a collision primitive. Breakability alone causes no damage.
 - The kernel checks references, containment, movement and shelter existence.
+
+## Physics surface
+
+`surface` declares how the object slides and bounces. It is either a class name from the closed
+list below (`MATERIAL_CLASSES` in `src/components/catalog/surface.ts`) or
+`{frictionMilli, restitutionMilli}` in integer thousandths: `frictionMilli` 0–2000,
+`restitutionMilli` 0–1000. Any other name or number refuses with `invalid-state` at
+`state.surface` or the field below it. The numbers are typical engine values, recorded in #1759.
+
+| Class | Friction | Restitution |
+| --- | --- | --- |
+| `generic` | 0.5 | 0.2 |
+| `ice` | 0.03 | 0.1 |
+| `rubber` | 0.9 | 0.8 |
+| `wood` | 0.5 | 0.3 |
+| `metal` | 0.4 | 0.15 |
+| `stone` | 0.6 | 0.15 |
+| `glass` | 0.3 | 0.25 |
+| `fabric` | 0.7 | 0.05 |
+| `soil` | 0.8 | 0.05 |
+| `plastic` | 0.4 | 0.4 |
+
+`physicsSurface(state)` resolves, in order: declared numbers, declared class, a `material` exactly
+equal to a class name, then `generic`. A free-text material that names no class is classified at
+pack build (see the world-pack SDK); otherwise it gets `generic`. `livingPhysics(state)` gives the
+scene shape: the other physics fields plus `friction` and `restitution` as decimals, without
+`surface`.
 
 ## Canonical codec
 
