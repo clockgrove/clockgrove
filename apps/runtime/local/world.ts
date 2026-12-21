@@ -131,6 +131,16 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /**
+   * Test only, never set by a pack or CLI argument: receives the world's database admin tools and
+   * environment once its schema is applied, so a journey can run the deploy's database step on it.
+   */
+  readonly onDatabase?:
+    | ((database: {
+        readonly tools: { psql: string };
+        readonly environment: Record<string, string>;
+      }) => void)
+    | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -450,6 +460,7 @@ export async function runLocalWorld(
       }) => {
         const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
         await applyMigrations(fixture.tools, fixture.environment);
+        options.onDatabase?.({ tools: fixture.tools, environment: fixture.environment });
         await sql(
           `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,

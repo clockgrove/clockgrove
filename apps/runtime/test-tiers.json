@@ -916,6 +916,11 @@
     "seconds": 9,
     "claim": "An authenticated visitor and a guest play isolated private games over HTTP across a local server restart."
   },
+  "test/schema-upgrade.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "The deploy's database step upgrades a running world's schema in place to the next release's, and its routes read back the same private game, journal and player data and keep accepting writes."
+  },
   "test/proactive-delivery.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 9.3,
