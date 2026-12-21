@@ -100,6 +100,32 @@ In Claude: Settings → Connectors → Add custom connector; paste `RUNTIME_ORIG
 OAuth empty; the Claude phone app reaches it too. Claude calls `start_game`, `look` and `act` and
 writes prose or passes on the world's text.
 
+## Guest shared play
+
+A world whose [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) sets
+`sharedGuests: true` (default off) lets a no-bearer `/mcp` caller play in its shared space beside
+other visitors. Elsewhere every shared tool is a tool error with `"reason": "This world does not
+let guests join its shared space."`.
+
+| Tool | Returns |
+| --- | --- |
+| `shared_join` `{}` | A new guest: `{token, personaId, look}`; pass `token` to the others. |
+| `shared_look` `{token}` | `{place, exits, things, people, actions, perceived}`: exits `{id, name, to}` (`id` is what `shared_go` takes), things and the other visitors here `{id, name}` (none in the dark), `actions` accepted now. |
+| `shared_go` `{token, exit}` | `visitor.move`. |
+| `shared_say` `{token, text}` | `visitor.say`, heard by everyone here. |
+| `shared_whisper` `{token, personId, text}` | `visitor.whisper` to a person the look lists (else `unknown-id`). |
+| `shared_wait` `{token}` | No command. |
+
+Acting tools return `{outcome, look, perceived}`: the receipt (`committed`, `placeId`) or the
+runtime's `{status: "refused", code, reason}`, and the text of the guest's unread
+[away summary](living-yard-observation.md#away-summaries), then marked read.
+
+The token is a [private-game guest token](private-games.md#hosted), which an opted-in world's
+runtime trusts as verified by its store. `POST /v1/runtime/guests/join` admits it as principal
+`guest:<sha256>` with persona `persona-guest-…`, a distinct visitor in the journal and Why. Limits
+are a signed-in visitor's (grants, `public_scene` ceiling, 512-character speech), the per-IP budget
+charged once per exchange, and 1,024 guests per world (`world-full`).
+
 ## Token authentication
 
 `/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
@@ -127,6 +153,7 @@ native client that sends no `Origin` is admitted on its token.
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
 | `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker and a real SDK client with no token on both protocol versions: guest tool list, a dark cave and a sealed cave (`deposit`) won by ids from `look`, isolated guests, owner tool refusal. |
+| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world and a real SDK client with no token: three guests see and hear each other, a private whisper, a move, refused 513-character speech, unlisted ids and forged tokens, per-guest journal attribution; a world without the opt-in refuses every shared tool. |
 
 ## Remote MCP installation
 

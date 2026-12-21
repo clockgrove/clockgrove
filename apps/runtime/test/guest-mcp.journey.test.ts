@@ -200,7 +200,12 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const b = await guest(world, "2025-11-25");
   for (const player of [a, b]) {
     const { tools } = await player.client.listTools();
-    expect(tools.map(({ name }) => name).sort()).toEqual(["act", "look", "start_game"]);
+    expect(tools.map(({ name }) => name).sort()).toEqual([
+      "act",
+      "look",
+      ...["go", "join", "look", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
+      "start_game",
+    ]);
     expect(player.started).toMatchObject({
       opening: "You wake in a dark cave.",
       answer: { gameId: player.gameId, turn: 0, outcome: "playing" },

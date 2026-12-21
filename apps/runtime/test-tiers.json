@@ -1175,6 +1175,11 @@
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
   },
+  "test/guest-shared-mcp.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 13.1,
+    "claim": "Guests with no token join an opted-in world's shared space through its /mcp, see and hear each other, whisper privately, move and are refused by the runtime's own limits, while a world without the opt-in refuses every shared tool"
+  },
   "test/guest-mcp.journey.test.ts": {
     "tier": 0,
     "seconds": 3.3,
