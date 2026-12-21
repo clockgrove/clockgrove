@@ -37,6 +37,7 @@ export {
   type GameEvent,
   type GameIssuer,
   type PrivateGameDefinition,
+  type PrivateGameLight,
   type PrivateGamePerception,
   type PrivateGamePerson,
   type PrivateGameSession,

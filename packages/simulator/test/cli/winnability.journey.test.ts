@@ -154,15 +154,15 @@ async function caveCheck(
 
 it("checks every reachable cave position as the tinker walks and trades", async () => {
   expect((await caveCheck()).result).toEqual({
-    positions: 16756,
-    shared: { boards: 49201, simultaneous: 40128, simultaneousExchanges: 3243 },
+    positions: 17460,
+    shared: { boards: 49201, simultaneous: 40128, simultaneousExchanges: 3341 },
     walkthrough: ["take key", "go mouth", "take singing stone", "go hut", "deposit singing stone"],
   });
 });
 
 it("checks personal wins for visitors arriving mid-game and after victory", async () => {
   expect((await caveCheck(false, "renewal")).result).toEqual({
-    positions: 16756,
+    positions: 17460,
     shared: { midGame: true, afterWin: true },
     walkthrough: ["take key", "go mouth", "take humming stone", "go hut", "deposit humming stone"],
   });

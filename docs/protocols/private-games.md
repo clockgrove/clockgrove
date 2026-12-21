@@ -27,6 +27,12 @@ is played on the same routes as any private game. Each game is the player's own 
 The hermit and the tinker act by the pack's fixed choices unless the installation allows live
 choices.
 
+A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
+`lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
+`extinguish` with the held lantern as its `target` to put it out (another target is refused
+`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
+private copy, at home on the shared board.
+
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
 an action meets is asked of the model before the turn is stored, within the spending cap. A
 refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
@@ -170,11 +176,20 @@ The usual authentication, body size and game capacity limits apply.
 ## Play
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
-`outcome` (`playing` or `won`), `look` and `inventory`. It may include `sounds`, `changes`,
-`found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
+`changes`, `found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
+
+Every answer, from start, act, resume, look, undo, restart and copy alike, says how the place
+is lit. The engine decides `light` as exactly one of `daylight` (the place is not dark),
+`lantern` (a dark place reached by a burning light source the player or the place carries) or
+`dark` (nothing lights it). Any entity with `light: true` that burns counts as `lantern`: in
+this repository the Bellwater lantern and the text-world fixture's torch, reed lamp and wax
+type. An expedition has no place marked dark, so its answers are always `daylight`. Switch on `light`; never infer it from names or descriptions. It is part
+of `PrivateGameAnswer`; decode a lone value with `decodePrivateGameLight`. The set is closed,
+and a new value needs an owner decision.
 
 | Request | Result |
 | --- | --- |

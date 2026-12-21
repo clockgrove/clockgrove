@@ -107,6 +107,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
             ...(here(s.treasure) ? [treasure] : []),
           ],
         },
+        // bindExpedition refuses a space marked dark, so every place an expedition has is in daylight.
+        light: "daylight",
         // Each carried thing as its look entry reads.
         inventory: [
           ...(s.lamp === "carried" ? [lamp] : []),

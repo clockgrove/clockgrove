@@ -202,8 +202,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           item: { index: index.get(item.id)!, to: { holder: actor } },
           message: `You take the ${item.name}.`,
         });
-      if ((!shared || place === home) && held(lightId) && !lit)
-        moves.push({ action: "light", message: "Your lantern shines." });
+      if ((!shared || place === home) && held(lightId))
+        moves.push(
+          lit
+            ? { action: "extinguish", message: "Your lantern goes out." }
+            : { action: "light", message: "Your lantern shines." },
+        );
       if (place === home) {
         for (const { id } of inventory) {
           const i = index.get(id)!;
@@ -330,7 +334,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       locations: after,
       ...(homeDrops && { homeDrops }),
       phase,
-      lit: m.action === "light" || (s.lit && m.item?.index !== index.get(lightId)),
+      lit:
+        m.action === "light" ||
+        (s.lit && m.action !== "extinguish" && m.item?.index !== index.get(lightId)),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
       opened: m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b),
       won: treasures.every((id) => {
@@ -409,6 +415,11 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   }
   function view(s: CaveState, actor = "solo") {
     const { place, room, inventory, visible, lit, load, moves } = menu(s, actor);
+    const light: "daylight" | "lantern" | "dark" = !room.dark
+      ? "daylight"
+      : lit
+        ? "lantern"
+        : "dark";
     const fixtures = policy.entities.filter(
       (e) =>
         !index.has(e.id) &&
@@ -431,6 +442,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       visible: [...visible, ...fixtures].map((e) => e.name),
       inventory: inventory.map((i) => name(i.id)),
       lit,
+      light,
       load,
       goal,
       remaining,
