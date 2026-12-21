@@ -1,9 +1,9 @@
-/** Projection identity: changing model, dimension or normalization rebuilds the projection. */
+/** Projection identity: changing input, model, dimension or normalization rebuilds the projection. */
 export const EMBEDDING_ROUTE = {
   alias: "memory.embedding",
   model: "google/gemini-embedding-001",
   dimension: 1536,
-  version: "google/gemini-embedding-001/1536/truncate-l2-v1",
+  version: "google/gemini-embedding-001/1536/truncate-l2-v1/readable-v1",
 } as const;
 
 export interface EmbeddingResult {

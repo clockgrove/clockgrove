@@ -196,6 +196,7 @@ import { composeMcpOperator } from "./mcp-composition.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
+  embeddingSentence,
   PostgreSqlAwaySummaryReader,
   PostgreSqlEntitySelectionReader,
   PostgreSqlLivingSceneReader,
@@ -4331,7 +4332,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
       ),
       (item) =>
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          new PostgreSqlCognitiveEmbeddings(client).index(
+          new PostgreSqlCognitiveEmbeddings(client, embeddingSentence).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
             memoryEmbeddingRoute(env, item.worldId),
@@ -4402,7 +4403,7 @@ function embeddingSystemAuthorization(
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: {
       version: 1,
-      allowedCategories: ["private_cognition", "conversation", "operator_evidence"],
+      allowedCategories: ["public_scene", "private_cognition", "conversation", "operator_evidence"],
     },
   };
 }
