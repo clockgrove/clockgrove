@@ -38,6 +38,7 @@ import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
+import { baselineText, listUpgrades, releasedSchema } from "./database/upgrades.mjs";
 import { checkSceneConnectionSchema } from "./scene-connection-schema.mjs";
 import {
   checkDependencyPolicy,
@@ -785,27 +786,49 @@ async function assertDurableAuthorityComposition() {
   }
 }
 
-async function assertNoMigrationHistory() {
-  let entries;
+/** Problems with the db/schema baseline, the db/upgrades/ files and the db/released record. */
+export async function schemaUpgradeProblems(dbDirectory = path.join(repositoryRoot, "db")) {
+  let upgrades;
   try {
-    entries = await readdir(path.join(repositoryRoot, "db/migrations"), {
-      recursive: true,
-      withFileTypes: true,
-    });
+    upgrades = await listUpgrades(dbDirectory);
   } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
+    return [error.message];
   }
-  const problems = entries
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) =>
-      path.relative(repositoryRoot, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"),
-    )
-    .sort()
-    .map(
-      (file) =>
-        `${file}: the schema is the db/schema baseline, edited in place; db/migrations/ holds no file (docs/runbooks/database.md)`,
+  const problems = [];
+  const released = await releasedSchema(dbDirectory);
+  const head = upgrades.length;
+  const byName = new Map(upgrades.map((upgrade) => [upgrade.name, upgrade]));
+  for (const [name, hash] of Object.entries(released.upgrades ?? {})) {
+    const upgrade = byName.get(name);
+    if (!upgrade)
+      problems.push(
+        `db/upgrades/${name}: released in db/released/release.json but missing; a released upgrade is never removed (docs/runbooks/database.md)`,
+      );
+    else if (upgrade.sha256 !== hash)
+      problems.push(
+        `db/upgrades/${name}: edited after it was released; add a new upgrade instead (docs/runbooks/database.md)`,
+      );
+  }
+  const versions = released.versions ?? [];
+  if (!versions.every((version, index) => index === 0 || version > versions[index - 1]))
+    problems.push("db/released/release.json: versions must be strictly ascending");
+  if (!versions.includes(released.schemaVersion))
+    problems.push(
+      `db/released/release.json: versions must contain schemaVersion ${released.schemaVersion}`,
     );
+  if (versions.some((version) => version > head) || released.schemaVersion > head)
+    problems.push(
+      `db/released/release.json: a released version is above the ${head} upgrade(s) in db/upgrades/`,
+    );
+  if (head === released.schemaVersion && (await baselineText(dbDirectory)) !== released.schemaText)
+    problems.push(
+      "db/schema: the db/schema baseline changed with no upgrade: add one in db/upgrades/ (docs/runbooks/database.md)",
+    );
+  return problems;
+}
+
+async function assertSchemaUpgrades() {
+  const problems = await schemaUpgradeProblems();
   assert.deepEqual(problems, [], problems.join("\n"));
 }
 
@@ -1249,51 +1272,56 @@ function assertProvenanceInventoryFixturesAreRejected() {
   );
 }
 
-process.chdir(repositoryRoot);
-await assertRandomAdapterBoundaries();
-await assertCompilerResolution();
-await checkDependencyPolicy(repositoryRoot);
-await checkContractDrift(repositoryRoot);
-await checkContractVocabulary(repositoryRoot);
-await assertNoRendererLibrariesInEngine();
-await assertInPageDependencies();
-await checkInfrastructure(repositoryRoot);
-await checkTestBudget(repositoryRoot);
-await checkTaskInputs(repositoryRoot);
-await assertNoMigrationHistory();
-await checkRetention(repositoryRoot);
-await checkMembershipInForce(repositoryRoot);
-await checkFaultMatrix(repositoryRoot);
-await checkRuntimeCommands(repositoryRoot);
-await checkScriptTestFiles(repositoryRoot);
-await checkModelAccounting(repositoryRoot);
-await checkRuntimeClock(repositoryRoot);
-await checkBrowserTests(repositoryRoot);
-await checkTestTimeouts(repositoryRoot);
-await checkTestFileLimit(repositoryRoot);
-await checkWorldBoundaries(repositoryRoot);
-await checkRepositorySecrets(repositoryRoot);
-assertDocumentationLinkFixturesAreRejected();
-checkDocumentationLinks(repositoryRoot);
-assertEnvironmentExampleFixturesAreRejected();
-checkEnvironmentExamples(repositoryRoot);
-assertProvenanceInventoryFixturesAreRejected();
-checkProvenanceInventory(repositoryRoot);
-await assertCloudflareBoundaries();
-await assertPostgresBoundaries();
-await assertAuthenticationBoundaries();
-await assertDurableAuthorityComposition();
-await assertCapabilityBoundaries();
-await assertNoFactoryDependencies();
-await assertForbiddenFixtureIsRejected();
-await assertPurePackageNegativeFixturesAreRejected();
-await assertDomainZodExceptionIsNarrow();
-await assertWorldPackSdkBoundaryIsNarrow();
-await assertSimulatorBoundaryIsNarrow();
-await assertCliBoundaryIsNarrow();
-await assertTrustedEntrypointIsConfined();
-await assertContractsAreProviderNeutral();
-await assertAdapterDirectionNegativeFixturesAreRejected();
-await checkDeterminism(repositoryRoot);
-await checkSceneConnectionSchema(repositoryRoot);
-console.log("dependency boundaries and negative fixture verified");
+// Imported (for schemaUpgradeProblems) it runs nothing; `node scripts/check-boundaries.mjs` runs every check.
+if (import.meta.main) await checkBoundaries();
+
+async function checkBoundaries() {
+  process.chdir(repositoryRoot);
+  await assertRandomAdapterBoundaries();
+  await assertCompilerResolution();
+  await checkDependencyPolicy(repositoryRoot);
+  await checkContractDrift(repositoryRoot);
+  await checkContractVocabulary(repositoryRoot);
+  await assertNoRendererLibrariesInEngine();
+  await assertInPageDependencies();
+  await checkInfrastructure(repositoryRoot);
+  await checkTestBudget(repositoryRoot);
+  await checkTaskInputs(repositoryRoot);
+  await assertSchemaUpgrades();
+  await checkRetention(repositoryRoot);
+  await checkMembershipInForce(repositoryRoot);
+  await checkFaultMatrix(repositoryRoot);
+  await checkRuntimeCommands(repositoryRoot);
+  await checkScriptTestFiles(repositoryRoot);
+  await checkModelAccounting(repositoryRoot);
+  await checkRuntimeClock(repositoryRoot);
+  await checkBrowserTests(repositoryRoot);
+  await checkTestTimeouts(repositoryRoot);
+  await checkTestFileLimit(repositoryRoot);
+  await checkWorldBoundaries(repositoryRoot);
+  await checkRepositorySecrets(repositoryRoot);
+  assertDocumentationLinkFixturesAreRejected();
+  checkDocumentationLinks(repositoryRoot);
+  assertEnvironmentExampleFixturesAreRejected();
+  checkEnvironmentExamples(repositoryRoot);
+  assertProvenanceInventoryFixturesAreRejected();
+  checkProvenanceInventory(repositoryRoot);
+  await assertCloudflareBoundaries();
+  await assertPostgresBoundaries();
+  await assertAuthenticationBoundaries();
+  await assertDurableAuthorityComposition();
+  await assertCapabilityBoundaries();
+  await assertNoFactoryDependencies();
+  await assertForbiddenFixtureIsRejected();
+  await assertPurePackageNegativeFixturesAreRejected();
+  await assertDomainZodExceptionIsNarrow();
+  await assertWorldPackSdkBoundaryIsNarrow();
+  await assertSimulatorBoundaryIsNarrow();
+  await assertCliBoundaryIsNarrow();
+  await assertTrustedEntrypointIsConfined();
+  await assertContractsAreProviderNeutral();
+  await assertAdapterDirectionNegativeFixturesAreRejected();
+  await checkDeterminism(repositoryRoot);
+  await checkSceneConnectionSchema(repositoryRoot);
+  console.log("dependency boundaries and negative fixture verified");
+}

@@ -11,7 +11,7 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
-import { stagingRecreatedNotice } from "../database/migrate.mjs";
+import { stagingRecreatedNotice, upgradedInPlacePattern } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
@@ -660,8 +660,10 @@ export async function applyStage(stage, context) {
 // project's latest operation before each create, so serial creates each start after the previous
 // one finished, where parallel ones all start at once and all but one get 423 Locked. Retries cover
 // what is left; each first refuses a held lock and re-reads state for a lost duplicable resource.
-// The database step's command. Only staging, whose data is test data, recreates a database that
-// holds another clockgrove schema; every other environment refuses it (scripts/database/migrate.mjs).
+// The database step's command. It upgrades an earlier released schema in place, keeping its data,
+// before anything is published. Only staging, whose data is test data, recreates a database whose
+// schema cannot be upgraded; every other environment refuses it, naming the version found
+// (scripts/database/migrate.mjs).
 export function migrationArguments(target) {
   return [path.join(root, "scripts/database/migrate.mjs"), `--environment=${target}`];
 }
@@ -912,8 +914,10 @@ export async function runDeployment() {
         // Migration SQL carries no secrets; the first error line names why it stopped.
         explain: (_stdout, stderr) => roleCheckFailures(stderr),
       });
-      // The one migration line shown: a fixed text, never output the script did not write.
+      // The migration lines shown: fixed texts, never output the script did not write.
       if (migrated.split("\n").includes(stagingRecreatedNotice)) output.log(stagingRecreatedNotice);
+      const upgraded = migrated.match(upgradedInPlacePattern);
+      if (upgraded) output.log(upgraded[0]);
       if (fixture)
         await phase(
           "research executor grants",

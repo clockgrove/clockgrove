@@ -2,7 +2,7 @@
 -- The schema version ledger (db/upgrades/README.md): one row for the baseline a database was created
 -- from and one per upgrade applied since. Only the migration reads or writes it, so nothing is granted.
 
-CREATE SCHEMA clockgrove_schema AUTHORIZATION clockgrove_migrator;
+CREATE SCHEMA clockgrove_schema;
 
 CREATE TABLE clockgrove_schema.upgrades (
   version integer PRIMARY KEY CHECK (version >= 0),

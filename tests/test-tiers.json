@@ -157,8 +157,8 @@
   },
   "infra/staging-database.postgres.test.mjs": {
     "tier": 0,
-    "seconds": 3.4,
-    "claim": "The deploy's database step recreates a staging database holding another schema, refuses it on development, and leaves the same schema as it is"
+    "seconds": 8.6,
+    "claim": "The deploy's database step upgrades an earlier released schema in place in order, keeping data and rolling back a failing upgrade; it refuses a newer, unreleased or unknown schema by its version, and staging recreates it"
   },
   "infra/secrets.test.mjs": {
     "tier": 0,
