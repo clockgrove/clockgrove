@@ -91,13 +91,13 @@ error categories escape. Tools never call models or billable actions.
 
 [Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
 tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls follow token authentication. Origin checks apply.
-Each request spends one IP-budget unit.
+Bearer requests and owner calls use token authentication. Origin checks apply.
+Each request costs one IP-budget unit.
 
 - `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` reads `GET .../{gameId}/look` and adds guest details
-  to return `{answer, place, exits, things, people, actions}`.
+- `look {gameId, token}` extends `GET .../{gameId}/look` with guest details
+  returning `{answer, place, exits, things, people, actions}`.
   Place and exits supply `{id, name, description}` (move by exit id), reachable things
   `{id, name, description, carried}` with unique ids even in darkness, people `{id, name}`.
   Actions reflect current availability regardless of assists.
@@ -105,13 +105,14 @@ Each request spends one IP-budget unit.
   Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
   Returns the next answer with world text or `refusal:{code, reason}`.
 
-Hosts relay `howTo` and `suggestions` in their first reply. Suggestions come from the opening answer and match actions in `look`. These puzzle-safe
-actions spend no turn and return the unchanged answer with an `observation` string drawn solely from it.
-Even in darkness, `status` and `inventory` target `you` in `people` by `characterId`
-(`answer.guestId`). If an object is visible, `examine` targets `answer.look.entities[0].id` by `objectId`.
+Hosts relay `howTo` and `suggestions` in their first reply. Opening suggestions match
+`look` actions. These puzzle-safe reads spend no turn and add only an `observation`
+string derived from the unchanged answer. Even in darkness, `status` and `inventory`
+target `you` in `people` (`characterId` = `answer.guestId`). For visible objects,
+`examine` uses `answer.look.entities[0].id` as `objectId`.
 
 Hosts exclude app-only tools (`_meta.ui.visibility` = `["app"]`) from model tool lists.
-They require the same game credential.
+App tools share the game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
 `act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
 [feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
