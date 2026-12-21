@@ -356,6 +356,8 @@ export function parseBehaviorPolicy(
 ): WorldBehaviorPolicy {
   const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE");
   if (!isRecord(record.policy)) fail("INVALID_POLICY", `${loc}#policy`, "expected a policy record");
+  if (Object.hasOwn(record.policy, "resourcePerception"))
+    fail("INVALID_POLICY", `${loc}#policy.resourcePerception`, "derived from perception policy");
   const policy = record.policy as unknown as WorldBehaviorPolicy;
   try {
     validateWorldBehaviorPack({

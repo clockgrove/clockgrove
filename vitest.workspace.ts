@@ -80,6 +80,7 @@ export default defineConfig({
             "tests/ci/testkit-runtime.test.mjs",
             "tests/ci/test-tiers.test.mjs",
             "tests/ci/affected.test.mjs",
+            "tests/ci/schema-releases.journey.test.mjs",
             "tests/ci/red-tier-report.test.mjs",
             "tests/ci/hosted-qualification.test.mjs",
             "tests/ci/workers-logs.test.mjs",
