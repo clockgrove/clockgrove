@@ -14,6 +14,13 @@ export interface FixturePackOptions {
   readonly failingAssertion?: boolean;
   /** Leaves out the rules, the capability and the conversational object. */
   readonly bare?: boolean;
+  /**
+   * Adds `sec.crate-twin`, a copy of `sec.crate` that ties it exactly, and a `declared-ambiguity`
+   * decision point on that tie with the utility top pick as its fallback.
+   */
+  readonly decisionPoint?: boolean;
+  /** Assertions appended to the scenario's own. */
+  readonly assertions?: readonly Json[];
 }
 
 export const FIXTURE_SCENARIO = "hall-day";
@@ -35,6 +42,7 @@ export function fixtureScenario(options: FixturePackOptions = {}): Json {
             },
           ]
         : []),
+      ...(options.assertions ?? []),
     ],
   });
 }
@@ -48,22 +56,53 @@ export async function writeFixturePack(
   name: string,
   options: FixturePackOptions = {},
 ): Promise<string> {
-  const { source, artifact } = await hall(
-    options.bare === true
-      ? {}
-      : {
-          rules: true,
-          edit: ({ docs, manifest }) => {
-            (manifest.capabilities as Json[]).push({
-              id: "sec.talk",
-              version: 1,
-              kind: "embodied-dialogue",
-              commands: [{ type: "world.weather.set", version: 2 }],
-            });
-            (docs["actors/shed.json"] as Json).capabilities = [{ id: "sec.talk", version: 1 }];
-          },
-        },
-  );
+  const { source, artifact } = await hall({
+    rules: options.bare !== true,
+    edit: ({ docs, manifest }) => {
+      if (options.bare !== true) {
+        (manifest.capabilities as Json[]).push({
+          id: "sec.talk",
+          version: 1,
+          kind: "embodied-dialogue",
+          commands: [{ type: "world.weather.set", version: 2 }],
+        });
+        (docs["actors/shed.json"] as Json).capabilities = [{ id: "sec.talk", version: 1 }];
+      }
+      if (options.decisionPoint === true) {
+        docs["actors/crate-twin.json"] = {
+          ...structuredClone(docs["actors/crate.json"] as Json),
+          id: "sec.crate-twin",
+        };
+        (manifest.actors as Json[]).push({
+          id: "sec.crate-twin",
+          version: 1,
+          path: "actors/crate-twin.json",
+        });
+        const utility = ((docs["policies/behavior.json"] as Json).policy as Json).utility as Json;
+        utility.ambiguity = {
+          schemaVersion: 2,
+          conditions: [{ kind: "score-margin", maxMarginBp: 0 }],
+        };
+        utility.decisionPoints = {
+          schemaVersion: 1,
+          points: [
+            {
+              id: "hall.tie",
+              trigger: { kind: "declared-ambiguity" },
+              candidates: "kernel-valid",
+              signatureScope: "actor",
+              marginBuckets: { noneMax: 0n, smallMax: 1n },
+              features: ["hunger"],
+              modelAlias: "hall.decider",
+              confidenceThreshold: 5500,
+              budget: { maxCalls: 8, maxMicrousd: 1000 },
+              fallback: "utility-top-pick",
+            },
+          ],
+        };
+      }
+    },
+  });
   const directory = join(root, name);
   const put = async (relative: string, bytes: Uint8Array): Promise<void> => {
     const path = join(directory, relative);
