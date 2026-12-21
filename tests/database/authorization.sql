@@ -176,6 +176,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'run_steps', 'participant'),
   ('clockgrove', 'model_breaker_transitions', 'participant'),
   ('clockgrove', 'model_calls', 'participant'),
+  ('clockgrove', 'model_delivery_heads', 'none'),
   ('clockgrove', 'feature_model_calls', 'journal_append'),
   ('clockgrove', 'decision_calls', 'participant'),
   ('clockgrove', 'decision_call_recoveries', 'participant'),

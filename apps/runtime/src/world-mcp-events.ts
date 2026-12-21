@@ -6,6 +6,7 @@ import { readVisitorEvents } from "./visitor-event-read.js";
 import { registerVisitorEvents } from "./visitor-events.js";
 import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
+import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
@@ -92,5 +93,6 @@ export function worldMcpEvents(
       };
     },
   });
+  registerModelEvents(extension, application, credential);
   return extension;
 }

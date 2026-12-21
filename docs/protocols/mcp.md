@@ -2,54 +2,63 @@
 
 ## First-party server readiness
 
-`RUNTIME_ORIGIN/mcp` accepts [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection)
-or [guests](#guest-play). Missing `RUNTIME_ORIGIN` yields 503 `mcp_unavailable`.
-Clockgrove issues no MCP credentials, OAuth authorization or consent screens.
+`RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
+[trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
+[guest play](#guest-play) for private and shared games. Clockgrove offers no MCP credentials, OAuth authorization or consent screens.
 
-`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, reserves durable principal
-capacity and dispatches to `RuntimeWorker`. Each `world-mcp-server.ts` request gets a fresh
-`createMcpHandler` without persistent sessions or actor memory.
+`apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
+and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler` server
+(`world-mcp-server.ts`). Sessions and actor memory never persist.
+[Visitor Events](#visitor-events) webhook leases are isolate-local.
 
-- `2026-07-28` is stateless JSON except [Events](#visitor-events) push.
-- `2025-11-25` uses SDK stateless legacy delivery with identical tools, grants and envelopes.
-  One JSON response, no `mcp-session-id`, server requests or GET stream.
+Both stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
+except for [owner](#owner-events) and [visitor](#visitor-events) Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
+refusing server-to-client requests and GET streaming.
 
 | Tool | Use and authority |
 | --- | --- |
-| `world_directory` | Lists the member's observable world/timeline/space scopes; current membership and `runtime:world-observe`. |
+| `world_directory` | Lists observable world/timeline/space scopes. Requires current membership and `runtime:world-observe`. |
 | `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
 | `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
 | `model_call_search` | [Audited Talk and background model call search](runs.md#inspector-api). |
-| `run_receipt`, `run_search` | The [run inspector](runs.md#inspector-api), with participant-only payloads, audit and rate limits. |
-| `world_journal` | Journal inspection; `runtime:world-inspect` and the `operator_evidence` ceiling, with audit and rate limits. |
+| `run_receipt`, `run_search` | [Run inspection](runs.md#inspector-api), participant-only payloads, audited and rate-limited. |
+| `world_journal` | Audited, rate-limited journal under `runtime:world-inspect` and `operator_evidence`. |
 | `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
 | `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
-| `runtime_state` | Runtime inspector under `runtime:world-inspect` and the `operator_evidence` ceiling, with privacy redaction and RLS. |
+| `runtime_state` | Requires `runtime:world-inspect` and `operator_evidence`. Privacy redaction and RLS apply. |
 | `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
 | `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 
-Successful single-world reads include the same-origin owner-only `debugger` path
-under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
+Successful single-world reads include an owner-only, same-origin `debugger` path under
+`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
 
-| Tool | Query |
-| --- | --- |
-| `world_status` | `?debugger` |
-| `world_journal`, `command_receipt`, `event_why` | `?debugger=journal`, plus `&event=<eventId>` for an event |
-| `entity_inspect` | `?debugger=actors&actor=<objectId>` |
-| `run_search`, `run_receipt`, `model_call_search` | `?debugger=runs`, plus `&run=<runId>` |
-
-`world_directory` and refusals carry no `debugger`.
+- `world_status` uses `?debugger`.
+- `world_journal`, `command_receipt`, `event_why` use `?debugger=journal` plus `&event=<eventId>` for events.
+- `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
+- `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
 
 Talk stays session-only. Adapters neither query SQL nor grant access. Each exchange
 reauthenticates; dispatch rechecks identity, membership, grants and privacy against the untrusted scope IDs.
 
 ### Owner events
 
-Authenticated current clients discover `world.journal` via `events/list`. Push
-(`events/stream`) takes `tenantId`, `worldId`, `timelineId`, `spaceId` and exact `kind`,
-returning only scope, `eventId` (`event_why`) and `commandId` (`command_receipt`).
-From head or cursor, audited, rate-limited `world_journal` reads check 100 partition
-positions with the original credential at opening and every 15 seconds until disconnect or revocation.
+Authenticated `2026-07-28` clients discover SDK push streams (`io.modelcontextprotocol/events`,
+SEP-3415) via `events/list`. Open `events/stream` with `tenantId`, `worldId`, `timelineId`,
+`spaceId`. Resume the same event, scope and parameters by cursor or start at head. Until disconnect or
+revocation, opening and 15-second checks repeat audited, rate-limited tool reads using
+the original credential (`runtime:world-inspect`, `operator_evidence`).
+
+- `world.journal` scans 100 consecutive `world_journal` positions per check for exact
+  `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `model.failed` reports failures and refusals once per invocation, including failed
+  attempts recovered by fallback.
+- `spend.crossed` reports the first call bringing visible spend since subscription
+  to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
+  Reservations substitute for unknown costs.
+
+Both model events read one `model_call_search` page per check, returning only scope, `callId`,
+`traceId` (trace search), nullable `runId` (`run_receipt`) and nullable `commandId`
+(`command_receipt`). Both follow settlement order via `eventAfter` (`head` or previous decimal `deliveryPosition`).
 
 ### Command attribution and receipts
 
@@ -57,10 +66,10 @@ positions with the original credential at opening and every 15 seconds until dis
 receipt (committed, kernel-refused or denied) or fixed boundary error.
 Hosted `command_receipt` includes `receipt.traceId`.
 
-Identity is `<issuer>#<client>` from verified issuer and `azp` (fallback `client_id`,
-1–128 printable characters). The owner seals the required world persona as initiator
-and effective actor and `channel: mcp:<clientIdentity>` in Why. Headers and initialization
-cannot override either.
+`<issuer>#<client>` combines verifying issuer and token `azp` (fallback `client_id`, 1–128
+printable characters). The command owner seals `channel: mcp:<clientIdentity>` and the required
+world persona as initiator and effective actor. Headers and initialization metadata cannot
+override either. Why shows the channel.
 
 ### Input and principal limits
 
@@ -73,44 +82,50 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games accept bearerless
-`POST /mcp` unchallenged on both versions (otherwise 405). Stateless guest tools cost
-one IP unit with Origin checks. Bearer requests and owner calls require authentication.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games expose stateless guest-only
+tools on both versions. Bearerless `POST /mcp` skips the 401 challenge.
+Other bearerless methods return 405. Owner `tools/call` requests and all bearer requests
+require token verification. Origin checks apply. Requests cost one IP-budget unit.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer}`
+- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
-  Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
-  Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
-  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
-  Returns the next answer with world text or `refusal:{code, reason}`.
+- `look {gameId, token}` extends `GET .../{gameId}/look` to return
+  `{answer, place, exits, things, people, actions}`. Place and exits have `{id, name, description}`
+  (move by exit id), reachable things add `carried` and retain unique ids even in darkness,
+  and people have `{id, name}`. Actions reflect availability regardless of assists.
+- `act {gameId, token, action}` requires current thing/person ids (`unknown-id` otherwise).
+  Cave supports `deposit`, `talk`, `give`, excluding `say`, `referee`.
+  Answers include world text or `refusal:{code, reason}`.
 
-Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
-`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
-`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
-[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
-Pass the last received position on reconnect.
+Hosts relay `howTo` and `suggestions` in their first reply. Suggestions match `look` actions.
+Puzzle-safe reads cost no turn and add only an `observation` string from the unchanged answer.
+Even in darkness, `status` and `inventory` target `you` in `people` (`characterId` = `answer.guestId`).
+For visible objects, `examine` uses `answer.look.entities[0].id` as `objectId`.
+
+Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. These share game credentials.
+`view_state` mirrors `look`. `view_act` dispatches only exact current actions to `act` (otherwise
+`unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+[feed](private-games.md#characters) after journal position `after` (last received on reconnect,
+`waitMs` 0–30000, default 0).
 
 Secret tokens cover one game (others unknown), expiring after 14 idle days.
-Failures return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+Tool errors return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (including mobile), choose Settings → Connectors → Add custom connector,
-enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
+In Claude (including mobile), add `RUNTIME_ORIGIN/mcp` under Settings → Connectors → Add custom connector.
+Leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
 
-Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
-`sharedGuests: true`. By default every shared tool refuses
+[Visitor policy](../../packages/world-pack-sdk/docs/visitors.md) `sharedGuests: true` enables guest play. Otherwise tools refuse
 "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
+`shared_join {token?}` returns `{token, personaId, look, perceived, howTo, suggestions}` on join or resume.
+Suggestions target the current `placeId`, optional for `shared_look` and `shared_wait`.
 With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
 `shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
 people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
+`shared_retry {token, retry}` accepts that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
 since the last call, unread on `pending` or `refused`.
 
@@ -150,29 +165,35 @@ Fallbacks include `shared_wait`, private `act` with `{kind:"wait"}` and app `vie
 
 ## Token authentication
 
-Like `/v1/*`, `apps/runtime/src/trusted-issuers.ts` verifies `Authorization: Bearer <token>`
-(issuer, audience, expiry, signature). Issuer/subject requires an existing identity link.
-No enrollment, linking, grants or token storage. Invalid or missing tokens outside
-[guest play](#guest-play) yield 401 with
+`/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
+through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
+link. MCP never enrolls, links or grants. Invalid tokens or missing tokens outside
+[guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
 RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource` identifies `RUNTIME_ORIGIN/mcp` and trusted
-OIDC `authorization_servers`, excluding test/shared-key issuers. Authorization uses
+`/.well-known/oauth-protected-resource` names `RUNTIME_ORIGIN/mcp` and trusted OIDC
+`authorization_servers`, excluding shared-key and test issuers. Authorization uses
 the mapped principal without OAuth scopes.
 
-Stopping issuance or revoking principal, membership or identity link refuses the next exchange.
-Browsers require runtime origin or `CLIENT_ORIGINS`. Native clients may omit `Origin`.
+Tokens never persist. Issuers can stop issuance. Revoking principal, membership or identity
+link blocks the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
+Native clients omitting `Origin` authenticate by token.
 
 ### Real path and attacks
 
-| Proof | Covers |
-| --- | --- |
-| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
-| `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
-| `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
-| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker, no token, both protocol versions: guest tools, caves won by `look` ids, isolated guests, owner tools refused. |
-| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world with guests and signed visitors. Poll and stream delivery, whisper privacy, arrivals, private results, movement, resume, limits, impersonation and opt-in refusal. |
+Worker tests live under `apps/runtime/test/`.
+
+- `world-mcp-public.postgres.test.ts` — production Worker, PostgreSQL, real SDK client,
+  journal attribution, Why channel, payload redaction, scope refusal, immediate grant/link revocation.
+- `trusted-issuers.journey.test.ts` — token validation, challenge and metadata.
+- `guest-mcp.journey.test.ts` — both bearerless versions, guest isolation, cave wins by `look` ids,
+  owner tools refused.
+- `guest-shared-mcp.journey.postgres.test.ts` — local guests and signed visitors,
+  bearerless observation, poll and stream delivery, whisper privacy, arrivals, private results,
+  movement, resume, limits, impersonation and missing opt-in refusals.
+
+`tests/database/authorization.sql` exercises RLS and privilege attacks including principal budgets.
 
 ## Remote MCP installation
 
