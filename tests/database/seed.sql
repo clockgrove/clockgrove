@@ -17,6 +17,10 @@ VALUES
   ('tenant-a', 'world-a', 'timeline-a'),
   ('tenant-b', 'world-b', 'timeline-b');
 
+INSERT INTO clockgrove.model_delivery_heads VALUES
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 1),
+  ('tenant-b', 'world-b', 'timeline-b', 'space-b', 1);
+
 INSERT INTO clockgrove.preview_installation_denials (
   tenant_id, world_id, timeline_id, space_id, principal_id, installation_digest
 ) VALUES

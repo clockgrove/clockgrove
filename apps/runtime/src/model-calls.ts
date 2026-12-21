@@ -9,6 +9,10 @@ const id = z
   .min(1)
   .refine((value) => !value.includes("\0"));
 const milliseconds = z.number().int().nonnegative().max(8_640_000_000_000_000); // ECMAScript Date range
+export const deliveryPosition = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,18})$/u)
+  .refine((value) => value.length < 19 || value <= "9223372036854775807");
 const search = z.strictObject({
   version: z.literal(1),
   tenantId: id,
@@ -21,6 +25,7 @@ const search = z.strictObject({
   runId: id.optional(),
   fromMs: milliseconds.optional(),
   toMs: milliseconds.optional(),
+  eventAfter: z.union([z.literal("head"), deliveryPosition]).optional(),
   cursor: z
     .strictObject({
       recordedAt: z.iso.datetime({ precision: 6 }).refine((stamp) => !stamp.startsWith("0000-")),
@@ -42,6 +47,8 @@ export function decodeModelCallSearch(value: unknown) {
   } = search.parse(value);
   const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
   const { traceId, commandId, runId, cursor, fromMs, toMs } = filters;
+  if (filters.eventAfter !== undefined && (cursor || filters.feature))
+    throw new Error("incompatible model event search");
   assertIdLengths([
     ...Object.values(scope),
     ...[traceId, commandId, runId, cursor?.callId].filter((s) => s !== undefined),
@@ -56,12 +63,18 @@ export type ModelCallSearch = ReturnType<typeof decodeModelCallSearch>;
 /** A command proposed by this turn is recorded after the model returns. Preserve the gateway's
  * command when present, otherwise follow the run's command step as the run inspector does. */
 export async function searchModelCalls(client: PostgreSqlClient, input: ModelCallSearch) {
-  const { scope, traceId, commandId, runId, fromMs, toMs, cursor, limit } = input;
+  const { scope, traceId, commandId, runId, fromMs, toMs, cursor, limit, eventAfter } = input;
+  const order =
+    eventAfter === undefined
+      ? "c.recorded_at DESC,c.call_id DESC,c.invocation_id DESC"
+      : eventAfter === "head"
+        ? "c.delivery_position DESC"
+        : "c.delivery_position ASC";
   const result = await client.query(
     `WITH calls AS (
      SELECT c.tenant_id, c.world_id, c.session_id, c.actor_id, c.run_id, c.trace_id, c.call_id,
             c.evidence, COALESCE(c.command_id, proposal.command_id) AS command_id, c.recorded_at,
-            '${talkInvocation}'::uuid AS invocation_id
+            '${talkInvocation}'::uuid AS invocation_id, c.delivery_position
        FROM clockgrove.model_calls c
        JOIN clockgrove.agent_runs r USING (tenant_id, world_id, run_id)
        LEFT JOIN LATERAL (
@@ -84,14 +97,14 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
       WHERE c.evidence IS NOT NULL AND c.tenant_id = $1 AND c.world_id = $2 AND r.timeline_id = $3 AND r.space_id = $4
       UNION ALL
      SELECT tenant_id, world_id, session_id, actor_id, run_id, trace_id, call_id, evidence,
-            command_id, recorded_at, invocation_id
+            command_id, recorded_at, invocation_id, delivery_position
        FROM clockgrove.feature_model_calls
       WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
      )
      SELECT c.tenant_id AS "tenantId", c.world_id AS "worldId", c.session_id AS "sessionId",
             c.actor_id AS "actorId", c.run_id AS "runId", c.trace_id AS "traceId",
             c.call_id AS "callId", c.evidence, c.command_id AS "commandId",
-            c.invocation_id AS "invocationId",
+            c.invocation_id AS "invocationId", c.delivery_position::text AS "deliveryPosition",
             to_char(c.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "recordedAt"
        FROM calls c
       WHERE ($5::text IS NULL OR c.trace_id = $5)
@@ -100,7 +113,8 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
         AND ($8::double precision IS NULL OR c.recorded_at >= to_timestamp($8 / 1000))
         AND ($9::double precision IS NULL OR c.recorded_at < to_timestamp($9 / 1000))
         AND ($10::timestamptz IS NULL OR (c.recorded_at,c.call_id,c.invocation_id) < ($10,$11,$12))
-      ORDER BY c.recorded_at DESC,c.call_id DESC,c.invocation_id DESC LIMIT $13`,
+        AND ($14::bigint IS NULL OR c.delivery_position > $14)
+      ORDER BY ${order} LIMIT $13`,
     [
       scope.tenantId,
       scope.worldId,
@@ -114,7 +128,8 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
       cursor?.recordedAt ?? null,
       cursor?.callId ?? null,
       cursor?.invocationId ?? talkInvocation,
-      limit + 1,
+      eventAfter === "head" ? 1 : eventAfter === undefined ? limit + 1 : limit,
+      eventAfter === "head" ? null : (eventAfter ?? null),
     ],
   );
   // Keep PostgreSQL microseconds in the cursor even though protocol timestamps use milliseconds.
@@ -129,15 +144,19 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
     recordedAt: string;
     callId: string;
     invocationId: string;
+    deliveryPosition: string;
     evidence: Record<string, unknown>;
   }[];
   const last = rows.length > limit ? rows[limit - 1] : undefined;
   return {
-    calls: rows.slice(0, limit).map(({ recordedAt, evidence, invocationId: _id, ...identity }) => ({
-      ...evidence,
-      ...identity,
-      recordedAtMs: Date.parse(recordedAt),
-    })),
+    calls: rows
+      .slice(0, limit)
+      .map(({ recordedAt, evidence, invocationId: _id, deliveryPosition, ...identity }) => ({
+        ...evidence,
+        ...identity,
+        ...(eventAfter === undefined ? {} : { deliveryPosition }),
+        recordedAtMs: Date.parse(recordedAt),
+      })),
     nextCursor: last
       ? {
           recordedAt: last.recordedAt,
