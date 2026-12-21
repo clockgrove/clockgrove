@@ -97,6 +97,8 @@ export interface LocalWorldOptions {
    * builds while each world's database starts.
    */
   readonly workerScript?: string | Promise<string>;
+  /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
+  readonly reuseSessions?: boolean;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
@@ -454,7 +456,10 @@ export async function runLocalWorld(
       async (fixture: {
         tools: { psql: string };
         environment: Record<string, string>;
-        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+        withLoopbackTransport<T>(
+          operation: (port: number) => Promise<T>,
+          options: { reuseSessions: boolean },
+        ): Promise<T>;
       }) => {
         const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
         await applyMigrations(fixture.tools, fixture.environment);
@@ -528,7 +533,7 @@ export async function runLocalWorld(
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
-        await fixture.withLoopbackTransport(async (port) => {
+        const serve = async (port: number) => {
           const managementUrl = connection(
             fixture.environment,
             port,
@@ -854,6 +859,9 @@ export async function runLocalWorld(
           } finally {
             await runtime.dispose();
           }
+        };
+        await fixture.withLoopbackTransport(serve, {
+          reuseSessions: options.reuseSessions ?? false,
         });
       },
       { deadlineMs: options.sessionMs + 5 * 60_000 },

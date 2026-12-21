@@ -54,6 +54,7 @@ async function startWorld(
     {
       pack,
       workerScript,
+      reuseSessions: true,
       port: 0,
       privateGameDirectory: join(work, "state"),
       sessionMs: 5 * 60_000,
@@ -301,16 +302,24 @@ it("lets guests with no account play beside each other in a shared world that al
   expect(whisper.value.outcome.text).toBe(`You whispered to ${listener.name}: Psst.`);
   expect(whisper.value.outcome.text).not.toContain(b.personaId);
   const whispered = `${a.personaId} whispered: Psst.`;
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(whispered);
-  const third = (await call("shared_wait", { token: c.token })).value.perceived;
+  const [recipient, bystander] = await Promise.all([
+    call("shared_wait", { token: b.token }),
+    call("shared_wait", { token: c.token }),
+  ]);
+  expect(recipient.value.perceived).toContain(whispered);
+  const third = bystander.value.perceived;
   expect(third).toContain(`${a.personaId} said: Hello there.`);
   expect(third).not.toContain(whispered);
 
   const emote = await call("shared_emote", { token: a.token, text: "waves" });
   expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
   const seen = `${a.personaId} emoted: waves`;
-  expect((await call("shared_look", { token: b.token })).value.perceived).toContain(seen);
-  expect((await call("shared_wait", { token: c.token })).value.perceived).toContain(seen);
+  const [looked, waited] = await Promise.all([
+    call("shared_look", { token: b.token }),
+    call("shared_wait", { token: c.token }),
+  ]);
+  expect(looked.value.perceived).toContain(seen);
+  expect(waited.value.perceived).toContain(seen);
   const budget = await call("shared_attempt", { token: a.token, text: "Try again." });
   expect(budget.structured).toMatchObject({
     outcome: {
@@ -445,7 +454,7 @@ it("lets guests with no account play beside each other in a shared world that al
       const { body } = visitorRequest(decodeBrowserScope(scope), identity, action);
       const response = await post("/v1/runtime/commands", body, token);
       const receipt = decodeVisitorReceipt(await response.json());
-      identity.partitionRevision = receipt.revision;
+      if (action.kind === "move") identity.partitionRevision = receipt.revision;
       return receipt.commandId;
     };
   };
@@ -468,26 +477,28 @@ it("lets guests with no account play beside each other in a shared world that al
     });
   }
   const whisperText = "Meet me at the jetty at dusk";
-  for (let line = 0; line < 30; line++) {
+  // Speech needs no previous revision. Overlap three requests within the fixture's
+  // connection limit, keeping the whisper between the two sets of fifteen lines.
+  const lines = new Map<string, string>();
+  for (let line = 0; line < 30; line += 3) {
     if (line === 15) {
       await say({
         kind: "whisper",
         recipient: { kind: "persona", personaId: away.personaId },
         text: whisperText,
       });
-      expected.push({
-        category: "whisper",
-        text: `${speaker.personaId} whispered: ${whisperText}`,
-      });
     }
-    await say({ kind: "say", text: `Nearby ${line}` });
-    expected.push({ category: "say", text: `${speaker.personaId} said: Nearby ${line}` });
+    await Promise.all(
+      [line, line + 1, line + 2].map(async (index) => {
+        const text = `Nearby ${index}`;
+        lines.set(await say({ kind: "say", text }), text);
+      }),
+    );
   }
   const newcomers = new Set<string>();
   for (let i = 0; i < 5; i++) {
     const { personaId } = (await call("shared_join")).value;
     newcomers.add(personaId);
-    expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });
   }
   const returned = (await call("shared_join", { token: away.token })).value;
   type JournalEvent = {
@@ -530,6 +541,22 @@ it("lets guests with no account play beside each other in a shared world that al
         (type === "VisitorSpeech" && actor === speaker.personaId),
     );
   expect(sources).toHaveLength(76);
+  // Concurrent speech shares a revision. Match every submitted line to its command
+  // in journal order, independently of response order and the guest feed.
+  expect(lines.size).toBe(30);
+  for (let line = 0; line < 30; line++) {
+    if (line === 15)
+      expected.push({
+        category: "whisper",
+        text: `${speaker.personaId} whispered: ${whisperText}`,
+      });
+    const id = sources[expected.length]!.commandId;
+    const text = lines.get(id);
+    expect(lines.delete(id)).toBe(true);
+    expected.push({ category: "say", text: `${speaker.personaId} said: ${text}` });
+  }
+  for (const personaId of newcomers)
+    expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });
   expect(returned.items).toEqual(
     expected.map((item, index) => ({ ...item, eventIds: [sources[index]!.eventId] })),
   );
