@@ -28,18 +28,20 @@ async function startWorld(
   plain?: string,
 ) {
   const pack = plain ?? join(work, "lighthouse");
-  const when = { kind: "moved", spaceId: "beacon.gallery" };
-  const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
-  const { manifest, resources } = await lighthouseSource((policy) => ({
-    ...policy,
-    game,
-    ...(sharedGuests && { sharedGuests }),
-  }));
-  for (const [name, bytes] of plain ? [] : Object.entries(resources)) {
-    await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
-    await writeFile(join(pack, "resources", name), bytes);
+  if (plain === undefined) {
+    const when = { kind: "moved", spaceId: "beacon.gallery" };
+    const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
+    const { manifest, resources } = await lighthouseSource((policy) => ({
+      ...policy,
+      game,
+      ...(sharedGuests && { sharedGuests }),
+    }));
+    for (const [name, bytes] of Object.entries(resources)) {
+      await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
+      await writeFile(join(pack, "resources", name), bytes);
+    }
+    await writeFile(join(pack, "manifest.json"), encodeResource(manifest));
   }
-  if (!plain) await writeFile(join(pack, "manifest.json"), encodeResource(manifest));
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
