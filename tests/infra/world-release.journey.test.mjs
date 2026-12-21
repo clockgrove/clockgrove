@@ -56,6 +56,7 @@ const qualified = () => ({
   head_repository: { full_name: "clockgrove/clockgrove" },
   conclusion: "success",
   status: "completed",
+  run_attempt: 1,
   head_sha: head,
 });
 // Plain response bodies, so no value from a request selects a function to call.
@@ -66,16 +67,25 @@ const api = new Map(
       status: "identical",
       merge_base_commit: { sha: head },
     },
-    "/repos/clockgrove/clockgrove/actions/runs/7/jobs": {
-      jobs: [{ name: "quality", conclusion: "success" }],
-    },
-    "/repos/clockgrove/clockgrove/actions/runs/7/artifacts": {
-      artifacts: [
+    "/repos/clockgrove/clockgrove/actions/runs/7/attempts/1/jobs?per_page=100&page=1": {
+      total_count: 1,
+      jobs: [
         {
-          id: 11,
-          name: "quality-evidence",
-          expired: false,
-          workflow_run: { head_sha: head },
+          name: "quality",
+          conclusion: "success",
+          started_at: "2026-12-20T10:00:00Z",
+          completed_at: "2026-12-20T10:05:00Z",
+        },
+      ],
+    },
+    "/repos/clockgrove/clockgrove/actions/runs/7/attempts/2/jobs?per_page=100&page=1": {
+      total_count: 1,
+      jobs: [
+        {
+          name: "quality",
+          conclusion: "success",
+          started_at: "2026-12-20T11:00:00Z",
+          completed_at: "2026-12-20T11:05:00Z",
         },
       ],
     },
@@ -83,6 +93,14 @@ const api = new Map(
 );
 const environmentPath = "/repos/owner/world/environments/production";
 const qualityRunPath = "/repos/clockgrove/clockgrove/actions/runs/7";
+const firstEvidence = {
+  id: 11,
+  name: "quality-evidence",
+  expired: false,
+  workflow_run: { head_sha: head },
+  created_at: "2026-12-20T10:04:00Z",
+};
+let artifacts = [firstEvidence];
 const server = createServer((request, response) => {
   requests.push(request.url);
   // The environment's protection rules and the Quality run change between tests, so their bodies
@@ -91,9 +109,13 @@ const server = createServer((request, response) => {
   if (request.url === environmentPath)
     body = { id: 1, name: "production", protection_rules: rules };
   if (request.url === qualityRunPath) body = qualityRun;
+  if (request.url === `${qualityRunPath}/artifacts?per_page=100&page=1`)
+    body = { total_count: artifacts.length, artifacts };
   // Like GitHub, the calling repository's workflow token reaches only that repository: Clockgrove's
   // runs and artifacts answer only the caller's token for Clockgrove's evidence.
-  const token = request.url.startsWith("/repos/clockgrove/clockgrove/") ? "evidence" : "dummy";
+  const token = request.url.startsWith("/repos/clockgrove/clockgrove/")
+    ? "evidence-token"
+    : "dummy";
   if (request.headers.authorization !== `Bearer ${token}`) body = undefined;
   response.statusCode = body ? 200 : 404;
   response.setHeader("content-type", "application/json");
@@ -104,7 +126,7 @@ afterAll(() => new Promise((resolve) => server.close(resolve)));
 
 // The world is named as its reusable-deploy caller names it: a directory relative to the calling
 // repository's checkout (`scratch` here).
-async function admit(world, { candidate = head, evidenceToken } = {}) {
+async function admit(world, { candidate = head, evidenceToken, artifact = "11" } = {}) {
   return selectCandidate(
     [
       "--admit-environment",
@@ -117,14 +139,13 @@ async function admit(world, { candidate = head, evidenceToken } = {}) {
       candidate,
       "--quality-run",
       "7",
-      "--artifact",
-      "11",
+      ...(artifact === null ? [] : ["--artifact", artifact]),
     ],
     { evidenceToken },
   );
 }
 
-async function selectCandidate(args, { evidenceToken = "evidence" } = {}) {
+async function selectCandidate(args, { evidenceToken = "evidence-token" } = {}) {
   const output = path.join(scratch, `output-${requests.length}-${Math.random()}`);
   await writeFile(output, "");
   const child = spawn(process.execPath, ["scripts/ci/select-candidate.mjs", ...args], {
@@ -165,7 +186,7 @@ it("admits production only for a world that declares it behind one required revi
   rules = [reviewers];
   expect(await admit(declaring)).toMatchObject({
     code: 0,
-    output: `environment=production\nworld=${declaring}\n`,
+    output: `environment=production\nworld=${declaring}\nartifact_id=11\n`,
   });
   expect(environmentLookups()).toEqual(["/repos/owner/world/environments/production"]);
   rules = [];
@@ -196,6 +217,58 @@ it("admits only the qualified candidate of Clockgrove's Quality run, before any 
   const other = await admit(declaring, { candidate: "c".repeat(40) });
   expect(other.code).not.toBe(0);
   expect(other.stderr).toContain("admission requires the exact qualified candidate");
+  expect(environmentLookups()).toEqual([]);
+});
+
+it("admits the latest successful attempt's evidence by ID or automatically after a rerun", async ({
+  onTestFinished,
+}) => {
+  rules = [reviewers];
+  const world = await worldRepository("rerun", ["production"]);
+  qualityRun = { ...qualified(), run_attempt: 2 };
+  const latest = { ...firstEvidence, id: 12, created_at: "2026-12-20T11:04:00Z" };
+  artifacts = [latest, firstEvidence];
+  onTestFinished(() => {
+    artifacts = [firstEvidence];
+  });
+  const accepted = { code: 0, output: `environment=production\nworld=${world}\nartifact_id=12\n` };
+  expect(await admit(world, { artifact: "12" })).toMatchObject(accepted);
+  expect(await admit(world, { artifact: null })).toMatchObject(accepted);
+  artifacts.push({ ...latest, id: 13 });
+  expect(await admit(world, { artifact: "12" })).toMatchObject(accepted);
+  const ambiguous = await admit(world, { artifact: "" });
+  expect(ambiguous).toMatchObject({ code: 1, output: "" });
+  expect(ambiguous.stderr).toContain(
+    "ambiguous quality-evidence artifacts in latest successful attempt",
+  );
+});
+
+it("refuses evidence from a failed attempt and expired evidence without falling back", async ({
+  onTestFinished,
+}) => {
+  rules = [reviewers];
+  const world = await worldRepository("failed-attempt", ["production"]);
+  qualityRun = { ...qualified(), conclusion: "failure" };
+  expect((await admit(world)).stderr).toContain("candidate Quality run did not pass");
+  qualityRun = { ...qualified(), run_attempt: 2 };
+  artifacts = [
+    firstEvidence,
+    { ...firstEvidence, id: 12, created_at: "2026-12-20T11:04:00Z", expired: true },
+  ];
+  onTestFinished(() => {
+    artifacts = [firstEvidence];
+  });
+  requests.length = 0;
+  for (const [artifact, reason] of [
+    ["11", "quality-evidence artifact is not from the latest successful attempt"],
+    ["12", "quality-evidence artifact expired"],
+    [null, "quality-evidence artifact expired"],
+    ["13", "named artifact missing from Quality run"],
+  ]) {
+    const refused = await admit(world, { artifact });
+    expect(refused).toMatchObject({ code: 1, output: "" });
+    expect(refused.stderr).toContain(reason);
+  }
   expect(environmentLookups()).toEqual([]);
 });
 
