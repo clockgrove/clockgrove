@@ -193,7 +193,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       if (path.endsWith("/decision-model") && recorded !== undefined) {
         decisions++;
         return Response.json({
-          answers: { q: { type: "choice", choice, probabilities: { [choice]: 1 } } },
+          answers: { q: { type: "choice", choice } },
           usage: { inputTokens: 20, outputTokens: 2 },
         });
       }

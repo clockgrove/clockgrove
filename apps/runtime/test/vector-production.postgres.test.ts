@@ -112,7 +112,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
     const adapter = new ScriptedEmbeddingAdapter("scripted/vector-turn-axes-v1", (text) => {
       calls++;
       const vector = Array<number>(1536).fill(0);
-      if (text === "food") {
+      if (text === "food" || text === "foods") {
         // A normalized 3-4-5 query has fractional cosine against both indexed axes.
         vector[0] = 4;
         vector[1] = 3;
@@ -471,7 +471,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           scope,
           sessionId: "session-m1",
           messageId: `vector-${available}`,
-          text: "food",
+          // The singular is the fixture's exact object id and bypasses embedding.
+          text: "foods",
         });
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "vector-owner", 1))!;
         const entries = JSON.parse(
