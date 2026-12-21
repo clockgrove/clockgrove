@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
@@ -137,11 +138,11 @@ const statuses: number[] = [];
 const challenges: string[] = [];
 
 /** An SDK client pinned to `pin` with no auth provider, its HTTP routed into the world. */
-async function guest(world: World, pin: Pin) {
+async function guest(world: World, pin: Pin, events?: EventsClientExtension) {
   const client = new Client(
     { name: "guest", version: "1.0.0" },
     // 2025-11-25 has no pin: the plain legacy handshake negotiates it.
-    { versionNegotiation: { mode: pin === "2025-11-25" ? "legacy" : { pin } } },
+    { ...(events && { extensions: [events] }), versionNegotiation: { mode: pin === "2025-11-25" ? "legacy" : { pin } } },
   );
   const transport = new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
     fetch: async (url, init) => {
@@ -154,7 +155,7 @@ async function guest(world: World, pin: Pin) {
       statuses.push(response.status);
       const challenge = response.headers.get("www-authenticate");
       if (challenge !== null) challenges.push(challenge);
-      return new Response(await response.arrayBuffer(), {
+      return new Response(response.body, {
         status: response.status,
         headers: Object.fromEntries(response.headers),
       });
@@ -228,6 +229,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "look",
       ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
       "start_game",
+      "wait_for_perceptions",
     ]);
     expect(player.started).toMatchObject({
       opening: "You wake in a dark cave.",
@@ -418,6 +420,35 @@ it("talks to the hermit, returns the fork and waits for the tinker over /mcp", a
   expect({ people: hut.people, talked: talked.speech, gave: speech, away: away.people, waited: waited.people, turns: [away.turn, waited.turn] }).toEqual(transcript);
   await player.client.close();
 }, 60_000);
+ 
+it("waits without taking a turn and streams only this game's perceptions", async () => {
+  const world = await start("events", true, undefined, bellwater);
+  const events = new EventsClientExtension();
+  const player = await guest(world, "2026-07-28", events);
+  const {gameId,token}=player;
+  const subscribe = (token:string) => events.subscribe({
+    name:"game.perception", arguments:{gameId,token}, delivery:"push", cursor:"0",
+  });
+  const other=await player.call("start_game",{});
+  await expect(subscribe(other.value.token)).rejects.toMatchObject({kind:"forbidden"});
+  const wait = (after:number, waitMs:number) => player.call("wait_for_perceptions",{gameId,token,after,waitMs});
+  expect((await wait(0, 30001)).error).toBe(true);
+  expect((await wait(0, 1)).value).toEqual({perceptions:[]});
+  expect((await player.look()).value.answer.turn).toBe(0);
+  const waiting = wait(0, 10000);
+  await player.act({kind:"talk",characterId:"bellwater.hermit"});
+  const {perceptions}= (await waiting).value;
+  expect(perceptions).toMatchObject([{position:3,cause:2,perception:{kind:"speech",speaker:{id:"bellwater.hermit"}}}]);
+  const subscription=await subscribe(token);
+  try {
+    const event=await subscription[Symbol.asyncIterator]().next();
+    expect(event.value.data).toEqual(perceptions[0]);
+    expect((await player.look()).value.answer.turn).toBe(1);
+  } finally {
+    await subscription.cancel();
+    await player.client.close();
+  }
+});
 
 it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
   const world = await start("sealed", true, undefined, sealedCave);

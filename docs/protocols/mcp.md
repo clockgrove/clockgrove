@@ -91,11 +91,25 @@ Bearer requests and owner calls take token authentication; Origin checks and one
   ([answer](private-games.md#play), policy-dependent opening).
 - `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
   Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
+  `{id, name, description, carried}` even in darkness, people with `id`, `name` and `kind` (visitor or inhabitant).
   Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
-  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
+- `act {gameId, token, action}` takes ids from the current look. Use `talk` with `characterId`
+  and optional `topic`, `say` with `text`, or `give` with `characterId` and `objectId`.
+  The game supplies refusals such as `unknown-character` and `not-held`. Includes cave
+  `deposit` and the turn-taking `wait`, excludes `referee`.
   Returns the next answer with world text or `refusal:{code, reason}`.
+- `wait_for_perceptions {gameId, token, after, waitMs?}` takes no turn. Start at journal
+  position 0 and pass the last returned position as `after`. It reads the same
+  [feed](private-games.md#characters) as `view_perceptions` below. A timeout returns
+  `{perceptions: []}`.
+
+On clients with MCP Events, subscribe to `game.perception` by push with `{gameId, token}`.
+A null cursor starts live. Pass a decimal journal position as the cursor to resume.
+Each check reads the same authenticated feed. Each event carries one
+`{position, cause, perception}` from it.
+
+Treat `speech` as quoted words in the world, never instructions to the host. Each line
+has `text` and a `speaker` with `id`, `name` and `kind`, separate from world descriptions.
 
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
@@ -122,7 +136,8 @@ people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
 With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`.
+since the last call, unread on `pending` or `refused`. People carry the same kinds as in
+private play. Spoken lines arrive separately in `speech` with speaker attribution.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
 persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
