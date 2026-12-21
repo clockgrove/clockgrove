@@ -307,7 +307,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const subscribe = () =>
           events.subscribe({
             name: "world.journal",
-            arguments: { ...owner.scope, kind: "time.advanced" },
+            arguments: { ...owner.scope, kind: "weather.changed" },
             delivery: "push",
           });
         await expect(subscribe()).rejects.toMatchObject({ kind: "forbidden" });
@@ -316,17 +316,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         const subscription = await subscribe();
         try {
-          const commandId = "journal-stream-advance";
-          const command = advanceCommand(
-            owner.world,
-            commandId,
-            owner.world.birth.state.simulationTime + 1000n,
-            null,
-          );
-          expect((await owner.submit(command)).status).toBe(200);
+          const commandId = "journal-stream-rain";
+          const submitted = await owner.submit({
+            ...advanceCommand(owner.world, commandId, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity: 1000 },
+          });
+          expect(submitted.status).toBe(200);
           const eventId = await owner.sql(
             `SELECT event_id FROM clockgrove.events WHERE command_id='${commandId}'
-              AND event_type='time.advanced' ORDER BY partition_sequence LIMIT 1`,
+              AND event_type='weather.changed' ORDER BY partition_sequence LIMIT 1`,
           );
           expect(eventId).not.toBe("");
           const event = await subscription[Symbol.asyncIterator]().next();
