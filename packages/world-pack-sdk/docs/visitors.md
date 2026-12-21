@@ -22,6 +22,12 @@ one manifest space or actor respectively, including across versions. Pack valida
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.
 
+## Guests in the shared space
+
+Set `sharedGuests: true` to let guests with no account join the world's shared space through its
+`/mcp` ([guest shared play](../../../docs/protocols/mcp.md#guest-shared-play)). Omitted or false,
+guests play only private games.
+
 ## Narrator
 
 The optional `narrator` field gives clients presentation directions. For example,

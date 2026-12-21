@@ -71,6 +71,8 @@ export interface VisitorPolicy {
   readonly schemaVersion: 1;
   readonly entrySpaceId: string;
   readonly opening?: string;
+  /** Lets guests with no account join the shared space through the world's own `/mcp`. */
+  readonly sharedGuests?: boolean;
   readonly spaces: readonly (Description & {
     readonly exits: readonly VisitorExit[];
     readonly dark?: boolean;
@@ -310,6 +312,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
     [
       "opening",
+      "sharedGuests",
       "mobility",
       "eventPhrasing",
       "standingSounds",
@@ -332,6 +335,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   // The scene protocol's 512-character cap on spoken text.
   if (opening !== undefined && opening.length > 512)
     fail("INVALID_POLICY", `${path}.opening`, "expected at most 512 characters");
+  const sharedGuests = Object.hasOwn(policy, "sharedGuests")
+    ? flag(policy.sharedGuests, `${path}.sharedGuests`)
+    : undefined;
   const fields = ["id", "name", "description"];
   const spaceIds = new Set<string>();
   const spaces = list(policy.spaces, `${path}.spaces`).map((raw, i) => {
@@ -457,6 +463,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     schemaVersion: 1,
     entrySpaceId,
     ...(opening !== undefined && { opening }),
+    ...(sharedGuests !== undefined && { sharedGuests }),
     spaces,
     entities,
     ...(Object.hasOwn(policy, "presentation")

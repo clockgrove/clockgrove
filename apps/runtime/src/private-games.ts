@@ -321,7 +321,9 @@ function json(value: unknown, status = 200) {
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
-  definition: PrivateGameDefinition & { readonly policy: { readonly narrator?: Narrator } };
+  definition: PrivateGameDefinition & {
+    readonly policy: { readonly narrator?: Narrator; readonly sharedGuests?: boolean };
+  };
   worldId: string;
   telemetry: EngineEnvironment;
   store: GameStore;
@@ -370,6 +372,42 @@ export function openPrivateGames(options: {
   // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
   const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
+  // A local guest can resume over a long campaign without a refresh service.
+  const mintGuest = () =>
+    new SignJWT({})
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer(guest.issuer)
+      .setAudience(guest.audience)
+      .setSubject(crypto.randomUUID())
+      .setIssuedAt()
+      .setExpirationTime("365d")
+      .sign(base64url.decode(store.key));
+  const guestScope = () => ({ ...options.scope, spaceId: options.definition.policy.entrySpaceId });
+
+  /** `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in. */
+  async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST" && request.method !== "GET")
+      return json({ error: "method-not-allowed" }, 405);
+    if (options.definition.policy.sharedGuests !== true)
+      return json(
+        {
+          error: "guests-not-shared",
+          reason: "This world does not let guests join its shared space.",
+        },
+        403,
+      );
+    const auth = request.headers.get("authorization");
+    if (request.method === "POST") {
+      if (auth !== null) return json({ error: "guest-route-takes-no-credential" }, 400);
+      return json({ token: await mintGuest(), scope: guestScope() }, 201);
+    }
+    const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
+    const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+    if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
+      return json({ error: "invalid-token" }, 401);
+    const { issuer, subject, audience, issuedAt, expiresAt } = verified;
+    return json({ issuer, subject, audience, issuedAt, expiresAt, scope: guestScope() });
+  }
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
     token: IssuedToken,
@@ -471,6 +509,7 @@ export function openPrivateGames(options: {
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
     // after an empty wake measures the time left against it.
     const deadline = arrived ?? now() + (feedQuery(searchParams)?.waitMs ?? 0);
@@ -532,17 +571,7 @@ export function openPrivateGames(options: {
       store.audit(callerId, id, operation, source ? "allow" : "deny");
       if (!source) return denied();
     }
-    if (source || (start && auth === null)) {
-      // A local guest can resume over a long campaign without a refresh service.
-      token = await new SignJWT({})
-        .setProtectedHeader({ alg: "HS256" })
-        .setIssuer(guest.issuer)
-        .setAudience(guest.audience)
-        .setSubject(crypto.randomUUID())
-        .setIssuedAt()
-        .setExpirationTime("365d")
-        .sign(base64url.decode(store.key));
-    }
+    if (source || (start && auth === null)) token = await mintGuest();
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     if (!credential) {
       if (list) store.audit("anonymous", null, "list", "deny");
