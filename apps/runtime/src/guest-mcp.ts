@@ -302,6 +302,7 @@ function sharedPlay(guest: GuestMcp, origin: string, bodyBytes: number) {
     if (value?.status === "committed") {
       const event = list(result?.events).find(({ type }) => type === "visitor.referee");
       const ruling = message(message(event?.payload)?.outcome);
+      if (ruling?.code) return { status: "refused", code: ruling.code, reason: ruling.reason };
       return {
         status: "committed",
         placeId: value.visitorSpaceId,
