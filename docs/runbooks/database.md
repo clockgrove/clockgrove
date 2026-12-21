@@ -6,9 +6,7 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 The baseline in [`db/schema/`](../../db/schema) is split by area. Objects belong in their area's file; constraints, triggers and policies depending on later areas go there.
 
-Before 1.0, edit the owning baseline file; recreate deployed databases. A `staging` deploy, or one to an environment marked `"disposableData": true`, does it itself; others refuse. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
-
-The mark drops every clockgrove schema (`clockgrove` and `clockgrove_…`) with all its data: worlds, games, player accounts, memberships and journal entries. Roles, their passwords, the `vector` extension and the database stay. It is for demo worlds whose data is disposable; a world holding data its players keep must not use it. See [Disposable data](infrastructure.md#disposable-data).
+Before 1.0, edit the owning baseline file; recreate deployed databases. A `staging` or [`disposableData`](infrastructure.md#disposable-data) deploy does it itself, wiping the data; others refuse. A world whose players keep data must not use the mark. No migrations, backfills, upcasters or compatibility tests. `pnpm check` (`scripts/check-boundaries.mjs`) refuses files under `db/migrations/`.
 
 ## Local prerequisites and isolation
 

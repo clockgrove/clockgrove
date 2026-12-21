@@ -56,11 +56,7 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 ### Disposable data
 
-Before 1.0 a deploy refuses a database holding another clockgrove schema, except on `staging`, which recreates it. A world whose data is disposable (a demo world holding guest games only) can mark an environment `"disposableData": true` at the top level of `deploy/environments/<name>.json`; it is absent (false) by default.
-
-A deploy to a marked environment then recreates it too. In `database migrations` it drops every clockgrove schema (`clockgrove` and `clockgrove_…`, with their tables, rows, functions, policies and grants) and applies the `db/schema` baseline; the deploy goes on and provisions the world again from its pack. Every world, game, player account, membership and journal entry the database held is gone. The roles, their passwords, the `vector` extension and the database stay. It logs `<environment> database recreated: it held another clockgrove schema, so every clockgrove schema was dropped and the db/schema baseline applied (the <environment> environment's data is disposable)`. A redeploy of the same baseline changes nothing.
-
-A world whose players keep data (accounts, saved games, history they expect to find again) must not set it: every deploy of a new engine baseline wipes that data. Neon's point-in-time restore within `retention.databaseSeconds` is the only way back. Unmarked environments, `production` included, still refuse.
+With `"disposableData": true` in `deploy/environments/<name>.json`, a deploy recreates a database holding another clockgrove schema, as `staging` does; unmarked environments refuse. It drops every `clockgrove` and `clockgrove_…` schema with all its rows (worlds, games, accounts, journals), keeps roles, `vector` and the database, applies `db/schema`, provisions the world again and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. A world whose players keep data must not set it.
 
 ## Secrets
 
@@ -148,7 +144,7 @@ The deploy prints the cause, never secrets:
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan refuses | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be pgvector 1.0.x, or 0.8.6 or later in 0.8; found <version>` | Neon ships an unaccepted pgvector version | Accept it in `assertSupportedPgvectorVersion` (`scripts/database/lib.mjs`) |
-| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` or an environment marked [`disposableData`](#disposable-data) recreates it, logging `<environment> database recreated: …` ([database runbook](database.md)) | If its data is disposable, mark the environment `"disposableData": true` and dispatch again; otherwise delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
+| `database migrations` fails with `the database already holds another clockgrove schema; …` | Another baseline; `staging` or a [`disposableData`](#disposable-data) environment recreates it, logging `<environment> database recreated: …` | Mark the environment if its data is disposable; else delete the Neon database (its data is lost), run `tofu state rm 'neon_database.world[0]'` as [below](#a-removed-database-role), dispatch again |
 | `database migrations` refuses the `database locale` | Another locale | Recreate it as [printed](database.md#text-search-locale) |
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
