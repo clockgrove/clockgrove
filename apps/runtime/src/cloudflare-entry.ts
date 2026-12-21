@@ -792,7 +792,11 @@ export function composeConversations(
             pairedFixture?.providerBindingPresent,
             now,
             true,
-            pairedFixture ? undefined : memorySelector(modelBindings, operation => withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation)),
+            pairedFixture
+              ? undefined
+              : memorySelector(modelBindings, (operation) =>
+                  withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+                ),
           ),
         );
       },

@@ -130,8 +130,12 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
       ? { objectId: "fixture.snack-dish", kind: "food", quantity: 1 }
       : { recipientId: COMPANION, subjectId: "fixture.sky", relation: "storm" },
   });
-  const participants = [food ? "visitor-7" : KEEPER, COMPANION, ...(food ? ["fixture.snack-dish"] : []),
-    ...Array.from({length: 54}, (_,i) => `witness-number-${1000+i}`)];
+  const participants = [
+    food ? "visitor-7" : KEEPER,
+    COMPANION,
+    ...(food ? ["fixture.snack-dish"] : []),
+    ...Array.from({ length: 54 }, (_, i) => `witness-number-${1000 + i}`),
+  ];
   // As in the readable projection journey, install the historical event and
   // its cognitive evidence together. New offers are closed-world refusals.
   await owner.sql(`INSERT INTO clockgrove.events
@@ -188,8 +192,10 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       }
       if (path.endsWith("/decision-model") && recorded !== undefined) {
         decisions++;
-        return Response.json({ answers: { q: { type: "choice", choice, probabilities: { [choice]: 1 } } },
-          usage: { inputTokens: 20, outputTokens: 2 } });
+        return Response.json({
+          answers: { q: { type: "choice", choice, probabilities: { [choice]: 1 } } },
+          usage: { inputTokens: 20, outputTokens: 2 },
+        });
       }
       return new Response(null, { status: 503 });
     };
@@ -273,29 +279,36 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
           expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
           const result = await inspect(session);
           expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
-          expect(result.entries.filter(e => e.source === "episode" && e.decision === "included")
-            .map(e => e.sourceId)).toEqual(id ? [id] : []);
-          return result.entries.find(e => e.sourceId === "memory_selection")?.rule;
+          expect(
+            result.entries
+              .filter((e) => e.source === "episode" && e.decision === "included")
+              .map((e) => e.sourceId),
+          ).toEqual(id ? [id] : []);
+          return result.entries.find((e) => e.sourceId === "memory_selection")?.rule;
         };
         await seedEpisode(owner, "resource.offered");
         recorded = 0;
         const question = "Do you remember when I gave you something to eat?";
-        expect(await recall(question,"episode-a",0)).toBeUndefined();
+        expect(await recall(question, "episode-a", 0)).toBeUndefined();
         await seedEpisode(owner, "social.told");
-        expect(await recall(question,"episode-a",1)).toBe("selection_recorded");
+        expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
         recorded = 1;
-        expect(await recall("Who told you about the storm?", "episode-b",1)).toBe("selection_recorded");
-        expect(await recall("¿Quién te habló de la tormenta?", "episode-b",1)).toBe("selection_recorded");
+        expect(await recall("Who told you about the storm?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
+        expect(await recall("¿Quién te habló de la tormenta?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
         choice = "m1";
-        expect(await recall("Quel souvenir?", "episode-a",1)).toBe("selection_recorded");
+        expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
         choice = "invented";
-        expect(await recall(question,undefined,1)).toBe("vector_unavailable");
-        expect(await recall("visitor-7", "episode-a",0,0)).toBeUndefined();
+        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        expect(await recall("visitor-7", "episode-a", 0, 0)).toBeUndefined();
         await owner.sql(`INSERT INTO clockgrove_birth.pack_artifact_resources
           SELECT tenant_id,pack_id,pack_version,'policies','fixture.visitors',1,'resources/policies/visitors.json',
             encode(sha256(content),'hex'),content FROM clockgrove_birth.pack_installations
           CROSS JOIN (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[{"id":"visitor-7","name":"Pilot"}],"spaces":[]}', 'UTF8') AS content) policy LIMIT 1`);
-        expect(await recall("Pilot", "episode-a",0,0)).toBeUndefined();
+        expect(await recall("Pilot", "episode-a", 0, 0)).toBeUndefined();
         return;
       }
 
@@ -493,7 +506,14 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         );
       }
     };
-    await withNativeWorldOwner(checkTurn, configured === "recorded" ? { embeddingGateway, context: { tokenBudget: 512 } } : configured ? { embeddingGateway } : {});
+    await withNativeWorldOwner(
+      checkTurn,
+      configured === "recorded"
+        ? { embeddingGateway, context: { tokenBudget: 512 } }
+        : configured
+          ? { embeddingGateway }
+          : {},
+    );
   },
   90_000,
 );

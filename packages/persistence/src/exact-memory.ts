@@ -11,7 +11,10 @@ export async function exactMemoryRows(
 ): Promise<Record<string, unknown>[]> {
   if (!scopes.includes("actor")) return [];
   // Preserve punctuation inside object ids, including dots and dashes.
-  const tokens = query.split(/\s+/u).map((token) => token.replace(/^[\p{P}]+|[\p{P}]+$/gu, "")).filter(Boolean);
+  const tokens = query
+    .split(/\s+/u)
+    .map((token) => token.replace(/^[\p{P}]+|[\p{P}]+$/gu, ""))
+    .filter(Boolean);
   if (!tokens.length) return [];
   const result = await client.query(
     "SELECT clockgrove.turn_exact_candidates($1,$2,$3::text[],$4::jsonb) AS candidates",

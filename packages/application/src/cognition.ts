@@ -386,8 +386,7 @@ export function memoryDecisions(
     .map((memory, index) => {
       if (memory.withheldBy !== undefined)
         return { memory, position: index + 1, rule: "disclosure_withheld" as const };
-      if (memory.notSelected)
-        return {memory, position:index+1, rule:"not_selected" as const};
+      if (memory.notSelected) return { memory, position: index + 1, rule: "not_selected" as const };
       const fits = used + memory.tokens <= limit;
       if (fits) used += memory.tokens;
       return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
@@ -832,7 +831,7 @@ export function recordedInputs(
           relationship: entry.rank.relationship,
           ...(entry.rank.semantic === undefined ? {} : { semantic: entry.rank.semantic }),
           ...(withheld ? { withheldBy: entry.policyRule } : {}),
-          ...(entry.rule === "not_selected" ? {notSelected:true} : {}),
+          ...(entry.rule === "not_selected" ? { notSelected: true } : {}),
         },
         position: entry.rank.position,
       });
@@ -843,7 +842,9 @@ export function recordedInputs(
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
   }
-  const selection = manifest.entries.find(entry => entry.source === "retrieval" && entry.sourceId === "memory_selection");
+  const selection = manifest.entries.find(
+    (entry) => entry.source === "retrieval" && entry.sourceId === "memory_selection",
+  );
   const retrieved = unavailable
     ? ("unavailable" as const)
     : memories.sort((a, b) => a.position - b.position).map(({ memory }) => memory);
@@ -862,7 +863,7 @@ export function recordedInputs(
     ...(memories.some(({ memory }) => memory.withheldBy !== undefined) || excludedScopes.length
       ? { declaresDisclosure: true }
       : {}),
-    ...(selection ? {selectionCallId:selection.label}:{}),
+    ...(selection ? { selectionCallId: selection.label } : {}),
     ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
       ? { vectorUnavailable: true }
       : {}),

@@ -2245,7 +2245,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
-        {request, select:this.selectMemory},
+        { request, select: this.selectMemory },
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
@@ -2253,7 +2253,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             inputs: {
               ...inputs,
               retrieved: retrieval.manifestEntries ?? retrieval.candidates,
-              ...(retrieval.selectionCallId ? {selectionCallId:retrieval.selectionCallId}:{}),
+              ...(retrieval.selectionCallId ? { selectionCallId: retrieval.selectionCallId } : {}),
               ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
             },
             messages,
