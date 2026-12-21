@@ -93,13 +93,23 @@ function normalizedAction(value: unknown, path: string) {
   }
 }
 
+function observation(value: unknown, path: string) {
+  const kind = literal(record(value, path).kind, ["status", "inventory", "examine"] as const, path);
+  return kind === "examine"
+    ? fields({ kind: choice(kind), objectId: string })(value, path)
+    : fields({ kind: choice(kind), characterId: string })(value, path);
+}
+
 export type PrivateGameAction =
+  | ReturnType<typeof observation>
   | ReturnType<typeof normalizedAction>
   | { readonly kind: "take"; readonly objectId: string }
   | { readonly kind: "put-out"; readonly target: string };
 
 export function decodePrivateGameAction(value: unknown, path = "action"): PrivateGameAction {
   const { kind } = record(value, path);
+  if (kind === "status" || kind === "inventory" || kind === "examine")
+    return observation(value, path);
   if (kind === "take") return fields({ kind: choice(kind), objectId: string })(value, path);
   if (kind === "put-out") return fields({ kind: choice(kind), target: string })(value, path);
   return normalizedAction(value, path);
@@ -268,7 +278,7 @@ function look(value: unknown, path: string) {
         ),
       ),
     },
-    { spaceId: string, ...reading },
+    { spaceId: string, selfId: string, ...reading },
   )(value, path);
 }
 
@@ -374,7 +384,7 @@ export const decodePrivateGameStart = fields(
     answer: decodePrivateGameAnswer,
     identity: fields({ issuer: string, subject: string }),
   },
-  { token: string, opening: string },
+  { token: string, opening: string, howTo: string, suggestions: list(observation) },
 );
 export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
 

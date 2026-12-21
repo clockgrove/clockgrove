@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodePrivateGameStart } from "../../../packages/client/src/index.js";
 import { openCaveBoard } from "../local/cave-boards.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
@@ -286,8 +287,26 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       const people = [owner.credential, player.credential];
       let board = "";
       for (const token of people) {
-        const { answer } = await call(origin, "", token, {});
+        const { answer, howTo, suggestions } = decodePrivateGameStart(
+          await call(origin, "", token, {}),
+        );
         expect(answer.mode).toBe("shared");
+        expect(answer.look.ok && answer.look.selfId).toBe(answer.guestId);
+        expect(howTo?.trim().split(/\s+/u).length).toBeLessThan(80);
+        expect(suggestions).toEqual([
+          { kind: "status", characterId: answer.guestId },
+          { kind: "inventory", characterId: answer.guestId },
+          { kind: "examine", objectId: answer.look.ok && answer.look.entities[0]?.id },
+        ]);
+        for (const suggestion of suggestions!)
+          expect(await call(origin, `/${answer.gameId}/act`, token, suggestion)).toEqual(answer);
+        await call(
+          origin,
+          `/${answer.gameId}/act`,
+          token,
+          { kind: "status", characterId: "someone-else" },
+          400,
+        );
         board ||= answer.gameId;
         expect(answer.gameId).toBe(board);
         for (const exit of ["mouth", "seep", "choir"])
