@@ -1,5 +1,5 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
-import { firstMoves } from "./first-moves.js";
+import { firstMoves, observation } from "./first-moves.js";
 import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
 
 export const GUEST_MCP_TOOLS = ["start_game", "look", "act"] as const;
@@ -29,6 +29,8 @@ const game = {
 } as const;
 const action: JsonSchemaType = {
   oneOf: [
+    object({ kind: kind("status", "inventory"), characterId: text }),
+    object({ kind: kind("examine"), objectId: text }),
     object({ kind: kind("move"), exit: text }),
     object({ kind: kind("take", "pickup", "drop", "deposit", "recall"), objectId: text }),
     object({ kind: kind("put"), objectId: text, containerId: text }),
@@ -126,7 +128,9 @@ export async function handleGuestMcpRequest(
           fail(text);
           return { content: [{ type: "text" as const, text }], isError: true };
         }
-        const result = await pick(value);
+        return success(value, await pick(value));
+      }
+      function success(value: Record<string, unknown>, result: unknown) {
         const content = [{ type: "text" as const, text: JSON.stringify(result) }];
         const played = message(value.answer) ?? value;
         if (played.outcome === "won") content.push({ type: "text", text: "You have won." });
@@ -141,22 +145,13 @@ export async function handleGuestMcpRequest(
           annotations: { readOnlyHint: false },
         },
         async () =>
-          answer(await call("", undefined, { method: "POST", body: "{}" }), async (body) => {
-            const gameId = message(body.answer)?.gameId;
-            const token = body.token as string;
-            const look = await call(`/${gameId}/look`, token);
-            return {
-              gameId,
-              token,
-              ...(body.opening !== undefined && { opening: body.opening }),
-              answer: body.answer,
-              ...firstMoves(
-                look.ok
-                  ? ((await look.json()) as Parameters<typeof firstMoves>[0])
-                  : { actions: [] },
-              ),
-            };
-          }),
+          answer(await call("", undefined, { method: "POST", body: "{}" }), (body) => ({
+            gameId: message(body.answer)?.gameId,
+            token: body.token,
+            ...(body.opening !== undefined && { opening: body.opening }),
+            answer: body.answer,
+            ...firstMoves(body.answer as Parameters<typeof firstMoves>[0]),
+          })),
       );
       server.registerTool(
         "look",
@@ -168,7 +163,17 @@ export async function handleGuestMcpRequest(
         },
         async (args) => {
           const { gameId, token } = args as { gameId: string; token: string };
-          return answer(await call(`/${gameId}/look`, token), (body) => body);
+          return answer(await call(`/${gameId}/look`, token), (body) => {
+            const view = body.answer as Parameters<typeof firstMoves>[0];
+            return {
+              ...body,
+              people: [
+                ...(Array.isArray(body.people) ? body.people : []),
+                { id: view.guestId, name: "you" },
+              ],
+              actions: [...(body.actions as unknown[]), ...firstMoves(view).suggestions],
+            };
+          });
         },
       );
       server.registerTool(
@@ -188,7 +193,18 @@ export async function handleGuestMcpRequest(
           // Ids only: an operand must be one the current look lists, so no name ever resolves.
           const seen = await call(`/${gameId}/look`, token);
           if (!seen.ok) return answer(seen, (body) => body);
-          const unknown = unlistedOperand(action, message(await seen.json()));
+          const scene = (await seen.json()) as Record<string, unknown>;
+          const input = message(action)!;
+          const read =
+            input.kind === "status" || input.kind === "inventory" || input.kind === "examine";
+          if (read) {
+            const view = scene.answer as Parameters<typeof observation>[0];
+            const detail = observation(view, input);
+            if (detail !== undefined) return success(scene, { ...view, observation: detail });
+          }
+          const unknown = read
+            ? String(input.characterId ?? input.objectId)
+            : unlistedOperand(action, scene);
           if (unknown !== undefined) {
             const text = JSON.stringify({
               ok: false,

@@ -100,6 +100,13 @@ of an owner tool, and any request with a bearer, take the token path. A no-beare
 | `look` `{gameId, token}` | `GET .../{gameId}/look`: `{answer, place, exits, things, people?, actions}`. `place` and `exits` are `{id, name, description}`, an exit `id` the `move` operand; `things` in reach, even in the dark, are `{id, name, description, carried}`, each `id` that thing alone, no name; a cave's `people` `{id, name}`; `actions` those accepted now, assists on or off. |
 | `act` `{gameId, token, action}` | One typed action, a cave's `deposit`, `talk` and `give` included (not `say` or `referee`), naming things and people only by current `look` ids (else `unknown-id`); the next answer with the world's text or `refusal: {code, reason}`. |
 
+The guest server derives its suggestions from the opening answer. Each `look` lists the
+player in `people` as `you` with `answer.guestId` and offers `status` and `inventory` with that
+`characterId`, even in darkness. If there is a visible object, it also offers `examine` with
+the first `answer.look.entities` entry's `id` as `objectId`. These reads through `act` return
+the current answer with an `observation` string. They spend no turn and reveal only what is
+already in the answer. A suggestion never selects a puzzle move such as taking an object.
+
 The token is the guest's secret: it reaches only its own game (another's answers as unknown) and
 expires with the game after 14 idle days. A failed call is a tool error `{ok: false, status,
 error}`. On a `won` outcome, `look` and `act` add `You have won.`

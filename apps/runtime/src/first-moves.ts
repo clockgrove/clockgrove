@@ -1,46 +1,35 @@
-type Listed = readonly { readonly id: string }[];
+import type { playerAnswer } from "./private-game-view.js";
 
-type Scene = {
-  readonly exits?: Listed;
-  readonly things?: Listed;
-  readonly people?: Listed;
-  readonly actions: readonly {
-    readonly kind: string;
-    readonly exit?: string;
-    readonly objectId?: string;
-    readonly characterId?: string;
-  }[];
-};
+type View = ReturnType<typeof playerAnswer>;
 
 const howTo =
-  "Choose a suggestion or look around. Look shows nearby exits, things, people and the actions you can take. Pick one action at a time, using the listed IDs. Look again after each turn to see what changed.";
+  "Choose a suggestion to check your surroundings or yourself without spending a turn. Look lists exits, things, people and actions. To play, send one action at a time using the listed IDs. Look again after each turn to see what changed.";
 
-/** Use only the player's look, never a goal, hint or the outcome of trying a move. */
-export function firstMoves(scene: Scene) {
-  const { actions, exits, things, people } = scene;
-  const ids = (list?: Listed) => new Set(list?.map(({ id }) => id));
-  const ways = ids(exits);
-  const objects = ids(things);
-  const characters = ids(people);
-  const suggestions: Scene["actions"][number][] = [];
-  let second;
-  for (const action of actions) {
-    if (
-      !(action.kind === "move" && action.exit && ways.has(action.exit)) &&
-      !(action.kind === "pickup" && action.objectId && objects.has(action.objectId)) &&
-      !(action.kind === "talk" && action.characterId && characters.has(action.characterId))
-    )
-      continue;
-    if (suggestions.some(({ kind }) => kind === action.kind)) second ??= action;
-    else suggestions.push(action);
-    if (suggestions.length === 3) break;
-  }
-  if (suggestions.length === 1 && second) suggestions.push(second);
-  // In darkness even a single visible target may be too much to assume.
-  for (const kind of ["listen", "touch", "wait"]) {
-    if (suggestions.length >= 2) break;
-    const sense = actions.find((a) => a.kind === kind);
-    if (sense) suggestions.push(sense);
-  }
+/** Even a pickup can solve a puzzle. Offer only reads of the player's own answer. */
+export function firstMoves({ guestId, look }: Pick<View, "guestId" | "look">) {
+  const object = look.ok && look.entities[0];
+  const suggestions = [
+    { kind: "status" as const, characterId: guestId },
+    { kind: "inventory" as const, characterId: guestId },
+    ...(object ? [{ kind: "examine" as const, objectId: object.id }] : []),
+  ];
   return { howTo, suggestions };
+}
+
+export function observation(
+  answer: View,
+  action: { kind?: unknown; objectId?: unknown; characterId?: unknown },
+) {
+  if (action.kind === "examine") {
+    const object = answer.look.ok && answer.look.entities[0];
+    return object && object.id === action.objectId ? object.description : undefined;
+  }
+  if (action.characterId !== answer.guestId) return undefined;
+  if (action.kind === "status")
+    return `Turn ${answer.turn}. Score ${answer.score}. Light: ${answer.light}.`;
+  if (action.kind === "inventory")
+    return answer.inventory.length
+      ? `You carry ${answer.inventory.map(({ name }) => name).join(", ")}.`
+      : "You carry nothing.";
+  return undefined;
 }
