@@ -554,8 +554,12 @@ async function schemaVersionRefusal(rows, comment, upgrades, baselineDigest, dbD
   if (!agrees)
     return `the database holds clockgrove schema version ${found}, whose recorded baseline or upgrades differ from this release's`;
   if (found === head) return undefined;
+  // A database counts by the version it was created at: one a deploy left partway through this
+  // tree's upgrades (each recorded, all agreeing) resumes; one created at a version no release
+  // shipped is refused.
   const { versions } = await releasedSchema(dbDirectory);
-  if (!versions.includes(found))
+  const origin = rows.find((row) => row.upgrade === "baseline")?.version ?? found;
+  if (!versions.includes(origin))
     return `the database holds clockgrove schema version ${found}, which no release shipped; it cannot be upgraded in place`;
   return undefined;
 }

@@ -75,7 +75,7 @@ In `loopback` mode each run draws a fresh 256-bit password. `initdb` reads it fr
 1. checks locale and pgvector, and creates `vector` as the admin;
 2. without a `clockgrove` schema, applies `db/schema/*.sql` in name order and the ledger's baseline row in one transaction as `clockgrove_migrator` (`created`), or claims a shared-server copy;
 3. returns `unchanged` when the ledger matches this build;
-4. from an older released version with matching digests, applies the pending upgrades in order in one `psql` session, each checking and extending the ledger under lock (`upgraded`). A failure stops there; earlier upgrades stay;
+4. from a released creating version with matching digests, applies pending upgrades in order in one `psql` session, each extending the ledger under lock (`upgraded`). A failure stops there; the next deploy resumes;
 5. otherwise refuses, naming the version found (newer, unreleased or unknown). `staging` (`recreateOtherSchema`) drops every `clockgrove` schema and recreates.
 
 `pnpm db:migrate` (`scripts/database/migrate.mjs`, also run by `scripts/ci/deploy.mjs`), `pnpm db:verify` and `pnpm test:db` use it. Operators give `pnpm run db:migrate` an administrative connection through `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`; the command holds no credentials.
