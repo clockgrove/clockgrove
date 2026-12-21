@@ -273,5 +273,7 @@ export interface ValidatedWorldPack {
   readonly behaviorPolicy: WorldBehaviorPolicy | null;
   /** Sorted by fromPackVersion. */
   readonly migrations: readonly MigrationEntry[];
+  /** `manifest.materialClasses` when not empty; already applied to `definitions`. */
+  readonly materialClasses?: readonly MaterialClassRecord[];
   readonly definitions: PackDefinitions;
 }

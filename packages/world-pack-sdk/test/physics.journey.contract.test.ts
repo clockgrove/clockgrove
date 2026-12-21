@@ -25,11 +25,14 @@ const authored = {
   breakable: false,
 };
 
-/** `traits` adds one physics trait per state; `materialClasses` goes into the manifest as given. */
+/**
+ * `traits` adds one physics trait per state; `override` adds an actor of the archetype overriding
+ * its physics with that state; `materialClasses` goes into the manifest as given.
+ */
 async function source(
   state?: unknown,
   type = "clockgrove.physics",
-  extra: { traits?: unknown[]; materialClasses?: unknown } = {},
+  extra: { traits?: unknown[]; override?: unknown; materialClasses?: unknown } = {},
 ) {
   const traits = await Promise.all(
     (extra.traits ?? []).map(async (trait, index) => {
@@ -52,6 +55,16 @@ async function source(
     traits: [],
     components: state === undefined ? {} : { [type]: { type, version: 1, state } },
   });
+  const actor =
+    extra.override === undefined
+      ? undefined
+      : encodeResource({
+          id: "unit.statue",
+          archetype: { id: "unit.rock", version: 1 },
+          traits: [],
+          overrides: [{ type, version: 1, state: extra.override }],
+          capabilities: [],
+        });
   const clock = encodeResource({
     type: "clockgrove.clock-policy",
     epoch: 0n,
@@ -76,7 +89,16 @@ async function source(
         },
       ],
       traits: traits.map((trait) => trait.entry),
-      actors: [],
+      actors: actor
+        ? [
+            {
+              id: "unit.statue",
+              version: 1,
+              path: "statue.json",
+              sha256: await ports.sha256(actor),
+            },
+          ]
+        : [],
       spaces: [],
       rules: [],
       capabilities: [],
@@ -104,6 +126,7 @@ async function source(
       "rock.json": archetype,
       "clock.json": clock,
       ...Object.fromEntries(traits.map((trait) => [trait.entry.path, trait.bytes])),
+      ...(actor ? { "statue.json": actor } : {}),
     },
     dependencyArtifacts: [],
   };
@@ -233,15 +256,23 @@ it("classifies free-text materials once at build and reuses the recorded classes
     '"materialClasses":[{"class":"ice","classified":true,"material":"icy pond surface"}',
   );
 
-  const recorded = await source(materials("icy pond surface")[0], undefined, {
-    traits: materials("rubber-coated iron", "wood", "steel wool"),
-    materialClasses: record,
-  });
-  const rebuilt = await buildWorldPack(recorded, ports);
-  expect(rebuilt.ok && rebuilt.value.artifact).toEqual(built.ok && built.value.artifact);
+  // The same port decides nothing again, even for the source as first given.
+  const same = await buildWorldPack(await freeText(), { ...ports, materialDecision: port });
+  expect(asked).toHaveLength(3);
+  expect(same.ok && same.value.artifact).toEqual(built.ok && built.value.artifact);
+
+  // The built source records every class, the unclassified default too, so a rebuild with any port
+  // or none decides nothing and gives the same artifact.
+  const recorded = built.ok ? built.value.source : undefined;
+  expect((recorded as { manifest: { materialClasses: unknown } }).manifest.materialClasses).toEqual(
+    record,
+  );
   const again = scripted(10);
-  await buildWorldPack(recorded, { ...ports, materialDecision: again.port });
-  expect(again.asked).toEqual(["steel wool"]);
+  for (const rebuildPorts of [ports, { ...ports, materialDecision: again.port }]) {
+    const rebuilt = await buildWorldPack(recorded, rebuildPorts);
+    expect(rebuilt.ok && rebuilt.value.artifact).toEqual(built.ok && built.value.artifact);
+  }
+  expect(again.asked).toEqual([]);
 
   const validated = await validateWorldPack(recorded, ports);
   const states = validated.ok
@@ -261,6 +292,32 @@ it("classifies free-text materials once at build and reuses the recorded classes
     ["rubber", 0.9, 0.8],
     [undefined, 0.5, 0.3],
     [undefined, 0.5, 0.2],
+  ]);
+});
+
+it("classes an actor's physics override from the record", async () => {
+  const pack = (record?: unknown) =>
+    source(authored, undefined, {
+      override: { ...authored, material: "oak" },
+      materialClasses: record,
+    });
+  const { asked, port } = scripted(10, () => ({ kind: "chosen", label: "wood" }));
+  const built = await buildWorldPack(await pack(), { ...ports, materialDecision: port });
+  expect(built.ok).toBe(true);
+  expect(asked).toEqual(["granite", "oak"]);
+  const record = built.ok ? built.value.materialClasses : [];
+  expect(record).toEqual([
+    { material: "granite", class: "wood", classified: true },
+    { material: "oak", class: "wood", classified: true },
+  ]);
+  const validated = await validateWorldPack(await pack(record), ports);
+  expect(validated.ok && validated.value.materialClasses).toEqual(record);
+  expect(validated.ok && validated.value.definitions.actors[0]?.overrides).toEqual([
+    {
+      type: "clockgrove.physics",
+      version: 1,
+      state: { ...authored, material: "oak", surface: "wood" },
+    },
   ]);
 });
 

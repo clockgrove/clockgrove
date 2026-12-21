@@ -19,10 +19,15 @@ export type WorldPackResult<T> =
 export interface WorldPackBuild {
   readonly artifact: WorldPackArtifactRef;
   /**
-   * The class of each free-text physics material, sorted by material. Store it as the source
-   * manifest's `materialClasses` so a rebuild reuses it instead of deciding again.
+   * The class of each free-text physics material, sorted by material; `source` carries it as the
+   * manifest's `materialClasses`.
    */
   readonly materialClasses: readonly MaterialClassRecord[];
+  /**
+   * The source this artifact was built from: the input with `manifest.materialClasses` set to the
+   * recorded classes. Store and seed this one; rebuilding it decides nothing and gives this artifact.
+   */
+  readonly source: unknown;
   /** The exact canonical bytes whose SHA-256 values are recorded in the artifact. */
   readonly bytes: {
     readonly artifact: Uint8Array;
@@ -65,6 +70,7 @@ const resourceRow = (field: string) => (entry: ResourceEntry) => ({
 async function assemble(
   pack: ValidatedWorldPack,
   materialClasses: readonly MaterialClassRecord[],
+  source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackBuild> {
   const hashed = async (document: unknown) => {
@@ -129,6 +135,7 @@ async function assemble(
   return Object.freeze({
     artifact,
     materialClasses: Object.freeze(materialClasses.map((entry) => Object.freeze({ ...entry }))),
+    source: recordedSource(source, materialClasses),
     bytes: Object.freeze({
       artifact: ports.canonicalBytes(artifact),
       content: content.bytes,
@@ -140,6 +147,16 @@ async function assemble(
 }
 
 /** Validates complete source and builds the immutable, content-addressed artifact reference. */
+/** `source` with its manifest's `materialClasses` replaced by `record`; as it is when `record` is empty. */
+function recordedSource(source: unknown, record: readonly MaterialClassRecord[]): unknown {
+  if (record.length === 0) return source;
+  const { manifest, ...rest } = source as { manifest: Record<string, unknown> };
+  return {
+    ...rest,
+    manifest: { ...manifest, materialClasses: record.map((entry) => ({ ...entry })) },
+  };
+}
+
 export async function buildWorldPack(
   source: unknown,
   ports: WorldPackPorts,
@@ -151,7 +168,7 @@ export async function buildWorldPack(
       validated.materialClasses,
       ports.materialDecision,
     );
-    return { ok: true, value: await assemble(validated.pack, materialClasses, ports) };
+    return { ok: true, value: await assemble(validated.pack, materialClasses, source, ports) };
   } catch (error) {
     return refusal(error);
   }

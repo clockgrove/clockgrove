@@ -47,37 +47,76 @@ export function parseMaterialClasses(manifest: Record<string, unknown>): Materia
   return entries;
 }
 
-/** Fills `surface` from each classified entry; documents without a match are returned as is. */
-export function applyMaterialClasses(
-  documents: readonly TraitDefinitionDocument[],
+type Classes = ReadonlyMap<string, MaterialClass>;
+
+/** The physics state with `surface` filled from `classes`, or the same state when none applies. */
+function classed(state: Record<string, unknown>, classes: Classes): Record<string, unknown> {
+  const surface =
+    !Object.hasOwn(state, "surface") && typeof state.material === "string"
+      ? classes.get(state.material)
+      : undefined;
+  return surface === undefined ? state : { ...state, surface };
+}
+
+/** A physics component or actor override record with its state classed. */
+function classedComponent(component: unknown, classes: Classes): unknown {
+  if (!isRecord(component) || !isRecord(component.state)) return component;
+  const state = classed(component.state, classes);
+  return state === component.state ? component : { ...component, state };
+}
+
+const classesOf = (record: readonly MaterialClassRecord[]): Classes =>
+  new Map(record.filter((entry) => entry.classified).map((entry) => [entry.material, entry.class]));
+
+/**
+ * Fills `surface` from each classified entry into trait and archetype documents (as validated or as
+ * decoded from installed resource bytes); documents without a match are returned as they are.
+ */
+export function applyMaterialClasses<T extends { readonly components: Record<string, unknown> }>(
+  documents: readonly T[],
   record: readonly MaterialClassRecord[],
-): TraitDefinitionDocument[] {
-  const classes = new Map(
-    record.filter((entry) => entry.classified).map((entry) => [entry.material, entry.class]),
-  );
+): T[] {
+  const classes = classesOf(record);
   return documents.map((document) => {
-    const state = physicsOf(document);
-    const surface =
-      state && !Object.hasOwn(state, "surface") && typeof state.material === "string"
-        ? classes.get(state.material)
-        : undefined;
-    if (surface === undefined) return document;
-    const component = document.components[PHYSICS] as Record<string, unknown>;
-    return {
-      ...document,
-      components: {
-        ...document.components,
-        [PHYSICS]: { ...component, state: { ...state, surface } },
-      },
-    };
+    const component = document.components[PHYSICS];
+    const next = classedComponent(component, classes);
+    return next === component
+      ? document
+      : { ...document, components: { ...document.components, [PHYSICS]: next } };
   });
 }
 
-/** Distinct, sorted materials no declared surface or exact class name already settles. */
-export function freeTextMaterials(documents: readonly TraitDefinitionDocument[]): string[] {
+/** Fills `surface` from each classified entry into an actor's physics overrides. */
+export function applyMaterialOverrides(
+  overrides: readonly unknown[],
+  record: readonly MaterialClassRecord[],
+): unknown[] {
+  const classes = classesOf(record);
+  return overrides.map((override) =>
+    isRecord(override) && override.type === PHYSICS
+      ? classedComponent(override, classes)
+      : override,
+  );
+}
+
+/**
+ * Distinct, sorted materials no declared surface or exact class name already settles, from trait
+ * and archetype documents and actors' physics overrides.
+ */
+export function freeTextMaterials(
+  documents: readonly TraitDefinitionDocument[],
+  overrides: readonly unknown[] = [],
+): string[] {
   const materials = new Set<string>();
-  for (const document of documents) {
-    const state = physicsOf(document);
+  const states = [
+    ...documents.map(physicsOf),
+    ...overrides.map((override) =>
+      isRecord(override) && override.type === PHYSICS && isRecord(override.state)
+        ? override.state
+        : undefined,
+    ),
+  ];
+  for (const state of states) {
     if (
       state &&
       !Object.hasOwn(state, "surface") &&
@@ -89,30 +128,34 @@ export function freeTextMaterials(documents: readonly TraitDefinitionDocument[])
   return [...materials].sort(compareText);
 }
 
+/** Each material's last outcome per decision port, so the same port never decides it twice. */
+const decided = new WeakMap<MaterialDecisionPort, Map<string, MaterialClassRecord>>();
+
 /**
- * One decision call per material the record has not classified, while the budget lasts. Anything
- * but a class from the list leaves the default class, recorded as not classified.
+ * One decision call per material neither the record nor an earlier build with the same port holds,
+ * while the budget lasts. Anything but a class from the list leaves the default class, recorded as
+ * not classified; a recorded entry, classified or not, is reused as it is.
  */
 export async function classifyMaterials(
   materials: readonly string[],
   record: readonly MaterialClassRecord[],
   port: MaterialDecisionPort | undefined,
 ): Promise<MaterialClassRecord[]> {
-  const known = new Map(
-    record.filter((entry) => entry.classified).map((entry) => [entry.material, entry]),
-  );
+  const known = new Map(record.map((entry) => [entry.material, entry]));
   if (port && !(Number.isSafeInteger(port.budget) && port.budget >= 0))
     fail("MALFORMED_SOURCE", "ports.materialDecision.budget", "expected a nonnegative integer");
   let calls = 0;
   const result: MaterialClassRecord[] = [];
   for (const material of materials) {
-    const reused = known.get(material);
+    const reused = known.get(material) ?? (port && decided.get(port)?.get(material));
     if (reused) {
       result.push({ ...reused });
       continue;
     }
     let chosen: MaterialClass | undefined;
+    let asked = false;
     if (port && calls < port.budget) {
+      asked = true;
       calls += 1;
       try {
         const decision = await port.decide({ material, classes: MATERIAL_CLASS_NAMES });
@@ -121,11 +164,15 @@ export async function classifyMaterials(
         chosen = undefined;
       }
     }
-    result.push(
+    const entry: MaterialClassRecord =
       chosen === undefined
         ? { material, class: DEFAULT_MATERIAL_CLASS, classified: false }
-        : { material, class: chosen, classified: true },
-    );
+        : { material, class: chosen, classified: true };
+    if (port && asked) {
+      if (!decided.has(port)) decided.set(port, new Map());
+      decided.get(port)!.set(material, entry);
+    }
+    result.push(entry);
   }
   return result;
 }

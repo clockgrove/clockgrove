@@ -180,11 +180,14 @@ Negative zero/unknown/missing fields fail at exact paths. Optional, unique; rank
 
 A physics state may declare a [`surface`](../../domain/docs/component-catalog.md#physics-surface).
 A `material` equal to a class name uses that class. `buildWorldPack` classifies each other
-material lacking a `surface`: one `ports.materialDecision.decide` call (`MaterialDecisionPort`)
-offers the class list, within its call `budget`. A listed pick records `classified: true`; anything
-else, or no port or budget, records `generic`, `classified: false`.
+material lacking a `surface`, on traits, archetypes and actors' physics overrides: one
+`ports.materialDecision.decide` call (`MaterialDecisionPort`) offers the class list, within its call
+`budget`. A listed pick records `classified: true`; anything else, or no port or budget, records
+`generic`, `classified: false`. A port never decides the same material twice.
 
 `WorldPackBuild.materialClasses` (`MaterialClassRecord[]`, sorted by material) is hashed into the
-content when nonempty. Whoever stores the pack writes it to the manifest's `materialClasses`;
-rebuilds reuse classified entries without calls, keeping the hash, and validation fills their
-`surface`. Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
+content when nonempty. `WorldPackBuild.source` is the input with that record as the manifest's
+`materialClasses`: store and seed it. Rebuilding it reuses every entry without calls, keeping the
+hash. Validation fills classified entries' `surface` into definitions and overrides, and exposes the
+record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
+Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).

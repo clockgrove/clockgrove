@@ -60,7 +60,12 @@ import {
   type WorldPackArtifactRef,
   type WorldPackPorts,
 } from "../manifest/types.js";
-import { applyMaterialClasses, freeTextMaterials, parseMaterialClasses } from "../materials.js";
+import {
+  applyMaterialClasses,
+  applyMaterialOverrides,
+  freeTextMaterials,
+  parseMaterialClasses,
+} from "../materials.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "../visitor-policy.js";
 import {
@@ -720,7 +725,7 @@ export async function validateWorldPackSource(
   ports: WorldPackPorts,
 ): Promise<{
   readonly pack: ValidatedWorldPack;
-  /** The source's `manifest.materialClasses`, already applied to `pack.definitions`. */
+  /** The source's `manifest.materialClasses`, already applied to `pack.definitions` and kept there. */
   readonly materialClasses: readonly MaterialClassRecord[];
   /** Materials of the unfilled definitions that only a decision can class. */
   readonly freeTextMaterials: readonly string[];
@@ -1429,6 +1434,7 @@ export async function validateWorldPackSource(
     seedCommands,
     behaviorPolicy,
     migrations,
+    ...(materialClasses.length ? { materialClasses: deepFreeze([...materialClasses]) } : {}),
     definitions: deepFreeze({
       traits: applyMaterialClasses(traitDocuments, materialClasses),
       archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
@@ -1439,7 +1445,7 @@ export async function validateWorldPackSource(
             version: item.located.entry.version,
             archetype: item.archetypeRef,
             traits: item.traitRefs,
-            overrides: item.overrides,
+            overrides: applyMaterialOverrides(item.overrides, materialClasses),
             capabilities: item.bound,
             placement: item.placement,
             lifecycle: item.lifecycle,
@@ -1452,7 +1458,10 @@ export async function validateWorldPackSource(
   return {
     pack,
     materialClasses,
-    freeTextMaterials: freeTextMaterials([...traitDocuments, ...archetypeDocuments]),
+    freeTextMaterials: freeTextMaterials(
+      [...traitDocuments, ...archetypeDocuments],
+      actorDefinitions.flatMap((item) => item.overrides),
+    ),
   };
 }
 
