@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
@@ -303,13 +304,43 @@ it("lets guests with no account play beside each other in a shared world that al
   await expect(
     open.listen("visitor.outcome", { gameId, token: other.token }, "poll"),
   ).rejects.toMatchObject({ kind: "forbidden" });
-  const [gamePoll, gameStream] = await Promise.all([
+  await expect(
+    open.listen("visitor.outcome", { gameId, token: world.owner.credential }, "poll"),
+  ).rejects.toMatchObject({ kind: "forbidden" });
+
+  const state = join(work, "open", "state");
+  const [directory] = await readdir(state);
+  using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+  const activity = db.prepare(`
+    SELECT expires_at, (SELECT count(*) FROM game_calls WHERE game_id = games.id) AS calls,
+      (SELECT count(*) FROM read_audit WHERE game_id = games.id) AS reads
+    FROM games WHERE id = ?
+  `);
+  const baseline = activity.get(gameId);
+  expect(baseline).toBeDefined();
+  const capped = { gameId: other.gameId, token: other.token };
+  const [gamePoll, gameStream, endPoll] = await Promise.all([
     open.listen("visitor.outcome", { gameId, token }, "poll"),
     open.listen("visitor.outcome", { gameId, token }, "push"),
+    open.listen("visitor.outcome", capped, "poll"),
   ]);
+  expect(activity.get(gameId)).toEqual(baseline);
+  // Reproduce turn exhaustion without playing every turn. The answer still says "playing".
+  db.prepare("UPDATE games SET status = 'ended' WHERE id = ?").run(capped.gameId);
+  await expect(open.listen("visitor.speech", capped, "poll")).rejects.toMatchObject({
+    kind: "forbidden",
+  });
   const win = await call("act", { gameId, token, action: { kind: "move", exit: "north" } });
   expect(win.value.outcome).toBe("won");
-  await Promise.all([gamePoll({ outcome: "won" }), gameStream({ outcome: "won" })]);
+  await Promise.all([
+    gamePoll({ outcome: "won" }),
+    gameStream({ outcome: "won" }),
+    endPoll({ outcome: "ended" }),
+  ]);
+
+  await expect(open.listen("visitor.place", { gameId, token }, "poll")).rejects.toMatchObject({
+    kind: "forbidden",
+  });
 
   const signed = eventClient("signed");
   const credential = world.owner.credential;

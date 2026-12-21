@@ -122,26 +122,29 @@ and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Visitor Events
 
-Discover `io.modelcontextprotocol/events` (SEP-3415) on `2026-07-28`. See `events/list`
-for schemas. Supply `{token}` from `shared_join`, `{token,gameId}` from `start_game`,
-or bearer authentication with `{tenantId,worldId,timelineId,spaceId}`.
+Discover `io.modelcontextprotocol/events` (SEP-3415) on `2026-07-28`. `events/list` returns schemas.
+Supply `{token}` from `shared_join`, `{token,gameId}` from `start_game`,
+or a bearer with `{tenantId,worldId,timelineId,spaceId}`.
 
 Payloads use look ids.
 
 - `visitor.speech` gives `{speakerId,kind,text}` (whispers only to recipients).
 - `visitor.arrived` and `visitor.left` give `{personId}` entering/leaving view.
 - `visitor.place` gives `{placeId}`. Look for changed conditions/exits.
-- `visitor.outcome` gives private-game `{outcome}`.
+- `visitor.outcome` gives private-game `{outcome}`, `won` or `ended` (turn limit).
+
+Only players receive their private events. Inspection grants no subscription. Checks never refresh inactivity timers.
 
 Choose `poll` (`events/poll`) or `push` (SSE `events/stream`), one-second cadence
-within [budgets](#input-and-principal-limits). Checks reauthorize from subscription
-through game/visitor end. Start now or resume by cursor, independent of `perceived`.
-Shared guests and signed visitors use signed cursors and 128-position scene windows.
-Older events may be lost. Refresh look after gaps. Snapshot changes can coalesce.
+within [budgets](#input-and-principal-limits). Checks reauthorize until game/visitor end.
+Start now or resume by cursor independently of `perceived`.
+Shared play uses signed cursors and 128-position scene windows.
+Older events can expire. Look after gaps. Snapshots can coalesce.
 
-Signed visitors alone can use `webhook` to verified HTTPS `CLIENT_ORIGINS` origins.
-Callbacks time out after five seconds without redirects or retries. Renew via `events/subscribe` within 25 seconds or cancel via
-`events/unsubscribe`. Isolate-local leases may require resubscription after eviction.
+Only signed visitors get `webhook` to verified HTTPS `CLIENT_ORIGINS`.
+Callbacks time out after five seconds without redirects or retries.
+Renew via `events/subscribe` within 25 seconds or cancel via `events/unsubscribe`.
+Isolate-local leases may require resubscription after eviction.
 
 Fallbacks include `shared_wait`, private `act` with `{kind:"wait"}` and app `view_perceptions`.
 
