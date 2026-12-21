@@ -28,5 +28,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "The daily CLI reconciles provider reports and fails above ten percent"
+  },
+  "test/openrouter.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Spend caps, call records, reported cost and offline replay hold for recorded OpenRouter answers without network"
   }
 }

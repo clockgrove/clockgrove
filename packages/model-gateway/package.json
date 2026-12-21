@@ -21,6 +21,8 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.119",
     "@anthropic-ai/sdk": "1.22.0",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "@openrouter/sdk": "1.5.262",
     "ai": "7.1.4",
     "zod": "4.6.7"
   }

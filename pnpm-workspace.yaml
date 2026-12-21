@@ -12,6 +12,8 @@ allowBuilds:
   onnxruntime-node: false
   # Protobuf postinstall only checks dependent version declarations.
   protobufjs: false
+  # OpenRouter's SDK postinstall only checks its TypeScript version and ignores failure.
+  "@openrouter/sdk": false
 
 overrides:
   "zod@<4.6.7": "4.6.7"

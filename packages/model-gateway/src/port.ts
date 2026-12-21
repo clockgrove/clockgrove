@@ -189,7 +189,7 @@ export interface ModelRouteStatus {
   }>[];
 }
 
-export type ProviderKind = "scripted" | "vercel-ai-gateway" | "anthropic";
+export type ProviderKind = "scripted" | "vercel-ai-gateway" | "openrouter" | "anthropic";
 
 /** Local correlation and decision route details passed separately from the returned record. */
 export interface ModelAccountingContext extends Pick<ModelAttribution, "traceId" | "commandId"> {
