@@ -1,10 +1,7 @@
-import { executeWorldCommand } from "@clockgrove/application";
+import { encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";
-import {
-  PostgreSqlCognitiveEmbeddings,
-  PostgreSqlWorldCommandJournal,
-} from "@clockgrove/persistence";
+import { PostgreSqlCognitiveEmbeddings } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
@@ -13,8 +10,6 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { feedSentence } from "../src/observation.js";
 import {
-  advanceCommand,
-  commandRequest,
   type DatabaseFixture,
   provisionTestWorld,
   testWorld,
@@ -29,23 +24,24 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
     const provisioned = await provisionTestWorld(fixture, world, "principal-offer");
     const sql = truthOf(fixture);
     await withClient(fixture.environment, async (client) => {
-      const revision = BigInt(
-        await sql("SELECT revision FROM clockgrove.partition_states WHERE space_id='beacon.hall'"),
-      );
-      const offer = await executeWorldCommand(
-        commandRequest(provisioned, {
-          ...advanceCommand(world, "offer", 0n, revision),
-          attribution: {
-            effectiveActorId: "beacon.pilot",
-            causalRootActionId: decodeOpaqueId("action-offer", "ActionId"),
-          },
-          type: "resource.offer",
-          payload: { schemaVersion: 1, objectId: "beacon.larder", kind: "food", quantity: 1 },
-        }),
-        { journal: new PostgreSqlWorldCommandJournal(client), behavior: provisioned.behavior },
-      );
-      expect(offer.outcome).toBe("committed");
-      await sql(`INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
+      // The closed-world invariant refuses new resource.offer commands. Seed the
+      // historical journal event and the episode that witnessed it together.
+      const kernelEvent = encodeCanonicalNode({
+        type: "resource.offered",
+        payload: { objectId: "beacon.larder", kind: "food", quantity: 1 },
+      });
+      await sql(`INSERT INTO clockgrove.events
+          (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
+           partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+           principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+        SELECT 'offered',tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,
+          stream_sequence+1,partition_sequence+1,'resource.offered',2,simulation_time,command_id,
+          correlation_id,principal_id,'public_scene','test-offer',attribution,policy_versions,
+          jsonb_build_object('kernelEvent','${JSON.stringify(kernelEvent)}'::jsonb),
+          convert_to('{"schemaVersion":2}', 'UTF8')
+        FROM clockgrove.events WHERE space_id='beacon.hall'
+        ORDER BY partition_sequence DESC LIMIT 1;
+        INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
           actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,
           payload,payload_hash,principal_id,command_id,authority_decision_id)
         SELECT tenant_id,world_id,timeline_id,'beacon.master',1,'observed','EpisodeRecorded',2,
