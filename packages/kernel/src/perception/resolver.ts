@@ -7,6 +7,8 @@ import {
   type SpatialRegion,
   semanticHierarchyIssues,
   shelterMatches,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -525,6 +527,63 @@ function withinRange(origin: Pose, other: Pose, range: number): boolean {
   return squared <= BigInt(range) * BigInt(range);
 }
 
+function sensoryRange(policy: PolicyInput, modality: string, rain: number): number | undefined {
+  const range = policy.ranges.get(modality);
+  if (range === undefined) return undefined;
+  const weather = policy.weatherRanges.find((entry) => entry.modality === modality);
+  return weather !== undefined && rain >= weather.rainIntensity ? weather.range : range;
+}
+
+function localRain(
+  rain: number,
+  entities: ReadonlyMap<string, WorldEntity>,
+  entity: WorldEntity,
+  position: readonly bigint[] = entity.pose.coordinates,
+): number {
+  const shelter = entity.locationId === undefined ? undefined : entities.get(entity.locationId);
+  // Clothing protects wetness, not the air carrying a sensory signal.
+  const protection =
+    shelter !== undefined && shelterMatches(entity, shelter, position)
+      ? shelter.shelter!.rainProtection
+      : 0;
+  return Math.floor((rain * (10000 - protection)) / 10000);
+}
+
+/** Prepare one observer's full-detail local senses. Event subscriptions never extend passive range. */
+export function resourceSenses(
+  state: WorldState,
+  actor: WorldEntity,
+  position: readonly bigint[],
+  declaration: NonNullable<WorldBehaviorPolicy["resourcePerception"]>,
+): (target: WorldEntity) => boolean {
+  if (!declaration.actors.includes(actor.objectId)) return () => false;
+  let policy: PolicyInput;
+  try {
+    policy = parsePolicy(declaration.policy);
+  } catch (error) {
+    if (isRefusalSignal(error)) return () => false;
+    throw error;
+  }
+  if (policy.access.has(actor.objectId)) return () => false;
+  const senses = declaration.modalities.filter((modality) => {
+    const key = `${actor.objectId}\u0000${modality}`;
+    return !policy.occluded.has(key) && !policy.inattentive.has(key);
+  });
+  const observer = { ...actor.pose, coordinates: position };
+  const entities = policy.weatherRanges.some(({ modality }) => senses.includes(modality))
+    ? new Map(state.entities.map((entity) => [entity.objectId, entity]))
+    : undefined;
+  const rain = state.weather.rainIntensity;
+  const actorRain = entities ? localRain(rain, entities, actor, position) : 0;
+  return (target) => {
+    const intensity = entities ? Math.max(actorRain, localRain(rain, entities, target)) : 0;
+    return senses.some((modality) => {
+      const range = sensoryRange(policy, modality, intensity);
+      return range !== undefined && withinRange(target.pose, observer, range);
+    });
+  };
+}
+
 const compareText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
@@ -706,13 +765,7 @@ function resolve(
     }
     const entities = new Map(weatherState.entities.map((entity) => [entity.objectId, entity]));
     for (const entity of weatherState.entities) {
-      const shelter = entity.locationId === undefined ? undefined : entities.get(entity.locationId);
-      // Clothing protects wetness, not the air carrying a sensory signal.
-      const protection =
-        shelter !== undefined && shelterMatches(entity, shelter)
-          ? shelter.shelter!.rainProtection
-          : 0;
-      rainById.set(entity.objectId, effectiveRain(protection));
+      rainById.set(entity.objectId, localRain(rain, entities, entity));
     }
   }
   const rainAt = (id: string): number => rainById.get(id) ?? 0;
@@ -768,16 +821,11 @@ function resolve(
       });
     };
     if (!participant) {
-      const range = policy.ranges.get(modality);
-      if (range === undefined) {
+      const effectiveRange = sensoryRange(policy, modality, Math.max(subjectRain, rainAt(id)));
+      if (effectiveRange === undefined) {
         exclude("modality-range");
         continue;
       }
-      const weather = policy.weatherRanges.find((entry) => entry.modality === modality);
-      const effectiveRange =
-        weather !== undefined && Math.max(subjectRain, rainAt(id)) >= weather.rainIntensity
-          ? weather.range
-          : range;
       // Poses in different rooms can have incomparable frames. One exit costs one range unit.
       if (
         remote

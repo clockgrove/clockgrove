@@ -42,6 +42,10 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
 food, water and shelter targets in ObjectId order.
+A pack can extend detection of food and water with [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md).
+At the actor's current position, one listed sense must reach the holder in the same space and
+frame at full detail. Weather, occlusion, attention and access apply. Event subscriptions do
+not extend this range. Detection supplies ordinary perception evidence for this decision only.
 With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
 discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
 Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
@@ -77,7 +81,7 @@ Features (bigints):
 | `uncomfortable` | 10000 or 0 |
 | `U` | 10000 when comfortable, else `20000 - health` |
 | `travelMs` (targeted action) | planned travel time |
-| `perceived` (targeted action) | 10000 when within `perceptionRange`, else 0 |
+| `perceived` (targeted action) | 10000 within `perceptionRange` or detected by a resource sense, else 0 |
 | `remembered` (targeted action) | 10000 when an effective entry for the target is a `memory`, else 0 |
 | `expectation` (targeted action) | sum of effective entry values for actor and target, capped at 10000 |
 | `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
@@ -103,7 +107,7 @@ Personality traces `preferences`/`aversions`: matching target IDs contribute 100
 Without Personality, omit both inputs; they contribute 0.
 
 First applicable exclusion: `outside-current-space-or-frame`,
-`not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
+`not-perceived` (undetected and no effective entry), `believed-unavailable` (unseen food whose
 belief is contradicted, with no effective belief), `unavailable` (quantity 0), `no-rain-protection`,
 `unreachable` (no plan). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
