@@ -750,7 +750,7 @@ export function composeConversations(
   historyWindow?: number,
   modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
-  /** The turn's usage admission, asked before its recall decision; without it, no decision. */
+  /** The recall decision's own usage admission, asked before its call; without it, no decision. */
   admitRecall?: (
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -796,9 +796,10 @@ export function composeConversations(
             pairedFixture || admitRecall === undefined
               ? undefined
               : (fiber, participant) =>
-                  recallDecider(modelBindings, fiber, runtimeConnection(env), undefined, () =>
-                    admitRecall(participant, fiber),
-                  ),
+                  recallDecider(modelBindings, fiber, runtimeConnection(env), undefined, {
+                    participant,
+                    admit: () => admitRecall(participant, fiber),
+                  }),
           ),
         );
       },

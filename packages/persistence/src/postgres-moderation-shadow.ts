@@ -101,3 +101,42 @@ export class PostgreSqlActorReplyShadow {
     });
   }
 }
+
+/** A turn's recall decision as its usage records it: contentless (issue 1753). */
+export interface MemoryRecallUsageRecord {
+  readonly schemaVersion: 1;
+  readonly callId: string;
+  readonly model: string | null;
+  readonly status: "completed" | "failed";
+  readonly code: string | null;
+  readonly usage: {
+    readonly calls: 0 | 1;
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+  };
+}
+
+/**
+ * A turn's recall decision's durable record (issue 1753): one per run that asked, written as the
+ * turn's participant, whose commit writes that call's `memory_recall` usage event and frees its
+ * reservation, so later admissions count it.
+ */
+export class PostgreSqlMemoryRecallUsage {
+  constructor(private readonly client: PostgreSqlClient) {}
+  record(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    runId: string,
+    record: MemoryRecallUsageRecord,
+  ): Promise<void> {
+    return withClientTransaction(this.client, { authorization: participant }, async () => {
+      await this.client.query("SELECT clockgrove.record_memory_recall($1,$2,$3,$4,$5::jsonb)", [
+        fiber.scope.tenantId,
+        fiber.sessionId,
+        fiber.messageId,
+        runId,
+        JSON.stringify(record),
+      ]);
+    });
+  }
+}

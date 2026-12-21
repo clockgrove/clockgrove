@@ -1,5 +1,6 @@
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type UsageBudget } from "@clockgrove/contracts";
+import { ScriptedDecider } from "@clockgrove/model-gateway";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
@@ -12,6 +13,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type TurnFiberHost, TurnFibers, type TurnResearchHost } from "../src/actor-agent.js";
+import { recallDecider } from "../src/memory-recall.js";
 import { admitSpend, admittedShadowDecider } from "../src/usage-admission.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
@@ -36,6 +38,7 @@ const operator = {
 async function withSpace(
   run: (space: {
     sql: (query: string) => Promise<string>;
+    client: ReturnType<typeof connect>;
     store: PostgreSqlConversationStore;
     usage: PostgreSqlUsageAdmission;
     runs: PostgreSqlRunReader;
@@ -88,6 +91,7 @@ async function withSpace(
     try {
       await run({
         sql,
+        client,
         store,
         usage,
         runs: new PostgreSqlRunReader(client, artifacts),
@@ -372,5 +376,76 @@ it("refuses a turn in flight when its space is paused: its model call, its shado
     // Active again: the same space admits the call.
     await usage.setMode(operator, scope, { mode: "active", reason: null });
     expect(await ask()).toEqual({ admitted: true });
+  });
+}, 120_000);
+
+it("meters a turn's recall decision under its own reservation: a budget of one call lets one through", async () => {
+  await withSpace(async ({ sql, client, store, budget, turn }) => {
+    for (let n = 0; n < 2; n++)
+      await store.open(participant, {
+        scope,
+        actorId: decodeOpaqueId("actor", "ObjectId"),
+        voiceMode: "cognitive",
+      });
+    await budget({
+      scope: "world",
+      category: "model_call",
+      quantity: "calls",
+      period: "day",
+      limit: 1,
+    });
+    const admit = (f: TurnFiber, source?: "memory_recall") =>
+      admitSpend(
+        async (op) => op(store),
+        fetch,
+        undefined,
+        participant,
+        f,
+        "model_call",
+        undefined,
+        source,
+      );
+    const decider = new ScriptedDecider({
+      "vercel-ai-gateway/perplexity/pplx-decider-v1.3": [
+        {
+          kind: "answer",
+          answer: { type: "choice", label: "m1", confidence: 0.9 },
+          answers: { m1: { type: "boolean", label: "true", confidence: 0.9 } },
+        } as const,
+        {
+          kind: "answer",
+          answer: { type: "choice", label: "m1", confidence: 0.9 },
+          answers: { m1: { type: "boolean", label: "true", confidence: 0.9 } },
+        } as const,
+      ],
+    });
+    const recall = (f: TurnFiber) =>
+      recallDecider({}, f, async (operation) => operation(client), decider, {
+        participant,
+        admit: () => admit(f, "memory_recall"),
+      })!.pick({ input: "hungry?", menu: [{ key: "m1", text: "episode" }] });
+    const events = () =>
+      sql(`SELECT string_agg(concat_ws('|', source, status, outcome_code, quantities->>'calls',
+            run_id IS NOT NULL), ',' ORDER BY sequence) FROM clockgrove.usage_events`);
+
+    // The recall call is admitted and its committed record is its usage event, so the turn's own
+    // answer call, the second provider call, is refused under a budget of one.
+    const f1 = await turn("s1", "m1");
+    expect(await recall(f1)).toMatchObject({ status: "completed", label: "m1" });
+    expect(decider.calls).toHaveLength(1);
+    expect(await events()).toBe("memory_recall|completed|1|t");
+    expect(await sql("SELECT count(*) FROM clockgrove.usage_reservations")).toBe("0");
+    expect(await admit(f1)).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
+
+    // With the budget spent, recall is refused before any call and records why, with no quantity.
+    const f2 = await turn("s2", "m2");
+    expect(await recall(f2)).toMatchObject({
+      status: "failed",
+      code: "usage_refused:usage_budget_exhausted",
+    });
+    expect(decider.calls).toHaveLength(1);
+    expect(await events()).toBe(
+      "memory_recall|completed|1|t,memory_recall|failed|usage_refused|0|t",
+    );
   });
 }, 120_000);

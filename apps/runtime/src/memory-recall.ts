@@ -1,4 +1,4 @@
-import type { RecallDecider, TurnFiber } from "@clockgrove/application";
+import type { ConversationParticipant, RecallDecider, TurnFiber } from "@clockgrove/application";
 import {
   AiSdkDecisionAdapter,
   type DecisionAdapter,
@@ -8,6 +8,7 @@ import {
   InMemoryModelBudget,
   ProviderFailure,
 } from "@clockgrove/model-gateway";
+import { type MemoryRecallUsageRecord, PostgreSqlMemoryRecallUsage } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
@@ -69,18 +70,58 @@ function closedMenu(adapter: DecisionAdapter): DecisionAdapter {
 }
 
 /**
+ * How a turn's recall decision is metered (issue 1753): its own admission (source `memory_recall`,
+ * with its own reservation), asked right before the call, and the participant its durable record
+ * is written as, whose commit is the call's usage event.
+ */
+export interface RecallUsage {
+  readonly participant: ConversationParticipant;
+  readonly admit: () => Promise<AdmissionAnswer>;
+}
+
+/**
+ * Writes the recall call's durable usage record on its own committed connection, once more after a
+ * lost connection. A record that still fails leaves the admission's reservation held until it
+ * lapses, so the call keeps counting against the budgets meanwhile; the turn goes on.
+ */
+async function recordRecallUsage(
+  connect: FeatureConnection,
+  usage: RecallUsage,
+  fiber: TurnFiber,
+  record: MemoryRecallUsageRecord,
+): Promise<void> {
+  const runId = fiber.runId ?? record.callId;
+  const write = () =>
+    connect((client) =>
+      new PostgreSqlMemoryRecallUsage(client).record(usage.participant, fiber, runId, record),
+    );
+  await write()
+    .catch(write)
+    .catch(() => {
+      console.warn(
+        JSON.stringify({
+          event: "memory-recall-usage-failed",
+          sessionId: fiber.sessionId,
+          messageId: fiber.messageId,
+        }),
+      );
+    });
+}
+
+/**
  * The turn's recall decider (issue 1753): one decision call choosing, among the memories that
  * overflow the turn's budget, those that bear on what the person just said. It goes through the
- * world's chosen model gateway and its credential only, and asks the turn's usage admission right
- * before the call: a refusal is a failed decision with no call made, so the turn falls back
- * lexically. None without the chosen gateway's credential or a scripted adapter.
+ * world's chosen model gateway and its credential only. With `usage`, it asks its own admission
+ * right before the call (a refusal is a failed decision with no call made, so the turn falls back
+ * lexically) and records the call, or the refusal, durably as a `memory_recall` usage event. None
+ * without the chosen gateway's credential or a scripted adapter.
  */
 export function recallDecider(
   environment: RecallEnvironment,
   fiber: TurnFiber,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
-  admit?: () => Promise<AdmissionAnswer>,
+  usage?: RecallUsage,
 ): RecallDecider | undefined {
   const choice = worldModelGateway(environment);
   if (!adapter && !choice.key) return undefined;
@@ -118,18 +159,24 @@ export function recallDecider(
   return {
     async pick({ input, menu }) {
       const callId = `${fiber.sessionId}:${fiber.messageId}:recall`;
-      if (admit !== undefined) {
-        const admission = await admit().catch(() => undefined);
+      if (usage !== undefined) {
+        const admission = await usage.admit().catch(() => undefined);
         const route =
           admission?.admitted === true && admission.reservePreviewRoute !== undefined
             ? await admission.reservePreviewRoute().catch(() => undefined)
             : admission;
-        if (route?.admitted !== true)
-          return {
-            status: "failed",
+        if (route?.admitted !== true) {
+          const code = `usage_refused:${route?.admitted === false ? route.cause : "usage_admission_unavailable"}`;
+          await recordRecallUsage(connect, usage, fiber, {
+            schemaVersion: 1,
             callId,
-            code: `usage_refused:${route?.admitted === false ? route.cause : "usage_admission_unavailable"}`,
-          };
+            model: null,
+            status: "failed",
+            code,
+            usage: { calls: 0, inputTokens: 0, outputTokens: 0 },
+          });
+          return { status: "failed", callId, code };
+        }
       }
       const outcome = await decider.pick({
         alias: ALIAS,
@@ -142,6 +189,19 @@ export function recallDecider(
           menu.map(({ key }) => [key, `Does memory ${key} bear on what the person just said?`]),
         ),
       });
+      if (usage !== undefined)
+        await recordRecallUsage(connect, usage, fiber, {
+          schemaVersion: 1,
+          callId,
+          model: outcome.model,
+          status: outcome.status === "failed" ? "failed" : "completed",
+          code: outcome.status === "failed" ? outcome.code : null,
+          usage: {
+            calls: outcome.usage?.calls ?? 1,
+            inputTokens: outcome.usage?.inputTokens ?? null,
+            outputTokens: outcome.usage?.outputTokens ?? null,
+          },
+        });
       return outcome.status === "failed"
         ? { status: "failed", callId, code: outcome.code }
         : { status: "completed", callId, label: outcome.label, answers: outcome.answers ?? {} };

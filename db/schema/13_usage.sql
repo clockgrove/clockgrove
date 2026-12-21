@@ -93,7 +93,7 @@ DECLARE
   reservation bigint;
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
-     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow')
+     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow', 'memory_recall')
      OR (src <> 'run_step' AND cat <> 'model_call')
      OR NOT clockgrove.runtime_can_access(t, 'conversation')
      OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
@@ -449,6 +449,76 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION clockgrove.record_memory_recall_usage() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM clockgrove.usage_feed_lock(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+    outcome_code, principal_id, persona_id, actor_id, session_id, run_id, quantities, occurred_at,
+    world_time
+  ) VALUES (
+    NEW.tenant_id,
+    'memory_recall:' || encode(sha256(convert_to(
+      jsonb_build_array(NEW.session_id, NEW.message_id, NEW.run_id)::text, 'UTF8')), 'hex'),
+    NEW.world_id, NEW.timeline_id, NEW.space_id, 'model_call', 'memory_recall',
+    NEW.record->>'model', NEW.record->>'status',
+    CASE WHEN NEW.record->>'code' ~ '^[a-z_]{1,64}(:|$)'
+      THEN regexp_replace(NEW.record->>'code', ':.*$', '') END, NEW.principal_id, NEW.persona_id,
+    NEW.actor_id, NEW.session_id, NEW.run_id, clockgrove.shadow_usage_quantities(NEW.record),
+    statement_timestamp(), NEW.simulation_time
+  ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+-- A turn's recall decision (issue 1753): one contentless record per run that asked, written as the
+-- turn's participant right after the call or its refusal; its commit is that call's usage event.
+CREATE FUNCTION clockgrove.record_memory_recall(t text, s text, m text, r text, evidence jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
+  sess clockgrove.conversation_sessions%ROWTYPE;
+  sim bigint;
+BEGIN
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+   WHERE x.tenant_id = t AND x.session_id = s AND x.message_id = m;
+  IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
+     OR NOT clockgrove.runtime_can_access(t, 'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t, s) THEN
+    RAISE EXCEPTION 'memory recall record refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO sess FROM clockgrove.conversation_sessions x
+   WHERE x.tenant_id = t AND x.session_id = s AND x.state <> 'deleted';
+  IF NOT FOUND OR r IS NULL OR octet_length(r) NOT BETWEEN 1 AND 256
+     OR jsonb_typeof(evidence) IS DISTINCT FROM 'object' OR octet_length(evidence::text) > 4096
+     OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(evidence) = 'object'
+       THEN evidence ELSE '{}'::jsonb END) k WHERE k <> ALL(ARRAY[
+       'schemaVersion', 'callId', 'model', 'status', 'code', 'usage']))
+     OR evidence->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+     OR jsonb_typeof(evidence->'callId') IS DISTINCT FROM 'string'
+     OR coalesce(evidence->>'status', '') NOT IN ('completed', 'failed')
+     OR jsonb_typeof(evidence->'model') NOT IN ('string', 'null')
+     OR octet_length(evidence->>'model') NOT BETWEEN 1 AND 4096
+     OR jsonb_typeof(evidence->'code') NOT IN ('string', 'null')
+     OR jsonb_typeof(evidence->'usage') IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'memory recall record refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT p.simulation_time INTO sim FROM clockgrove.partition_states p
+   WHERE p.tenant_id = t AND p.world_id = f.world_id AND p.timeline_id = f.timeline_id
+     AND p.partition_id = sess.partition_id;
+  IF sim IS NULL THEN RAISE EXCEPTION 'memory recall state missing'; END IF;
+  INSERT INTO clockgrove.memory_recall (tenant_id, world_id, timeline_id, space_id, actor_id,
+    session_id, message_id, run_id, principal_id, persona_id, simulation_time, record)
+  VALUES (t, f.world_id, f.timeline_id, sess.space_id, f.actor_id, s, m, r, f.principal_id,
+    f.persona_id, sim, evidence)
+  ON CONFLICT (tenant_id, session_id, message_id, run_id) DO NOTHING;
+END $$;
+
 CREATE FUNCTION clockgrove.record_step_usage() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -664,6 +734,26 @@ CREATE FUNCTION clockgrove.usage_world_time(t text, w text, tl text, s text) RET
    ORDER BY revision DESC, partition_id LIMIT 1
 $$;
 
+CREATE TABLE clockgrove.memory_recall (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    run_id text NOT NULL,
+    principal_id text NOT NULL,
+    persona_id text,
+    simulation_time bigint NOT NULL,
+    record jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    PRIMARY KEY (tenant_id, session_id, message_id, run_id),
+    FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id)
+);
+
+ALTER TABLE ONLY clockgrove.memory_recall FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE clockgrove.usage_admission_hooks (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -731,7 +821,7 @@ CREATE TABLE clockgrove.usage_events (
     CONSTRAINT usage_events_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
     CONSTRAINT usage_events_quantities_check CHECK ((jsonb_typeof(quantities) = 'object'::text)),
     CONSTRAINT usage_events_resource_check CHECK (((octet_length(resource) >= 1) AND (octet_length(resource) <= 4096))),
-    CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text]))),
+    CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text, 'memory_recall'::text]))),
     CONSTRAINT usage_events_status_check CHECK ((status ~ '^[a-z_]{1,64}$'::text))
 );
 
@@ -757,7 +847,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'memory_recall'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;
@@ -854,6 +944,12 @@ CREATE CONSTRAINT TRIGGER actor_reply_shadow_usage AFTER INSERT ON clockgrove.ac
 
 CREATE CONSTRAINT TRIGGER delivery_sink_receipts_usage AFTER INSERT ON clockgrove.delivery_sink_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_delivery_usage();
 
+CREATE CONSTRAINT TRIGGER memory_recall_usage AFTER INSERT ON clockgrove.memory_recall DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_memory_recall_usage();
+
+CREATE TRIGGER memory_recall_no_update_delete BEFORE DELETE OR UPDATE ON clockgrove.memory_recall FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER memory_recall_no_truncate BEFORE TRUNCATE ON clockgrove.memory_recall FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
 CREATE CONSTRAINT TRIGGER moderation_shadow_usage AFTER INSERT OR UPDATE OF record ON clockgrove.moderation_shadow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_shadow_usage();
 
 CREATE CONSTRAINT TRIGGER offer_presentations_usage AFTER INSERT OR UPDATE OF chosen_at ON clockgrove.offer_presentations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_offer_usage();
@@ -895,6 +991,8 @@ ALTER TABLE ONLY clockgrove.usage_tallies
 ALTER TABLE ONLY clockgrove.usage_webhooks
     ADD CONSTRAINT usage_webhooks_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
+ALTER TABLE clockgrove.memory_recall ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE clockgrove.usage_admission_hooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.usage_budgets ENABLE ROW LEVEL SECURITY;
@@ -924,6 +1022,11 @@ REVOKE ALL ON FUNCTION clockgrove.due_usage_webhooks(integer,boolean) FROM PUBLI
 GRANT ALL ON FUNCTION clockgrove.due_usage_webhooks(integer,boolean) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.record_delivery_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.record_memory_recall_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.record_memory_recall(t text, s text, m text, r text, evidence jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.record_memory_recall(t text, s text, m text, r text, evidence jsonb) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.record_offer_usage() FROM PUBLIC;
 
