@@ -13,7 +13,7 @@ import {
   visitorRequest,
 } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const REFUSED = "This world does not let guests join its shared space.";
 
@@ -21,7 +21,12 @@ const REFUSED = "This world does not let guests join its shared space.";
  * A lighthouse world, its visitors' policy letting guests into the shared space or not; or, with
  * `pack`, a world with no visitor policy at all (so no private games).
  */
-async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
+async function startWorld(
+  work: string,
+  workerScript: Promise<string>,
+  sharedGuests: boolean,
+  plain?: string,
+) {
   const pack = plain ?? join(work, "lighthouse");
   const when = { kind: "moved", spaceId: "beacon.gallery" };
   const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
@@ -38,7 +43,13 @@ async function startWorld(work: string, sharedGuests: boolean, plain?: string) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
-    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
+    {
+      pack,
+      workerScript,
+      port: 0,
+      privateGameDirectory: join(work, "state"),
+      sessionMs: 5 * 60_000,
+    },
     ready.resolve,
     stop.promise,
   );
@@ -86,11 +97,13 @@ it("lets guests with no account play beside each other in a shared world that al
 }, async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "guest-shared-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const workerScript = bundleLocalWorker(work);
   const [open, closed, plain] = await Promise.all([
-    startWorld(join(work, "open"), true),
-    startWorld(join(work, "closed"), false),
+    startWorld(join(work, "open"), workerScript, true),
+    startWorld(join(work, "closed"), workerScript, false),
     startWorld(
       join(work, "plain"),
+      workerScript,
       false,
       fileURLToPath(new URL("../../../worlds/playground", import.meta.url)),
     ),
@@ -112,8 +125,8 @@ it("lets guests with no account play beside each other in a shared world that al
     ["shared_retry", { token: "t", retry: "e30" }],
     ["shared_open", { token: "t", eventIds: ["event"] }],
   ] as const) {
-    for (const shut of [closed, plain]) {
-      const refused = await shut.call(name, args);
+    const replies = await Promise.all([closed.call(name, args), plain.call(name, args)]);
+    for (const refused of replies) {
       expect(refused.error).toBe(true);
       expect(refused.text).toContain(REFUSED);
     }
