@@ -128,8 +128,33 @@ export function freeTextMaterials(
   return [...materials].sort(compareText);
 }
 
-/** Each material's last outcome per decision port, so the same port never decides it twice. */
-const decided = new WeakMap<MaterialDecisionPort, Map<string, MaterialClassRecord>>();
+/**
+ * Each material's outcome per decision port, held as a promise from the moment it is first asked
+ * for, so the same port never decides a material twice, even for builds running at once. A default
+ * given because the budget was spent is an outcome too: a rebuild with the port reuses it.
+ */
+const decided = new WeakMap<MaterialDecisionPort, Map<string, Promise<MaterialClassRecord>>>();
+
+const fallback = (material: string): MaterialClassRecord => ({
+  material,
+  class: DEFAULT_MATERIAL_CLASS,
+  classified: false,
+});
+
+/** One decision call; anything but a class from the list, or a failed call, is the default. */
+async function decideOne(
+  port: MaterialDecisionPort,
+  material: string,
+): Promise<MaterialClassRecord> {
+  try {
+    const decision = await port.decide({ material, classes: MATERIAL_CLASS_NAMES });
+    if (decision.kind === "chosen" && isMaterialClass(decision.label))
+      return { material, class: decision.label, classified: true };
+  } catch {
+    // A failed call leaves the default class.
+  }
+  return fallback(material);
+}
 
 /**
  * One decision call per material neither the record nor an earlier build with the same port holds,
@@ -147,32 +172,22 @@ export async function classifyMaterials(
   let calls = 0;
   const result: MaterialClassRecord[] = [];
   for (const material of materials) {
-    const reused = known.get(material) ?? (port && decided.get(port)?.get(material));
-    if (reused) {
-      result.push({ ...reused });
+    const recorded = known.get(material);
+    if (recorded || !port) {
+      result.push(recorded ? { ...recorded } : fallback(material));
       continue;
     }
-    let chosen: MaterialClass | undefined;
-    let asked = false;
-    if (port && calls < port.budget) {
-      asked = true;
-      calls += 1;
-      try {
-        const decision = await port.decide({ material, classes: MATERIAL_CLASS_NAMES });
-        if (decision.kind === "chosen" && isMaterialClass(decision.label)) chosen = decision.label;
-      } catch {
-        chosen = undefined;
-      }
+    let outcomes = decided.get(port);
+    if (!outcomes) decided.set(port, (outcomes = new Map()));
+    let outcome = outcomes.get(material);
+    if (!outcome) {
+      if (calls < port.budget) {
+        calls += 1;
+        outcome = decideOne(port, material);
+      } else outcome = Promise.resolve(fallback(material));
+      outcomes.set(material, outcome);
     }
-    const entry: MaterialClassRecord =
-      chosen === undefined
-        ? { material, class: DEFAULT_MATERIAL_CLASS, classified: false }
-        : { material, class: chosen, classified: true };
-    if (port && asked) {
-      if (!decided.has(port)) decided.set(port, new Map());
-      decided.get(port)!.set(material, entry);
-    }
-    result.push(entry);
+    result.push({ ...(await outcome) });
   }
   return result;
 }

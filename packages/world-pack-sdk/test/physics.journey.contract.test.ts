@@ -295,6 +295,35 @@ it("classifies free-text materials once at build and reuses the recorded classes
   ]);
 });
 
+it("keeps a spent budget's default when the same port rebuilds the first source", async () => {
+  const { asked, port } = scripted(1);
+  const first = await buildWorldPack(await freeText(), { ...ports, materialDecision: port });
+  const again = await buildWorldPack(await freeText(), { ...ports, materialDecision: port });
+  expect(asked).toEqual(["icy pond surface"]);
+  expect(first.ok && first.value.materialClasses).toEqual([
+    { material: "icy pond surface", class: "ice", classified: true },
+    unclassified("rubber-coated iron"),
+    unclassified("steel wool"),
+  ]);
+  expect(again.ok && again.value.artifact).toEqual(first.ok && first.value.artifact);
+});
+
+it("shares one decision between concurrent builds with the same port", async () => {
+  const { asked, port: quick } = scripted(10);
+  // Each decision takes a while, so both builds reach the same material before either is answered.
+  const port: MaterialDecisionPort = {
+    budget: quick.budget,
+    decide: (request) =>
+      new Promise((resolve) => setTimeout(() => resolve(quick.decide(request)), 20)),
+  };
+  const [one, two] = await Promise.all([
+    buildWorldPack(await freeText(), { ...ports, materialDecision: port }),
+    buildWorldPack(await freeText(), { ...ports, materialDecision: port }),
+  ]);
+  expect(asked).toEqual(["icy pond surface", "rubber-coated iron", "steel wool"]);
+  expect(two.ok && two.value.artifact).toEqual(one.ok && one.value.artifact);
+});
+
 it("classes an actor's physics override from the record", async () => {
   const pack = (record?: unknown) =>
     source(authored, undefined, {
