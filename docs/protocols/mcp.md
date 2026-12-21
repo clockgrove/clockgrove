@@ -83,38 +83,36 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
-tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games expose stateless guest-only
+tools on both versions. Bearerless `POST /mcp` skips the 401 challenge (other methods 405).
+Bearer and owner calls require tokens. Origin checks apply. Requests cost one IP-budget unit.
 
 - `start_game {}` calls `POST /v1/private-games` for `{gameId, token, opening?, answer, howTo, suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` extends `GET .../{gameId}/look` with guest details
-  returning `{answer, place, exits, things, people, actions}`.
-  Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` with unique ids even in darkness, people `{id, name}`.
-  Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
-  Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
-  Returns the next answer with world text or `refusal:{code, reason}`.
+- `look {gameId, token}` extends `GET .../{gameId}/look` to return
+  `{answer, place, exits, things, people, actions}`. Place and exits have `{id, name, description}`
+  (move by exit id), reachable things add `carried` and retain unique ids even in darkness,
+  and people have `{id, name}`. Actions reflect availability regardless of assists.
+- `act {gameId, token, action}` requires current thing/person ids (`unknown-id` otherwise).
+  Cave supports `deposit`, `talk`, `give`, excluding `say`, `referee`.
+  Answers include world text or `refusal:{code, reason}`.
 
-Hosts relay `howTo` and `suggestions` in their first reply. Opening suggestions match
-`look` actions. These puzzle-safe reads spend no turn and add only an `observation`
-string derived from the unchanged answer. Even in darkness, `status` and `inventory`
-target `you` in `people` (`characterId` = `answer.guestId`). For visible objects,
-`examine` uses `answer.look.entities[0].id` as `objectId`.
+Hosts relay `howTo` and `suggestions` in their first reply. Suggestions match `look` actions.
+Puzzle-safe reads cost no turn and add only an `observation` string from the unchanged answer.
+Even in darkness, `status` and `inventory` target `you` in `people` (`characterId` = `answer.guestId`).
+For visible objects, `examine` uses `answer.look.entities[0].id` as `objectId`.
 
-Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
-`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
-`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
-[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
-Pass the last received position on reconnect.
+Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. These share game credentials.
+`view_state` mirrors `look`. `view_act` dispatches only exact current actions to `act` (otherwise
+`unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
+[feed](private-games.md#characters) after journal position `after` (last received on reconnect,
+`waitMs` 0–30000, default 0).
 
 Secret tokens cover one game (others unknown), expiring after 14 idle days.
-Failures return tool errors `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
+Tool errors return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (including mobile), choose Settings → Connectors → Add custom connector,
-enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
+In Claude (including mobile), add `RUNTIME_ORIGIN/mcp` under Settings → Connectors → Add custom connector.
+Leave OAuth empty. Claude narrates or relays world text.
 
 ## Guest shared play
 
@@ -139,30 +137,30 @@ and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Token authentication
 
-`/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
-through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
-map to an existing identity link; nothing here enrolls, links or grants. A refused token, or a
-missing one outside [guest play](#guest-play), answers 401 with
+Like `/v1/*`, `/mcp` verifies issuer, audience, expiry and signature of `Authorization: Bearer <token>`
+via `apps/runtime/src/trusted-issuers.ts`. The (issuer, subject) pair requires an existing identity
+link. MCP never enrolls, links or grants. Invalid tokens or missing tokens outside
+[guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource`. It names the resource (`RUNTIME_ORIGIN` + `/mcp`) and the
-world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
-The engine checks no OAuth scope; it authorizes the mapped principal itself.
+RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-protected-resource` identifies `RUNTIME_ORIGIN/mcp` and lists only trusted
+OIDC issuers as `authorization_servers`, excluding shared-key and test issuers.
+Authorization uses the mapped principal without OAuth scope checks.
 
-Tokens are never stored. Access ends when the issuer stops issuing, or the principal, membership or
-identity link is revoked: the next exchange is refused. A browser is admitted only from the
-runtime's own origin or a `CLIENT_ORIGINS` entry; a native client sending no `Origin`, on its token.
+Tokens are never stored. Stopping issuance or revoking the principal, membership or identity link
+blocks the next exchange. Browsers require the runtime origin or a `CLIENT_ORIGINS` entry.
+Native clients without `Origin` authenticate by token.
 
 ### Real path and attacks
 
 | Proof | Covers |
 | --- | --- |
-| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
+| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL, real SDK client. Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
 | `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
 | `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
-| `apps/runtime/test/guest-mcp.journey.test.ts` | Hosted Worker, no token, both protocol versions: guest tools, caves won by `look` ids, isolated guests, owner tools refused. |
-| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local world, no token: guests see, hear and whisper, move and resume; limits, another actor and a world without the opt-in are refused. |
+| `apps/runtime/test/guest-mcp.journey.test.ts` | Bearerless Worker (both versions). Guest isolation, cave wins by `look` ids, owner tools refused. |
+| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local bearerless guests observe, whisper, move and resume. Limits, impersonation and missing opt-in trigger refusals. |
 
 ## Remote MCP installation
 
