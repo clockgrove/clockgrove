@@ -4,16 +4,14 @@ PostgreSQL journal events are canonical; runtime actors, queues, caches, indexes
 
 ## Schema upgrades
 
-Edit [db/schema](../../db/schema) by area, placing dependent objects after prerequisites. Add data-preserving forward SQL in `db/migrations/N.sql` for the next zero-based index in `db/migrations/releases.json`. Append `{"baseline":"…","upgrade":"…"}` using lowercase SHA-256 hex of sorted `filename\0contents` concatenated across baseline SQL files and of raw upgrade bytes respectively. Only release zero has `null` upgrade.
+Update [db/schema](../../db/schema) in dependency order. Add data-preserving `db/migrations/N.sql`. Append `{"baseline":"…","upgrade":"…"}` to `db/migrations/releases.json` at index N using these SHA-256 digests (upgrade null at zero).
 
 ```bash
 (export LC_ALL=C; for f in db/schema/*.sql; do printf '%s\0' "${f##*/}"; cat "$f"; done) | sha256sum
 sha256sum "db/migrations/$N.sql"
 ```
 
-`pnpm check` matches the baseline and upgrades against this list and refuses changes to released entries. It requires a Git comparison base. It uses a valid `CONTRACT_BASE_COMMIT`, then an ancestor supplied by `PENDULUM_BASE_SHA`, then the merge base of `HEAD` and `origin/main`, failing if none is available. For a checkout without `origin/main`, set `CONTRACT_BASE_COMMIT` to the full commit hash of the accepted base.
-
-The PostgreSQL 18 parser must find at least one statement in each upgrade. Comments alone fail. This check does not execute SQL or establish that an upgrade produces the same schema as a fresh install.
+`pnpm check` requires Git history (`origin/main` or set `CONTRACT_BASE_COMMIT`), verifies digests, freezes released entries and parses at least one PostgreSQL statement per upgrade without executing SQL.
 
 ## Local prerequisites and isolation
 
