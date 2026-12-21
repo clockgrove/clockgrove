@@ -97,6 +97,19 @@ Bearer requests and owner calls take token authentication; Origin checks and one
   Includes cave `deposit`, `talk`, `give`, excludes `say`, `referee`.
   Returns the next answer with world text or `refusal:{code, reason}`.
 
+Three reads take the same `gameId` and `token` without advancing the turn or changing the journal.
+
+- `recap` gives `place`, `carried`, `score`, `maximumScore` where applicable, `goals` and
+  recent `answers` with `position` and `kind`.
+- `why` takes a one-based `event` position from the player's record for its perceived cause chain,
+  returned as `chain` (selected event first, with `position` and `kind` on each entry).
+  Alternatively pass `topic` equal to `refusal` (default, last `refusal`) or `score`
+  (`points` with `cause`, `event` and `chain` explaining what earned the score).
+- `hint` previews the game's hint. Request `level` equal to `nudge` (default), then `pointer`,
+  then `answer` as the player asks for more help. Returns `hint` with `text` and `level` or a
+  `refusal`. This explicit request opts into one preview even when assists are off. It respects
+  the game's disabled hint policy and does not spend points.
+
 Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
 `view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
 `act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
@@ -115,14 +128,20 @@ Enable bearerless shared play with [visitor policy](../../packages/world-pack-sd
 `sharedGuests: true`. By default every shared tool refuses
 "This world does not let guests join its shared space."
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived}`.
+`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, look, perceived, items}`.
 With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
+`shared_wait` return `{outcome, look, perceived, items}`. `shared_look` lists place, exits, things,
 people and `actions` by id. Outcomes include `committed` with journaled `text`,
 `refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
 With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
 otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`.
+since the last call, unread on `pending` or `refused`. Alongside that text, `items` carries
+each perception in engine order with `category`, `text` and `eventIds`. On rejoin the host leads
+with what matters to the player and cites those ids. The world does no ranking or model call.
+Use `shared_open {token, eventIds}` with an item's ids to read its perceived events and their
+recorded causes without consuming later perceptions. Each entry in `events` has `eventId`,
+`category`, `text` and `why` with `reasonCode`, `modality` and `causes`. Unknown and unperceived
+ids are omitted alike.
 
 Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
 persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
