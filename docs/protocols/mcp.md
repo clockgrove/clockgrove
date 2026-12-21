@@ -83,82 +83,75 @@ failure denies. Only fixed error categories escape. Tools never call models or b
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` private games serve stateless guest-only
-tools on both versions via bearerless `POST /mcp` without a 401 or challenge (other methods 405).
-Bearer requests and owner calls take token authentication; Origin checks and one IP-budget unit apply.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` private games support stateless,
+bearerless `POST /mcp` on both versions (no challenge, other methods 405). Origin checks and
+one IP-budget unit apply. Bearer requests and owner calls require authentication.
 
-- `start_game {}` calls `POST /v1/private-games` for `{gameId, token, narrator, opening?, answer}`
+- `start_game {}` → `POST /v1/private-games` → `{gameId, token, narrator, opening?, answer}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId, token}` reads `GET .../{gameId}/look` for `{answer, place, exits, things, people?, actions}`.
-  Place and exits supply `{id, name, description}` (move by exit id), reachable things
-  `{id, name, description, carried}` even in darkness, cave people `{id, name}`.
-  Actions reflect current availability regardless of assists.
-- `act {gameId, token, action}` takes current thing/person ids only (otherwise `unknown-id`).
-  Includes cave `deposit`, `talk`, `give` and `{kind:"attempt", text, toolId?, targetId?}`.
-  For an attempt, send the player's words. Only use optional hints from the current look's
-  things. The server checks them before sending a private game `referee` action.
-  Returns the next answer with world text or `refusal:{code, reason}`.
+- `look {gameId, token}` → `GET .../{gameId}/look` → `{answer, place, exits, things, people?, actions}`.
+  Place, exits and reachable things have `{id, name, description}`. Move by exit id.
+  Things include `carried` even in darkness. Cave people have `{id, name}`. Actions reflect
+  availability regardless of assists.
+- `act {gameId, token, action}` returns world text or `refusal:{code, reason}`. Includes
+  `deposit`, `talk`, `give` and `{kind:"attempt", text, toolId?, targetId?}` (private
+  `referee` with the player's words). Unlisted thing/person ids including hints fail
+  before dispatch (`unknown-id`).
 
-Hosts hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models; same game credential.
-`view_state` mirrors `look`. `view_act` requires an exact current action before dispatching
-`act` (otherwise `unlisted-action`). `view_perceptions {gameId, token, after, waitMs?}` resumes the
-[feed](private-games.md#characters) after journal position `after` (`waitMs` 0–30000, default 0).
-Pass the last received position on reconnect.
+Hide app-only tools (`_meta.ui.visibility` = `["app"]`) from models. Same credentials.
+`view_state` mirrors `look`. `view_act` requires an exact listed action (`unlisted-action`).
+`view_perceptions {gameId, token, after, waitMs?}` resumes the [feed](private-games.md#characters)
+after journal position `after` (last received on reconnect, `waitMs` 0–30000, default 0).
 
-Secret tokens cover one game (others unknown), expiring after 14 idle days.
+Tokens cover one game (others unknown), expiring after 14 idle days.
 Failures return `{ok: false, status, error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (including mobile), choose Settings → Connectors → Add custom connector,
-enter `RUNTIME_ORIGIN/mcp`, leave OAuth empty. Claude narrates or relays world text.
-
-The guest server instructions give the default voice. Both `start_game` and `shared_join`
-return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator) declaration
-or `null` if absent. The host narrates in that voice without adding facts, quotes speech exactly,
-never writes or paraphrases another player's words, never mocks terse input and takes tool
-fields only from what the player said. The world returns a decision in `ruling` (shared play
-uses `outcome.ruling`) with its AI disclosure, including when nothing changes. Successful tool
-results include the JSON answer as both text and `structuredContent`.
+Claude (including mobile) → Settings → Connectors → Add custom connector → `RUNTIME_ORIGIN/mcp`,
+OAuth empty. Instructions give the default voice. Start and join return the pack's
+[narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator) or `null`. Hosts narrate
+in that voice, add no facts, quote speech exactly, never write or paraphrase another player's
+words or mock terse input, and fill fields only from player input. JSON answers appear as
+text and `structuredContent`. Even unchanged decisions include AI disclosure in `ruling`
+(shared `outcome.ruling`).
 
 ## Guest shared play
 
-Enable bearerless shared play with [visitor policy](../../packages/world-pack-sdk/docs/visitors.md)
-`sharedGuests: true`. By default every shared tool refuses
-"This world does not let guests join its shared space."
+Requires [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) `sharedGuests: true`.
+Otherwise all shared tools refuse “This world does not let guests join its shared space.”
 
-`shared_join {token?}` joins or resumes a guest, returning `{token, personaId, narrator, look, perceived}`.
-With `token`, `shared_go {exit}`, `shared_say {text}`, `shared_attempt {text}`,
-`shared_emote {text}`, `shared_whisper {personId, text}` and
-`shared_wait` return `{outcome, look, perceived}`. `shared_look` lists place, exits, things,
-people and `actions` by id. Outcomes include `committed` with journaled `text`,
-`refused` with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
-Attempts send only the player's words to the visitor referee. Emotes appear with attribution
-in other guests’ perceptions. The whisper confirmation uses the listener's name from the look.
-With `token`, `shared_retry {retry}` accepts only that guest's exact command for five minutes,
-otherwise returning `invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md)
-since the last call, unread on `pending` or `refused`.
+`shared_join {token?}` joins or resumes, returning `{token, personaId, narrator, look, perceived}`.
+Subsequent calls require `token`. `shared_look` lists place, exits, things, people and
+`actions` by id. `shared_go {exit}`, `shared_say {text}`, `shared_attempt {text}` (words-only
+visitor referee), `shared_emote {text}` (attributed in others' perceptions),
+`shared_whisper {personId, text}` (confirms by listener name) and `shared_wait` return
+`{outcome, look, perceived}`. Outcomes are `committed` with journaled `text`, `refused`
+with `code` and `reason`, or `pending` with signed `retry` after three 5xx responses.
+`shared_retry {retry}` accepts that guest's exact command for five minutes, otherwise
+`invalid-retry`. `perceived` reports [scene perceptions](scene-protocol.md) since last
+call, unread on `pending` or `refused`.
 
-Each [private-game guest token](private-games.md#hosted) is its own principal (`guest:<sha256>`) and
-persona (`persona-guest-…`) in the journal and Why, admitted only by `clockgrove_guest_admission`, never
-identity-linked. It submits only visitor commands, with a visitor's grants,
-`public_scene` ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits)
-and per-subject request budget; a world takes 1,024 guests (`world-full`).
+Each [guest token](private-games.md#hosted) identifies a distinct journal and Why principal
+(`guest:<sha256>`) and persona (`persona-guest-…`) via `clockgrove_guest_admission` only,
+never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
+512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits),
+per-subject request budget, 1,024 guests/world (`world-full`).
 
 ## Token authentication
 
-`/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
-through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
-map to an existing identity link; nothing here enrolls, links or grants. A refused token, or a
-missing one outside [guest play](#guest-play), answers 401 with
+Like `/v1/*`, `/mcp` verifies `Authorization: Bearer <token>` issuer, audience, expiry and
+signature via `apps/runtime/src/trusted-issuers.ts`. Verified (issuer, subject) requires
+an existing identity link. No enrollment, linking or grants. Invalid tokens or missing
+tokens outside [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource`. It names the resource (`RUNTIME_ORIGIN` + `/mcp`) and the
-world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
-The engine checks no OAuth scope; it authorizes the mapped principal itself.
+RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-protected-resource` names `RUNTIME_ORIGIN/mcp` and trusted OIDC
+`authorization_servers`, excluding shared-key and test issuers. Authorization checks
+the mapped principal, ignoring OAuth scopes.
 
-Tokens are never stored. Access ends when the issuer stops issuing, or the principal, membership or
-identity link is revoked: the next exchange is refused. A browser is admitted only from the
-runtime's own origin or a `CLIENT_ORIGINS` entry; a native client sending no `Origin`, on its token.
+Tokens remain unstored. Issuer shutdown or principal, membership or link revocation
+denies the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
+Native clients without `Origin` use token authentication.
 
 ### Real path and attacks
 
