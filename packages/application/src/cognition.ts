@@ -65,12 +65,13 @@ export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
  * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
  * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
  * for the input, one for optional Personality, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
- * unavailable marker replaces memories; the vector fallback marker can accompany them.
+ * unavailable marker replaces memories; the vector fallback marker and one recall marker (issue
+ * 1753) can accompany them.
  * `context_manifests_entries_check` (`db/schema/14_ingestion.sql`) carries the same figure;
  * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
  */
 export const CONTEXT_MANIFEST_MAX_ENTRIES =
-  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 2 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 3;
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 2 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 4;
 
 const encoder = new TextEncoder();
 
@@ -158,6 +159,10 @@ export interface MemoryCandidate {
   readonly semantic?: ContextRankFeatures["semantic"];
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
+  /** Found by an exact entity match: admitted without a recall decision (issue 1753). */
+  readonly exact?: true;
+  /** The turn's recall decision did not pick it. */
+  readonly notChosen?: true;
 }
 
 /** Additive paging on the bounded lexical retrieval port. */
@@ -214,6 +219,10 @@ export interface ContextInputs {
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
   readonly vectorUnavailable?: boolean;
+  /** The turn's one recall decision call, made because its memories overflowed (issue 1753). */
+  readonly recallDecision?: { readonly callId: string };
+  /** The recall decision failed, was refused or had no decider; admission stayed lexical. */
+  readonly recallUnavailable?: true;
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
   /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
@@ -354,7 +363,7 @@ export interface MemoryDecision {
   /** The memory's place in search order, from 1. */
   readonly position: number;
   /** `null` admits it. */
-  readonly rule: "token_budget" | "disclosure_withheld" | null;
+  readonly rule: "token_budget" | "disclosure_withheld" | "recall_not_chosen" | null;
 }
 
 /**
@@ -384,10 +393,81 @@ export function memoryDecisions(
     .map((memory, index) => {
       if (memory.withheldBy !== undefined)
         return { memory, position: index + 1, rule: "disclosure_withheld" as const };
+      if (memory.notChosen)
+        return { memory, position: index + 1, rule: "recall_not_chosen" as const };
       const fits = used + memory.tokens <= limit;
       if (fits) used += memory.tokens;
       return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
     });
+}
+
+/**
+ * Whether the turn's memories overflow its budget: some retrieved memory that is neither withheld
+ * nor an exact match would be excluded on the budget. Only then is one recall decision made
+ * (issue 1753).
+ */
+export function recallOverflows(inputs: ContextInputs, inputTokens: number): boolean {
+  return memoryDecisions(inputs, inputTokens).some(
+    ({ memory, rule }) => rule === "token_budget" && !memory.exact,
+  );
+}
+
+export interface RecallMenuEntry {
+  readonly key: string;
+  readonly memory: MemoryCandidate;
+}
+
+/** The memories a recall decision chooses among, in rank order, keyed `m1`, `m2`, … */
+export function recallMenu(retrieved: readonly MemoryCandidate[]): readonly RecallMenuEntry[] {
+  return retrieved
+    .filter((memory) => memory.withheldBy === undefined && !memory.exact)
+    .map((memory, index) => ({ key: `m${index + 1}`, memory }));
+}
+
+/**
+ * The menu keys a recall pick chooses: its primary label and every key answered true, or
+ * `refused` when any of them is not on the menu. The model never adds an option.
+ */
+export function admitRecallPick(
+  menu: readonly RecallMenuEntry[],
+  pick: { readonly label: string; readonly answers: Readonly<Record<string, boolean>> },
+): ReadonlySet<string> | "refused" {
+  const keys = new Set(menu.map(({ key }) => key));
+  if (!keys.has(pick.label)) return "refused";
+  const chosen = new Set([pick.label]);
+  for (const [key, answer] of Object.entries(pick.answers)) {
+    if (!keys.has(key)) return "refused";
+    if (answer) chosen.add(key);
+  }
+  return chosen;
+}
+
+/** The retrieved memories with every menu memory the pick did not choose marked `notChosen`. */
+export function markRecallPick(
+  retrieved: readonly MemoryCandidate[],
+  menu: readonly RecallMenuEntry[],
+  chosen: ReadonlySet<string>,
+): readonly MemoryCandidate[] {
+  const rejected = new Set(menu.filter(({ key }) => !chosen.has(key)).map(({ memory }) => memory));
+  return retrieved.map((memory) =>
+    rejected.has(memory) ? { ...memory, notChosen: true as const } : memory,
+  );
+}
+
+/** The port a turn asks for its one recall decision through (issue 1753). */
+export interface RecallDecider {
+  pick(request: {
+    readonly input: string;
+    readonly menu: readonly { readonly key: string; readonly text: string }[];
+  }): Promise<
+    | {
+        readonly status: "completed";
+        readonly callId: string;
+        readonly label: string;
+        readonly answers: Readonly<Record<string, boolean>>;
+      }
+    | { readonly status: "failed"; readonly callId: string; readonly code: string }
+  >;
 }
 
 /** The budget kept for history under the shares, whenever the session has history; else 0. */
@@ -544,6 +624,30 @@ export async function assembleContext(
       text: "",
       order: 0,
     });
+  if (inputs.recallDecision !== undefined && inputs.recallUnavailable)
+    throw new Error("a turn records one recall outcome");
+  if (inputs.recallDecision !== undefined || inputs.recallUnavailable)
+    drafts.push({
+      entry: {
+        source: "retrieval",
+        sourceId: inputs.recallDecision?.callId ?? "recall",
+        version: 0,
+        label: "retrieval",
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule:
+          inputs.recallDecision === undefined ? "recall_decision_unavailable" : "recall_decided",
+        section: null,
+        trust: "untrusted",
+      },
+      text: "",
+      order: 0,
+    });
   if (inputs.retrieved === "unavailable")
     drafts.push({
       entry: {
@@ -579,7 +683,7 @@ export async function assembleContext(
         sessionId: null,
         state: "active" as const,
         sourceHash: memory.sourceHash,
-        tokens: rule === "disclosure_withheld" ? 0 : memory.tokens,
+        tokens: rule === "disclosure_withheld" || rule === "recall_not_chosen" ? 0 : memory.tokens,
         trust: "untrusted" as const,
       };
       const rank = {
@@ -772,6 +876,8 @@ export function recordedInputs(
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
   let personality: ContextInputs["personality"];
   let unavailable = false;
+  let recallDecision: ContextInputs["recallDecision"];
+  let recallUnavailable = false;
   let recordedEmptyScopes = false;
   const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
@@ -828,6 +934,7 @@ export function recordedInputs(
           relationship: entry.rank.relationship,
           ...(entry.rank.semantic === undefined ? {} : { semantic: entry.rank.semantic }),
           ...(withheld ? { withheldBy: entry.policyRule } : {}),
+          ...(entry.rule === "recall_not_chosen" ? { notChosen: true as const } : {}),
         },
         position: entry.rank.position,
       });
@@ -837,6 +944,10 @@ export function recordedInputs(
       recordedEmptyScopes = true;
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
+    else if (entry.source === "retrieval" && entry.rule === "recall_decided")
+      recallDecision = { callId: entry.sourceId };
+    else if (entry.source === "retrieval" && entry.rule === "recall_decision_unavailable")
+      recallUnavailable = true;
   }
   const retrieved = unavailable
     ? ("unavailable" as const)
@@ -859,6 +970,8 @@ export function recordedInputs(
     ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
       ? { vectorUnavailable: true }
       : {}),
+    ...(recallDecision === undefined ? {} : { recallDecision }),
+    ...(recallUnavailable ? { recallUnavailable: true as const } : {}),
     retrieved,
   };
 }

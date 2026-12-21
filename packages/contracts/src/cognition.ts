@@ -214,6 +214,11 @@ export const CONTEXT_EXCLUSION_RULES = [
   "disclosure_withheld",
   "scope_empty",
   "scope_policy",
+  // Recall by meaning (issue 1753): the turn's one decision call was made; a memory it did not
+  // pick; or no usable decision, so retrieval fell back to lexical admission.
+  "recall_decided",
+  "recall_not_chosen",
+  "recall_decision_unavailable",
 ] as const;
 export type ContextExclusionRule = (typeof CONTEXT_EXCLUSION_RULES)[number];
 
