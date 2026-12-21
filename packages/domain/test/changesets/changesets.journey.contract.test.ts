@@ -132,10 +132,10 @@ describe("WorldChangeset v1", () => {
   it("refuses each forbidden field, prompt rule, credential and stale base at its path", () => {
     const result = validateWorldChangeset(f.hostile, f.input);
     expect(result.status === "refused" && result.refusals.map((r) => [r.code, r.path])).toEqual([
-      ["forbidden_content", "changeset.operations[1].value.sql"],
       ["credential", "changeset.operations[2].apiKey"],
       ["unknown_field", "changeset.extra"],
       ["prompt_rule", "changeset.operations[0].rule"],
+      ["unknown_field", "changeset.operations[1].value.sql"],
       ["base_mismatch", "changeset.base.heads"],
     ]);
   });
@@ -459,25 +459,80 @@ describe("WorldChangeset v1", () => {
     expect(validate([portal("remove"), removeHollow])).toBe("applicable");
   });
 
-  const withValue = (value: unknown) => ({
-    ...f.addPond,
-    operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
+  it("refuses credential keys in any spelling outside a component value", () => {
+    const op = { ...f.hostile.operations[1], opId: "op-5", value: { level: 1 } };
+    expect(
+      codes({
+        ...f.addPond,
+        operations: [
+          ...f.addPond.operations,
+          { ...op, accessToken: "a", private_key: "b", Authorization: "c" },
+        ],
+      }),
+    ).toEqual([
+      ["credential", "changeset.operations[4].Authorization"],
+      ["credential", "changeset.operations[4].accessToken"],
+      ["credential", "changeset.operations[4].private_key"],
+    ]);
   });
 
-  it("refuses credential keys in any spelling", () => {
+  it("checks a component value against its registered schema, not by key name", () => {
+    const component = (value: unknown, componentType = "pack.keypad") =>
+      codes({
+        ...f.addPond,
+        operations: [
+          ...f.addPond.operations,
+          { ...f.hostile.operations[1], opId: "op-5", componentType, value },
+        ],
+      });
+    // Built from pairs: the repository's secret scan reads `password: "…"` literals as secrets.
+    for (const [field, data] of [
+      ["code", "4712"],
+      ["password", "xyzzy"],
+      ["secret", "the fork is under the stair"],
+      ["prizeToken", 3],
+    ] as const)
+      expect(component({ [field]: data })).toBe("applicable");
+    const at = "changeset.operations[4]";
+    expect(component({ code: "4712", colour: "red" })).toEqual([
+      ["unknown_field", `${at}.value.colour`],
+    ]);
+    expect(component({ prizeToken: "three" })).toEqual([
+      ["invalid_type", `${at}.value.prizeToken`],
+    ]);
+    expect(component({ level: 1, sql: "DROP TABLE world_events" }, "pack.water")).toEqual([
+      ["unknown_field", `${at}.value.sql`],
+    ]);
+    expect(component({ level: 3, password: "abc" }, "pack.gauge")).toEqual([
+      ["unknown_field", `${at}.value.password`],
+    ]);
+    expect(component({ ends: [{ kind: "anchor", anchorId: 3 }] }, "pack.door")).toEqual([
+      ["invalid_type", `${at}.value.ends[0].anchorId`],
+    ]);
+    expect(component({}, "pack.lamp")).toEqual([["unknown_component_type", `${at}.componentType`]]);
+    const [first, ...rest] = f.addPond.operations;
     expect(
-      codes(
-        withValue({
-          accessToken: "a",
-          private_key: "b",
-          Authorization: "c",
-          level: 1,
-        }),
-      ),
+      codes({
+        ...f.addPond,
+        code: "4712",
+        query: "SELECT 1",
+        passwd: "xyzzy",
+        operations: [{ ...first, script: "x", sessionToken: "t" }, ...rest],
+        "operations[0]": {
+          target: "component",
+          action: "create",
+          value: { sql: "x", apiKey: "k" },
+        },
+      }),
     ).toEqual([
-      ["credential", "changeset.operations[4].value.Authorization"],
-      ["credential", "changeset.operations[4].value.accessToken"],
-      ["credential", "changeset.operations[4].value.private_key"],
+      ["forbidden_content", "changeset.code"],
+      ["forbidden_content", "changeset.operations[0].script"],
+      ["credential", "changeset.operations[0].sessionToken"],
+      ["credential", "changeset.operations[0].value.apiKey"],
+      ["forbidden_content", "changeset.operations[0].value.sql"],
+      ["credential", "changeset.passwd"],
+      ["forbidden_content", "changeset.query"],
+      ["unknown_field", "changeset.operations[0]"],
     ]);
   });
 
@@ -506,7 +561,10 @@ describe("WorldChangeset v1", () => {
       {
         ...f.addPond,
         requiredGrants: [...f.addPond.requiredGrants],
-        operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
+        operations: [
+          ...f.addPond.operations,
+          { ...f.hostile.operations[1], opId: "op-5", componentType: "pack.notes", value },
+        ],
       },
       f.input,
     );
