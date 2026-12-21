@@ -1,9 +1,7 @@
 # Model-scored salience
 
-Whether a perception becomes an episode is first decided by the table `SALIENCE_POLICY`
-([formation](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)). The
-decision model scores the perceptions the table left unremembered, such as a witnessed death or a
-stranger taking a friend's food. Code: `MODEL_SALIENCE_POLICY`, `salienceScoringCandidate` and
+The decision model scores perceptions that [`SALIENCE_POLICY`](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)
+leaves unremembered, such as witnessing a death. Code: `MODEL_SALIENCE_POLICY`, `salienceScoringCandidate` and
 `formEpisode(perception, scored)` in `packages/kernel/src/cognition/episodes.ts`;
 `packages/application/src/salience-scoring.ts`; `apps/runtime/src/salience-scoring.ts`.
 
@@ -15,8 +13,7 @@ Detail `none` forms nothing and calls nothing. Testimony perceived at any other 
 episode at commit with no call, under `clockgrove-testimony-salience@1` scoring 4 when the table
 scores it lower.
 
-The rule: deterministic code may say yes, never a final no. A perception the table remembers at commit
-is a yes and is never rescored; the model decides only the ones the table would drop.
+The model never rescores episodes the table forms at commit.
 
 ## The call
 
