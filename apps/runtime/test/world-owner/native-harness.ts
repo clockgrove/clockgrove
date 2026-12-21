@@ -904,6 +904,9 @@ export async function withNativeWorldOwner(
       cf: false,
       handleStructuredLogs: (log: { readonly message: string }) => logs.push(log.message),
       durableObjects: {
+        ...(testFile === "apps/runtime/test/north-star-learning.journey.postgres.test.ts"
+          ? { LEARNING_SESSIONS: { className: "LearningSessions", useSQLite: true } }
+          : {}),
         WORLD_DO: { className: "WorldDO", useSQLite: true },
         SPACE_DO: { className: "SpaceDO", useSQLite: true },
         ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
