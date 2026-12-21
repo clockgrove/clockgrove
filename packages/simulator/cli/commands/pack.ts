@@ -1,4 +1,5 @@
-import { rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   buildWorldPack,
@@ -47,6 +48,31 @@ function recordedFiles(
 }
 
 /**
+ * Replaces the pack's `manifest.json` with `manifest`, all or nothing, and only while it still holds
+ * the bytes the build read and is a file of its own. The replacement is written beside it and
+ * renamed into place, so a failed write leaves the author's manifest as it was. Returns why it
+ * refused, or null once the manifest is replaced.
+ */
+async function replaceManifest(
+  directory: string,
+  read: Uint8Array,
+  manifest: Uint8Array,
+): Promise<string | null> {
+  const path = join(directory, "manifest.json");
+  if ((await lstat(path)).isSymbolicLink()) return "the pack manifest is a symbolic link";
+  if (Buffer.compare(await readFile(path), read) !== 0)
+    return "the pack manifest changed during the build";
+  const staged = join(directory, `.manifest.json.${randomBytes(8).toString("hex")}.tmp`);
+  try {
+    await writeFile(staged, manifest, { flag: "wx" });
+    await rename(staged, path);
+  } finally {
+    await rm(staged, { force: true });
+  }
+  return null;
+}
+
+/**
  * `pack build` under `ports`. It writes the build's recorded material classes back into the pack's
  * `manifest.json`, so a later build of the directory makes no decision call and gives the same file.
  */
@@ -72,12 +98,16 @@ export function packBuildCommand(ports: WorldPackPorts): CommandSpec {
           throw error;
         }
         if (changed) {
+          let refused: string | null;
           try {
-            await writeFile(join(directory, "manifest.json"), files.manifest);
+            refused = await replaceManifest(directory, read.manifest, files.manifest);
           } catch (error) {
             if (!isFileSystemError(error)) throw error;
+            refused = "the pack manifest cannot be rewritten";
+          }
+          if (refused !== null) {
             await rm(out, { force: true });
-            return usage("PACK_UNWRITABLE", "--pack", "the pack manifest cannot be rewritten");
+            return usage("PACK_UNWRITABLE", "--pack", refused);
           }
         }
         return succeed({ artifact: built.value.artifact, bundleHash: file.bundleHash });

@@ -1,4 +1,4 @@
-import { access, cp, readFile, writeFile } from "node:fs/promises";
+import { access, cp, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
@@ -213,6 +213,49 @@ describe("pack build records material classes in the pack", () => {
       "--out": join(scratch.path, "decided-3.artifact"),
     });
     expect(third.result).toEqual(first.result);
+    // The manifest was replaced whole: no staged file is left beside it.
+    expect((await readdir(pack)).filter((name) => name.includes("manifest"))).toEqual([
+      "manifest.json",
+    ]);
+  });
+
+  it("refuses, keeping the newer manifest, when the author saves it during the build", async () => {
+    const pack = await physicalPack("edited");
+    const manifestPath = join(pack, "manifest.json");
+    let saved: Uint8Array = new Uint8Array();
+    const command = packBuildCommand({
+      ...packPorts,
+      materialDecision: {
+        budget: 4,
+        async decide() {
+          const manifest = decodeResource(await readFile(manifestPath), "manifest.json") as {
+            version: string;
+          };
+          saved = encodeResource({ ...manifest, version: "1.99.0" });
+          await writeFile(manifestPath, saved);
+          return { kind: "chosen", label: "ice" };
+        },
+      },
+    });
+    const out = join(scratch.path, "edited.artifact");
+    const result = await command.run({ "--pack": pack, "--out": out });
+    expect(result.refusal).toMatchObject({ code: "PACK_UNWRITABLE", path: "--pack" });
+    expect(Buffer.compare(await readFile(manifestPath), saved)).toBe(0);
+    await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses a manifest that links to another pack's, leaving that pack unchanged", async () => {
+    const other = await physicalPack("linked-target");
+    const pack = await physicalPack("linked");
+    const before = await readFile(join(other, "manifest.json"));
+    await rename(join(pack, "manifest.json"), join(scratch.path, "linked-own-manifest.json"));
+    await symlink(join(other, "manifest.json"), join(pack, "manifest.json"));
+    const out = join(scratch.path, "linked.artifact");
+    const { run, envelope } = await build(pack, out);
+    expect(run.exitCode).toBe(2);
+    expect(envelope.refusal).toMatchObject({ code: "PACK_UNWRITABLE", path: "--pack" });
+    expect(Buffer.compare(await readFile(join(other, "manifest.json")), before)).toBe(0);
+    await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

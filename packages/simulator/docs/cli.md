@@ -113,8 +113,9 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   exclusively. An existing `--out` exits 2 and is left unchanged. `result` is `{ artifact, bundleHash }`.
   An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths. It writes the
   recorded `materialClasses` of free-text physics materials into the pack's `manifest.json`, to
-  commit; rebuilding then makes no decision call and an identical file. An unwritable manifest exits
-  2 (`PACK_UNWRITABLE`).
+  commit; rebuilding then makes no decision call and an identical file. It renames a staged
+  manifest into place; an unwritable, linked or meanwhile-edited manifest stays and exits 2
+  (`PACK_UNWRITABLE`).
 - `pack test --artifact <file>`: rebuilds the embedded source and runs the checks below. `result` is
   `{ artifact, bundleHash, checks }`; each check is `{ name, scenario, status, refusal, evidence }`, with
   `status` `passed`, `failed` or `skipped`. It exits 0 only when every check passed; otherwise 1, with
