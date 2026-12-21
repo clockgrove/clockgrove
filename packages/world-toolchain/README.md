@@ -57,6 +57,9 @@ With Claude Code on PATH and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` se
 `npx clockgrove world playtest --pack pack --app claude-code --runs 2`.
 Each attempt uses your Claude account and saves a JSON record in `playtests/`.
 The command succeeds if at least one attempt wins.
+Run `npx clockgrove world playtest cost` to compare agent, world and judge costs
+and tokens offline. Use `--set ID` with a saved [setId](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#agent-playtests)
+to select one invocation.
 
 ### Test a client against the example worlds
 
