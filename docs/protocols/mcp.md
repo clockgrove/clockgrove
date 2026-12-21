@@ -4,43 +4,37 @@
 
 `RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
 [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
-[guest play](#guest-play) for private games. Clockgrove issues no MCP credentials
-and provides neither OAuth authorization nor consent screens.
+[guest play](#guest-play) for private games. Clockgrove offers no MCP credentials, OAuth authorization or consent screens.
 
 `apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
-and dispatches to `RuntimeWorker`, with a fresh `createMcpHandler` server per request
-(`world-mcp-server.ts`). Nothing persists: no sessions, credentials, subscriptions or actor memory.
+and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler` server
+(`world-mcp-server.ts`). Sessions, credentials, subscriptions and actor memory never persist.
 
-Both protocol versions are stateless with identical tools, grants and envelopes.
-`2026-07-28` returns finite JSON except Events push. Legacy `2025-11-25`
-returns one finite JSON message without `mcp-session-id` and refuses
-server-to-client requests and GET streaming.
+Both stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
+except Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
+refusing server-to-client requests and GET streaming.
 
 | Tool | Use and authority |
 | --- | --- |
-| `world_directory` | Lists the member's observable world/timeline/space scopes; current membership and `runtime:world-observe`. |
+| `world_directory` | Lists observable world/timeline/space scopes. Requires current membership and `runtime:world-observe`. |
 | `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
 | `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
 | `model_call_search` | [Audited Talk and background model call search](runs.md#inspector-api). |
-| `run_receipt`, `run_search` | The [run inspector](runs.md#inspector-api), with participant-only payloads, audit and rate limits. |
-| `world_journal` | Journal inspection; `runtime:world-inspect` and the `operator_evidence` ceiling, with audit and rate limits. |
+| `run_receipt`, `run_search` | [Run inspection](runs.md#inspector-api), participant-only payloads, audited and rate-limited. |
+| `world_journal` | Audited, rate-limited journal under `runtime:world-inspect` and `operator_evidence`. |
 | `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
 | `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
-| `runtime_state` | Runtime inspector under `runtime:world-inspect` and the `operator_evidence` ceiling, with privacy redaction and RLS. |
+| `runtime_state` | Requires `runtime:world-inspect` and `operator_evidence`. Privacy redaction and RLS apply. |
 | `runtime_action` | `repair-publication`, `replay-message` and `reconcile-publication`; needs scoped `runtime:world-operate`, with audit and operator limits. |
 | `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 
-Successful single-world reads include the same-origin owner-only `debugger` path
-under `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
+Successful single-world reads include an owner-only, same-origin `debugger` path under
+`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
 
-| Tool | Query |
-| --- | --- |
-| `world_status` | `?debugger` |
-| `world_journal`, `command_receipt`, `event_why` | `?debugger=journal`, plus `&event=<eventId>` for an event |
-| `entity_inspect` | `?debugger=actors&actor=<objectId>` |
-| `run_search`, `run_receipt`, `model_call_search` | `?debugger=runs`, plus `&run=<runId>` |
-
-`world_directory` and refusals carry no `debugger`.
+- `world_status` uses `?debugger`.
+- `world_journal`, `command_receipt`, `event_why` use `?debugger=journal` plus `&event=<eventId>` for events.
+- `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
+- `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
 
 Talk stays session-only. Adapters neither query SQL nor grant access. Each exchange
 reauthenticates; dispatch rechecks identity, membership, grants and privacy against the untrusted scope IDs.
@@ -71,10 +65,10 @@ Both model events read one `model_call_search` page per check, returning only sc
 (committed, kernel-refused or denied), bound to the submitting client; boundary errors have fixed
 categories. Hosted `command_receipt` returns `receipt.traceId`.
 
-Client identity combines the verifying issuer and token's `azp` (fallback `client_id`, 1–128
-printable characters) as `<issuer>#<client>`. Commands need a world persona. The command owner
-seals `channel: mcp:<clientIdentity>` and the persona as initiator and effective actor, which no
-header or initialization metadata overrides; Why shows the channel.
+`<issuer>#<client>` combines verifying issuer and token `azp` (fallback `client_id`, 1–128
+printable characters). The command owner seals `channel: mcp:<clientIdentity>` and the required
+world persona as initiator and effective actor. Headers and initialization metadata cannot
+override either. Why shows the channel.
 
 ### Input and principal limits
 
@@ -147,30 +141,34 @@ and per-subject request budget; a world takes 1,024 guests (`world-full`).
 
 ## Token authentication
 
-Like `/v1/*`, `/mcp` verifies issuer, audience, expiry and signature of `Authorization: Bearer <token>`
-via `apps/runtime/src/trusted-issuers.ts`. The (issuer, subject) pair requires an existing identity
+`/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
+through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
 link. MCP never enrolls, links or grants. Invalid tokens or missing tokens outside
 [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
 RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
-`/.well-known/oauth-protected-resource` identifies `RUNTIME_ORIGIN/mcp` and lists only trusted
-OIDC issuers as `authorization_servers`, excluding shared-key and test issuers.
-Authorization uses the mapped principal without OAuth scope checks.
+`/.well-known/oauth-protected-resource` names `RUNTIME_ORIGIN/mcp` and trusted OIDC
+`authorization_servers`, excluding shared-key and test issuers. Authorization uses
+the mapped principal without OAuth scopes.
 
-Tokens are never stored. Issuers can stop issuance. Revoking the principal, membership or identity link
-blocks the next exchange. Browsers require the runtime origin or a `CLIENT_ORIGINS` entry.
-Native clients without `Origin` authenticate by token.
+Tokens never persist. Issuers can stop issuance. Revoking principal, membership or identity
+link blocks the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
+Native clients omitting `Origin` authenticate by token.
 
 ### Real path and attacks
 
-| Proof | Covers |
-| --- | --- |
-| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL, real SDK client. Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
-| `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
-| `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
-| `apps/runtime/test/guest-mcp.journey.test.ts` | Bearerless Worker (both versions). Guest isolation, cave wins by `look` ids, owner tools refused. |
-| `apps/runtime/test/guest-shared-mcp.journey.postgres.test.ts` | Local bearerless guests observe, whisper, move and resume. Limits, impersonation and missing opt-in trigger refusals. |
+Worker tests live under `apps/runtime/test/`.
+
+- `world-mcp-public.postgres.test.ts` — production Worker, PostgreSQL, real SDK client,
+  journal attribution, Why channel, payload redaction, scope refusal, immediate grant/link revocation.
+- `trusted-issuers.journey.test.ts` — token validation, challenge and metadata.
+- `guest-mcp.journey.test.ts` — both bearerless versions, guest isolation, cave wins by `look` ids,
+  owner tools refused.
+- `guest-shared-mcp.journey.postgres.test.ts` — local bearerless observation, whispers, movement,
+  resume, limits, impersonation and missing opt-in refusals.
+
+`tests/database/authorization.sql` exercises RLS and privilege attacks including principal budgets.
 
 ## Remote MCP installation
 
