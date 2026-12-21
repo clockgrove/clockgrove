@@ -125,7 +125,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 
 // Two orthogonal recorded directions. Each episode fits the configured 512-token
 // window alone, but the combined list of witnesses exceeds it.
-const WITNESS = "beacon.master";
+const WITNESS = "beacon.pilot";
 const vector = (axis: number) => Array.from({ length: 1536 }, (_, i) => Number(i === axis));
 async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "social.told") {
   const food = type === "resource.offered";
@@ -137,7 +137,7 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
       : { recipientId: WITNESS, subjectId: "beacon.lamp", relation: "storm" },
   });
   const participants = [
-    food ? "beacon.pilot" : "visitor-8",
+    food ? "beacon.master" : "visitor-8",
     WITNESS,
     ...(food ? ["beacon.larder"] : []),
     ...Array.from({ length: 54 }, (_, i) => `witness-number-${1000 + i}`),
@@ -208,10 +208,11 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
     const checkTurn = async (owner: NativeWorldOwner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
-      const open = async (actorId: string) =>
-        decodeConversationSession(
-          (await post("/v1/runtime/conversations/create", { actorId })).body,
-        ).sessionId;
+      const open = async (actorId: string) => {
+        const result = await post("/v1/runtime/conversations/create", { actorId });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        return decodeConversationSession(result.body).sessionId;
+      };
       const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
         const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
         expect(result.status).toBe(200);
@@ -263,8 +264,8 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
         choice = "invented";
         expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
-        expect(await recall("beacon.pilot", "episode-a", 0, 0)).toBeUndefined();
-        expect(await recall("Pilot", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("beacon.larder", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("Larder", "episode-a", 0, 0)).toBeUndefined();
         return;
       }
 
@@ -516,7 +517,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
     await withNativeWorldOwner(
       checkTurn,
       configured === "recorded"
-        ? { embeddingGateway, context: { tokenBudget: 512 } }
+        ? { embeddingGateway, context: { tokenBudget: 512 }, referenceModel: true }
         : configured
           ? { embeddingGateway }
           : {},
