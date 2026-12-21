@@ -421,6 +421,15 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
         calls: 0,
       }),
     ).rejects.toThrow();
+    // So is a cost: no call and no tokens, but a positive cost, without the admission is refused.
+    await expect(
+      unadmitted.own.recordTurnSceneReference(participant, unadmitted.current, ["cedar"], {
+        ...sent,
+        calls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+      }),
+    ).rejects.toThrow();
     expect(await metered("scene-unadmitted")).toBe("");
     expect(await unadmitted.admit()).toEqual({ admitted: true });
     await unadmitted.own.recordTurnSceneReference(participant, unadmitted.current, ["cedar"], {
