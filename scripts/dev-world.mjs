@@ -237,7 +237,13 @@ async function child(options) {
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
   try {
     await runLocalWorld(
-      { ...options, refereeScript: startup.refereeScript },
+      {
+        ...options,
+        refereeScript: startup.refereeScript,
+        ...(!standalone && process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER
+          ? { workerScript: process.env.CLOCKGROVE_TEST_LOCAL_WORKER }
+          : {}),
+      },
       (ready) => !stopping && process.send?.(ready),
       stop,
       startup.gatewayKey,
