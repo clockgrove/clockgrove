@@ -744,10 +744,15 @@ export function openGameStore(db: GameSql, now: () => number) {
         })),
       );
     },
-    /** Whether `viewer` is a member of game `id`, and whether its starter; undefined if neither. */
+    /**
+     * Whether `viewer` is a member of game `id`, and whether its starter; undefined if neither. A
+     * member's request (an invitation's issue or withdrawal) refreshes the game as play does.
+     */
     membership(id: string, viewer: string): { starter: boolean } | undefined {
-      return access(() => {
-        if (!isMember(id, viewer)) return undefined;
+      return access((time) => {
+        const player = load(time, id, viewer);
+        if (!player) return undefined;
+        recordActivity(id, player.status);
         return { starter: starter(id)?.owner === viewer };
       });
     },
