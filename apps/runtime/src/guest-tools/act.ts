@@ -1,8 +1,21 @@
+import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
-import { appOnly, game, kind, message, object, text } from "./schema.js";
+import {
+  appOnly,
+  type Fields,
+  game,
+  KEY_REUSED,
+  KEYED,
+  key,
+  kind,
+  message,
+  object,
+  text,
+} from "./schema.js";
+import { SharedRefusal } from "./shared-play.js";
 
 const action = {
   oneOf: [
@@ -69,9 +82,16 @@ function unlistedOperand(
   return undefined;
 }
 
+/** The act route's actionId for a key: its sha256 shaped as the UUID v4 that route accepts. */
+function actionId(key: string) {
+  const hex = sha256Hex(new TextEncoder().encode(key));
+  const variant = ((Number.parseInt(hex[16]!, 16) & 3) | 8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 defineGuestTool({
   names: ["act", "view_act"],
-  register({ server, fail, call, answer, success }) {
+  register({ server, fail, call, answer, success, shared }) {
     for (const name of ["act", "view_act"]) {
       server.registerTool(
         name,
@@ -79,22 +99,70 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal."
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
-            object({
-              ...game,
-              action: name === "act" ? { oneOf: [...action.oneOf, attempt] } : action,
-            }),
+            name === "act"
+              ? ({
+                  ...(object({
+                    ...game,
+                    action: { oneOf: [...action.oneOf, attempt] },
+                    key,
+                  }) as object),
+                  required: ["gameId", "token", "action"],
+                } as JsonSchemaType)
+              : object({ ...game, action }),
           ),
           annotations: { readOnlyHint: false },
         },
         async (args) => {
-          const { gameId, token, action } = args as {
+          const { gameId, token, action, key } = args as {
             gameId: string;
             token: string;
             action: Record<string, string>;
+            key?: string;
           };
+          const body = JSON.stringify(
+            action.kind === "attempt"
+              ? {
+                  kind: "referee",
+                  action: action.text,
+                  toolId: action.toolId,
+                  targetId: action.targetId,
+                }
+              : action,
+          );
+          const id = key === undefined ? undefined : actionId(key);
+          // A repeat answers as the first call was answered; the world never acts on it again.
+          const repeated = async (id: string) => {
+            let taken: Fields;
+            try {
+              taken = await shared.required(
+                "games",
+                `/internal/private-game-actions/${gameId}/${id}`,
+                token,
+                body,
+              );
+            } catch (error) {
+              if (!(error instanceof SharedRefusal)) throw error;
+              const status = Number(error.body.status);
+              return answer(new Response(JSON.stringify(error.body), { status }), (body) => body);
+            }
+            if (taken.taken !== true) return undefined;
+            if (taken.same !== true) {
+              const text = JSON.stringify(KEY_REUSED);
+              fail(text);
+              return { content: [{ type: "text" as const, text }], isError: true };
+            }
+            const first = new Response(JSON.stringify(taken.body), {
+              status: Number(taken.status),
+            });
+            return answer(first, (body) => body);
+          };
+          if (id !== undefined) {
+            const first = await repeated(id);
+            if (first !== undefined) return first;
+          }
 
           const seen = await call(`/${gameId}/look`, token);
           if (!seen.ok) return answer(seen, (body) => body);
@@ -124,19 +192,23 @@ defineGuestTool({
             fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }
-          const response = await call(`/${gameId}/act`, token, {
-            method: "POST",
-            body: JSON.stringify(
-              action.kind === "attempt"
-                ? {
-                    kind: "referee",
-                    action: action.text,
-                    toolId: action.toolId,
-                    targetId: action.targetId,
-                  }
-                : action,
-            ),
-          });
+          const response = await call(
+            id === undefined ? `/${gameId}/act` : `/${gameId}/act?actionId=${id}`,
+            token,
+            { method: "POST", body },
+          );
+          if (id !== undefined && response.status === 409) {
+            const refusal = message(
+              await response
+                .clone()
+                .json()
+                .catch(() => undefined),
+            );
+            if (refusal?.error === "duplicate-action") {
+              const first = await repeated(id);
+              if (first !== undefined) return first;
+            }
+          }
           return answer(response, (body) => body);
         },
       );

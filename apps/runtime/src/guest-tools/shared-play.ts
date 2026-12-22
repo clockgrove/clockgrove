@@ -8,7 +8,7 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
-import { type Fields, list, message, object } from "./schema.js";
+import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
@@ -47,6 +47,13 @@ export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 const RETRY_SECONDS = 5 * 60;
 export const encoder = new TextEncoder();
 export const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
+const GUEST_ACTIONS = "/internal/guest-actions";
+
+/** Stores a keyed action's command bytes before they are submitted; answers the bytes to submit. */
+export type Claim = (
+  bytes: string,
+  listener?: string,
+) => Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
 
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
@@ -212,6 +219,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    claim?: Claim,
   ) {
     const context = await observe("/v1/runtime/visitors/context", token, scope);
     const commandId = crypto.randomUUID();
@@ -243,7 +251,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    return submit(token, bytes, listener);
+    if (claim === undefined) return submit(token, bytes, listener);
+    const claimed = await claim(bytes, listener);
+    return submit(token, claimed.bytes, claimed.listener);
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -312,6 +322,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    claim?: Claim,
   ) {
     // The runtime's own speech rule, answered as its refusal rather than an owner failure.
     const outcome: Fields =
@@ -321,8 +332,45 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             code: "invalid-speech",
             reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
           }
-        : await command(token, scope, kind, payload, listener);
+        : await command(token, scope, kind, payload, listener, claim);
     return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
+  }
+
+  /**
+   * Runs one keyed action at most once. A stored row for `key` is replayed by resubmitting its exact
+   * bytes, which the runtime answers from its receipt; otherwise `run` acts with a claim that stores
+   * the bytes first, and submits whichever bytes the store kept (a concurrent repeat's, if it won).
+   */
+  async function keyed(
+    token: string,
+    key: string,
+    request: string,
+    run: (claim: Claim) => Promise<Fields>,
+  ) {
+    const stored = await required("games", GUEST_ACTIONS, token, { key, request });
+    if (stored.request !== undefined) {
+      if (stored.request !== request || typeof stored.bytes !== "string")
+        throw new SharedRefusal(KEY_REUSED);
+      const listener = typeof stored.listener === "string" ? stored.listener : undefined;
+      const sent = message(decodeCanonicalNode(message(JSON.parse(stored.bytes))?.command));
+      const scope = await scopeOf(token);
+      const outcome = await submit(token, stored.bytes, listener);
+      return observed(token, scope, outcome, sent?.type, message(sent?.payload), listener);
+    }
+    return run(async (bytes, listener) => {
+      const row = await required("games", GUEST_ACTIONS, token, {
+        key,
+        request,
+        bytes,
+        ...(listener !== undefined && { listener }),
+      });
+      if (row.request !== request || typeof row.bytes !== "string")
+        throw new SharedRefusal(KEY_REUSED);
+      return {
+        bytes: row.bytes,
+        listener: typeof row.listener === "string" ? row.listener : undefined,
+      };
+    });
   }
 
   // One stateless exchange can keep checking the same stream. Share only its
@@ -342,6 +390,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     charge,
     observed,
     perform,
+    keyed,
     async eventScope(token: string) {
       try {
         const scope = await authorizedScope(token);
@@ -354,8 +403,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         throw error;
       }
     },
-    async act(token: string, kind: string, payload: Fields = {}) {
-      return perform(token, await scopeOf(token), kind, payload);
+    async act(token: string, kind: string, payload: Fields = {}, claim?: Claim) {
+      return perform(token, await scopeOf(token), kind, payload, undefined, claim);
     },
   };
 }
@@ -364,6 +413,14 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
+
+/** A keyed action's identity: the tool and its arguments but the token, with sorted keys. */
+function request(tool: string, args: Fields) {
+  const { token: _token, ...rest } = args;
+  return JSON.stringify(
+    Object.fromEntries(Object.entries({ tool, ...rest }).sort(([a], [b]) => (a < b ? -1 : 1))),
+  );
+}
 
 const retryable = new Set<string>();
 
@@ -380,16 +437,13 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly readOnly?: boolean;
   /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
   readonly commands?: readonly string[];
+  /** Takes an optional `key` that makes repeating the same action answer as the first did. */
+  readonly keyed?: boolean;
 }): GuestTool {
-  const {
-    name,
-    description,
-    properties,
-    run,
-    optional = [],
-    readOnly = false,
-    commands = [],
-  } = spec;
+  const { name, run, readOnly = false, commands = [], keyed = false } = spec;
+  const description = keyed ? `${spec.description}${KEYED}` : spec.description;
+  const properties = keyed ? { ...spec.properties, key } : spec.properties;
+  const optional = keyed ? [...(spec.optional ?? []), "key"] : (spec.optional ?? []);
   for (const type of commands) retryable.add(type);
   return defineGuestTool({
     names: [name],
@@ -412,7 +466,27 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               WORLD_MCP_READ_MAX_ARGUMENT_BYTES
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            const result = await run(context.shared, args as Args, context);
+            const { key: chosen, ...rest } = args as Record<string, unknown>;
+            const result =
+              keyed && typeof chosen === "string"
+                ? await context.shared.keyed(
+                    String(rest.token),
+                    chosen,
+                    request(name, rest),
+                    (claim) =>
+                      run(
+                        {
+                          ...context.shared,
+                          act: (token, kind, payload) =>
+                            context.shared.act(token, kind, payload, claim),
+                          perform: (token, scope, kind, payload, listener) =>
+                            context.shared.perform(token, scope, kind, payload, listener, claim),
+                        },
+                        rest as Args,
+                        context,
+                      ),
+                  )
+                : await run(context.shared, args as Args, context);
             return {
               content: [{ type: "text" as const, text: JSON.stringify(result) }],
               structuredContent: result,
