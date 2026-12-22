@@ -1,0 +1,28 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { PrivateAnswers } from "./private-play.js";
+import type { SharedPlay } from "./shared-play.js";
+
+/** What every guest tool registers with: one exchange's server and the guest's game and shared play. */
+export interface GuestToolContext extends PrivateAnswers {
+  readonly server: McpServer;
+  readonly fail: (text: string) => void;
+  /** One `/v1/private-games` request on this world, as the guest `token`. */
+  readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
+  readonly shared: SharedPlay;
+}
+
+export interface GuestTool {
+  /** The tool names this module registers, in the order it registers them. */
+  readonly names: readonly string[];
+  register(context: GuestToolContext): void;
+}
+
+const tools: GuestTool[] = [];
+
+/** Registers `tool` after every tool defined before it; the definition order is the listing order. */
+export function defineGuestTool(tool: GuestTool): GuestTool {
+  tools.push(tool);
+  return tool;
+}
+
+export const guestTools: readonly GuestTool[] = tools;
