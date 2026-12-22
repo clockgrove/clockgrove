@@ -6,18 +6,20 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { type PrivateGameDefinition, seedGenesis } from "../../src/index.js";
-import { type CommandSpec, optionValue } from "../args.js";
-import { failed, type Outcome } from "../envelope.js";
+import { type CommandSpec, type Options, optionValue } from "../args.js";
+import { failed, type Outcome, usage } from "../envelope.js";
 import { readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { packPorts, ports } from "../ports.js";
 import { readingOption } from "../reading.js";
-import { checkWinnability } from "../winnability.js";
+import { checkWinnability, WINNABILITY_POSITION_LIMIT } from "../winnability.js";
 
 export function privateGameCommand(
-  run: (definition: PrivateGameDefinition) => Outcome | Promise<Outcome>,
+  run: (definition: PrivateGameDefinition, options: Options) => Outcome | Promise<Outcome>,
+  optional: readonly string[] = [],
 ): CommandSpec {
   return {
     options: ["--pack"],
+    optional,
     run: (options) =>
       readingOption("--pack", async () => {
         const directory = optionValue(options, "--pack");
@@ -40,10 +42,13 @@ export function privateGameCommand(
             ports,
           );
           if (!seeded.ok) return failed(seeded.error);
-          return run({
-            state: seeded.value.bundle.state,
-            policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
-          });
+          return run(
+            {
+              state: seeded.value.bundle.state,
+              policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+            },
+            options,
+          );
         }
         return failed({
           code: "MISSING_VISITOR_POLICY",
@@ -54,4 +59,41 @@ export function privateGameCommand(
   };
 }
 
-export const winnability = privateGameCommand(checkWinnability);
+/** A private-game command that takes `--max-positions`, validated before the pack is read. */
+export function limitedGameCommand(
+  run: (definition: PrivateGameDefinition, limit: number) => Outcome | Promise<Outcome>,
+): CommandSpec {
+  const command = privateGameCommand(
+    (definition, options) => run(definition, positionLimit(options)),
+    ["--max-positions"],
+  );
+  return {
+    ...command,
+    run: (options) => {
+      const value = options["--max-positions"];
+      if (value !== undefined && (!/^[0-9]+$/.test(value) || !isPositiveSafe(Number(value))))
+        return Promise.resolve(
+          usage("MALFORMED_VALUE", "--max-positions", "the value must be a positive whole number"),
+        );
+      return command.run(options);
+    },
+  };
+}
+
+function positionLimit(options: Options) {
+  const value = options["--max-positions"];
+  if (value === undefined) return WINNABILITY_POSITION_LIMIT;
+  return Number(value);
+}
+
+function isPositiveSafe(value: number) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+export const winnability = limitedGameCommand((definition, limit) =>
+  checkWinnability(definition, "fixed", limit),
+);
+
+export const worstCaseWinnability = limitedGameCommand((definition, limit) =>
+  checkWinnability(definition, "worst-case", limit),
+);
