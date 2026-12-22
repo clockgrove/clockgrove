@@ -124,14 +124,13 @@ it("lets a starter invite, a named guest join once, and each visitor play and re
         client.act(...b, north),
       ]);
       expect([listened.refusal, moved.look]).toMatchObject([undefined, { name: "Chart gallery" }]);
-      // The client cannot decode a `joined` entry yet, so journals are read over plain HTTP.
-      type Entry = { kind: string; action?: { kind: string } };
-      const journal = async ([game, token]: readonly [string, string]): Promise<Entry[]> =>
-        JSON.parse((await send(origin, `/${game}/journal`, token)).text).journal;
+      const journal = async ([game, token]: readonly [string, string]) =>
+        (await client.journal(game, token)).journal;
       const bos = await journal(b);
       const adas = await journal(a);
-      const acts = (entries: Entry[]) =>
-        entries.flatMap(({ action }) => (action ? [action.kind] : []));
+      expect(bos).toContainEqual(expect.objectContaining({ kind: "joined", name: "Bo" }));
+      const acts = (entries: typeof bos) =>
+        entries.flatMap((entry) => (entry.kind === "action" ? [entry.action.kind] : []));
       expect(acts(adas)).toEqual(taker === "Ada" ? ["pickup", "listen"] : ["listen"]);
       expect(acts(bos)).toEqual(taker === "Bo" ? ["pickup", "move"] : ["move"]);
 

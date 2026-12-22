@@ -189,6 +189,7 @@ const refusalCodes = [
   "declined",
   "board-changed",
   "confirm",
+  "shared-game",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -608,11 +609,15 @@ export const decodePrivateGameWhyScore = fields(
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
+/** In a game someone joined: the guest whose request it was. */
+const by = { by: string };
 function entry(value: unknown, path: string) {
   const kind = literal(
     record(value, path).kind,
     [
       "started",
+      "joined",
+      "won",
       "action",
       "hearing",
       "perception",
@@ -626,11 +631,21 @@ function entry(value: unknown, path: string) {
   );
   switch (kind) {
     case "started":
-      return fields({ kind: choice(kind), ...player }, visit)(value, path);
+      return fields({ kind: choice(kind), ...player }, { ...visit, name: string })(value, path);
+    case "joined":
+      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string })(
+        value,
+        path,
+      );
+    case "won":
+      return fields(
+        { kind: choice(kind), cause: nonNegativeInteger, text: string },
+        { for: string },
+      )(value, path);
     case "action": {
       const result = fields(
         { kind: choice(kind), action: normalizedAction },
-        { ...visit, ruling: decodeRefereeRuling },
+        { ...visit, ruling: decodeRefereeRuling, ...by },
       )(value, path);
       if (result.ruling && result.action.kind !== "referee")
         throw new ContractDecodeError(
@@ -651,7 +666,7 @@ function entry(value: unknown, path: string) {
         perception: decodePrivateGamePerception,
       })(value, path);
     case "hint-request":
-      return fields({ kind: choice(kind) })(value, path);
+      return fields({ kind: choice(kind) }, by)(value, path);
     case "hint":
       return fields({
         kind: choice(kind),
@@ -661,7 +676,7 @@ function entry(value: unknown, path: string) {
         text: string,
       })(value, path);
     case "point":
-      return fields({ kind: choice(kind), ...point }, award)(value, path);
+      return fields({ kind: choice(kind), ...point }, { ...award, ...by })(value, path);
     case "undo":
       return fields(
         {
