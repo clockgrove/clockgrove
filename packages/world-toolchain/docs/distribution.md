@@ -233,7 +233,8 @@ failed player, no violation and no interruption; otherwise 1.
 The perception check is deterministic and uses no model. Its vocabulary is the visitor
 policy's entities and spaces, every `{id, name}` in a `people` array of any answer and every
 `personaId`. Perceivable on a call: every string `id` in that answer, strings under `to` or
-`placeId`, the player's own `personaId` and the actor (first token) of each `perceived` line.
+`placeId`, the player's own `personaId`, the actor (first token) of each `perceived` line and,
+by name, the destination an exit's description names ("It leads to <name>.").
 It scans strings under `description`, `text`, `reason` or `observation`, each `perceived` line
 without its actor, and a plain-string answer as field `(text)`; speech ("X said: …",
 whispered, emoted) is scanned only before its first colon. An entry is named by its id as a

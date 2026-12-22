@@ -4,8 +4,9 @@
  * Vocabulary: the pack's visitor policy entities and spaces ({id, name}), every {id, name}
  * object in any `people` array of any player's answers, and every player's personaId.
  * Perceivable on a call: the id of every object with a string `id` anywhere in that answer,
- * every string under a `to` or `placeId` key, the player's own personaId, and the actor (first
- * whitespace-delimited token) of each `perceived` string in that answer.
+ * every string under a `to` or `placeId` key, the player's own personaId, the actor (first
+ * whitespace-delimited token) of each `perceived` string in that answer, and the destination an
+ * exit's description names ("It leads to <name>.", as a private look gives it) by name.
  * Narrative scanned: strings under `description`, `text`, `reason` or `observation` keys and
  * each string of a `perceived` array, anywhere in the answer (an answer that is a plain string
  * is scanned whole, field "(text)"). In a `perceived` string the actor token is skipped. Speech
@@ -81,11 +82,12 @@ export function checkPerception({ vocabulary, players }) {
   const violations = [];
   for (const { player, runId, personaId, calls } of players) {
     calls.forEach(({ name: tool, answer }, index) => {
-      const { perceivable, narrative } = read(answer);
+      const { perceivable, narrative, destinations } = read(answer);
       if (personaId) perceivable.add(personaId);
-      const perceivedNames = new Set(
-        entries.filter((e) => e.name && perceivable.has(e.id)).map((e) => e.name?.toLowerCase()),
-      );
+      const perceivedNames = new Set([
+        ...entries.filter((e) => e.name && perceivable.has(e.id)).map((e) => e.name?.toLowerCase()),
+        ...destinations,
+      ]);
       const reported = new Set();
       for (const { text, field } of narrative) {
         for (const entry of entries) {
@@ -119,9 +121,11 @@ function read(answer) {
   const perceivable = new Set();
   /** @type {{text:string, field:string}[]} */
   const narrative = [];
+  /** @type {Set<string>} */
+  const destinations = new Set();
   if (typeof answer === "string") {
     narrative.push({ text: answer, field: "(text)" });
-    return { perceivable, narrative };
+    return { perceivable, narrative, destinations };
   }
   const visit = (
     /** @type {string} */ key,
@@ -133,6 +137,14 @@ function read(answer) {
       if (typeof id === "string") perceivable.add(id);
     }
     if ((key === "to" || key === "placeId") && typeof value === "string") perceivable.add(value);
+    // A private look names an exit's destination only in its description: "It leads to <name>."
+    const destination =
+      key === "description" &&
+      typeof value === "string" &&
+      /(^|\.)exits\.\d+\.description$/u.test(path)
+        ? /^It leads to (.+?)\.?$/u.exec(value.trim())?.[1]
+        : undefined;
+    if (destination) destinations.add(destination.toLowerCase());
     if (narrativeKeys.has(key) && typeof value === "string") {
       narrative.push({ text: spoken(value), field: path });
     }
@@ -147,7 +159,7 @@ function read(answer) {
   };
   visit("", answer, "");
   walk(answer, "", visit);
-  return { perceivable, narrative };
+  return { perceivable, narrative, destinations };
 }
 
 /**
