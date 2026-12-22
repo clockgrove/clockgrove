@@ -311,13 +311,13 @@ async function checkSharedPlay(open: World) {
   const emote = await call("shared_emote", { token: a.token, text: "waves" });
   expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
   const seen = line(a.personaId, "waves", "emote");
-  const [looked, waited] = await Promise.all([
+  const [looked, waited, budget] = await Promise.all([
     call("shared_look", { token: b.token }),
     call("shared_wait", { token: c.token }),
+    call("shared_attempt", { token: a.token, text: "Try again." }),
   ]);
   expect(looked.value.speech).toEqual([seen]);
   expect(waited.value.speech).toEqual([seen]);
-  const budget = await call("shared_attempt", { token: a.token, text: "Try again." });
   expect(budget.structured).toMatchObject({
     outcome: {
       status: "refused",
@@ -352,19 +352,24 @@ async function checkSharedPlay(open: World) {
   const shared = await call("shared_attempt", { token: a.token, text: scratch });
   expect(shared.structured).toMatchObject({ outcome: { status: "committed", ruling: mark } });
 
-  // The runtime's own limits and ids: 512 characters of speech, people only by a listed id.
-  const long = await call("shared_say", { token: a.token, text: "x".repeat(513) });
-  expect(long.value.outcome.status).toBe("refused");
-  const stranger = await call("shared_whisper", {
-    token: a.token,
-    personId: "persona-nobody",
-    text: "Hi.",
-  });
-  expect(stranger).toMatchObject({ error: true, value: { error: "unknown-id" } });
+  const checkLimits = async () => {
+    // The runtime's own limits and ids: 512 characters of speech, people only by a listed id.
+    const long = await call("shared_say", { token: a.token, text: "x".repeat(513) });
+    expect(long.value.outcome.status).toBe("refused");
+    const stranger = await call("shared_whisper", {
+      token: a.token,
+      personId: "persona-nobody",
+      text: "Hi.",
+    });
+    expect(stranger).toMatchObject({ error: true, value: { error: "unknown-id" } });
+  };
   // A token acts only as its own guest; another string is no one.
-  const forged = await call("shared_say", { token: `${b.token}x`, text: "As someone." });
+  const [forged] = await Promise.all([
+    call("shared_say", { token: `${b.token}x`, text: "As someone." }),
+    checkLimits(),
+    call("shared_say", { token: b.token, text: "From B." }),
+  ]);
   expect(forged.error).toBe(true);
-  await call("shared_say", { token: b.token, text: "From B." });
   expect((await call("shared_wait", { token: a.token })).value.speech).toEqual([
     line(b.personaId, "From B."),
   ]);
@@ -393,13 +398,6 @@ async function checkSharedPlay(open: World) {
   expect(afterDeparture.value.people).toEqual([visitor(c.personaId)]);
 
   await call("shared_go", { token: a.token, exit: "south" });
-  expect((await call("shared_wait", { token: c.token })).value.perceived).toEqual(
-    expect.arrayContaining([
-      `${a.personaId} left beacon.hall.`,
-      `${a.personaId} moved into beacon.hall.`,
-    ]),
-  );
-
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
   const post = (path: string, body: unknown, token = a.token) =>
@@ -408,39 +406,52 @@ async function checkSharedPlay(open: World) {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  // The shared space's scope the guest token was issued for, as the world's guest route names it.
-  const issued = await fetch(`${world.origin}/v1/private-games/guest`, {
-    headers: { authorization: `Bearer ${a.token}` },
-  });
-  const { scope } = (await issued.json()) as { scope: Record<string, string> };
-  const context = (await (
-    await post("/v1/runtime/visitors/context", { version: 1, ...scope })
-  ).json()) as Record<string, string>;
-  const { tenantId, worldId, timelineId } = scope;
-  const commandId = crypto.randomUUID();
-  const spoofed = await post("/v1/runtime/commands", {
-    schemaVersion: 1,
-    ...scope,
-    routingEpoch: context.routingEpoch,
-    authorityEpoch: context.authorityEpoch,
-    command: encodeCanonicalNode({
+  const checkSpoof = async () => {
+    // The shared space's scope the guest token was issued for, as the world's guest route names it.
+    const issued = await fetch(`${world.origin}/v1/private-games/guest`, {
+      headers: { authorization: `Bearer ${a.token}` },
+    });
+    const { scope } = (await issued.json()) as { scope: Record<string, string> };
+    const context = (await (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope })
+    ).json()) as Record<string, string>;
+    const { tenantId, worldId, timelineId } = scope;
+    const commandId = crypto.randomUUID();
+    const spoofed = await post("/v1/runtime/commands", {
       schemaVersion: 1,
-      commandId,
-      type: "world.weather.set",
-      target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-      expected: {},
-      issuedAt: new Date().toISOString(),
-      context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
-      attribution: {
-        worldMembershipId: context.worldMembershipId,
-        personaId: context.personaId,
-        effectiveActorId: b.personaId,
-        causalRootActionId: `action-${commandId}`,
-      },
-      payload: { schemaVersion: 1 },
-    }),
-  });
-  expect(spoofed.status).toBe(403);
+      ...scope,
+      routingEpoch: context.routingEpoch,
+      authorityEpoch: context.authorityEpoch,
+      command: encodeCanonicalNode({
+        schemaVersion: 1,
+        commandId,
+        type: "world.weather.set",
+        target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+        expected: {},
+        issuedAt: new Date().toISOString(),
+        context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+        attribution: {
+          worldMembershipId: context.worldMembershipId,
+          personaId: context.personaId,
+          effectiveActorId: b.personaId,
+          causalRootActionId: `action-${commandId}`,
+        },
+        payload: { schemaVersion: 1 },
+      }),
+    });
+    expect(spoofed.status).toBe(403);
+    return { scope, context };
+  };
+  const [caughtUp, { scope, context }] = await Promise.all([
+    call("shared_wait", { token: c.token }),
+    checkSpoof(),
+  ]);
+  expect(caughtUp.value.perceived).toEqual(
+    expect.arrayContaining([
+      `${a.personaId} left beacon.hall.`,
+      `${a.personaId} moved into beacon.hall.`,
+    ]),
+  );
 
   expect(open.client.getInstructions()).toContain(
     "lead with what matters to this player and cite the items you draw on by their eventIds",
