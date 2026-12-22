@@ -70,6 +70,8 @@ export interface ModelRequest {
   }) => Promise<boolean>;
   /** Receives the settled record before a rejected admitFallback propagates without a result. */
   readonly onAdmissionError?: (record: ModelCallRecord) => Promise<void>;
+  /** Local mode only: the spend host also keeps this caller's costs apart from its total. */
+  readonly spendFor?: "referee";
 }
 
 export interface StructuredModelRequest<T> extends ModelRequest {

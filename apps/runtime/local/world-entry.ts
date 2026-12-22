@@ -265,7 +265,7 @@ const ledgerReads = new Set([
 export default {
   ...worker,
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
     const games = env.PRIVATE_GAMES;
     const ledger = env.PRIVATE_LEDGER_ACCESS;
@@ -288,7 +288,13 @@ export default {
     if (spend)
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
         request.method === "GET"
-          ? spend.fetch(new Request("https://spend/status", { headers: request.headers }))
+          ? spend.fetch(
+              new Request(
+                // `?for=referee` reads the referee's own calls apart from the session total.
+                `https://spend/status${searchParams.get("for") === "referee" ? "?for=referee" : ""}`,
+                { headers: request.headers },
+              ),
+            )
           : Promise.resolve(new Response(null, { status: 405 })),
       );
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {

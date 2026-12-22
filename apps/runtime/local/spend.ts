@@ -26,6 +26,9 @@ function guardResponse(key: string) {
   });
 }
 
+/** Marks a spend-host request as the referee's, so its costs are also told apart. */
+export const SPEND_FOR = "x-clockgrove-spend-for";
+
 /** One account in the Node host, shared even across Worker isolates and actor restarts. */
 export function localSpend(
   key: string,
@@ -38,8 +41,12 @@ export function localSpend(
   let spentMicrousd = 0;
   let refused = false;
   let refusedCalls = 0;
-  const active = new Map<string, { ceiling: number; sent: boolean }>();
+  const active = new Map<string, { ceiling: number; sent: boolean; referee: boolean }>();
   const code = "spend-cap-reached";
+  // The referee's own calls, apart from the session total the cap holds: what the provider
+  // reported it cost, and calls it never priced (failed, lost, still open, or priced only from
+  // the tariff), whose reservation or calculated amount still holds against the cap.
+  const referee = { pricedMicrousd: 0, pricedCalls: 0, unpricedCalls: 0, refusedCalls: 0 };
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -47,6 +54,13 @@ export function localSpend(
       if (url.pathname === "/status" && request.method === "GET") {
         if (request.headers.get("authorization") !== `Bearer ${owner}`)
           return new Response(null, { status: 403 });
+        if (url.searchParams.get("for") === "referee") {
+          const open = [...active.values()].filter((reservation) => reservation.referee).length;
+          return Response.json(
+            { ...referee, unpricedCalls: referee.unpricedCalls + open },
+            { headers: { "cache-control": "no-store" } },
+          );
+        }
         return Response.json(
           {
             capMicrousd,
@@ -58,6 +72,7 @@ export function localSpend(
         );
       }
       if (request.method === "POST" && url.pathname === "/reserve") {
+        const forReferee = request.headers.get(SPEND_FOR) === "referee";
         const { model, input, output } = (await request.json()) as {
           model: string;
           input: number;
@@ -81,25 +96,34 @@ export function localSpend(
           ceiling > capMicrousd - spentMicrousd
         ) {
           refusedCalls++;
+          if (forReferee) referee.refusedCalls++;
           refused = true;
           return Response.json({ code }, { status: 402 });
         }
         refused = false;
         spentMicrousd += ceiling;
         const id = randomUUID();
-        active.set(id, { ceiling, sent: false });
+        active.set(id, { ceiling, sent: false, referee: forReferee });
         return Response.json({ id, price });
       }
       if (request.method === "POST" && url.pathname === "/settle") {
-        const { id, costMicrousd } = (await request.json()) as {
+        const { id, costMicrousd, reportedMicrousd } = (await request.json()) as {
           id: string;
           costMicrousd: number | null;
+          reportedMicrousd?: number | null;
         };
         const reservation = active.get(id);
         if (reservation) {
           active.delete(id);
-          if (costMicrousd !== null && Number.isSafeInteger(costMicrousd) && costMicrousd >= 0)
-            spentMicrousd += costMicrousd - reservation.ceiling;
+          const known = (value: number | null | undefined): value is number =>
+            typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+          // The cap settles with any known cost, a tariff estimate included.
+          if (known(costMicrousd)) spentMicrousd += costMicrousd - reservation.ceiling;
+          // The referee's spend is only what the gateway itself reported.
+          if (reservation.referee && known(reportedMicrousd) && reportedMicrousd === costMicrousd) {
+            referee.pricedMicrousd += reportedMicrousd;
+            referee.pricedCalls++;
+          } else if (reservation.referee) referee.unpricedCalls++;
         }
         return new Response(null, { status: 204 });
       }
