@@ -19,14 +19,15 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 - [Private games](docs/private-game.md) via `createPrivateGameWorld`.
 - [In-page host](docs/in-page-host.md): bounded command submission, detached snapshots, loopback scene setup and single-player limits.
 - [Genesis](docs/genesis.md): genesis bundles, seeding and seed projection.
-- [Verification](docs/verification.md): verifying a genesis bundle.
+- [Verification](docs/verification.md): genesis bundle checks.
 - [Scenarios](docs/scenarios.md): scenario documents, steps, rules, assertions and bundles.
 - [Incremental execution](docs/incremental-execution.md): internal sessions.
-- [Pack conformance](docs/conformance.md): the pack layout under `worlds/`, the shared suite, reference
-  review and external worlds.
+- [Pack conformance](docs/conformance.md): pack layout under `worlds/`, shared suite, reference review
+  and external worlds.
 - [World brief](docs/world-brief.md): the `world-brief/1` schema, defaults and authoring check.
 - [CLI](docs/cli.md): `clockgrove` output, exit codes and commands.
 - [Refusal codes](docs/refusal-codes.md): stable refusal codes.
+- [Plot away report](docs/away-report.md).
 
 ## Package boundary
 

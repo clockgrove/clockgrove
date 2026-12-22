@@ -24,7 +24,7 @@ import {
   verifyProbeWindow,
 } from "../../scripts/ci/qualify-wave3-platform.mjs";
 import checklist from "../../scripts/ci/wave3-exit-checklist.json" with { type: "json" };
-import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
+import { deployableWorldPackDirectories } from "../../scripts/ci/world-packs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -49,7 +49,7 @@ async function writeReceipt(
 /** The test:long-run log lines native-parity.long-run.test.ts prints through Turbo, per golden and soak run. */
 async function nativeLog(hash = (golden) => golden) {
   const lines = [];
-  for (const pack of await worldPackDirectories(root)) {
+  for (const pack of await deployableWorldPackDirectories(root)) {
     for (const name of await readdir(path.join(root, "worlds", pack, "goldens")))
       for (const run of JSON.parse(
         await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),

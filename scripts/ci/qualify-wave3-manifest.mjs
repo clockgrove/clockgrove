@@ -24,7 +24,7 @@ import {
 } from "./qualification-long-run.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
 import { LOAD_CURVES_FILE } from "./qualify-wave3-load-curves.mjs";
-import { worldPackDirectories } from "./world-packs.mjs";
+import { deployableWorldPackDirectories } from "./world-packs.mjs";
 
 export { RECEIPTS };
 export const MANIFEST_FILE = "wave3-evidence-manifest.json";
@@ -128,7 +128,7 @@ async function goldenRuns(root) {
   assert.equal(publicFood.run, "fixture/reference/food-decay-and-conservation:main");
   assert.match(publicFood.finalStateHash, /^[0-9a-f]{64}$/u);
   const found = [];
-  for (const pack of await worldPackDirectories(root)) {
+  for (const pack of await deployableWorldPackDirectories(root)) {
     const directory = path.join(root, "worlds", pack, "goldens");
     for (const name of (await readdir(directory).catch(() => [])).filter(
       (file) => file.endsWith(".json") && !file.endsWith(".actual.json"),

@@ -282,5 +282,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "A real household day reports deterministic diversity and a model-free week passes long-run invariants"
+  },
+  "test/wickerfold.journey.test.ts": {
+    "tier": 0,
+    "seconds": 13,
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
   }
 }

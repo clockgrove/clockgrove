@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import freeze from "../../tests/ci/wave8-entry.json" with { type: "json" };
-import { worldPackDirectories } from "./world-packs.mjs";
+import { deployableWorldPackDirectories } from "./world-packs.mjs";
 
 const native = "native-parity.long-run.test.ts";
 const autonomous = "autonomous-parity.long-run.test.ts";
@@ -207,7 +207,7 @@ export async function coveragePlan(root) {
   const publicFood = await readJson(
     path.join(root, "scripts/ci/food-public-command-reference.json"),
   );
-  for (const pack of await worldPackDirectories(root)) {
+  for (const pack of await deployableWorldPackDirectories(root)) {
     const directory = path.join(root, "worlds", pack, "goldens");
     const files = await readdir(directory).catch((error) => {
       if (error.code === "ENOENT") return [];

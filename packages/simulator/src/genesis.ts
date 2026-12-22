@@ -19,13 +19,17 @@ import {
   ecologyDisagreement,
   environmentDisagreement,
   initialBoundaryExchanges,
+  initialPlots,
   initialSurfaceState,
+  initialTrades,
   initialWorldProcesses,
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
   physicalWorldState,
   plantStageIndex,
+  plotDisagreement,
+  plotOwnerDisagreement,
   projectEffectiveObjectsToWorldState,
   resolveEffectiveObject,
   SCRIPTED_COGNITION_VERSION,
@@ -34,6 +38,7 @@ import {
   scriptedCognitionDisagreement,
   surfaceDisagreement,
   type TraitDefinition,
+  tradeDisagreement,
   validateScriptedCognition,
   type WorldBehaviorPack,
   type WorldState,
@@ -411,6 +416,8 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   }
   if (policy.boundaryExchanges !== undefined)
     extras.boundaryExchanges = initialBoundaryExchanges(policy.boundaryExchanges);
+  if (policy.plots !== undefined) extras.plots = initialPlots(policy.plots);
+  if (policy.trading !== undefined) extras.trades = initialTrades();
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);
   if (policy.processes !== undefined)
     extras.processes = initialWorldProcesses(policy.processes, epoch);
@@ -531,6 +538,9 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     worldProcessDisagreement(policy, next) ??
     surfaceDisagreement(policy, next) ??
     boundaryExchangeDisagreement(policy, next) ??
+    plotDisagreement(policy, next) ??
+    plotOwnerDisagreement(policy, next) ??
+    tradeDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??
     confrontationDisagreement(policy, next);
