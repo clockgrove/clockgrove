@@ -19,7 +19,6 @@ export function northStarLearning(source: NativeWorldOwner, taught: boolean) {
   return source.withSqlClient((reader) => {
     const owner: NativeWorldOwner = {
       ...source,
-      consolidationReader: reader,
       get scriptedConsolidation() {
         return source.scriptedConsolidation === true;
       },

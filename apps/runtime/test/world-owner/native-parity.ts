@@ -17,7 +17,6 @@ import {
   type WorldKernelInput,
   type WorldKernelOutcome,
 } from "@clockgrove/kernel";
-import type { PostgreSqlClient } from "@clockgrove/persistence";
 import {
   runScenario,
   type ScenarioKernelCallContext,
@@ -185,8 +184,7 @@ export class NativeDriver implements ScenarioKernelDriver {
   async settle(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
     if (this.rules) {
-      const waitOnly = this.owner.consolidationReader ? "&waitOnly" : "";
-      const rules = await this.owner.request(`/scene/rule-passes?${query}${waitOnly}`, null);
+      const rules = await this.owner.request(`/scene/rule-passes?${query}`, null);
       if (rules.status !== 200) throw new Error(`rule passes status ${rules.status}`);
     }
     const wait = this.owner.scriptedConsolidation ? "" : "&consolidation";
@@ -195,7 +193,7 @@ export class NativeDriver implements ScenarioKernelDriver {
     // Discovery has finished inserting the cut's work. Wait for its durable outcome before the
     // next physical command reads learned cognition. A request never synthesizes a cadence hint.
     const scope = this.owner.scope;
-    const waitForConsolidation = async (client: PostgreSqlClient) => {
+    await this.owner.withSqlClient(async (client) => {
       const deadline = performance.now() + 30_000;
       for (;;) {
         const pending = await client.query(
@@ -211,9 +209,7 @@ export class NativeDriver implements ScenarioKernelDriver {
           );
         await delay(20);
       }
-    };
-    if (this.owner.consolidationReader) await waitForConsolidation(this.owner.consolidationReader);
-    else await this.owner.withSqlClient(waitForConsolidation);
+    });
   }
 
   async restart(): Promise<void> {
