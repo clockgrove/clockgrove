@@ -222,6 +222,10 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
 (`ts_rank`, in millionths).
 
+At recall, `clockgrove.actor_memory_recall` (within `actor_memory_scope`) appends, unindexed, what
+the actor perceived of `visitor.media` or `visitor.use`: full-detail media words, JSON-quoted after
+a no-authority marker; the pack's act description; no words when reduced.
+
 ### Pass failure and timing
 
 The physical world never waits on the pass: the command has committed before it starts.

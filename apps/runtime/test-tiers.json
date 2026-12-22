@@ -1453,6 +1453,11 @@
     "seconds": 6.5,
     "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
   },
+  "test/recalled-perceptions.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Talk recalls only the recording words and visitor acts a character itself perceived, budgeted by the recalled text"
+  },
   "test/readable-embedding.postgres.test.ts": {
     "tier": 0,
     "seconds": 3,
