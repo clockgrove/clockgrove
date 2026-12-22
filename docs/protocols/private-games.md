@@ -162,6 +162,14 @@ Omit `cursor` for the first page. Set `limit` to an integer from 1 to 100
 last sort key. New activity can move a game ahead of that key, so restart from
 the first page to refresh the list. Invalid paging parameters yield 400.
 
+[Owner MCP events](mcp.md#owner-events) use the same audited list route with
+only an `events` query parameter. Its JSON object supplies `type`, `idleSeconds`
+(null except for inactivity) and `after` (null to start at head, then the previous
+`next` position). The response includes entry `scope`, `next` and up to 100
+`events` with `gameId`, `sequence` and `at` in Unix milliseconds. Creation and
+player activity record transitions in the game transaction. Undo preserves a
+win, and renewed play preserves earlier idle crossings. Records expire with the game.
+
 ## Copy a recorded game
 
 With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
@@ -489,7 +497,7 @@ answers as the local world. It handles these routes before the runtime's authent
 PostgreSQL is not involved.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
-as the local store: `issuer`, `games`, `game_calls`, `game_call_audit` and `read_audit`.
+as the local store: `issuer`, `games`, `game_activity`, `game_calls`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.

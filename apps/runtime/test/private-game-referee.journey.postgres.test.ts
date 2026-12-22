@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import {
+  bundleLocalWorker,
+  type LocalWorldOptions,
+  type LocalWorldReady,
+  runLocalWorld,
+} from "../local/world.js";
 
 const run = promisify(execFile);
 const scratch = "Pry at the desk drawer with the hammer claw, scratching the wood.";
@@ -76,7 +81,10 @@ it("rules a free-text referee action through the packed client and replays it wi
   const build = fileURLToPath(
     new URL("../../../packages/client/release/pack.mjs", import.meta.url),
   );
-  const { stdout } = await run(process.execPath, [build, join(work, "out")]);
+  const [workerScript, { stdout }] = await Promise.all([
+    bundleLocalWorker(work),
+    run(process.execPath, [build, join(work, "out")]),
+  ]);
   const installed = join(work, "node_modules/@clockgrove/client");
   await mkdir(installed, { recursive: true });
   await run("tar", [
@@ -132,6 +140,7 @@ it("rules a free-text referee action through the packed client and replays it wi
     const running = runLocalWorld(
       {
         pack,
+        workerScript,
         port: 0,
         ...(refereeScript && { refereeScript }),
         privateGameDirectory: join(work, "state"),
