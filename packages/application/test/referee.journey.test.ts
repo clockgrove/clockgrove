@@ -253,7 +253,7 @@ it("separates a local AI decision from its private receipt and replays only the 
     changed: true,
     reason: "The tool left a mark on the target.",
     mark: 1,
-    disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+    disclosure: { voiceMode: "interpreted", text: "AI decision" },
   });
   expect(decision.effect).toEqual({
     revision: "8",
@@ -342,7 +342,7 @@ it("recovers a silent refusal and a single audible mark from the public journal"
       changed: true,
       reason: "The tool left a mark on the target.",
       mark: 1,
-      disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+      disclosure: { voiceMode: "interpreted", text: "AI decision" },
     },
   });
   const start = {

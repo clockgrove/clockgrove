@@ -34,6 +34,11 @@
     "seconds": 0,
     "claim": "A character learns found media only by perceiving its recorded play, live and rebuilt alike with no model call"
   },
+  "test/personal-details.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Judges real personal details in the moderation judge's one call, applies the confirm-or-refuse rule and reports misses and wrong refusals over the made-up example set"
+  },
   "test/referee.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,

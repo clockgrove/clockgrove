@@ -7,9 +7,19 @@ import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
+import { refereeWord } from "../private-game-view.js";
+import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
+
+function holdsSensitiveText(bytes: string) {
+  let leaves: string[] = [];
+  try {
+    leaves = stringLeaves(JSON.parse(bytes));
+  } catch {}
+  return [bytes, ...leaves].some((text) => findSensitiveText(text).length > 0);
+}
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
@@ -40,6 +50,16 @@ export const NOT_SHARED = {
   error: "guests-not-shared",
   reason: "This world does not let guests join its shared space.",
 };
+
+/** A player reads the world's words, never how it rules (a referee, its model or budget). */
+function plain(code: unknown, reason: unknown) {
+  return (
+    refereeWord(code) ??
+    (typeof reason === "string" && /\b(referee|budget|model)s?\b/iu.test(reason)
+      ? refereeWord("referee-unavailable")
+      : reason)
+  );
+}
 
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
 const COMMAND_ATTEMPTS = 3;
@@ -112,6 +132,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ok: false,
       status,
       error: value?.error ?? value?.code ?? body,
+      ...(typeof value?.category === "string" && { category: value.category }),
       ...(value?.reason !== undefined && { reason: value.reason }),
     });
   }
@@ -155,6 +176,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
       ],
       things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+      ...(Array.isArray(seen.made) && {
+        made: list(seen.made).map(({ id, name, description }) => ({ id, name, description })),
+      }),
+      ...(Array.isArray(seen.proposals) && {
+        proposals: list(seen.proposals).map(({ id, settingId, optionId, yes, no }) => ({
+          id,
+          settingId,
+          optionId,
+          yes,
+          no,
+        })),
+      }),
       people,
       actions: [
         ...[...enterable].map((exit) => ({ kind: "go", exit })),
@@ -196,19 +229,33 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (value?.status === "committed") {
       const event = list(result?.events).find(({ type }) => type === "visitor.referee");
       const ruling = message(message(event?.payload)?.outcome);
-      if (ruling?.code) return { status: "refused", code: ruling.code, reason: ruling.reason };
+      if (ruling?.code)
+        return { status: "refused", code: ruling.code, reason: plain(ruling.code, ruling.reason) };
+      const reason = ruling && plain(ruling.code, ruling.reason);
       return {
         status: "committed",
         placeId: value.visitorSpaceId,
-        ...(ruling && { ruling, text: ruling.reason }),
+        ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
       } as Fields;
     }
     const refusal = message(value?.refusal);
     if (value?.status === "refused" && refusal)
-      return { status: "refused", code: refusal.code, reason: refusal.reason };
+      return { status: "refused", code: refusal.code, reason: plain(refusal.code, refusal.reason) };
     if (value?.status === "denied")
-      return { status: "refused", code: value.reasonCode, reason: value.reason };
+      return {
+        status: "refused",
+        code: value.reasonCode,
+        reason: plain(value.reasonCode, value.reason),
+      };
     const error = message(body);
+    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    if (status >= 500 && holdsSensitiveText(bytes))
+      return {
+        status: "pending",
+        code: error?.error ?? `http-${status}`,
+        reason:
+          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+      };
     if (status >= 500)
       return {
         status: "pending",
@@ -224,7 +271,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
-      ...(error?.reason !== undefined && { reason: error.reason }),
+      ...(typeof error?.category === "string" && { category: error.category }),
+      ...(error?.reason !== undefined && { reason: plain(error.error, error.reason) }),
     };
   }
 

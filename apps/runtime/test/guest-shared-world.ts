@@ -46,7 +46,7 @@ export const privateOnce = "Carve a notch in the desk.";
 export const sharedOnce = "Chip the desk's corner.";
 const budget = { refused: "referee-budget" } as const;
 export const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
-export const disclosure = { voiceMode: "interpreted", text: "AI referee decision" };
+export const disclosure = { voiceMode: "interpreted", text: "AI decision" };
 export const REFUSED = "This world does not let guests join its shared space.";
 export const mark = {
   changed: true,

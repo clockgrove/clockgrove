@@ -84,7 +84,13 @@ it.skipIf(parent)(
         .filter((type) => type?.includes("."))
         .sort();
       expect(allowed).toEqual(
-        [...WORLD_KERNEL_EVENT_TYPES, "visitor.mobility", "visitor.referee", "visitor.use"].sort(),
+        [
+          ...WORLD_KERNEL_EVENT_TYPES,
+          "visitor.commons",
+          "visitor.mobility",
+          "visitor.referee",
+          "visitor.use",
+        ].sort(),
       );
       const authorization = {
         tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),

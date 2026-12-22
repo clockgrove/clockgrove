@@ -23,7 +23,7 @@ their bytes.
 
 - Externally initiated IDs are UUIDv7, checked by `decodeExternallyInitiatedId`.
 - IDs made inside deterministic execution come from an injected `DeterministicIdSource`, seeded by
-  the command ID, event index and named random stream. The package itself reads no clock, draws no
+  the command ID, event index and named random stream. The package reads no clock, draws no
   randomness and mints no ID.
 - A rule firing ID is `rule-firing:` plus a lowercase SHA-256 hex digest (the kernel's
   `ruleFiringId`). `decodeRuleFiringId` checks that form; event-envelope decoders accept any opaque
@@ -122,14 +122,15 @@ The version-1 privacy categories are exactly `public_scene`, `private_cognition`
 
 - A record has one `PrivacyClass` category.
 - A `PrivacyCeiling` is `{ version: 1, allowedCategories: PrivacyCategory[] }`. Comparison is set
-  inclusion; there is no scalar order. Narrowing only keeps or removes categories.
+  inclusion, not scalar order. Narrowing only keeps or removes categories.
 - Unknown or duplicate categories, malformed containers, unknown versions and broadening fail.
 - A category grants no tenant, world, timeline, actor or session authority; those checks stay
-  separate. An actor's private rows also need membership in its space or every space
+  separate. An actor's private rows need membership in its space or every space
   ([space confinement](../adr/2026-12-13-space-confinement-of-private-actor-data.md)).
 - Only `public_scene` enters a shared scene projection. A per-audience projection may also carry
-  `private_cognition` fields for an audience the server allowed them
+  `private_cognition` fields for an audience the server allows
   ([audience and privacy](realtime-projection.md#audience-and-privacy)).
+- [Sensitive text](sensitive-text.md) never becomes a record.
 
 ## Commands and attribution
 

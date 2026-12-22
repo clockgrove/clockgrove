@@ -149,6 +149,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  type MediaKind,
+  mediaEntitlements,
   type PairedPreviewAdvanceRequest,
   type PairedPreviewAdvanceResult,
   type PreviewActivityReceipt,
@@ -324,6 +326,13 @@ import {
 } from "./rule-inspector.js";
 import { RunNotFoundError } from "./runs.js";
 import {
+  findSensitiveText,
+  SENSITIVE_TEXT_STATUS,
+  screenSensitiveText,
+  sensitiveTextRefusal,
+  stringLeaves,
+} from "./sensitive-text.js";
+import {
   authenticationRefusalBody,
   type IdentifiedRuntimeRequest,
   type RuntimeRequestMetadata,
@@ -385,6 +394,11 @@ export interface RuntimeOwnerBindings {
   readonly connectionTickets?: { readonly secret: string };
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
+  /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
+  readonly allowedMedia?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+  ) => Promise<readonly MediaKind[]>;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
@@ -470,6 +484,11 @@ export interface RuntimeOwnerBindings {
       readonly mode?: WorldModeState;
     }>;
     submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
+    /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
+    authoredSensitiveValues?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): Promise<ReadonlySet<string>>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -649,6 +668,15 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 }
 
 /** What one request learned on its way, for its one answered record. Closed values only. */
+/** A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail. */
+function loggableIds(ids: RuntimeLogIds): RuntimeLogIds {
+  return Object.fromEntries(
+    Object.entries(ids).filter(
+      ([, value]) => typeof value !== "string" || findSensitiveText(value).length === 0,
+    ),
+  ) as RuntimeLogIds;
+}
+
 interface RequestNote {
   ids: RuntimeLogIds;
   authorization: RuntimeAuthorizationResult;
@@ -1434,7 +1462,7 @@ export class RuntimeWorker {
     const response = await handle(note);
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
-        ...note.ids,
+        ...loggableIds(note.ids),
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
@@ -1557,7 +1585,11 @@ export class RuntimeWorker {
           runtimeLogRecord(
             "error",
             "noop_command_failed",
-            { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+            {
+              ...loggableIds(note.ids),
+              traceId: currentTrace()?.traceId,
+              failureClass: note.failureClass,
+            },
             error,
           ),
         );
@@ -1649,8 +1681,21 @@ export class RuntimeWorker {
       note,
       async () => {
         const input = decodeWorldCommandInput(await request.json());
-        if (isVisitorCommand(input.command.type)) visitor = input.command;
-        return { input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) } };
+        let sensitive: readonly string[] | undefined;
+        if (isVisitorCommand(input.command.type)) {
+          visitor = input.command;
+          // The caller's own metadata is screened too: it reaches the request log and receipts.
+          const texts = [
+            ...stringLeaves(input.command.payload),
+            ...stringLeaves(input.command.context),
+            input.command.commandId,
+          ];
+          if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
+        }
+        return {
+          input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
+          ...(sensitive === undefined ? {} : { sensitive }),
+        };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
       { physicalCommand: mcpClientId === undefined },
@@ -1802,6 +1847,8 @@ export class RuntimeWorker {
           readonly prepared?: PreparedBuiltCommand;
           /** Refused after authorization, before the command is submitted. */
           readonly refused?: "purchase_not_granted";
+          /** A visitor's texts holding a sensitive-looking detail; screened once the caller is authorized. */
+          readonly sensitive?: readonly string[];
         }
       | {
           readonly resourceError:
@@ -1899,7 +1946,9 @@ export class RuntimeWorker {
           error instanceof AuthorizationRefusedError &&
           error.denial !== undefined &&
           !privateRetry &&
-          options.recordDenial !== false
+          options.recordDenial !== false &&
+          // A denied receipt would keep the sensitive text; such a caller gets the plain refusal.
+          decoded.sensitive === undefined
         ) {
           note.authorization = "denied";
           let result: WorldCommandResult;
@@ -1932,6 +1981,10 @@ export class RuntimeWorker {
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
       note.authorization = "authorized";
+      if (decoded.sensitive !== undefined) {
+        const refused = await this.sensitiveText(decoded.sensitive, input.scope, context, note);
+        if (refused !== undefined) return refused;
+      }
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
@@ -2037,7 +2090,11 @@ export class RuntimeWorker {
         runtimeLogRecord(
           "error",
           "world_command_failed",
-          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+          {
+            ...loggableIds(note.ids),
+            traceId: currentTrace()?.traceId,
+            failureClass: note.failureClass,
+          },
           error,
         ),
       );
@@ -2318,6 +2375,10 @@ export class RuntimeWorker {
                   ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                   : { status: "allowed" },
           },
+          media: mediaEntitlements(
+            (await this.bindings.allowedMedia?.(input, context)) ?? [],
+            context.facts.media,
+          ),
         };
       } else {
         const target = input as SettingsTargetRequest;
@@ -2507,7 +2568,8 @@ export class RuntimeWorker {
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const call = conversationCall(route, await request.json());
+      const body: unknown = await request.json();
+      const call = conversationCall(route, body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.scope, ...metadata };
       const branchSession =
@@ -2530,6 +2592,13 @@ export class RuntimeWorker {
         const unsafe = this.freeTextSafety(context, note);
         if (unsafe !== undefined) return unsafe;
       }
+      const sensitive = await this.sensitiveText(
+        conversationTexts(route, body),
+        call.scope,
+        context,
+        note,
+      );
+      if (sensitive !== undefined) return sensitive;
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -2653,6 +2722,8 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
+      const sensitive = await this.sensitiveText([say.text], say.scope, context, note);
+      if (sensitive !== undefined) return sensitive;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -2697,6 +2768,26 @@ export class RuntimeWorker {
         return jsonResponse({ error: error.code }, CONVERSATION_REFUSAL_STATUS[error.code]);
       return this.observationRefusal(note, error);
     }
+  }
+
+  /**
+   * The refusal for a visitor's text holding a card number, IBAN, private key or API key the world's
+   * pack did not write; none when clean. It names only the category, and reads the pack only on a hit.
+   */
+  private async sensitiveText(
+    texts: readonly string[],
+    scope: RuntimeScope,
+    context: TrustedContext,
+    note: RequestNote,
+  ): Promise<Response | undefined> {
+    const category = await screenSensitiveText(
+      texts,
+      () =>
+        this.bindings.worldCommands?.authoredSensitiveValues?.(scope, context) ?? new Set<string>(),
+    );
+    if (category === undefined) return undefined;
+    note.outcome = "refused";
+    return jsonResponse(sensitiveTextRefusal(category), SENSITIVE_TEXT_STATUS);
   }
 
   /**
@@ -2859,7 +2950,11 @@ export class RuntimeWorker {
       runtimeLogRecord(
         "error",
         "scene_observation_failed",
-        { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+        {
+          ...loggableIds(note.ids),
+          traceId: currentTrace()?.traceId,
+          failureClass: note.failureClass,
+        },
         error,
       ),
     );
@@ -3634,7 +3729,11 @@ export class RuntimeWorker {
         runtimeLogRecord(
           "error",
           event,
-          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+          {
+            ...loggableIds(note.ids),
+            traceId: currentTrace()?.traceId,
+            failureClass: note.failureClass,
+          },
           error,
         ),
       );
@@ -3725,6 +3824,19 @@ function authenticationRefusal(note: RequestNote, error: unknown): Response {
 
 function holdsOperateGrant(context: TrustedContext): boolean {
   return context.grants.some((grant) => grant === OPERATE_GRANT);
+}
+
+/** The free text a conversation call sends: Talk's text and a session's title. */
+function conversationTexts(route: ConversationRoute, body: unknown): string[] {
+  if (
+    route !== "/v1/runtime/conversations/create" &&
+    route !== "/v1/runtime/conversations/title" &&
+    route !== "/v1/runtime/talk"
+  )
+    return [];
+  if (typeof body !== "object" || body === null) return [];
+  const { text, title } = body as { text?: unknown; title?: unknown };
+  return [text, title].filter((value): value is string => typeof value === "string");
 }
 
 /** A refusal answered with its stable code. */

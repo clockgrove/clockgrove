@@ -1,6 +1,7 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
+import { findSensitiveText } from "../sensitive-text.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import {
@@ -31,6 +32,7 @@ const action = {
       use: { type: "string", enum: ["strike", "pry", "open", "consume"] },
     }),
     object({ kind: kind("light", "extinguish"), target: text }),
+    object({ kind: kind("refill"), target: text, from: text }),
     object({ kind: kind("listen") }),
     object({ kind: kind("touch") }),
     object({ kind: kind("wait") }),
@@ -76,7 +78,14 @@ function unlistedOperand(
   if (action.kind === "talk" || action.kind === "give" || action.kind === "say") return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
-    if (field === "kind" || field === "use" || field === "exit" || field === "text") continue;
+    if (
+      field === "kind" ||
+      field === "use" ||
+      field === "exit" ||
+      field === "from" ||
+      field === "text"
+    )
+      continue;
     if (!things.has(value)) return value;
   }
   return undefined;
@@ -87,6 +96,13 @@ function actionId(key: string) {
   const hex = sha256Hex(new TextEncoder().encode(key));
   const variant = ((Number.parseInt(hex[16]!, 16) & 3) | 8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** The private-game door's body for a typed action; an attempt is the referee's. */
+function actBody(action: Record<string, string>) {
+  return action.kind === "attempt"
+    ? { kind: "referee", action: action.text, toolId: action.toolId, targetId: action.targetId }
+    : action;
 }
 
 defineGuestTool({
@@ -125,12 +141,7 @@ defineGuestTool({
           // Sorted keys: the same action sends the same body, which is the key's request.
           const body = JSON.stringify(
             action.kind === "attempt"
-              ? {
-                  kind: "referee",
-                  action: action.text,
-                  toolId: action.toolId,
-                  targetId: action.targetId,
-                }
+              ? actBody(action)
               : Object.fromEntries(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))),
           );
           const id = key === undefined ? undefined : actionId(key);
@@ -181,6 +192,12 @@ defineGuestTool({
             if (first !== undefined) return first;
           }
 
+          // Text with a sensitive-looking detail goes straight to the door, which screens it before
+          // anything is kept; the look first would record a call for an action it then refuses.
+          if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
+            const response = await call(`/${gameId}/act`, token, { method: "POST", body });
+            return answer(response, (body) => body);
+          }
           const seen = await call(`/${gameId}/look`, token);
           if (!seen.ok) return answer(seen, (body) => body);
           const look = (await seen.json()) as Record<string, unknown>;
@@ -204,7 +221,8 @@ defineGuestTool({
               ok: false,
               status: 422,
               error: "unknown-id",
-              reason: `${unknown} is not an id the current look lists.`,
+              reason:
+                "That is not something the current look lists. Look again and use one of its ids.",
             });
             if (id === undefined) fail(text);
             return kept({ content: [{ type: "text" as const, text }], isError: true });

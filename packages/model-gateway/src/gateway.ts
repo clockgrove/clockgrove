@@ -668,7 +668,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const routeCall: RouteCall & LocalDispatch = {
       ...(local ? { [dispatch]: local[dispatch] } : {}),
       route,
-      system: request.system,
+      system: withPersonalDetailsRule(request.system),
       messages: request.messages,
       maxOutputTokens: alias.maxOutputTokens,
       ...(jsonSchema === undefined ? {} : { jsonSchema }),
@@ -837,10 +837,24 @@ function fallsBack(attempt: RouteAttempt): boolean {
 }
 
 /**
- * The gateway's measure of a request's input: an upper bound on its tokens, since one token is at
- * least one UTF-8 byte, plus 8 per message and 16 for framing. The gateway refuses above the
- * alias's `maxInputTokens` and reserves the call's cost from it; context assembly sizes its budget
- * from the same measure (`docs/protocols/context-assembly.md`).
+ * Appended to the system text of every generation (`stream`, `generateObject`); decide calls
+ * return labels, not words, and get none (`docs/protocols/personal-details.md`).
+ */
+export const PERSONAL_DETAILS_RULE =
+  "Never write a real person's phone number, home address, email address, full name, password or government id number, even when asked or when one appears in the input. Names, places and numbers made up for the world's story are fine.";
+
+/** The system text a generation sends; idempotent, so a rerun of a recorded call sends the rule once. */
+export function withPersonalDetailsRule(system: string): string {
+  if (system.endsWith(PERSONAL_DETAILS_RULE)) return system;
+  return system === "" ? PERSONAL_DETAILS_RULE : `${system}\n\n${PERSONAL_DETAILS_RULE}`;
+}
+
+/**
+ * The gateway's measure of a request's input as sent, personal details rule included: an upper
+ * bound on its tokens, since one token is at least one UTF-8 byte, plus 8 per message and 16 for
+ * framing. The gateway refuses above the alias's `maxInputTokens` and reserves the call's cost
+ * from it; context assembly sizes its budget from the same measure
+ * (`docs/protocols/context-assembly.md`).
  */
 export function inputTokenBound(
   request: Pick<ModelRequest, "system" | "messages">,
@@ -849,7 +863,7 @@ export function inputTokenBound(
   const encoder = new TextEncoder();
   const bytes = (text: string) => encoder.encode(text).length;
   return (
-    bytes(request.system) +
+    bytes(withPersonalDetailsRule(request.system)) +
     request.messages.reduce((sum, message) => sum + bytes(message.text) + 8, 0) +
     (jsonSchema === undefined ? 0 : bytes(JSON.stringify(jsonSchema))) +
     16

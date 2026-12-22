@@ -45,10 +45,11 @@ it("has the referee rule a guest's private attempt, leaving a mark, no effect or
   });
   expect((await attempt("Try again.")).value.refusal).toEqual({
     code: "referee-budget",
-    reason: "The referee has no budget left for this action.",
+    reason: "That can't be tried right now. Try one of the actions look lists.",
   });
   expect((await attempt("Make it disappear.")).value.refusal).toEqual({
     code: "referee-unavailable",
-    reason: "The referee could not decide this action.",
+    reason:
+      "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
   });
 });

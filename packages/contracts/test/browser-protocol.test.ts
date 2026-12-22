@@ -581,7 +581,7 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   const cited = { ...why, grounding: { ...why.grounding, citations: [citation] } };
   const decision = {
     eventId: citation.eventId,
-    disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+    disclosure: { voiceMode: "interpreted", text: "AI decision" },
     changed: false,
     reason: "The tool cannot leave a mark that strong.",
   };

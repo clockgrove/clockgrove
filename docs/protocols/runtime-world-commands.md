@@ -156,7 +156,7 @@ one run, audited as `clockgrove.local.grant` on stderr).
 Why cites `object.settled`, recording the authenticated persona or, absent one, principal.
 `physics.settlement@1` flags immovable targets at `payload.objectId` and out-of-bounds poses at `payload.pose`.
 
-Nonmembers of the tenant receive no world data or readiness. Until ready, members receive
+Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
 ## Result and retry identity
@@ -174,21 +174,22 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 409 | `world_command_conflict` (+ `kind`) | Stale epoch or revision; nothing written |
 | 409 | `command_id_reused` | Same command ID with different accepted bytes |
 | 409 | `world_continuation_pending` | The partition's open continuation runs first |
-| 409 | `world_mode_refused` (+ `mode`, `reason`) | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); nothing ran. Clock controls are admitted in every mode |
+| 409 | `world_mode_refused` (+ `mode`, `reason`) | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); nothing ran. Clock controls run in every mode |
+| 422 | `sensitive-text` | [Sensitive](sensitive-text.md) visitor text; nothing recorded |
 | 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
-| 500 | `world_command_failed` (+ cause, to an operator) | Server failure; the commit outcome may be unknown |
-| 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; the commit outcome may be unknown |
-| 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | The owner's mailbox is full; nothing ran |
-| 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | The deadline passed while waiting; nothing ran |
-| 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | The deadline passed after the command started; it may still commit |
+| 500 | `world_command_failed` (+ cause, to an operator) | Server failure; commit outcome may be unknown |
+| 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; commit outcome may be unknown |
+| 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | Owner mailbox full; nothing ran |
+| 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | Deadline passed while waiting; nothing ran |
+| 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | Deadline passed after the command started; it may still commit |
 
-To a `runtime:world-operate` holder, `world_command_failed` also names its cause in log
+To a `runtime:world-operate` holder, `world_command_failed` names its cause in log
 vocabulary: `failureClass` (always; `internal` when unknown), `sqlState` (a PostgreSQL server
 error's SQLSTATE) and `errorName` (only a platform error class, like `TypeError`).
 Never a message, stack, SQL or identifier; others get the code alone.
 
-The `owner_mailbox_*` answers also carry `Retry-After`. On any 5xx, retry with the same accepted
+The `owner_mailbox_*` answers carry `Retry-After`. On any 5xx, retry with the same accepted
 bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
 has since changed, with no new decision or effect. A caller without world authority who names an
 unknown space gets the same denial as for a known one.

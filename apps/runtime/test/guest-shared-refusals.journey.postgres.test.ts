@@ -19,7 +19,10 @@ it("keeps guests out of the shared space of a world without the opt-in or a visi
   });
   expect(refused.value).toMatchObject({
     turn: 0,
-    refusal: { code: "referee-off", reason: "The referee is off for this game." },
+    refusal: {
+      code: "referee-off",
+      reason: "That isn't something this world can work out. Try one of the actions look lists.",
+    },
   });
   expect(refused.value).not.toHaveProperty("ruling");
 

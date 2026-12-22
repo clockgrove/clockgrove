@@ -10,14 +10,29 @@ import type {
 
 type Game = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
-const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
+const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
+
+/** What a player reads for an action the world could not rule on; operators keep the engine's reason. */
+const refereeWords: Readonly<Record<string, string>> = {
+  "referee-off": "That isn't something this world can work out. Try one of the actions look lists.",
+  "referee-budget": "That can't be tried right now. Try one of the actions look lists.",
+  "referee-unavailable":
+    "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+};
+
+export function refereeWord(code: unknown) {
+  return typeof code === "string" && Object.hasOwn(refereeWords, code)
+    ? refereeWords[code]
+    : undefined;
+}
 
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "ruling"
+    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling"
   >]: GameAnswer[K];
 } & {
+  lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   burningLanterns?: readonly string[];
@@ -36,11 +51,20 @@ type PlayerAnswer = {
       };
 };
 
+/** A missing exit's reason may repeat the player's own operand, an id or any word; saved ones too. */
+export const NO_EXIT_REASON = "There is no such exit here.";
+
 export function playerRefusal({ code, reason }: NonNullable<GameAnswer["refusal"]>) {
   // Mobility appends the binding ID and version to the sentence, including in saved games.
   return {
     code,
-    reason: code === "policy-denied" ? reason.replace(/ here under .*/su, " here.") : reason,
+    reason:
+      refereeWord(code) ??
+      (code === "no-exit"
+        ? NO_EXIT_REASON
+        : code === "policy-denied"
+          ? reason.replace(/ here under .*/su, " here.")
+          : reason),
   };
 }
 
@@ -81,6 +105,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     explanations: answer.explanations,
     ...(answer.credit === undefined ? {} : { credit: answer.credit }),
     ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
+    ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),

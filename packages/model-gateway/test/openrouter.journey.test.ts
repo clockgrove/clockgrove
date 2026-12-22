@@ -137,8 +137,9 @@ const triage = decisionAlias({
 });
 const attribution = { tenantId: "tenant-1", worldId: "world-1", actorId: "wren" };
 const SCOPE = "tenant-1/world-1";
-// Bound 23 (system) + 21 + 8 (message) + 16 = 68 tokens: 68 × $4 + 1024 × $20 per MTok.
-const RESERVATION = 20_752;
+// Bound 23 (system) + 233 (personal details rule) + 21 + 8 (message) + 16 = 301 tokens:
+// 301 × $4 + 1024 × $20 per MTok.
+const RESERVATION = 21_684;
 const request = {
   alias: "actor.conversation",
   callId: "call-1",

@@ -16,7 +16,13 @@ import {
 } from "@clockgrove/simulator";
 import { firstMoves } from "../src/first-moves.js";
 import { playerAnswer } from "../src/private-game-view.js";
-import { ACTION_ID, action, feedQuery } from "../src/private-games.js";
+import { ACTION_ID, action, feedQuery, sentTexts } from "../src/private-games.js";
+import {
+  authoredSensitiveValues,
+  SENSITIVE_TEXT_STATUS,
+  screenSensitiveText,
+  sensitiveTextRefusal,
+} from "../src/sensitive-text.js";
 import {
   composeIssuerPorts,
   type IdentityLinkResolver,
@@ -66,6 +72,8 @@ export function openCaveBoard(options: {
   const { narrator } = definition.policy;
   const issuer = { issue: () => ({ gameId: randomUUID(), guestId: randomUUID() }) };
   const boards = createPrivateGameWorld(definition, issuer).sharedCave(issuer);
+  let authored: ReadonlySet<string> | undefined;
+  const authoredValues = () => (authored ??= authoredSensitiveValues(definition));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(directory, "caves.sqlite"));
   db.exec(`CREATE TABLE IF NOT EXISTS caves (
@@ -253,9 +261,15 @@ export function openCaveBoard(options: {
         const actionId = operation === "act" ? url.searchParams.get("actionId") : null;
         if (actionId !== null && !ACTION_ID.test(actionId))
           return reply({ error: "invalid-action-id" }, 400);
+        const text = operation === "act" ? await readBody(request).catch(() => null) : null;
+        if (text === undefined) return reply({ error: "request-too-large" }, 413);
+        // The private-game door's screen: nothing a visitor sent reaches the board or a turn.
+        const sensitive = await screenSensitiveText(
+          sentTexts(request, text, url.searchParams),
+          authoredValues,
+        );
+        if (sensitive) return reply(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
         if (operation === "act") {
-          const text = await readBody(request).catch(() => null);
-          if (text === undefined) return reply({ error: "request-too-large" }, 413);
           try {
             const value = text ? JSON.parse(text) : undefined;
             if (["inventory", "status", "examine"].includes(value?.kind)) observation = value;

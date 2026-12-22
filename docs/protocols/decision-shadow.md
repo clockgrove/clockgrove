@@ -194,8 +194,8 @@ answered `compiled_routine`.
 ## Moderation and prompt injection
 
 Moderation is a shadow decision point for inbound actor messages (`ShadowDecider`,
-`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral),
-it changes no message or reply. The judge sees only the current authorized message, never the actor
+`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral)
+and its [personal-detail questions](personal-details.md), which block, it changes no message or reply. The judge sees only the current authorized message, never the actor
 prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool
 results are not screened.
 

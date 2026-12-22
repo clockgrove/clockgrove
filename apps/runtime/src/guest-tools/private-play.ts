@@ -22,7 +22,13 @@ export function privateAnswers(fail: (text: string) => void) {
     const value = message(body);
     if (!response.ok || value === undefined) {
       const error = typeof value?.error === "string" ? value.error : body;
-      const text = JSON.stringify({ ok: false, status: response.status, error });
+      const category = typeof value?.category === "string" ? value.category : undefined;
+      const text = JSON.stringify({
+        ok: false,
+        status: response.status,
+        error,
+        ...(category !== undefined && { category }),
+      });
       fail(text);
       return { content: [{ type: "text" as const, text }], isError: true };
     }

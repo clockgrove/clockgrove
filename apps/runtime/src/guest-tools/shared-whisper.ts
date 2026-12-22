@@ -16,7 +16,7 @@ defineSharedTool({
         ok: false,
         status: 422,
         error: "unknown-id",
-        reason: `${String(args.personId)} is not an id the current look lists.`,
+        reason: "That is not someone the current look lists. Look again and use one of its ids.",
       });
     const payload = {
       text: args.text,
