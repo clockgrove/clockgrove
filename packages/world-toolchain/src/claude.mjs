@@ -185,7 +185,7 @@ function agentTotal({ total_cost_usd: usd, usage }) {
 /** @param {Record<string, unknown>} event */
 function errorTexts(event) {
   const texts = [];
-  for (const value of [event.result, event.error, event.errors].flat()) {
+  for (const value of /** @type {any[]} */ ([event.result, event.error, event.errors].flat())) {
     if (typeof value === "string" && value) texts.push(value);
     else if (typeof value?.message === "string") texts.push(value.message);
   }
