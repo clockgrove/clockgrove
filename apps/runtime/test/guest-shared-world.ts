@@ -2,11 +2,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { previewSeedProjection } from "@clockgrove/simulator";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
@@ -81,23 +83,43 @@ function buildWorker(work: string) {
 
 /**
  * A lighthouse world, its visitors' policy letting guests into the shared space or not; or, with
- * `pack`, a world with no visitor policy at all (so no private games).
+ * `pack`, a world with no visitor policy at all (so no private games). `extra` adds visitor policy
+ * fields and may shorten the in-world day, which a local clock advance pays for minute by minute.
  */
 export async function startWorld(
   work: string,
   workerScript: Promise<string>,
   sharedGuests: boolean,
   plain?: string,
+  extra: { policy?: Record<string, unknown>; dayLengthMs?: bigint } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
     const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
-    const { manifest, resources } = await lighthouseSource((policy) => ({
+    const source = await lighthouseSource((policy) => ({
       ...policy,
       game: sharedGuests ? game : { points: game.points },
       ...(sharedGuests && { sharedGuests, narrator }),
+      ...extra.policy,
     }));
+    const { manifest, resources } = source;
+    const { dayLengthMs } = extra;
+    if (dayLengthMs !== undefined) {
+      const path = "policies/behavior.json";
+      const behavior = decodeResource(resources[path]!, path) as {
+        policy: { environment: { dayLengthMs: bigint; phases: { startMs: bigint }[] } };
+      };
+      const { environment } = behavior.policy;
+      environment.phases[1]!.startMs = dayLengthMs / 2n;
+      environment.dayLengthMs = dayLengthMs;
+      resources[path] = encodeResource(behavior);
+      const entry = manifest.policies.find((item: { path: string }) => item.path === path);
+      entry.sha256 = await sha256Hex(resources[path]);
+      const seed = await previewSeedProjection(source, { sha256: sha256Hex });
+      if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+      manifest.expectedSeedProjectionHash = seed.value.actual;
+    }
     for (const [name, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
       await writeFile(join(pack, "resources", name), bytes);
@@ -205,8 +227,13 @@ export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandle
     }
   });
   const workerScript = buildWorker(work);
-  return (name: string, sharedGuests: boolean, plain?: string) => {
-    const world = startWorld(join(work, name), workerScript, sharedGuests, plain);
+  return (
+    name: string,
+    sharedGuests: boolean,
+    plain?: string,
+    extra?: Parameters<typeof startWorld>[4],
+  ) => {
+    const world = startWorld(join(work, name), workerScript, sharedGuests, plain, extra);
     started.push(world);
     return world;
   };
