@@ -3564,6 +3564,15 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       fixtureOnly
         ? { providerBindingPresent: this.#providerTimeline?.kind === "branch" }
         : undefined,
+      fixtureOnly || pilot
+        ? undefined
+        : {
+            policy: () => this.research()?.policy,
+            providerBlocked: (participant, fiber, policyVersion) =>
+              this.openProviderBlock(participant, fiber, policyVersion),
+            admit: (participant, fiber, resource) =>
+              this.admit(participant, fiber, "model_call", resource),
+          },
     );
     if (stores === undefined) throw new Error("conversation keyring required");
     return stores;

@@ -1,5 +1,6 @@
 import {
   type ConsolidationJobRecord,
+  type ConversationParticipant,
   citedSummaryContent,
   type DocumentCandidate,
   type MemoryCandidate,
@@ -9,6 +10,7 @@ import {
   type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
   type SkillValidationContext,
+  type TurnFiber,
   tokensOfBytes,
 } from "@clockgrove/application";
 import {
@@ -35,6 +37,7 @@ import {
   withholdingRule,
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
+import { exactMemoryRows } from "./exact-memory.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -47,6 +50,20 @@ import {
 
 type Row = Record<string, unknown>;
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
+interface MemoryRecallState {
+  readonly available: boolean;
+  readonly selection: { readonly callId: string; readonly selected: string | null } | null;
+}
+
+export type MemorySelector = (
+  request: TurnFiber,
+  callId: string,
+  query: string,
+  menu: readonly string[],
+  signal: AbortSignal,
+  participant: ConversationParticipant,
+  candidates: readonly MemoryCandidate[],
+) => Promise<string | undefined>;
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
 export type QueryEmbedding = (
@@ -638,6 +655,11 @@ export class PostgreSqlActorDocuments {
     disclosure?: ActorDisclosure,
     signal: AbortSignal = new AbortController().signal,
     principalId?: string,
+    turn?: {
+      request: TurnFiber;
+      participant: ConversationParticipant;
+      select: MemorySelector | undefined;
+    },
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
@@ -645,6 +667,8 @@ export class PostgreSqlActorDocuments {
         readonly manifestEntries?: readonly RankedMemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
+        readonly selectionCallId?: string;
+        readonly selectionSucceeded?: boolean;
       }
     | "unavailable"
   > {
@@ -663,19 +687,40 @@ export class PostgreSqlActorDocuments {
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
-      let vectorUnavailable = false;
+      // A selector can settle before the run and its manifest have been committed.
+      const recallState = async (request: TurnFiber) => {
+        const result = await this.client.query(
+          "SELECT clockgrove.memory_recall_state($1,$2,$3,$4) AS state",
+          [tenantId, sessionId, request.messageId, request.leaseEpoch],
+        );
+        return (result.rows[0] as { state: MemoryRecallState }).state;
+      };
+      const state = turn ? await recallState(turn.request) : undefined;
+      let selection = state?.selection;
+      const exact =
+        turn && !selection
+          ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
+          : [];
+      let vectorUnavailable =
+        !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);
+      // Reserve a third of the statement deadline for the SQL reads and lexical recovery.
+      const modelSignal = () =>
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(Math.floor(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs / 3)),
+        ]);
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
-      if (this.embedQuery !== undefined) {
+      if (!exact.length && !vectorUnavailable && this.embedQuery !== undefined) {
         try {
           embedding = await this.embedQuery(
             query,
-            signal,
+            turn ? modelSignal() : signal,
             principalId === undefined ? undefined : { tenantId, principalId },
           );
           signal.throwIfAborted();
         } catch (error) {
           signal.throwIfAborted();
-          if (error instanceof Error && error.name === "AbortError") throw error;
+          if (!turn && error instanceof Error && error.name === "AbortError") throw error;
           vectorUnavailable = true;
         }
       }
@@ -685,33 +730,39 @@ export class PostgreSqlActorDocuments {
         for (const scope of scopes) {
           await bound();
           const rules =
-            scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
+            scope === "actor" && disclosure?.withhold.length
+              ? disclosure.withhold
+              : turn && embedding
+                ? []
+                : undefined;
+          const lexical = embedding === undefined && !rules;
           const cached = await this.client.query(
-            embedding === undefined
+            lexical
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
               : rules
                 ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
                 : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
-            embedding === undefined
+            lexical
               ? [tenantId, sessionId, scope, query]
               : [
                   tenantId,
                   sessionId,
                   scope,
                   query,
-                  embedding.alias,
-                  embedding.version,
-                  JSON.stringify(embedding.vector),
+                  embedding?.alias ?? null,
+                  embedding?.version ?? null,
+                  embedding ? JSON.stringify(embedding.vector) : null,
                   ...(rules ? [JSON.stringify(rules)] : []),
                 ],
           );
           // SQL ranks the entire authorized scope before applying the candidate limit.
-          const scoped = (cached.rows[0] as Row).candidates as Row[];
+          const scoped = (cached.rows[0] as Row).candidates as Row[] | null;
+          if (scoped === null) throw new Error("Memory embedding route unavailable");
           rows.push(...scoped);
         }
         return rows;
       };
-      let rows: Row[] | undefined;
+      let rows: Row[] | undefined = exact.length ? exact : undefined;
       if (embedding !== undefined) {
         await this.client.query("SAVEPOINT turn_vector_ranking");
         try {
@@ -723,8 +774,7 @@ export class PostgreSqlActorDocuments {
         }
         await this.client.query("RELEASE SAVEPOINT turn_vector_ranking");
       }
-      rows ??= await ranked();
-      const manifestEntries: RankedMemoryCandidate[] = rows.map((row) => {
+      const candidate = (row: Row): RankedMemoryCandidate => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
           disclosure?.retrievalScopes !== undefined &&
@@ -749,16 +799,103 @@ export class PostgreSqlActorDocuments {
           ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
-      });
+      };
+      // Recheck current authorization, disclosure, revision and hash. The old menu
+      // position may now belong to a different memory.
+      const restore = async (selected: string): Promise<Row[] | undefined> => {
+        const saved: MemoryCandidate = JSON.parse(selected);
+        if (saved.scope && scopes.includes(saved.scope)) {
+          await bound();
+          const result = await this.client.query(
+            "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,NULL,NULL,NULL,$5::jsonb,$6::jsonb) AS candidates",
+            [
+              tenantId,
+              sessionId,
+              saved.scope,
+              query,
+              JSON.stringify(disclosure?.withhold ?? []),
+              selected,
+            ],
+          );
+          const [current] = (result.rows[0] as Row).candidates as Row[];
+          const item = current && candidate(current);
+          if (current && item && item.withheldBy === undefined && admit([item]).length) {
+            return [{ ...current, semantic: saved.semantic }];
+          }
+        }
+        return undefined;
+      };
+      if (selection?.selected) {
+        rows = await restore(selection.selected);
+        vectorUnavailable = !rows;
+      }
+      let manifestEntries = (rows ?? (await ranked())).map(candidate);
+      const disclosed = () => manifestEntries.filter((item) => item.withheldBy === undefined);
+      let selectionCallId = selection?.callId;
+      let selectionSucceeded = !!selection?.selected;
+      if (
+        turn &&
+        embedding &&
+        !vectorUnavailable &&
+        disclosed().some((item) => item.semantic !== undefined) &&
+        admit(disclosed()).length < disclosed().length
+      ) {
+        const menu = disclosed().filter((item) => admit([item]).length);
+        let picked: RankedMemoryCandidate | undefined;
+        if (menu.length && turn.select) {
+          await bound();
+          const texts = await this.memories(tenantId, sessionId, menu);
+          const options = menu.map((item) => texts.get(memoryKey(item)));
+          if (options.every((text): text is string => text !== undefined)) {
+            selectionCallId = `memory-selection:${crypto.randomUUID()}`;
+            try {
+              const answer = await turn.select(
+                turn.request,
+                selectionCallId,
+                query,
+                options,
+                modelSignal(),
+                turn.participant,
+                menu,
+              );
+              picked = menu.find((_, index) => answer === `m${index}`);
+            } catch {
+              signal.throwIfAborted();
+            }
+          }
+        }
+        if (picked) {
+          selectionSucceeded = true;
+          manifestEntries = manifestEntries.map((item) =>
+            item === picked || item.withheldBy !== undefined
+              ? item
+              : { ...item, notSelected: true },
+          );
+        } else {
+          // Another claimant may have reserved and settled since our initial read.
+          if (selectionCallId) {
+            await bound();
+            selection = (await recallState(turn.request)).selection;
+            selectionCallId = selection?.callId ?? selectionCallId;
+          }
+          selectionSucceeded = !!selection?.selected;
+          const restored = selection?.selected ? await restore(selection.selected) : undefined;
+          vectorUnavailable = !restored;
+          manifestEntries = (restored ?? (await ranked())).map(candidate);
+        }
+      }
       await bound();
-      const candidates = manifestEntries.filter((candidate) => candidate.withheldBy === undefined);
+      const candidates = disclosed();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
       return {
         candidates,
         ...(manifestEntries.length > candidates.length ? { manifestEntries } : {}),
         texts,
-        ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+        ...(selectionCallId ? { selectionCallId, selectionSucceeded } : {}),
+        ...(vectorUnavailable && (turn || candidates.length > 0)
+          ? { vectorUnavailable: true }
+          : {}),
       };
     } catch (error) {
       signal.throwIfAborted();

@@ -27,7 +27,7 @@
   "test/group-playtest.journey.test.ts": {
     "tier": 0,
     "seconds": 25,
-    "claim": "Installed group playtest runs six scripted Claude Code players at once in a shared lighthouse and three privately, ends each session at the call that reaches its goal, reports each goal, reach, calls, errors, tokens, time, cost and who saw whom with speech kinds, and names a broken world's out-of-sight Lamp in its opening and hall as violations with run and call"
+    "claim": "Installed group playtest runs six scripted Claude Code players at once in the shared-lighthouse pack and three privately, ends a session only once every part of its goal (place, win, talk, stay, odd actions) is met, reports each part met or not with its call and each odd action with the world's answer, reports a player that arrives but never talks as not reaching its goal, shows hall players' exchanged speech in each transcript and in who perceived whom with its kind, and names a broken world's out-of-sight Lamp in its opening and hall as violations with run and call"
   },
   "test/package.journey.test.ts": {
     "tier": 0,

@@ -108,7 +108,7 @@ INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, 
   fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms, barrier_snapshot,
   principal_id, authority_decision_id)
   SELECT 'tenant-a', 'world-a', 'timeline-a', branch, 'fork-' || branch, 'trusted:fork:fork-' || branch, 1,
-         '{"cognitiveHeads":[{"actorId":"actor-x","actorSequence":"4","eventId":"memory-x-hearsay","commandId":"command-timeline-a"},
+         '{"modelCallLimit":2,"cognitiveHeads":[{"actorId":"actor-x","actorSequence":"4","eventId":"memory-x-hearsay","commandId":"command-timeline-a"},
            {"actorId":"actor-y","actorSequence":"1","eventId":"memory-y","commandId":"command-timeline-a"}]}',
          repeat('c', 64), 0, pg_current_snapshot(), 'principal-a', 'authority:fork-' || branch
     FROM (VALUES ('branch-1'), ('branch-2')) AS t (branch);

@@ -1,0 +1,1 @@
+{"archetype":{"id":"beacon.pilot-kind","version":1},"capabilities":[],"id":"beacon.pilot","overrides":[],"placement":{"coordinates":[{"$bigint":"20"},{"$bigint":"20"}],"space":{"id":"beacon.hall","version":1}},"traits":[]}

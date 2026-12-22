@@ -340,6 +340,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
      * false for an operator's effect retry, whose turn then never delivers the warning.
      */
     private readonly conveysWarnings = true,
+    private readonly selectMemory?: import("./postgres-actor-documents.js").MemorySelector,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
@@ -830,11 +831,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
 
   async claimTurn(
     participant: ConversationParticipant,
-    fiber: TurnFiber,
+    activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
   ): Promise<TurnFiber | undefined> {
-    if (TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
+    if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
+    // A redelivered activation may predate a checkpoint or even the completed turn.
+    const fiber = await this.fiberOf(
+      participant,
+      activation.scope,
+      activation.sessionId,
+      activation.messageId,
+    );
+    if (fiber === undefined || TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
@@ -869,8 +878,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     try {
       return await this.transaction(participant, async () => {
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
-        const current = await this.lockedFiber(fiber);
+        const current = await this.lockedFiber(fiber, start);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
+        // Never pair a context prepared before a competing claim or checkpoint with its reply.
+        if (current.runId !== fiber.runId || current.replyArtifactId !== fiber.replyArtifactId)
+          return undefined;
         // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
         // once the actor or conversation is unmuted. Its previous attempt's run is left as it was.
         if (await actorMuted(this.client, fiber.scope, current.actorId, fiber.sessionId))
@@ -2044,18 +2056,34 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /** The fiber's current row, locked for this transaction. */
-  private async lockedFiber(fiber: {
-    readonly scope: BrowserScope;
-    readonly sessionId: string;
-    readonly messageId: string;
-  }): Promise<TurnFiber | undefined> {
+  private async lockedFiber(
+    fiber: {
+      readonly scope: BrowserScope;
+      readonly sessionId: string;
+      readonly messageId: string;
+    },
+    prepared?: { manifest: ContextManifest; selectionSucceeded: boolean },
+  ): Promise<TurnFiber | undefined> {
     const found = await this.client.query(
-      `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}
+      `SELECT ${FIBER_COLUMNS}, memory_selection FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}
         FOR UPDATE`,
       fiberKey(fiber),
     );
     const row = found.rows[0] as Row | undefined;
-    return row === undefined ? undefined : fiberOf(row, fiber.scope);
+    if (!row) return undefined;
+    // Selection can settle between preparation and claim without changing the lease.
+    const selection = row.memory_selection as { callId: string; selected?: boolean } | null;
+    if (prepared && row.run_id === null && selection) {
+      const marker = prepared.manifest.entries.find(
+        (entry) => entry.source === "retrieval" && entry.sourceId === "memory_selection",
+      );
+      if (
+        marker?.label !== selection.callId ||
+        prepared.selectionSucceeded !== !!selection.selected
+      )
+        return undefined;
+    }
+    return fiberOf(row, fiber.scope);
   }
 
   private moveTurn(
@@ -2201,9 +2229,29 @@ export class PostgreSqlConversationStore implements ConversationStore {
     text: string,
     count: number,
     personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
-  ): Promise<AssembledContext> {
+  ): Promise<{ context: AssembledContext; selectionSucceeded: boolean }> {
     const { tenantId } = request.scope;
-    const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
+    const { runId } = request;
+    if (runId !== null) {
+      const scope = { ...request.scope, spaceId: stored.spaceId };
+      const previous = await this.transaction(participant, () =>
+        this.manifests.find(scope, { runId }),
+      );
+      if (
+        !previous?.participant ||
+        previous.manifest.sessionId !== request.sessionId ||
+        previous.manifest.inputMessageId !== request.messageId ||
+        previous.manifest.actorId !== request.actorId ||
+        previous.manifest.inputRevision !== count
+      )
+        throw new ConversationRefusedError("conversation_not_found");
+      const { manifest } = previous;
+      const replay = await this.replayContext(participant, scope, manifest);
+      if (replay?.context.manifestHash !== manifest.manifestHash)
+        throw new ConversationRefusedError("conversation_not_found");
+      return { context: replay.context, selectionSucceeded: false };
+    }
+    const prepared = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
         request.sessionId,
@@ -2232,7 +2280,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
       );
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
-      // Only the memories that fit are read, after their metadata is decided (issue 486).
+      // The overflow menu may read each disclosed memory that fits individually.
       const retrieval = await this.documents.retrieve(
         tenantId,
         request.sessionId,
@@ -2244,25 +2292,36 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
+        { request, participant, select: this.selectMemory },
       );
       return retrieval === "unavailable"
-        ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
+        ? {
+            inputs: { ...inputs, retrieved: retrieval },
+            messages,
+            texts,
+            memories: new Map(),
+            selectionSucceeded: false,
+          }
         : {
             inputs: {
               ...inputs,
               retrieved: retrieval.manifestEntries ?? retrieval.candidates,
+              ...(retrieval.selectionCallId ? { selectionCallId: retrieval.selectionCallId } : {}),
               ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
             },
             messages,
             texts,
             memories: retrieval.texts,
+            selectionSucceeded: !!retrieval.selectionSucceeded,
           };
     });
-    return assembleContext(
+    const { inputs, messages, texts, memories, selectionSucceeded } = prepared;
+    const context = await assembleContext(
       inputs,
       (source) => this.source(participant, stored, messages, texts, source, async () => text),
       async (memory) => memoryText(memories, memory),
     );
+    return { context, selectionSucceeded };
   }
 
   /** The immutable declaration for this actor, under the turn participant's transaction. */
@@ -2489,6 +2548,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<{
     readonly run: TalkRunStart;
     readonly manifest: ContextManifest;
+    readonly selectionSucceeded: boolean;
     readonly grounding: string | null;
   }> {
     // Keep these reads in one existing preparation transaction; never cache across claims.
@@ -2528,22 +2588,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
         ? this.personalityOf(stored, fields.get("personality"))
         : undefined;
     // This declared fixture reads its fixed input and authored style. Do not run a query embedding or retrieve private memory for it.
-    const context =
+    const { context, selectionSucceeded } =
       fiber.previewFixtureRunKey || authored
-        ? await assembleContext(
-            {
-              sessionId: fiber.sessionId,
-              inputMessageId: fiber.messageId,
-              inputRevision: count,
-              tokenBudget: this.contextTokenBudget,
-              documents: [],
-              messages: [],
-              ...(fiber.previewFixtureRunKey === undefined || personality === undefined
-                ? {}
-                : { personality }),
-            },
-            async () => input,
-          )
+        ? {
+            selectionSucceeded: false,
+            context: await assembleContext(
+              {
+                sessionId: fiber.sessionId,
+                inputMessageId: fiber.messageId,
+                inputRevision: count,
+                tokenBudget: this.contextTokenBudget,
+                documents: [],
+                messages: [],
+                ...(fiber.previewFixtureRunKey === undefined || personality === undefined
+                  ? {}
+                  : { personality }),
+              },
+              async () => input,
+            ),
+          }
         : await this.assemble(participant, stored, fiber, input, count, personality);
     const authoredAnswer = Array.isArray(scriptedLines)
       ? scriptedLines.includes(input)
@@ -2585,6 +2648,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const row = stored.row;
     return {
+      selectionSucceeded,
       grounding:
         stored.row.voice_mode === "canonical"
           ? null

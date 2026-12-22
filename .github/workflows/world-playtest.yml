@@ -6,11 +6,11 @@ on:
       pack:
         description: Repository path of the world pack
         type: string
-        default: worlds/fixture
+        default: examples/world-packs/shared-lighthouse
       goals:
         description: JSON array of goals, one per player in turn
         type: string
-        default: '[{"goal":"Climb to the Lantern room at the top of the lighthouse.","reach":{"place":"beacon.tower"}},{"goal":"Find the Chart gallery and wait there for the other players.","reach":{"place":"beacon.upper"}},{"goal":"Find the Chart gallery and talk with whoever is there.","reach":{"place":"beacon.upper"}}]'
+        default: '[{"goal":"Climb to the Lantern room at the top of the lighthouse, then try odd actions there.","reach":{"place":"beacon.tower"},"odd":3},{"goal":"Find the Chart gallery and wait there for the other players, then talk with whoever comes.","reach":{"place":"beacon.upper"},"stay":2,"talk":true},{"goal":"Find the Chart gallery and talk with whoever is there.","reach":{"place":"beacon.upper"},"talk":true}]'
       players:
         description: Number of players
         type: string
@@ -18,7 +18,7 @@ on:
       shared:
         description: Play in one shared world (the pack must set sharedGuests to true)
         type: boolean
-        default: false
+        default: true
       steps:
         description: Steps per player
         type: string

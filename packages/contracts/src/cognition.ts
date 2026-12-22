@@ -211,6 +211,8 @@ export const CONTEXT_EXCLUSION_RULES = [
   "token_budget",
   "retrieval_unavailable",
   "vector_unavailable",
+  "selection_recorded",
+  "not_selected",
   "disclosure_withheld",
   "scope_empty",
   "scope_policy",
