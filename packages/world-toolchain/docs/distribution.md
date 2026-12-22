@@ -381,7 +381,8 @@ occur in the transcript, with whitespace collapsed on both sides, is kept with
 that gives a quote not in the transcript.
 
 A judge reads one player at a time, rendered as plain text: the player number and persona, the
-goal, each guest-tool call as `Call N <tool> <input JSON>` with its `World:` answer, and a
+goal, the other parts the group playtest required of it from its report's `parts` (in a place,
+won, talked, waited N turns, tried N odd actions; without whether each was met), each guest-tool call as `Call N <tool> <input JSON>` with its `World:` answer, and a
 `Seen by other players` section with, for each other player, `Player K: saw <persona> in their
 calls N, M` for the calls whose answer listed this player's persona among the people present,
 then their `perceived` lines about it (or `nothing`).
@@ -407,7 +408,8 @@ Judging a set is refused, before any model call, unless the two judges and the t
 from three different providers, none is the players' model family (`anthropic` for app
 `claude-code`; an unknown app is refused) and each has its own seeded-set report for the current
 rubric version: one whose `judge` is that id, with one result for each seed, each holding
-the whole `scores` calibration writes and a boolean `caught` that follows from them by the
+the whole `scores` calibration writes (each item exactly what the answer check makes of its
+score, quote and reason on that seed, its rejection included) and a boolean `caught` that follows from them by the
 calibration rule (accepted, and 2 or less on the flaw's item), and whose `caught` and `missed`
 agree with those results. The set prints the rubric and judges, one line per player and item
 (`Player K <item>: A <score> "<quote>" | B … [| disagreement, tie-break C …] → <final>`, with
@@ -418,7 +420,9 @@ per player `player`, `transcript` and per item `A`, `B`, `C` (null when not aske
 and `final`, then `kappa`, `costs` (one total per judge id) and `flawsCaught`. It also adds to
 the set's `report.json` a `judges` array with one total per judge in the order A, B, C, in the
 shape of a run record's `costs.judges`. Both files are written beside their places first and then
-replaced; when either fails, the earlier `judgement.json` and `report.json` are kept.
+replaced, while the command holds the set's `.judgement.lock`, so two judge commands on one set
+save one whole pair after the other (a lock whose process has ended is taken over; waiting past
+a minute fails the save); when either fails, the earlier `judgement.json` and `report.json` are kept.
 
 Exit codes: 0 when judged; 1 when a gateway call fails or returns an invalid answer, or the set's
 report, transcripts or output files cannot be read or written, in which case a set writes

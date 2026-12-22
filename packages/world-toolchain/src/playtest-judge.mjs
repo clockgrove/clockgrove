@@ -129,6 +129,46 @@ async function replaceTogether(files) {
   }
 }
 
+/** @param {number} pid */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return /** @type {any} */ (error)?.code === "EPERM";
+  }
+}
+
+/**
+ * Runs save while this process alone holds the set's judgement lock, so two judge commands on one
+ * set replace its judgement and report one pair after the other, never interleaved. A lock whose
+ * process has ended is taken over; one held past a minute fails the save.
+ * @param {string} directory @param {() => Promise<boolean>} save @returns {Promise<boolean>}
+ */
+async function lockedSave(directory, save) {
+  const lock = join(directory, ".judgement.lock");
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+      break;
+    } catch (error) {
+      if (/** @type {any} */ (error)?.code !== "EEXIST" || Date.now() > deadline) return false;
+      const holder = Number(await readFile(lock, "utf8").catch(() => ""));
+      if (Number.isSafeInteger(holder) && holder > 0 && !alive(holder)) {
+        await rm(lock, { force: true }).catch(() => {});
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  try {
+    return await save();
+  } finally {
+    await rm(lock, { force: true }).catch(() => {});
+  }
+}
+
 /** @param {string} path */
 async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
@@ -237,9 +277,11 @@ function calibrated(saved, id) {
   const results = saved.seeds.map((/** @type {any} */ seed) => seed?.flaw);
   if ([...results].sort().join() !== flaws) return null;
   // Each result holds the scores calibration wrote and a `caught` that follows from them.
+  /** @type {Map<string, string>} */
+  const transcripts = new Map(seeds.map((seed) => [seed.flaw, seed.transcript]));
   const whole = saved.seeds.every(
     (/** @type {any} */ seed) =>
-      wholeScores(seed.scores) &&
+      wholeScores(seed.scores, /** @type {string} */ (transcripts.get(seed.flaw))) &&
       typeof seed.caught === "boolean" &&
       seed.caught === flawCaught(seed.scores[seed.flaw]),
   );
@@ -401,10 +443,12 @@ async function judgeSet(directory, judges, tieBreak, connect) {
   };
   report.judges = all.map((id) => totals.get(id));
   if (
-    !(await replaceTogether([
-      [join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`],
-      [join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`],
-    ]))
+    !(await lockedSave(directory, () =>
+      replaceTogether([
+        [join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`],
+        [join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`],
+      ]),
+    ))
   ) {
     console.error("Could not save the judgement.");
     return 1;

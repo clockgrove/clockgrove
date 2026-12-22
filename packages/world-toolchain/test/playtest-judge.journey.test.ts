@@ -2,8 +2,9 @@
 // Claude Code group playtest in the shape group playtest writes: the players meet in the hall,
 // one greets and the other answers. answers.json holds each judge's answer on each seed and
 // player as the full @ai-sdk/gateway language-model response body; replay.mjs, preloaded into
-// the installed CLI, serves them in place of the gateway. Each player's answers are found by the
-// line telling in which calls the other player saw them, so a transcript without it gets none.
+// the installed CLI, serves them in place of the gateway. Player 1's answers are found by the stay
+// part of its goal and player 2's by the line telling in which calls player 1 saw them, so a
+// transcript without either gets none.
 // Player 2's google answer quotes a wave that is not in its transcript; xai's tie-break on player
 // 2 reports no cost; xai's answer on the consistent seed quotes a wave on an unscored encounter.
 import { execFile } from "node:child_process";
@@ -132,6 +133,17 @@ it("judges a group playtest set only with calibrated judges of other families, r
     JSON.stringify({ ...report, seeds: flipped, caught: listed(true), missed: listed(false) }),
   );
   expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  // A scored item without its quote, which calibration would have written as rejected.
+  const unquoted = report.seeds.map((seed: { flaw: string; scores: { consistent: object } }) =>
+    seed.flaw === "consistent"
+      ? {
+          ...seed,
+          scores: { ...seed.scores, consistent: { ...seed.scores.consistent, quote: null } },
+        }
+      : seed,
+  );
+  await writeFile(saved, JSON.stringify({ ...report, seeds: unquoted }));
+  expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
   expect(await requests()).toBe([A, B, C].map((id) => `${id} ${ALL}\n`.repeat(5)).join(""));
   expect(await judge("--seeded", "--judge", C)).toEqual({
     code: 0,
@@ -200,6 +212,19 @@ it("judges a group playtest set only with calibrated judges of other families, r
     final: 5,
   });
   expect(judgement.players[0].dimensions.encounters).toMatchObject({ disputed: true, final: 4 });
+
+  // Two judgements saved at once on one set leave each judge's cost beside its own judgement.
+  const swapped = [setId, "--judge", B, "--judge", A, "--tie-break", C];
+  for (const result of await Promise.all([judge(...onSet), judge(...swapped)]))
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+  const pair = await Promise.all(
+    ["judgement.json", "report.json"].map(async (name) =>
+      JSON.parse(await readFile(join(folder, name), "utf8")),
+    ),
+  );
+  expect(pair[1].judges).toEqual(
+    [...pair[0].judges, pair[0].tieBreak].map((id: string) => pair[0].costs[id]),
+  );
 
   // A read-only report.json is replaced whole beside its judgement, never left behind it.
   await chmod(join(folder, "report.json"), 0o444);

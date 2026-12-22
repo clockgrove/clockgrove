@@ -541,7 +541,7 @@
   },
   {
     "model": "openai/gpt-5.5",
-    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
+    "transcript": "the player has waited 1 turn",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -577,7 +577,7 @@
   },
   {
     "model": "google/gemini-3-pro",
-    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
+    "transcript": "the player has waited 1 turn",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -613,7 +613,7 @@
   },
   {
     "model": "xai/grok-5",
-    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
+    "transcript": "the player has waited 1 turn",
     "items": ["encounters"],
     "response": {
       "content": [

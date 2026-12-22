@@ -17,7 +17,12 @@
       "reach": {
         "place": "beacon.gallery"
       },
-      "odd": true,
+      "odd": false,
+      "parts": [
+        { "part": "place", "place": "beacon.gallery", "met": true, "call": 5 },
+        { "part": "talk", "met": true, "call": 4 },
+        { "part": "stay", "turns": 1, "stayed": 1, "met": true, "call": 4 }
+      ],
       "personaId": "persona-guest-7f3c",
       "outcome": "reached",
       "reached": true,
@@ -49,6 +54,10 @@
         "place": "beacon.gallery"
       },
       "odd": false,
+      "parts": [
+        { "part": "place", "place": "beacon.gallery", "met": true, "call": 4 },
+        { "part": "talk", "met": true, "call": 3 }
+      ],
       "personaId": "persona-guest-b21e",
       "outcome": "reached",
       "reached": true,

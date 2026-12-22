@@ -42,9 +42,23 @@ function resultText(content) {
     .join("\n");
 }
 
+/** @param {{part: string, place?: string, turns?: number, actions?: number}} part */
+function partNeed(part) {
+  /** @param {unknown} n @param {string} noun */
+  const plural = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  if (part.part === "place") return `the player is in ${part.place}`;
+  if (part.part === "won") return "the player has won";
+  if (part.part === "talk")
+    return "the player has spoken with another player or a character and heard them answer";
+  if (part.part === "stay") return `the player has waited ${plural(part.turns, "turn")}`;
+  if (part.part === "odd")
+    return `the player has tried at least ${plural(part.actions, "odd action")} the world does not model`;
+  return `the player has met ${JSON.stringify(part.part)}`;
+}
+
 /**
  * Renders one player of a group playtest as the plain text a judge reads.
- * @param {{player: number, goal: string, personaId?: string|null}} player
+ * @param {{player: number, goal: string, personaId?: string|null, parts?: {part: string, place?: string, turns?: number, actions?: number}[]}} player
  * @param {unknown[]} events the player's stream-json transcript events
  * @param {{player: number, others?: {personaId: string, seenInCalls?: number[], perceived?: string[]}[]}[]} players
  */
@@ -75,6 +89,9 @@ export function renderTranscript(player, events, players) {
     `Transcript of player ${player.player}${player.personaId ? ` (persona ${player.personaId})` : ""}`,
     `Goal: ${player.goal}`,
   ];
+  // The parts a group playtest also required of the player, as its prompt states them.
+  const needs = (player.parts ?? []).map(partNeed);
+  if (needs.length) lines.push(`Goal met once all of this has happened: ${needs.join("; ")}`);
   let number = 0;
   for (const call of calls.values()) {
     lines.push(`Call ${++number} ${call.name} ${JSON.stringify(call.input ?? {})}`);
@@ -179,25 +196,39 @@ export const flawCaught = (entry) =>
   /** @type {number} */ (/** @type {Score} */ (entry).score) <= 2;
 
 /**
- * Whether a saved seed result's scores are whole as calibration writes them: one checked entry
- * for every dimension and nothing else.
- * @param {unknown} scores
+ * Whether a saved seed result's scores are whole as calibration writes them: one entry for every
+ * dimension and nothing else, each exactly what checkAnswer makes of its score, quote and reason on
+ * the seed's transcript, its rejection included.
+ * @param {unknown} scores @param {string} transcript the seed's transcript
  */
-export function wholeScores(scores) {
+export function wholeScores(scores, transcript) {
   const value = /** @type {any} */ (scores);
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   if (Object.keys(value).sort().join() !== [...DIMENSIONS].sort().join()) return false;
+  if (DIMENSIONS.some((item) => !value[item] || typeof value[item] !== "object")) return false;
+  let checked;
+  try {
+    checked = checkAnswer(
+      Object.fromEntries(
+        DIMENSIONS.map((item) => {
+          const { score, quote, reason } = value[item];
+          return [item, { score, quote, reason }];
+        }),
+      ),
+      DIMENSIONS,
+      transcript,
+    );
+  } catch {
+    return false;
+  }
   return DIMENSIONS.every((item) => {
-    const entry = value[item];
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-    const { score, quote, reason, rejected, ...rest } = entry;
-    const none = item === "encounters" && score === null;
+    const saved = value[item];
+    const made = /** @type {Record<string, unknown>} */ (checked[item]);
+    const keys = Object.keys(made).sort().join();
     return (
-      Object.keys(rest).length === 0 &&
-      (none || (Number.isInteger(score) && score >= 1 && score <= 5)) &&
-      (quote === null || typeof quote === "string") &&
-      typeof reason === "string" &&
-      (rejected === undefined || typeof rejected === "string")
+      !Array.isArray(saved) &&
+      Object.keys(saved).sort().join() === keys &&
+      Object.keys(made).every((key) => saved[key] === made[key])
     );
   });
 }
