@@ -1195,10 +1195,45 @@
     "seconds": 2.5,
     "claim": "A shared guest's perception read reports speech from before the partition moved a scene feed's replay window and more, where a cursor read reports a gap"
   },
-  "test/guest-shared-mcp.journey.postgres.test.ts": {
+  "test/guest-shared-join.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 9.1,
-    "claim": "Guests with no token join an opted-in world's shared space through its /mcp, see and hear each other, whisper privately, move only where a move is accepted, resume by token and are refused by the runtime's own limits and as another actor, while a world without the opt-in or a visitor policy refuses every shared tool"
+    "seconds": 7.5,
+    "claim": "Guests with no token join an opted-in world's shared space through its /mcp, told its narrator and instructions, offered its event catalog, hear each other arrive and resume by token with what they missed and suggestions that work"
+  },
+  "test/guest-shared-speech.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.6,
+    "claim": "Shared guests see each other in the hall, say, whisper privately and emote heard once by poll, push and bystander feeds, are refused by the runtime's own limits and as another token, and a signed member hears them on its own feed"
+  },
+  "test/guest-shared-attempt.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.8,
+    "claim": "A shared guest's attempt commits the referee's mark or no-effect ruling and is refused when the referee is over budget, unavailable or returns an invalid target"
+  },
+  "test/guest-shared-go.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.9,
+    "claim": "A shared guest moves to another place and back, leaving its stale suggestions refused, its departure seen and its round trip resumed from cursors, while a world command naming another guest as actor is refused"
+  },
+  "test/guest-shared-open.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.4,
+    "claim": "A shared guest rejoining after 76 background moves, words and joins gets each as an item citing its journal event, opens only the whisper meant for it, and each guest's acts are attributed to it"
+  },
+  "test/guest-shared-refusals.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5.6,
+    "claim": "A world without the shared-guest opt-in or a visitor policy refuses every shared tool with its plain reason, and its private game has no referee and scores the gallery without ending"
+  },
+  "test/guest-private-attempt.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2.7,
+    "claim": "A guest's private attempt is ruled by the world's referee to a mark or no effect, refused for unknown ids, no effect, budget or an unavailable referee"
+  },
+  "test/guest-private-events.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.6,
+    "claim": "A private game's outcome events reach only its own player without touching its activity, end with the game and replay from a cursor up to the win after a restart"
   },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,

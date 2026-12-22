@@ -1,0 +1,106 @@
+import { encodeCanonicalNode } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";
+
+it("moves a guest between shared places only as itself, telling those it leaves and rejoins", {
+  timeout: 120_000,
+}, async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const open = await start("open", true);
+  const { call, world } = open;
+  const a = (await call("shared_join")).value;
+  const b = (await call("shared_join")).value;
+  const c = (await call("shared_join")).value;
+
+  // Neither subscription may observe the intermediate roster until the round trip is over.
+  const resume = await Promise.all(
+    ["visitor.left", "visitor.arrived"].map(async (name) => {
+      const query = { name, arguments: { token: c.token }, delivery: "poll" } as const;
+      const paused = await open.feed.subscribe(query);
+      const cursor = paused.cursor;
+      expect(cursor).not.toBeNull();
+      await paused.cancel();
+      return async () => {
+        const poll = await open.feed.subscribe({ ...query, cursor });
+        expect((await poll[Symbol.asyncIterator]().next()).value.data).toEqual({
+          personId: a.personaId,
+        });
+        await poll.cancel();
+      };
+    }),
+  );
+  const gone = await call("shared_go", { token: a.token, exit: "north" });
+  expect(gone.value).toMatchObject({
+    outcome: {
+      status: "committed",
+      placeId: "beacon.gallery",
+      text: "You arrive in Chart gallery.",
+    },
+    look: { place: { id: "beacon.gallery", name: "Chart gallery" }, people: [] },
+  });
+  const checkStaleSuggestions = async () => {
+    for (const { kind, placeId } of a.suggestions) {
+      expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
+        error: true,
+        value: { status: 422, error: "unknown-id" },
+      });
+    }
+  };
+  const [afterDeparture] = await Promise.all([
+    call("shared_look", { token: b.token }),
+    checkStaleSuggestions(),
+  ]);
+  expect(afterDeparture.value.people).toEqual([visitor(c.personaId)]);
+
+  await call("shared_go", { token: a.token, exit: "south" });
+  // A guest's token submits only its own visitor commands: a world command naming another
+  // guest as its actor is refused before it reaches the journal.
+  const post = poster(world.origin);
+  const checkSpoof = async () => {
+    // The shared space's scope the guest token was issued for, as the world's guest route names it.
+    const scope = await guestScope(world.origin, a.token);
+    const context = (await (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, a.token)
+    ).json()) as Record<string, string>;
+    const { tenantId, worldId, timelineId } = scope;
+    const commandId = crypto.randomUUID();
+    const spoofed = await post(
+      "/v1/runtime/commands",
+      {
+        schemaVersion: 1,
+        ...scope,
+        routingEpoch: context.routingEpoch,
+        authorityEpoch: context.authorityEpoch,
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId,
+          type: "world.weather.set",
+          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+          expected: {},
+          issuedAt: new Date().toISOString(),
+          context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+          attribution: {
+            worldMembershipId: context.worldMembershipId,
+            personaId: context.personaId,
+            effectiveActorId: b.personaId,
+            causalRootActionId: `action-${commandId}`,
+          },
+          payload: { schemaVersion: 1 },
+        }),
+      },
+      a.token,
+    );
+    expect(spoofed.status).toBe(403);
+  };
+  const [caughtUp] = await Promise.all([
+    call("shared_wait", { token: c.token }),
+    checkSpoof(),
+    ...resume.map((check) => check()),
+  ]);
+  expect(caughtUp.value.perceived).toEqual(
+    expect.arrayContaining([
+      `${a.personaId} left beacon.hall.`,
+      `${a.personaId} moved into beacon.hall.`,
+    ]),
+  );
+});
