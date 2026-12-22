@@ -266,9 +266,10 @@ it("tells a visitor who another visitor took a thing from, through a contested a
   // A thing nobody took from her is unknown, and asking records nothing.
   const after = store.inspectJournal(gameId)!.length;
   for (const objectId of ["beacon.desk", "beacon.nothing"])
-    expect(
-      await call(`${id}/act?contested=1`, ada.token, { kind: "pickup", objectId }),
-    ).toEqual({ status: 422, body: { error: "unknown-id" } });
+    expect(await call(`${id}/act?contested=1`, ada.token, { kind: "pickup", objectId })).toEqual({
+      status: 422,
+      body: { error: "unknown-id" },
+    });
   expect(store.inspectJournal(gameId)!.length).toBe(after);
   expect(after).toBeGreaterThan(recorded);
 
