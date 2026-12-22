@@ -375,7 +375,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // Both candidate routes fail: the turn still answers and records the retrieval outage.
       const candidates = "clockgrove.turn_retrieval_candidates(text, text, text, text)";
       const vectorCandidates =
-        "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector)";
+        "clockgrove.turn_vector_candidates(text, text, text, text, text, text, public.vector, jsonb)";
       const routes = `${candidates}, ${vectorCandidates}`;
       await owner.sql(`REVOKE EXECUTE ON FUNCTION ${routes} FROM clockgrove_runtime`);
       try {

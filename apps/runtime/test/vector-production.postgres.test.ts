@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   assembleContext,
   type ConversationParticipant,
+  computePayloadHash,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -452,7 +453,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         timelineId: "branch-1",
         spaceId: "space-a",
       });
-      for (const available of [true, false]) {
+      for (const mode of ["ready", "failed", "unprojected"]) {
+        const available = mode === "ready";
         let queryCalls = 0;
         const store = new PostgreSqlConversationStore(
           client,
@@ -464,14 +466,15 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           undefined,
           async (text) => {
             queryCalls++;
-            if (!available) throw new Error("vector_unavailable");
+            if (mode === "failed") throw new Error("vector_unavailable");
+            if (mode === "unprojected") return { ...(await embed(text)), ...EMBEDDING_ROUTE };
             return embed(text);
           },
         );
         const accepted = await store.acceptTurn(participant, {
           scope,
           sessionId: "session-m1",
-          messageId: `vector-${available}`,
+          messageId: `vector-${mode}`,
           // The singular is the fixture's exact object id and bypasses embedding.
           text: "foods",
         });
@@ -502,6 +505,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
           manifest!.manifest.manifestHash,
         );
+        fiber = (await store.claimTurn(participant, fiber, "pre-answer-replacement", 1))!;
+        expect(queryCalls).toBe(1);
         fiber = (await store.assembleTurn(participant, fiber))!;
         fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
@@ -680,17 +685,23 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(await exact(participant, "session-m1", "cloud")).toEqual([]);
       expect(await exact(participant, "session-m1", "speaker")).toHaveLength(20);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
-      await sql(`
+      const discovery = { kind: "discovered", personaId: "persona-a", objectId: "snack-dish" };
+      const recordDiscovery = (position: number, principalId: string | undefined, hash: string) =>
+        sql(`
         INSERT INTO clockgrove.events (
           event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
           partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
           principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
-        VALUES ('dish-discovery','tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',
-          3,3,'visitor.sense',2,2,'command-a','correlation-a','principal-a','operator_evidence','dish-hash',
-          '{"personaId":"persona-a","worldMembershipId":"world-membership-a"}','{}',
-          '{"kind":"discovered","personaId":"persona-a","objectId":"snack-dish"}',
-          convert_to('{"schemaVersion":2}','UTF8'));
+        VALUES ('dish-discovery-${position}','tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',
+          ${position},${position},'visitor.sense',2,2,'command-a','correlation-a','principal-a','operator_evidence','${hash}',
+          '${JSON.stringify({ principalId, personaId: "persona-a", worldMembershipId: "world-membership-a" })}','{}',
+          '${JSON.stringify(discovery)}',convert_to('{"schemaVersion":2}','UTF8'));
       `);
+      await recordDiscovery(3, undefined, computePayloadHash(discovery));
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      await recordDiscovery(4, "principal-a", "dish-hash");
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      await recordDiscovery(5, "principal-a", computePayloadHash(discovery));
       expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
       expect(await exact(reader, "session-m2", "Platter")).toEqual([]);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([{ id: "belief-x" }]);

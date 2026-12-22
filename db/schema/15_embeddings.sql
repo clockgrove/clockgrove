@@ -97,16 +97,19 @@ BEGIN
   expand_search := true;
   query_embedding := NULL;
  ELSE
+  IF query_embedding IS NOT NULL THEN
+   -- Word buckets annotate the lexical fixture without changing its cached order.
+   SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
+   FROM clockgrove.embedding_routes
+   WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
+   -- Distinguish an absent projection route from a successful search with no matches.
+   IF NOT FOUND THEN RETURN NULL; END IF;
+  END IF;
   lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
   -- A lexical recovery still applies event-reference disclosure, even without a projection.
   IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
    expand_search := false;
    query_embedding := NULL;
-  ELSE
-   -- Word buckets annotate the lexical fixture without changing its cached order.
-   SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
-   FROM clockgrove.embedding_routes
-   WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
   END IF;
  END IF;
 
@@ -208,7 +211,9 @@ GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
  route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
  LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,'[]'::jsonb)
+ SELECT coalesce(
+   clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,'[]'::jsonb),
+   clockgrove.turn_retrieval_candidates(t,sid,scope_name,q))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) TO clockgrove_runtime;
@@ -324,7 +329,14 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
       AND (e.timeline_id=s.timeline_id OR
            (e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
      WHERE e.event_type='visitor.sense' AND e.schema_version=2 AND e.privacy_class='operator_evidence'
-      AND e.principal_id=p.principal_id AND e.attribution->>'personaId'=p.persona_id
+      AND e.principal_id=p.principal_id
+      AND e.attribution->'principalId'=to_jsonb(p.principal_id)
+      AND e.attribution->'personaId'=to_jsonb(p.persona_id)
+      AND jsonb_typeof(e.attribution->'worldMembershipId')='string'
+      -- computePayloadHash over the exact three-field discovery record in canonical key order.
+      AND e.payload_hash='sha256:'||encode(sha256(convert_to(format(
+        '["clockgrove-canonical-v1",["record",[["kind",["string","discovered"]],["objectId",["string",%s]],["personaId",["string",%s]]]]]',
+        to_json(entity->>'id'),to_json(p.persona_id)),'UTF8')),'hex')
       AND e.payload=jsonb_build_object('kind','discovered','personaId',p.persona_id,'objectId',entity->>'id')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
         e.attribution->>'worldMembershipId',p.persona_id)
