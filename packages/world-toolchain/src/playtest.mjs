@@ -127,13 +127,15 @@ async function gameTotal(ready, gameId, signal) {
 const WORLD_START_LIMIT = 10 * 60_000;
 
 /**
- * Starts a disposable `world dev` for the pack and reads its ready line. close() stops it and
+ * Starts a disposable `world dev` for the pack, with its own state and without the agent's or
+ * the gateway's keys unless `env` puts one back, and reads its ready line. close() stops it and
  * removes its state.
  * @param {string} pack
- * @param {AbortSignal} interrupt
+ * @param {AbortSignal} interrupt stops the world when aborted
+ * @param {{args?: string[], env?: NodeJS.ProcessEnv}} [options] extra world dev flags and environment
  * @returns {Promise<{ready:any, secrets:string[], close:() => Promise<void>}>}
  */
-export async function startWorld(pack, interrupt) {
+export async function startWorld(pack, interrupt, { args = [], env: extra = {} } = {}) {
   // world dev normally retains private games between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
@@ -146,11 +148,8 @@ export async function startWorld(pack, interrupt) {
   try {
     const world = spawn(
       process.execPath,
-      [process.argv[1], "world", "dev", "--pack", pack, "--port", "0"],
-      {
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
+      [process.argv[1], "world", "dev", "--pack", pack, "--port", "0", ...args],
+      { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "ignore"] },
     );
     const closed = new Promise((resolve) => world.once("close", resolve));
     const stop = () => !world.killed && world.kill("SIGTERM");
@@ -196,6 +195,9 @@ export async function startWorld(pack, interrupt) {
     throw error;
   }
 }
+
+/** The name golden.mjs starts its replay worlds by. */
+export const openWorld = startWorld;
 
 /** @param {string} pack @param {AbortSignal} interrupt @param {number} limit */
 async function attempt(pack, interrupt, limit) {
@@ -249,12 +251,18 @@ export async function playtest(args) {
   if (args[0] === "cost") return (await import("./playtest-cost.mjs")).playtestCost(args.slice(1));
   if (args[0] === "compare")
     return (await import("./playtest-compare.mjs")).playtestCompare(args.slice(1));
+  if (args[0] === "save") return (await import("./golden.mjs")).saveGolden(args.slice(1));
+  if (args[0] === "replay") return (await import("./golden.mjs")).replayGoldens(args.slice(1));
   if (args.some((arg) => arg === "--goals" || arg.startsWith("--goals=")))
     return groupPlaytest(args);
   const config = options(args);
   if (!config) {
     console.error(
-      "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
+      [
+        "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
+        "       clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]",
+        "       clockgrove world playtest replay --pack <directory> [--live --repeats N]",
+      ].join("\n"),
     );
     return 2;
   }

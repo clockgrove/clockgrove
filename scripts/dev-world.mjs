@@ -38,7 +38,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --hours     how long the world and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
   --referee-script
-              private-game rulings keyed by exact attempt text in a JSON file; no key needed
+              private-game rulings keyed by exact attempt text in a JSON file; no key needed;
+              a list of rulings answers repeats of that text in order, its last repeating
   --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
               through ordinary protocol requests before it is ready
   --client-origin
@@ -97,7 +98,9 @@ async function launch() {
         }),
       ]);
       const json = await readFile(values["referee-script"], "utf8");
-      refereeScript = z.record(z.string(), ruling).parse(JSON.parse(json));
+      refereeScript = z
+        .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
+        .parse(JSON.parse(json));
     }
     const cap = values["spend-cap"];
     if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)

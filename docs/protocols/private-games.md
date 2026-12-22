@@ -346,6 +346,7 @@ replay and copies reuse the recorded ruling without a model.
 For local play, `world dev --referee-script rulings.json` or `runLocalWorld` with
 `refereeScript` uses a record keyed by exact action text, for example
 `{"Scratch the desk with the hammer.":{"kind":"mark","grade":1,"toolId":"beacon.hammer","targetId":"beacon.desk"}}`.
+An entry may instead be a list of rulings, answered in order for that text, its last repeating.
 The script takes precedence over the gateway and needs no key. A missing entry or a
 choice outside the current menu refuses `referee-unavailable` without spending a turn.
 Without a script, the local world asks the model only with a gateway key

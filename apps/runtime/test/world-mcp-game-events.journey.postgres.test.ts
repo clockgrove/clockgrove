@@ -34,20 +34,21 @@ it("streams scoped game ids for starts, inactivity and recorded wins to the insp
         );
         const names = ["game.started", "game.won", "game.idle"] as const;
         type Name = (typeof names)[number];
+        type Delivery = "push" | "poll";
         const listed = (await events.list()).events;
         const gaps: (string | null)[] = [];
-        const subscribe = (name: Name, cursor: string | null = null) =>
+        const subscribe = (name: Name, cursor: string | null = null, delivery: Delivery = "push") =>
           events.subscribe({
             name,
             arguments: name === "game.idle" ? { idleSeconds: 1 } : {},
-            delivery: "push",
+            delivery,
             cursor,
             onGap: (position) => gaps.push(position),
           });
         credential = player.credential;
         for (const name of names) {
           expect(listed).toContainEqual(
-            expect.objectContaining({ name, delivery: expect.arrayContaining(["push"]) }),
+            expect.objectContaining({ name, delivery: expect.arrayContaining(["push", "poll"]) }),
           );
           await expect(subscribe(name)).rejects.toMatchObject({
             data: {
@@ -61,8 +62,8 @@ it("streams scoped game ids for starts, inactivity and recorded wins to the insp
           });
         }
         credential = owner.credential;
-        const checkpoint = async (name: Name) => {
-          const subscription = await subscribe(name);
+        const checkpoint = async (name: Name, delivery: Delivery = "push") => {
+          const subscription = await subscribe(name, null, delivery);
           const cursor = subscription.cursor;
           await subscription.cancel();
           expect(cursor).not.toBeNull();
@@ -70,12 +71,13 @@ it("streams scoped game ids for starts, inactivity and recorded wins to the insp
         };
         const started = await checkpoint("game.started");
         const won = await checkpoint("game.won");
+        const polled = await checkpoint("game.won", "poll");
         const {
           answer: { gameId },
         } = await call(origin, "", player.credential, {});
         const idle = await checkpoint("game.idle");
-        const receive = async (name: Name, cursor: string | null) => {
-          const subscription = await subscribe(name, cursor);
+        const receive = async (name: Name, cursor: string | null, delivery: Delivery = "push") => {
+          const subscription = await subscribe(name, cursor, delivery);
           try {
             const event = await subscription[Symbol.asyncIterator]().next();
             expect(event.done).toBe(false);
@@ -98,6 +100,7 @@ it("streams scoped game ids for starts, inactivity and recorded wins to the insp
         ).toMatchObject({ turn: 1, outcome: "won" });
         const victory = await receive("game.won", won);
         expect(victory.timestamp).toBe(new Date(time).toISOString());
+        expect(await receive("game.won", polled, "poll")).toEqual(victory);
         time += 1;
         expect(await call(origin, `/${gameId}`, player.credential)).toMatchObject({
           outcome: "won",
