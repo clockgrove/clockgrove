@@ -69,7 +69,6 @@ export const SMALL_PACKS: readonly string[] = [
   "personality",
   "routines",
   "routine-household",
-  "wickerfold",
 ];
 
 export function discoverPackDirectories(root: string = CONFORMANCE_WORLDS_ROOT): string[] {
