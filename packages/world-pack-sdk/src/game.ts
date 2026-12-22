@@ -4,6 +4,8 @@ import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js
 import type { VisitorPolicy } from "./visitor-policy.js";
 
 export const uses = ["strike", "open", "pry", "consume"] as const;
+// With the simulator's 256-turn game limit, eight visitors still have 32 turns each.
+export const PRIVATE_GAME_VISITORS_CEILING = 8;
 const senses = ["listen", "touch", "light", "extinguish"] as const;
 
 export type GameFact =
@@ -54,6 +56,7 @@ export interface PrivateGameRules {
   readonly maximumScore?: number;
   readonly ranks?: readonly { readonly score: number; readonly title: string }[];
   readonly win?: GameFact | { readonly points: readonly string[] };
+  readonly visitors?: { readonly maximum: number };
 }
 
 const code = "INVALID_POLICY";
@@ -110,6 +113,14 @@ function parseHints(value: unknown, path: string, ids: ReadonlySet<string>): Gam
   });
   if (!points.length) fail(code, `${path}.points`, "expected at least one hint");
   return { policy, points, ...options };
+}
+
+function parseVisitors(value: unknown, path: string) {
+  const visitors = exact(value, ["maximum"], [], path, code);
+  const maximum = positive(visitors.maximum, `${path}.maximum`);
+  if (maximum > PRIVATE_GAME_VISITORS_CEILING)
+    fail(code, `${path}.maximum`, `expected at most ${PRIVATE_GAME_VISITORS_CEILING} visitors`);
+  return { maximum };
 }
 
 export function parseGame(
@@ -170,7 +181,13 @@ export function parseGame(
       },
     };
   }
-  const game = exact(value, [], ["points", "win", "maximumScore", "ranks", "hints"], path, code);
+  const game = exact(
+    value,
+    [],
+    ["points", "win", "maximumScore", "ranks", "hints", "visitors"],
+    path,
+    code,
+  );
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -263,5 +280,8 @@ export function parseGame(
     ...(maximumScore !== undefined && { maximumScore }),
     ...(ranks && { ranks }),
     ...(Object.hasOwn(game, "win") && { win: win(game.win, `${path}.win`) }),
+    ...(Object.hasOwn(game, "visitors") && {
+      visitors: parseVisitors(game.visitors, `${path}.visitors`),
+    }),
   };
 }
