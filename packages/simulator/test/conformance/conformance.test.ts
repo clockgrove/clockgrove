@@ -41,6 +41,7 @@ const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   reference: ["food-decay-and-conservation", "memory-answers", "porch-testimony"],
   playground: ["weathered-rock"],
   "mirror-room": ["mirror-room-surviving-testimony", "mirror-room-traces"],
+  tallowmere: ["tallowmere-hub"],
 };
 const everyScenario = process.env.CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO === "1";
 

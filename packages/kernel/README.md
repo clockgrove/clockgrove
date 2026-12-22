@@ -27,7 +27,8 @@ Import from `@clockgrove/kernel` (entry `src/index.ts`). Main entrypoints:
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.
-- [Model-scored salience](docs/salience.md): model-scored episodes.
+- [Commons](docs/commons.md): building, making, votes.
+- [Salience](docs/salience.md): model-scored episodes.
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes.
 - [Compiled skill policies](../../docs/protocols/learning.md) evaluate governed skills without a model call.
 - [Relationship update policy](docs/relationships.md): one-way relationships revised from perception.
