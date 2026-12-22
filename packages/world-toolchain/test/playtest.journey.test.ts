@@ -99,11 +99,11 @@ it("records isolated guest cave runs through the installed CLI and fails when no
       },
     );
   expect((await run("--runs", "2")).stdout).toBe(
-    "Run 1: won, score 1/1, 5 action calls\nRun 2: not won, score 0/1, 0 action calls\n",
+    "Run 1: won, score 1/1, 5 action calls\nRun 2: played without winning, score 0/1, 0 action calls\n",
   );
   await expect(run()).rejects.toMatchObject({
     code: 1,
-    stdout: "Run 1: not won, score 0/1, 0 action calls\n",
+    stdout: "Run 1: played without winning, score 0/1, 0 action calls\n",
   });
   const folder = join(cwd, "playtests");
   const files = await readdir(folder);
