@@ -301,6 +301,7 @@ import {
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
+import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
@@ -411,6 +412,26 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
     world: (scope, context) =>
       withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
         owner.personalDetailsWorld(worldAuthorization(context), scope),
+      ),
+    admit: async (scope, context) =>
+      admitSpaceSpend(
+        await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.personalDetailsAdmission(worldAuthorization(context), scope),
+        ),
+        globalThis.fetch,
+        () => env.USAGE_WEBHOOK_SECRET,
+      ),
+    count: (scope, label) =>
+      waitUntil(
+        Promise.resolve().then(() =>
+          analyticsEngineMetrics(env.METRICS).record({
+            name: "personal_details_unadmitted",
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            label,
+            value: 1,
+          }),
+        ),
       ),
   };
 }

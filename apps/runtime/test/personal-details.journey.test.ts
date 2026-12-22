@@ -11,6 +11,7 @@ import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
+import type { SpendAdmission } from "../src/usage-admission.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { ownerLogIds, worldCommandRpc } from "../src/world-commands.js";
 import { authenticationFixture } from "./auth-fixture.js";
@@ -73,6 +74,7 @@ function runtime(
       personalDetails: {
         world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
         judges: () => true,
+        admit: async () => ({ admitted: true }),
         decider: () => ({ pick }),
         policy: moderationShadowPolicy(
           JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
@@ -449,6 +451,61 @@ describe("personal details at the runtime's doors", () => {
         kinds: ["phone_number"],
       },
     ]);
+  });
+
+  it("a judge call usage admission refuses or cannot reach holds heard text, lets sender-only text go ahead and is counted", async () => {
+    const card = ["4111", "1111", "1111", "1111"].join(" ");
+    const refusals: [string, () => Promise<SpendAdmission>, string][] = [
+      [
+        "budget",
+        async () => ({ admitted: false, cause: "usage_budget_exhausted" }),
+        "usage_budget_exhausted",
+      ],
+      ["unreachable", () => Promise.reject(new Error("hook down")), "usage_admission_unavailable"],
+    ];
+    for (const [, admit, cause] of refusals) {
+      const pick = vi.fn(scripted);
+      const count = vi.fn();
+      const retained: Promise<unknown>[] = [];
+      const door = runtime("observer", {
+        admit,
+        count,
+        pick,
+        retain: (work) => retained.push(work),
+      });
+      expect(await door.say(HELLO)).toEqual({ status: 503, body: UNAVAILABLE });
+      // The exact check needs no model and no admission: it refuses with its own code first.
+      expect(await door.say(`My card is ${card}.`)).toEqual({
+        status: 422,
+        body: {
+          error: "sensitive-text",
+          category: "payment-card",
+          reason:
+            "That looks like a payment card number, so nothing was sent or kept. Leave it out and try again.",
+        },
+      });
+      const title = await door.send("/v1/runtime/conversations/title", {
+        sessionId: "s-1",
+        title: PHONE,
+      });
+      // Past the door to the conversation store, which this runtime has none of.
+      expect(title.body).toEqual({ error: "conversation_unavailable" });
+      await Promise.all(retained);
+      expect(retained).toHaveLength(1);
+      expect(pick).not.toHaveBeenCalled();
+      expect(count.mock.calls).toEqual([
+        [SCOPE, cause],
+        [SCOPE, cause],
+      ]);
+    }
+    // A branch timeline makes no judge call, so admission is not asked.
+    const admit = vi.fn(async (): Promise<SpendAdmission> => ({ admitted: true }));
+    const branch = runtime("observer", {
+      admit,
+      world: async () => ({ names: [], places: [], open: false, branch: true }),
+    });
+    expect((await branch.say(PASSWORD_LINE)).status).toBe(200);
+    expect(admit).not.toHaveBeenCalled();
   });
 
   it("opted-out kinds are never asked, and a branch timeline, known by its stored kind, judges nothing", async () => {

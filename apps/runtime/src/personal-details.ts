@@ -9,6 +9,7 @@ import {
   personalDetailsVerdict,
   type ShadowDecider,
 } from "@clockgrove/application";
+import { USAGE_REFUSAL_CAUSES, type UsageRefusalCause } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import {
   AiSdkDecisionAdapter,
@@ -26,6 +27,7 @@ import { type FeatureConnection, featureAccounting } from "./model-accounting.js
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { RuntimeScope } from "./types.js";
+import type { SpendAdmission } from "./usage-admission.js";
 
 /** The longest heard text waits for the judge; a later answer leaves it unjudged. */
 export const PERSONAL_DETAILS_DEADLINE_MS = 3000;
@@ -52,6 +54,13 @@ export interface PersonalDetailsPort {
    * `world`, which reads its stored kind.
    */
   judges(scope: RuntimeScope): boolean;
+  /**
+   * Usage admission for one judge call, per space (source `personal_details`). Asked only when the
+   * call is about to be made; a refusal, or an admission that throws, leaves the text unjudged.
+   */
+  admit(scope: RuntimeScope, context: TrustedContext): Promise<SpendAdmission>;
+  /** Counts a judge call admission did not let through, by its closed cause. */
+  count?(scope: RuntimeScope, cause: UsageRefusalCause): void;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
   decider(scope: RuntimeScope, context: TrustedContext): ShadowDecider | undefined;
   readonly policy: PersonalDetailsPolicy | undefined;
@@ -116,6 +125,26 @@ function bound(port: PersonalDetailsPort, door: Pick<Door, "scope" | "context">)
 /** Text on a branch timeline: models are off there, so nothing is judged and it goes ahead. */
 const OFF = "off";
 
+/** A refusal's closed cause: a hook's `usage_admission_refused:<reason>` keeps its prefix. */
+function unadmittedCause(cause: string): UsageRefusalCause {
+  const head = cause.split(":")[0];
+  return USAGE_REFUSAL_CAUSES.find((known) => known === head) ?? "usage_admission_unavailable";
+}
+
+/** Whether the judge call may be made; a refusal is counted and leaves the text unjudged. */
+async function admitted(door: Pick<Door, "scope" | "context">, port: PersonalDetailsPort) {
+  const admission = await port
+    .admit(door.scope, door.context)
+    .catch((): SpendAdmission => ({ admitted: false, cause: "usage_admission_unavailable" }));
+  if (admission.admitted) return true;
+  try {
+    port.count?.(door.scope, unadmittedCause(admission.cause));
+  } catch {
+    // A lost count changes nothing.
+  }
+  return false;
+}
+
 async function judged(
   door: Pick<Door, "scope" | "context">,
   judge: NonNullable<ReturnType<typeof bound>>,
@@ -125,6 +154,7 @@ async function judged(
   const judgement = async () => {
     const world = await judge.port.world(door.scope, door.context);
     if (world.branch === true) return OFF;
+    if (!(await admitted(door, judge.port))) return undefined;
     const answer = await judgePersonalDetails({
       text: message,
       world: { names: world.names, places: world.places },
@@ -349,7 +379,7 @@ async function readTicket(
 
 /**
  * The personal-details judge for one caller's text, or undefined without the world gateway's key.
- * It reuses the moderation judge's policy and is not usage-admitted: it guards the world's history.
+ * It reuses the moderation judge's policy; the door asks usage admission before each call.
  */
 export function personalDetailsDecider(
   environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },

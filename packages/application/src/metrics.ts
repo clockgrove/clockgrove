@@ -1,4 +1,8 @@
-import { QUEUE_CHANNELS, type SceneRecoveryReason } from "@clockgrove/contracts";
+import {
+  QUEUE_CHANNELS,
+  type SceneRecoveryReason,
+  USAGE_REFUSAL_CAUSES,
+} from "@clockgrove/contracts";
 
 import type { ArtifactIntegrityFailure } from "./artifacts.js";
 import { isTrustedId } from "./authority-decision.js";
@@ -125,6 +129,11 @@ export const RUNTIME_METRIC_LABELS = {
   ],
   /** Inbound judgements by injection answer: a world's injection rate is `detected` over all. */
   moderation_injections: ["detected", "clear", "unanswered"],
+  /**
+   * Personal-details judge calls (issue 1889) that usage admission refused or could not answer,
+   * by cause: the text went unjudged. Opaque tenant and world IDs only.
+   */
+  personal_details_unadmitted: USAGE_REFUSAL_CAUSES,
 } as const;
 
 export type RuntimeMetricName = keyof typeof RUNTIME_METRIC_LABELS;
