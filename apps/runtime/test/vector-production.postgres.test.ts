@@ -652,6 +652,44 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(await page(cursor)).toBeUndefined();
         expect(pages).toEqual(["episode-x", "memory-x-branch"]);
       });
+      // Both principals use persona-a on the live timeline. Only principal-a discovers the dish.
+      await sql(`
+        INSERT INTO clockgrove_birth.pack_artifact_resources
+          (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
+        SELECT 'tenant-a','pack','1','policies','visitor',1,'policies/visitor.json',encode(sha256(content),'hex'),content
+        FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[
+          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"}
+        ]}','UTF8') AS content) policy;
+        INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+          VALUES ('tenant-a','session-m3','principal-a','persona-a');
+        INSERT INTO clockgrove.conversation_sessions
+          (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+          VALUES ('tenant-a','session-m3','world-a','timeline-a','partition-a','space-a','actor-x','cognitive');
+      `);
+      const exact = (authorization: ConversationParticipant, session: string, token: string) =>
+        withClientTransaction(client, { authorization }, async () => {
+          const result = await client.query(
+            `SELECT hit->>'source_id' AS id FROM jsonb_array_elements(
+              clockgrove.turn_exact_candidates('tenant-a',$1,ARRAY[$2::text],'[]')) hit`,
+            [session, token],
+          );
+          return result.rows;
+        });
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      await sql(`
+        INSERT INTO clockgrove.events (
+          event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
+          partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+          principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+        VALUES ('dish-discovery','tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',
+          3,3,'visitor.sense',2,2,'command-a','correlation-a','principal-a','operator_evidence','dish-hash',
+          '{"personaId":"persona-a","worldMembershipId":"world-membership-a"}','{}',
+          '{"kind":"discovered","personaId":"persona-a","objectId":"snack-dish"}',
+          convert_to('{"schemaVersion":2}','UTF8'));
+      `);
+      expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
+      expect(await exact(reader, "session-m2", "Platter")).toEqual([]);
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([{ id: "belief-x" }]);
       await recordWave6Observation("embeddingRebuild", {
         file: "apps/runtime/test/vector-production.postgres.test.ts",
         fullName:

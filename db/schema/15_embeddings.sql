@@ -292,8 +292,9 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
    SELECT entity->>'id' FROM visitor
     CROSS JOIN LATERAL jsonb_array_elements(
      coalesce(policy->'entities','[]'::jsonb) || coalesce(policy->'spaces','[]'::jsonb)) entity
-   WHERE NOT entity ? 'group' AND entity->>'name'=ANY(tokens)
-    AND (NOT entity ? 'discoverBy' OR EXISTS (
+   WHERE entity->>'name'=ANY(tokens)
+    AND ((NOT entity ? 'discoverBy' AND NOT entity ? 'group')
+     OR (entity ? 'discoverBy' AND EXISTS (
      SELECT 1 FROM session s
      JOIN clockgrove.conversation_participants p ON p.tenant_id=t AND p.session_id=sid
       AND p.principal_id=clockgrove.runtime_principal_id()
@@ -308,7 +309,7 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
       AND e.payload=jsonb_build_object('kind','discovered','personaId',p.persona_id,'objectId',entity->>'id')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
         e.attribution->>'worldMembershipId',p.persona_id)
-    ))
+    )))
   ) AS ids
  ), hits AS (
   SELECT i.*,policy.rule_id
