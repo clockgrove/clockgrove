@@ -257,11 +257,16 @@ Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
 Cosine distance ranks disclosed memories and published chunks before each 20-row cap.
 Lexical score breaks ties, then available lexical relationship rank, then identity.
 Spare slots record exclusions. Offline word counts preserve lexical order.
-Talk bypasses models for disclosed memories matching exact entity IDs or labels.
-Misses use embeddings. Missing projections retain lexical order.
+Talk skips models for disclosed memories matching perceived entity IDs or exact labels.
+References omitted from perception can trigger withholding but cannot select memories.
+Names with `discoverBy` require this participant's authorized discovery, even in groups.
+Other grouped names never match. Misses check usage budgets before embedding.
+Missing projections retain lexical order.
 On overflow, `memory.selection` picks one individually fitting disclosed memory
 (256 UTF-16 units per option, 32 KiB request cap). Each model gets one third of
-the search deadline. The `memory_selection` marker labels the call ID, recording
+the search deadline. Settlement records the call ID on the fiber and saves the choice
+privately until claim or termination. Recovery rechecks identity, revision, scope,
+disclosure and fit without calling models. The `memory_selection` marker labels the call ID, recording
 `selection_recorded` and `not_selected` exclusions for replay without models.
 Absent routes, exhausted budgets, invalid choices and failures restore lexical
 ranking with `vector_unavailable`.

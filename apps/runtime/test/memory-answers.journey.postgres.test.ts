@@ -140,7 +140,9 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
     food ? "beacon.master" : "visitor-8",
     WITNESS,
     food ? "_lamp" : "lamp",
-    ...Array.from({ length: 54 }, (_, i) => `witness-number-${1000 + i}`),
+    ...Array.from({ length: 54 }, (_, i) =>
+      food && i === 0 ? "beacon.larder" : `witness-number-${1000 + i}`,
+    ),
   ];
   // As in the readable projection journey, install the historical event and
   // its cognitive evidence together. New offers are closed-world refusals.
@@ -199,7 +201,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       if (path.endsWith("/decision-model") && recorded !== undefined) {
         decisions++;
         return Response.json({
-          answers: { q: { type: "choice", choice } },
+          answers: { q: choice === "refuse" ? { type: "refusal" } : { type: "choice", choice } },
           usage: { inputTokens: 20, outputTokens: 2 },
         });
       }
@@ -257,8 +259,35 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         recorded = 0;
         const question = "Do you remember when I gave you something to eat?";
         expect(await recall(question, "episode-a", 0)).toBeUndefined();
-        // The object is in the public offer only. A perfect vector and a lexical hit
-        // must both apply its exclusion before admission.
+        const spentBudget = async () => {
+          await owner.sql(`INSERT INTO clockgrove.usage_budgets
+          (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+          SELECT tenant_id,world_id,timeline_id,space_id,'player','model_call','calls','total',0,principal_id
+          FROM clockgrove.conversation_sessions JOIN clockgrove.conversation_participants USING (tenant_id,session_id)
+          WHERE actor_id='beacon.pilot' LIMIT 1
+          ON CONFLICT (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period) DO UPDATE SET max_quantity=0`);
+          const refusedSession = await open(WITNESS);
+          const before = [gatewayCalls, decisions];
+          await ask(refusedSession, "spent-budget", question);
+          expect([gatewayCalls, decisions]).toEqual(before);
+          // Refusal also blocks the reply, so the prepared run has no committed turn number.
+          const entries: ContextInspection["manifest"]["entries"] = JSON.parse(
+            await owner.sql(`SELECT entries FROM clockgrove.context_manifests
+            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id,run_id)
+            WHERE session_id='${refusedSession}' AND message_id='spent-budget'`),
+          );
+          expect(entries.find((e) => e.sourceId === "vector")?.rule).toBe("vector_unavailable");
+          expect(
+            entries.filter((e) => e.source === "episode" && e.decision === "included"),
+          ).toEqual([]);
+        };
+        await spentBudget();
+        await owner.sql(
+          "UPDATE clockgrove.usage_budgets SET max_quantity=NULL WHERE scope='player' AND category='model_call' AND quantity='calls' AND period='total'",
+        );
+        await seedEpisode(owner, "social.told");
+        // A perfect vector and a lexical hit must both apply disclosure before admission.
+        // Only the public testimony names beacon.lamp, omitted from its participants.
         const sessionId = await open(WITNESS);
         const principal = await owner.sql(
           `SELECT principal_id FROM clockgrove.conversation_participants WHERE session_id='${sessionId}'`,
@@ -284,18 +313,20 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
                 {
                   actorId: WITNESS,
                   retrievalScopes: ["actor"],
-                  withhold: [{ id: "hidden", about: ["beacon.larder"] }],
+                  withhold: [{ id: "hidden", about: ["beacon.larder", "beacon.lamp"] }],
                 },
               ),
             );
             expect(result).toMatchObject({
               candidates: [],
               texts: new Map(),
-              manifestEntries: [{ sourceId: "episode-a", withheldBy: "hidden" }],
+              manifestEntries: [
+                { sourceId: "episode-a", withheldBy: "hidden" },
+                ...(route ? [{ sourceId: "episode-b", withheldBy: "hidden" }] : []),
+              ],
             });
           }
         });
-        await seedEpisode(owner, "social.told");
         expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
         recorded = 1;
         expect(await recall("Who told you about the storm?", "episode-b", 1)).toBe(
@@ -308,6 +339,13 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
         choice = "invented";
         expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        choice = "refuse";
+        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        expect(
+          await owner.sql(
+            `SELECT kind FROM clockgrove.moderation_cases WHERE message_id='recall-${turn}'`,
+          ),
+        ).toBe("provider_block");
         expect(await recall("beacon.larder", "episode-a", 0, 0)).toBeUndefined();
         expect(await recall("_lamp", "episode-a", 0, 0)).toBeUndefined();
         expect(await recall("Larder", "episode-a", 0, 0)).toBeUndefined();
@@ -320,28 +358,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
             JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id)
             WHERE message_id='recall-2' AND resource='memory.selection'`),
         ).toBe("1");
-        await owner.sql(`INSERT INTO clockgrove.usage_budgets
-          (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
-          SELECT tenant_id,world_id,timeline_id,space_id,'player','model_call','calls','total',0,principal_id
-          FROM clockgrove.conversation_sessions JOIN clockgrove.conversation_participants USING (tenant_id,session_id)
-          WHERE actor_id='beacon.pilot' LIMIT 1`);
-        choice = "m0";
-        const refusedSession = await open(WITNESS);
-        const before = [gatewayCalls, decisions];
-        await ask(refusedSession, "spent-budget", question);
-        expect([gatewayCalls, decisions]).toEqual([before[0]! + 1, before[1]!]);
-        // Refusal also blocks the reply, so the prepared run has no committed turn number.
-        const entries: ContextInspection["manifest"]["entries"] = JSON.parse(
-          await owner.sql(`SELECT entries FROM clockgrove.context_manifests
-            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id,run_id)
-            WHERE session_id='${refusedSession}' AND message_id='spent-budget'`),
-        );
-        expect(entries.find((e) => e.sourceId === "memory_selection")?.rule).toBe(
-          "vector_unavailable",
-        );
-        expect(entries.filter((e) => e.source === "episode" && e.decision === "included")).toEqual(
-          [],
-        );
+        await spentBudget();
         return;
       }
 

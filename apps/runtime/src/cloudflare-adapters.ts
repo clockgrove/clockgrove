@@ -3568,6 +3568,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         ? undefined
         : {
             policy: () => this.research()?.policy,
+            providerBlocked: (participant, fiber, policyVersion) =>
+              this.openProviderBlock(participant, fiber, policyVersion),
             admit: (participant, fiber, resource) =>
               this.admit(participant, fiber, "model_call", resource),
           },

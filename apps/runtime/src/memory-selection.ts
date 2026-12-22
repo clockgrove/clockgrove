@@ -19,6 +19,11 @@ import type { AdmissionAnswer } from "./usage-admission.js";
 
 export interface MemorySelectionAdmission {
   policy(): TurnResearchPolicy | undefined;
+  providerBlocked(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    policyVersion: string,
+  ): Promise<void>;
   admit(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -42,7 +47,7 @@ export function memorySelector(
     }),
     choice.name,
   );
-  return async (fiber, callId, query, menu, signal, participant) => {
+  return async (fiber, callId, query, menu, signal, participant, candidates) => {
     const { scope, actorId, principalId, personaId, sessionId } = fiber;
     const policy = admission.policy();
     const key = [scope.tenantId, sessionId, fiber.messageId, fiber.leaseEpoch];
@@ -56,24 +61,38 @@ export function memorySelector(
     await connect((client) =>
       withClientTransaction(client, { authorization }, async () => {
         const result = await client.query(
-          "SELECT clockgrove.reserve_memory_selection($1,$2,$3,$4,$5,$6,$7,$8) AS reserved",
+          "SELECT clockgrove.reserve_memory_selection($1,$2,$3,$4,$5,$6,$7,$8,$9) AS reserved",
           [
             ...key,
             policy?.maxModelSteps ?? null,
             policy?.maxCostMicrousd ?? null,
             alias.maxCostMicrousd,
             policy?.modelStepReserveMicrousd ?? 0,
+            callId,
           ],
         );
         reserved = (result.rows[0] as { reserved: boolean }).reserved;
       }),
     );
     if (!reserved) return undefined;
+    let selected: string | null = null;
     let sent = false;
     let record: DecisionCallRecord | undefined;
     try {
       signal.throwIfAborted();
       if (!(await admission.admit(participant, fiber, alias.alias)).admitted) return undefined;
+      signal.throwIfAborted();
+      let dispatched = false;
+      await connect((client) =>
+        withClientTransaction(client, { authorization }, async () => {
+          const result = await client.query(
+            "SELECT clockgrove.dispatch_memory_selection($1,$2,$3,$4) AS dispatched",
+            key,
+          );
+          dispatched = (result.rows[0] as { dispatched: boolean }).dispatched;
+        }),
+      );
+      if (!dispatched) return undefined;
       signal.throwIfAborted();
       const gateway = engineGateway("memory-selection", {
         aliases: [],
@@ -114,10 +133,19 @@ export function memorySelector(
         signal,
       );
       record = outcome.record;
-      return outcome.status === "completed" ? outcome.value.label : undefined;
+      if (outcome.status === "failed") {
+        if (outcome.code === "refused")
+          await admission.providerBlocked(participant, fiber, alias.policyVersion);
+        return undefined;
+      }
+      const picked = candidates.find((_, index) => outcome.value.label === `m${index}`);
+      if (!picked) return undefined;
+      selected = JSON.stringify(picked);
+      return outcome.value.label;
     } finally {
       const called = record?.providerCalled ?? sent;
       const usage = {
+        selected,
         status: record?.outcome === "completed" ? "succeeded" : "failed",
         calls: called ? 1 : 0,
         inputTokens: called ? (record?.inputTokens ?? null) : 0,

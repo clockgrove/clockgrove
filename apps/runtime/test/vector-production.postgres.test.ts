@@ -410,7 +410,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       );
       expect(await sourceMenu()).toEqual([[requestId, 0, "1"]]);
       const definition = await sql(
-        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb)'::regprocedure)",
+        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb)'::regprocedure)",
       );
       const lookup = definition.match(/SELECT e\.embedding[\s\S]*?e\.version=route_version/)?.[0];
       expect(lookup).toBeDefined();
@@ -675,6 +675,10 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           );
           return result.rows;
         });
+      // The source event's subject can withhold testimony above, but only perceived
+      // participants identify the episode on the exact path.
+      expect(await exact(participant, "session-m1", "cloud")).toEqual([]);
+      expect(await exact(participant, "session-m1", "speaker")).toHaveLength(20);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
       await sql(`
         INSERT INTO clockgrove.events (
@@ -690,6 +694,98 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
       expect(await exact(reader, "session-m2", "Platter")).toEqual([]);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([{ id: "belief-x" }]);
+      const replacement = new PostgreSqlConversationStore(
+        client,
+        artifacts,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        embed,
+      );
+      const beforeRecovery = calls;
+      const selected = JSON.stringify(
+        distant.candidates.find((item) => item.sourceId === "episode-x"),
+      );
+      for (const messageId of ["cancel", "lost", "settled"]) {
+        const request = { scope: sourceScope, sessionId: "session-m3", messageId, text: "repas" };
+        const fiber = (await replacement.acceptTurn(participant, request)).fiber!;
+        const callId = `memory-selection:${messageId}`;
+        const operation = (expression: string, ...args: string[]) =>
+          withClientTransaction(
+            client,
+            { authorization: participant },
+            async () =>
+              (
+                await client.query(`SELECT clockgrove.${expression} AS result`, [
+                  "tenant-a",
+                  request.sessionId,
+                  messageId,
+                  fiber.leaseEpoch,
+                  ...args,
+                ])
+              ).rows[0],
+          );
+        expect(
+          await operation("reserve_memory_selection($1,$2,$3,$4,NULL,NULL,1,0,$5)", callId),
+        ).toEqual({ result: true });
+        expect(
+          (await replacement.admitUsage(participant, fiber, "model_call", "memory.selection"))
+            .decision,
+        ).toBe("admitted");
+        expect(await operation("dispatch_memory_selection($1,$2,$3,$4)")).toEqual({ result: true });
+        const settle = () =>
+          operation(
+            "settle_memory_selection($1,$2,$3,$4,$5::jsonb)",
+            JSON.stringify({
+              status: "succeeded",
+              calls: 1,
+              inputTokens: 7,
+              outputTokens: 1,
+              selected,
+            }),
+          );
+        if (messageId === "settled") await settle();
+        if (messageId !== "cancel") {
+          const claimed = (await replacement.claimTurn(participant, fiber, "new-owner", 1))!;
+          const entries = JSON.parse(
+            await sql(
+              `SELECT entries FROM clockgrove.context_manifests WHERE run_id='${claimed.runId}'`,
+            ),
+          );
+          expect(entries).toContainEqual(
+            expect.objectContaining({
+              sourceId: "memory_selection",
+              label: callId,
+              rule: messageId === "settled" ? "selection_recorded" : "vector_unavailable",
+            }),
+          );
+          if (messageId === "settled")
+            expect(entries).toContainEqual(
+              expect.objectContaining({ sourceId: "episode-x", decision: "included" }),
+            );
+        }
+        await replacement.cancelTurn(participant, request);
+        // A late result cannot replace the lost dispatch or charge it a second time.
+        await settle();
+        expect(
+          await sql(
+            "SELECT count(*) FROM clockgrove.usage_reservations WHERE session_id='session-m3'",
+          ),
+        ).toBe("0");
+      }
+      expect(calls).toBe(beforeRecovery);
+      expect(
+        JSON.parse(
+          await sql(`SELECT jsonb_agg(jsonb_build_array(status,quantities->'calls',quantities->'inputTokens') ORDER BY status)
+        FROM clockgrove.usage_events WHERE session_id='session-m3' AND resource='memory.selection'`),
+        ),
+      ).toEqual([
+        ["succeeded", 1, 7],
+        ["unsettled", 1, null],
+        ["unsettled", 1, null],
+      ]);
       await recordWave6Observation("embeddingRebuild", {
         file: "apps/runtime/test/vector-production.postgres.test.ts",
         fullName:

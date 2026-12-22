@@ -44,9 +44,10 @@ write each when its source row commits. No role may insert, update or delete one
 | `delivery` | `deliveries` (1) |
 | `offer_shown`, `offer_chosen` | `offers` (1); no budget counts them |
 
-Runs count provider attempts including retries. Recommits add no calls.
-Shadows and memory selection count dispatches and reported tokens, otherwise zeros.
-An interrupted shadow reports `null` quantities.
+Runs count each provider attempt, including retries, once across recommits.
+Shadows and memory selection count dispatches and reported tokens, zero before dispatch.
+Interrupted shadows report `null` quantities. Interrupted selectors settle once with one
+call and unknown tokens after dispatch.
 
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
 of `outputTokens`. Never add a part to its total. A `null` quantity is unknown: never sum it as zero.
@@ -176,11 +177,11 @@ A space holds at most 24 budgets, one per combination. Setting one needs `runtim
 the query's grant and ceiling; it is audited as `usage-budget`. Counting starts when the scope and
 period are first budgeted and continues while off.
 
-Admission locks the world, checks the category's budgets and reserves one call per session,
-category and source. The usage event's commit adds real quantities and frees that source's
-reservation. An uncaptured reservation lapses after 300 s. A `calls` budget counts held
-reservations, so concurrent calls never pass it. A token budget admits while below its limit, so the
-admitted call may pass it. A budget whose tally met an unknown quantity refuses until set again.
+Admission locks the world, checks category budgets and reserves one call per session,
+category and source. Committing usage adds actual quantities and releases the reservation.
+Uncaptured reservations expire after 300 s. A `calls` budget counts held reservations,
+preventing concurrent overruns. Token budgets admit below the limit, which the admitted
+call may exceed. Unknown quantities block their budget until reset.
 
 ### Admission hook
 

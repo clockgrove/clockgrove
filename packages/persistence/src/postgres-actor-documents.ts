@@ -50,6 +50,10 @@ import {
 
 type Row = Record<string, unknown>;
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
+interface MemoryRecallState {
+  readonly available: boolean;
+  readonly selection: { readonly callId: string; readonly selected: string | null } | null;
+}
 
 export type MemorySelector = (
   request: TurnFiber,
@@ -58,6 +62,7 @@ export type MemorySelector = (
   menu: readonly string[],
   signal: AbortSignal,
   participant: ConversationParticipant,
+  candidates: readonly MemoryCandidate[],
 ) => Promise<string | undefined>;
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
@@ -681,10 +686,24 @@ export class PostgreSqlActorDocuments {
       const access = await this.memoryAccess(tenantId, sessionId);
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
-      const exact = turn
-        ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
-        : [];
-      let vectorUnavailable = !!turn && !this.embedQuery && !exact.length;
+      // A selector can settle before the run and its manifest have been committed.
+      const state = turn
+        ? (
+            (
+              await this.client.query(
+                "SELECT clockgrove.memory_recall_state($1,$2,$3,$4) AS state",
+                [tenantId, sessionId, turn.request.messageId, turn.request.leaseEpoch],
+              )
+            ).rows[0] as { state: MemoryRecallState }
+          ).state
+        : undefined;
+      const selection = state?.selection;
+      const exact =
+        turn && !selection
+          ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
+          : [];
+      let vectorUnavailable =
+        !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);
       // Reserve a third of the statement deadline for the SQL reads and lexical recovery.
       const modelSignal = () =>
         AbortSignal.any([
@@ -692,7 +711,7 @@ export class PostgreSqlActorDocuments {
           AbortSignal.timeout(Math.floor(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs / 3)),
         ]);
       let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
-      if (!exact.length && this.embedQuery !== undefined) {
+      if (!exact.length && !vectorUnavailable && this.embedQuery !== undefined) {
         try {
           embedding = await this.embedQuery(
             query,
@@ -777,9 +796,34 @@ export class PostgreSqlActorDocuments {
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       };
+      // Recheck current authorization, disclosure, revision and hash. The old menu
+      // position may now belong to a different memory.
+      if (selection?.selected) {
+        const saved: MemoryCandidate = JSON.parse(selection.selected);
+        if (saved.scope && scopes.includes(saved.scope)) {
+          await bound();
+          const result = await this.client.query(
+            "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,NULL,NULL,NULL,$5::jsonb,$6::jsonb) AS candidates",
+            [
+              tenantId,
+              sessionId,
+              saved.scope,
+              query,
+              JSON.stringify(disclosure?.withhold ?? []),
+              selection.selected,
+            ],
+          );
+          const [current] = (result.rows[0] as Row).candidates as Row[];
+          const item = current && candidate(current);
+          if (current && item && item.withheldBy === undefined && admit([item]).length) {
+            rows = [{ ...current, semantic: saved.semantic }];
+            vectorUnavailable = false;
+          }
+        }
+      }
       let manifestEntries = (rows ?? (await ranked())).map(candidate);
       const disclosed = () => manifestEntries.filter((item) => item.withheldBy === undefined);
-      let selectionCallId: string | undefined;
+      let selectionCallId = selection?.callId;
       if (
         turn &&
         embedding &&
@@ -803,6 +847,7 @@ export class PostgreSqlActorDocuments {
                 options,
                 modelSignal(),
                 turn.participant,
+                menu,
               );
               picked = menu.find((_, index) => answer === `m${index}`);
             } catch {
