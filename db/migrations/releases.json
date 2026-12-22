@@ -34,5 +34,9 @@
   {
     "baseline": "019f042047322eacc3ad32fae317a2202134c53a1333b6ab43f85b49758d8ef5",
     "upgrade": "8f1c7d3d7c77c890b00ea6749638f83d1cb8d66156aed15a15cf1e1a2ff24bfc"
+  },
+  {
+    "baseline": "341531f5a8025bc526ee252df6dc77f0fe20c77d486f9c6ca0d498b3dd7b28d3",
+    "upgrade": "3e68b7be2f4f317e3089919f74e40b0dd072b826718715efb588f329562daef8"
   }
 ]
