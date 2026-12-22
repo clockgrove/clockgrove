@@ -19,7 +19,7 @@ import {
   validateDistributedProof,
 } from "./qualification-long-run.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
-import { worldPackDirectories } from "./world-packs.mjs";
+import { deployableWorldPackDirectories } from "./world-packs.mjs";
 
 export { RECEIPTS };
 export const MANIFEST_FILE = "wave2-evidence-manifest.json";
@@ -119,7 +119,7 @@ const files = async (root, list) =>
 /** Every committed scenario reference: file digest, bundle hash and each run's final state hash. */
 async function scenarios(root) {
   const found = [];
-  for (const pack of await worldPackDirectories(root)) {
+  for (const pack of await deployableWorldPackDirectories(root)) {
     const directory = path.join("worlds", pack, "goldens");
     const names = await readdir(path.join(root, directory)).catch(() => []);
     for (const name of names
