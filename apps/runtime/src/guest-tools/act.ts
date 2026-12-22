@@ -19,6 +19,7 @@ const action = {
       use: { type: "string", enum: ["strike", "pry", "open", "consume"] },
     }),
     object({ kind: kind("light", "extinguish"), target: text }),
+    object({ kind: kind("refill"), target: text, from: text }),
     object({ kind: kind("listen") }),
     object({ kind: kind("touch") }),
     object({ kind: kind("wait") }),
@@ -64,7 +65,14 @@ function unlistedOperand(
   if (action.kind === "talk" || action.kind === "give" || action.kind === "say") return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
-    if (field === "kind" || field === "use" || field === "exit" || field === "text") continue;
+    if (
+      field === "kind" ||
+      field === "use" ||
+      field === "exit" ||
+      field === "from" ||
+      field === "text"
+    )
+      continue;
     if (!things.has(value)) return value;
   }
   return undefined;

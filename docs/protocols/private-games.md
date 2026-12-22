@@ -13,7 +13,13 @@ Packs without a visitor policy serve only the existing shared routes.
 
 A pack declaring `game.expedition` is played on the same routes too. `move` goes through an exit,
 `pickup` takes the light or the treasure, `light` and `extinguish` tend the carried light,
-named as their `target` (another target is refused `unusable`), `use` with the light as both tool and target refills it at the source, and `wait` spends a turn.
+named as their `target` (another target is refused `unusable`), `refill` with the light as `target`
+and the source's place name as `from` fills it there (offered among `actions` at the source; `use`
+does not refill), and `wait` spends a turn. Every expedition answer carries `lightLeft`: the
+light's `id` and `name`, the `left` and the `capacity`. When the light falls to a third of its
+capacity, rounded up, `sounds` say so once ("The lantern is burning low: 2 of 6 left."), and on the
+turn it burns its last, "The lantern goes out." Taking the treasure while the light is out is
+refused `too-dark`.
 An action that would kill the player is refused `confirm` with the warning as its reason and
 takes no turn. Sending the same action again confirms it; any other action cancels the warning
 first, a refused one (a referee action answered `referee-off` included) or undo too, and the
@@ -316,6 +322,7 @@ Use public handles for objects. All operands are strings.
 | put | objectId, containerId |
 | use | toolId, targetId, use (strike, pry, open or consume) |
 | light, extinguish | target |
+| refill | target (the carried light), from (the source's place name, in an expedition) |
 | listen, touch | none |
 | referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |

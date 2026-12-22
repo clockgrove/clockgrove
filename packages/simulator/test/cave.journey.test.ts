@@ -220,6 +220,9 @@ it("waits out an empty lantern, fills it from the seep and brings the stone home
   const mouth = travel(start, "take lantern", "light", "go mouth");
   expect(start).toMatchObject({ lamp: "cave.hut", oil: 6, basin: 0 });
   expect(mouth).toMatchObject({ oil: 4, basin: 1 });
+  const low = caveTurn(travel(mouth, "go seep"), "wait")!;
+  expect(low.events).toContainEqual({ kind: "low", left: 2 });
+  expect(caveTurn(travel(low.state, "wait"), "wait")?.events).toContainEqual({ kind: "out" });
   const dry = travel(mouth, "go seep", "wait", "wait", "wait");
   expect(dry).toMatchObject({ oil: 0, lit: false, basin: 3 });
   expect(caveTurn(dry, "light")).toBeUndefined();

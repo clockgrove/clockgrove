@@ -101,8 +101,9 @@ export function guestRecap(game: Game, rules: Rules, turns: Map<number, GameAnsw
     const position = index + 1;
     const answer = turns.get(position);
     if (!answer) return { position, ...entry };
-    const { turn, outcome, score, sounds, speech, found, refusal } = playerAnswer(answer);
-    return { position, ...entry, turn, outcome, score, sounds, speech, found, refusal };
+    const { turn, outcome, score, sounds, speech, found, refusal, lightLeft } =
+      playerAnswer(answer);
+    return { position, ...entry, turn, outcome, score, sounds, speech, found, refusal, lightLeft };
   });
   return {
     place: game.scene().place,

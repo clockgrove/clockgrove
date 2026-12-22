@@ -289,6 +289,14 @@ oil units per lit turn, including lighting. Use `extinguish` to conserve oil. At
 `refill` draws from a basin that collects one unit every two turns up to six. You can
 `wait` for oil and always retrace your steps in darkness.
 
+The burning lantern reports `{ kind: "low", left }` when its oil falls to a third of its
+capacity, rounded up (2 of 6), and `{ kind: "out" }` on the turn it burns its last. In the
+structured game every answer carries `lightLeft` (the light's id and name, `left` and
+`capacity`), and `sounds` say "The lantern is burning low: 2 of 6 left." and "The lantern
+goes out." Refill with `{ kind: "refill", target: <light id>, from: "seep" }`, offered
+at the seep while the basin can top up the lantern; `use` no longer refills. A `pickup` of the
+treasure while the lantern is out is refused `too-dark` and says so.
+
 Show the visitor the goal, state, available commands and pending prompt from `view()`.
 Display the events returned by `act(command)` in order, including both bad air warnings.
 Leave with `go ledge` after the second warning or the next turn will be fatal.
