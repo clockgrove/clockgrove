@@ -136,7 +136,7 @@ it("lets guests with no account play beside each other in a shared world that al
     mainFields: ["browser", "module", "main"],
     external: ["cloudflare:*"],
     banner: {
-      js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+      js: "import { createRequire } from 'node:module'; const require = createRequire('/world-entry.js');",
     },
   }).then(() => outfile);
   const [open, closed, plain] = await Promise.all([
