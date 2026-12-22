@@ -106,6 +106,13 @@ export const connectionSchemas = {
           text: text.max(512),
         })
         .optional(),
+      media: z
+        .strictObject({
+          kind: z.enum(["recording", "photograph", "film"]),
+          text: text.max(4000),
+          assetId: opaqueId.optional(),
+        })
+        .optional(),
     }),
     z.strictObject({ ...perception, detailLevel: z.literal("reduced") }),
   ]),

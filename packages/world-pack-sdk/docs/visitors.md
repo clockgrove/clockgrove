@@ -171,6 +171,31 @@ uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 
+## Found media
+
+An entity can hold a found recording, photograph or film in an optional `media`
+record. A recording is `{"kind":"recording","transcript":...}`; a photograph or
+film is `{"kind":"photograph","description":...}` or `{"kind":"film",...}` with a
+`description`. A recording refuses `description` and a picture or film refuses
+`transcript`. The text is written in the pack, nonempty and at most 4000 UTF-16
+units, so a short caption and the text fit one 4096-unit perception description.
+
+Optional `assetId` names the author's file. The engine holds no media files: it
+checks only that the id has identity form and does not require it in `assets`.
+Optional `playerId` names another entity that must be in reach and working to
+play the media. Optional `"needsLight": true` requires light to view it. Other
+fields and invalid values fail with `INVALID_POLICY`; a malformed asset id fails
+with `INVALID_IDENTITY`.
+
+A visitor plays, views or watches the media with the `visitor.play` command (see
+`docs/protocols/visitor-anchors.md`), and its text reaches the perception feed.
+With no asset id, a client may make the media live from the text, the object's
+current state and the world's reference media; with one, it plays the author's file.
+
+```json
+{"id":"cave.cassette","name":"cassette","article":"a","description":"A cassette with a cracked case.","media":{"kind":"recording","transcript":"Day nine. The river took the lower passage.","assetId":"cave.cassette-tape","playerId":"cave.walkman"}}
+```
+
 ## Event descriptions
 
 Optional `eventPhrasing` lists records with a unique event `type` and plain English `text`.

@@ -3,12 +3,14 @@ import { type Outcome, usage } from "./envelope.js";
 export type Options = Readonly<Record<string, string>>;
 
 /**
- * Every option takes exactly one value and is required. The leading positional arguments are read
+ * Every option takes exactly one value. Those in `options` are required; those in `optional` may be
+ * left out. The leading positional arguments are read
  * first and handed to `run` in the options, under their names (for example `<name>`).
  */
 export interface CommandSpec {
   readonly positionals?: readonly string[];
   readonly options: readonly string[];
+  readonly optional?: readonly string[];
   run(options: Options): Promise<Outcome>;
 }
 
@@ -43,7 +45,8 @@ export function parseArguments(argv: readonly string[], commands: CommandTable):
   rest.splice(0, positionals.length);
   for (let index = 0; index < rest.length; index += 2) {
     const name = rest[index] ?? "";
-    if (!spec.options.includes(name)) return refuse("UNKNOWN_OPTION", name, "unknown option");
+    if (!spec.options.includes(name) && !spec.optional?.includes(name))
+      return refuse("UNKNOWN_OPTION", name, "unknown option");
     if (Object.hasOwn(options, name)) return refuse("DUPLICATE_OPTION", name, "duplicate option");
     const value = rest[index + 1];
     if (value === undefined || value.startsWith("--"))

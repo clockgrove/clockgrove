@@ -2091,6 +2091,31 @@
                 "text"
               ],
               "additionalProperties": false
+            },
+            "media": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "recording",
+                    "photograph",
+                    "film"
+                  ]
+                },
+                "text": {
+                  "maxLength": 4000,
+                  "$ref": "#/$defs/__schema6"
+                },
+                "assetId": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

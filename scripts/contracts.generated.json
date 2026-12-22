@@ -90,7 +90,7 @@
 
     "scene-arrival.ts": "91247fceab25e548f1deafd98edbae90e91415671056ea8ea42b97a1ab0d64de",
 
-    "scene-connection.ts": "8975819d4cd2f3ca4e20fa87855a609390f626df92e4dd9bb35ef3755afe6256",
+    "scene-connection.ts": "182062adb605b2f8987b0305a0c71c866f33c154749c423c6686b98a47d2f56c",
 
     "scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -100,7 +100,7 @@
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "30f75da890287ffc64c7bb21ce4041dfea29bfb76f80a1bebd155f6c1a1fbc86",
+    "scene-wire.generated.ts": "415935f3ef55221fca433e8ebede63404379bda6c94342d9a5c075cf22e82661",
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
@@ -128,10 +128,10 @@
   },
 
   "sceneSpecification": {
-    "document": "7e569eadd9f0623d9b7ded7c9da66dede8aaa7a684bb9e708e0e324c927bf883",
+    "document": "03fdefca23b02e411b5766f1370fc001b197173f73f9b4d8041dc18b312adee5",
 
     "sources": {
-      "packages/contracts/schema/scene-connection.mjs": "494e73be8becd79d7c72f9f70c3bd97574cb21283c85838c88d65c3ff0717fa3",
+      "packages/contracts/schema/scene-connection.mjs": "3245579fc650dc4d89b7788cb3f9ec1079addc7f7c6e8c5f50aeff57389bfc9f",
 
       "packages/contracts/schema/scene-arrival.mjs": "b0923b043ca3271960ebc842eac28b0bb10aa29a123555c5f6ee7f9f757b0efa",
 
@@ -143,7 +143,7 @@
 
       "packages/contracts/src/scene-protocol.ts": "5048ade606e95313a2316d571a8229a90fc9dc8432d3d512fcb67ca2e041c015",
 
-      "packages/contracts/src/scene-connection.ts": "8975819d4cd2f3ca4e20fa87855a609390f626df92e4dd9bb35ef3755afe6256",
+      "packages/contracts/src/scene-connection.ts": "182062adb605b2f8987b0305a0c71c866f33c154749c423c6686b98a47d2f56c",
 
       "packages/contracts/src/scene-interactions.ts": "1ba4a549fa6905cdfdac48681253b26cef424932ff1adfe60f83fe232df5e1a3",
 
@@ -165,5 +165,5 @@
     }
   },
 
-  "successorVocabulary": "741511640c420c320a1ef0049b9feea7b4f53e48b21a0992b2247a392fccf451"
+  "successorVocabulary": "b229bc987d16c2b61658621fc5dba38f614ddc2a7de95bddf7831ca7947fd465"
 }

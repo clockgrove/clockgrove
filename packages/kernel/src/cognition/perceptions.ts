@@ -240,6 +240,10 @@ export interface UseSource {
   readonly commandId: string;
   readonly targetId: string;
   readonly spaceId: string;
+  /** Defaults to "visitor.use". */
+  readonly type?: "visitor.use" | "visitor.media";
+  /** Defaults to "sound". */
+  readonly modality?: "sound" | "sight";
 }
 
 /**
@@ -266,9 +270,9 @@ export function perceiveWorldEvent(
           recipientId: undefined,
           event: {
             version: PERCEPTION_EVENT_VERSION,
-            type: "visitor.use",
+            type: source.type ?? "visitor.use",
             eventId: source.eventId,
-            modality: "sound",
+            modality: source.modality ?? "sound",
             sourceRevision: state.revision,
             spaceId: source.spaceId,
             actorId: null,
