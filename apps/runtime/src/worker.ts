@@ -122,6 +122,7 @@ import {
   decodeUsageBudgetRequest,
   decodeUsageQueryRequest,
   decodeUsageWebhookRequest,
+  decodeWorldDayFeedRequest,
   decodeWorldDirectoryRequest,
   decodeWorldModeRequest,
   decodeWorldOfferRequest,
@@ -131,6 +132,7 @@ import {
   encodeAuthoringWorkflowView,
   encodeFlashback,
   encodeWorldAwaySummary,
+  encodeWorldDayFeed,
   encodeWorldStatus,
   type Flashback,
   type FlashbackMarks,
@@ -179,6 +181,7 @@ import {
   type UsageWebhookRequest,
   type VoiceMode,
   type WorldAwaySummary,
+  type WorldDayFeed,
   type WorldDirectory,
   type WorldModeRequest,
   type WorldModeState,
@@ -285,7 +288,7 @@ import {
   type ModelRerun,
   type RerunBudget,
 } from "./model-rerun.js";
-import { EntitySelectionUnavailableError } from "./observation.js";
+import { DayFeedRefusedError, EntitySelectionUnavailableError } from "./observation.js";
 import {
   AUTHORIZATION_REFUSED_RESULT,
   type NoOpRequestMetadata,
@@ -397,6 +400,7 @@ export interface RuntimeOwnerBindings {
     ecology?(scope: BrowserScope, context: TrustedContext): Promise<EcologyObservation>;
     /** The canonical clock and recent material feed, under the scene's authority. */
     status?(scope: BrowserScope, context: TrustedContext): Promise<WorldStatus>;
+    dayFeed?(scope: BrowserScope, day: bigint, context: TrustedContext): Promise<WorldDayFeed>;
     summary?(
       scope: BrowserScope,
       context: TrustedContext,
@@ -1014,6 +1018,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/world-status")
       return this.answer("scene_observation_answered", (note) =>
         this.observeScene(request, note, "status"),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/world-day-feed")
+      return this.answer("scene_observation_answered", (note) =>
+        this.observeScene(request, note, "day-feed"),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/away-summary")
       return this.answer("scene_observation_answered", (note) =>
@@ -2148,6 +2156,7 @@ export class RuntimeWorker {
       | "scene"
       | "entity"
       | "status"
+      | "day-feed"
       | "ecology"
       | "relationships"
       | "summary"
@@ -2157,6 +2166,7 @@ export class RuntimeWorker {
       const identified = await this.authenticator.identify(request.clone());
       const value: unknown = await request.json();
       const selected = kind === "entity" ? decodeEntitySelectionRequest(value) : undefined;
+      let day: bigint | undefined;
       let readThroughEventId: import("@clockgrove/contracts").EventId | undefined;
       let afterEventId: import("@clockgrove/contracts").EventId | undefined;
       let observationValue = value;
@@ -2180,6 +2190,11 @@ export class RuntimeWorker {
         const { readThroughEventId: receipt, ...rest } = observationValue;
         readThroughEventId = decodeOpaqueId(receipt, "EventId", "summary.readThroughEventId");
         observationValue = rest;
+      }
+      if (kind === "day-feed") {
+        const { day: requested, version: _version, ...rest } = decodeWorldDayFeedRequest(value);
+        day = BigInt(requested);
+        observationValue = { version: 1, ...rest };
       }
       const scope = selected ?? decodeObservationRequest(observationValue);
       const metadata = readMetadata(identified.correlationHeader);
@@ -2206,7 +2221,9 @@ export class RuntimeWorker {
                 ? await reader.ecology?.(scope, context)
                 : kind === "status"
                   ? await reader.status?.(scope, context).then(encodeWorldStatus)
-                  : await reader.observe(scope, context);
+                  : kind === "day-feed" && day !== undefined
+                    ? await reader.dayFeed?.(scope, day, context).then(encodeWorldDayFeed)
+                    : await reader.observe(scope, context);
       if (scene === undefined) return refusal(note, "inspector_unavailable", 503);
       note.outcome = "read";
       return jsonResponse(scene);
@@ -2803,6 +2820,10 @@ export class RuntimeWorker {
     }
     if (error instanceof ContractDecodeError || error instanceof SyntaxError)
       return refusal(note, "invalid_inspection_request", 400);
+    if (error instanceof DayFeedRefusedError) {
+      note.outcome = "refused";
+      return jsonResponse({ error: error.code }, 409);
+    }
     if (error instanceof EntitySelectionUnavailableError) {
       note.outcome = "refused";
       return jsonResponse({ error: "selection_unavailable" }, 409);

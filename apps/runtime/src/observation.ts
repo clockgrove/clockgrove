@@ -8,6 +8,7 @@ import {
   JournalReadIntegrityError,
   JournalRouteNotFoundError,
   joinPartitionCognition,
+  type PartitionScope,
   PartitionStateIntegrityError,
   type RuntimeAuthorizationContext,
   type StoredEvent,
@@ -44,8 +45,10 @@ import {
   type SelectionPlant,
   type SelectionWellbeing,
   type WorldAwaySummary,
+  type WorldDayFeed,
   type WorldDirectory,
   type WorldFeedCategory,
+  type WorldFeedItem,
   type WorldStatus,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -603,6 +606,96 @@ export class PostgreSqlWorldStatusReader {
   ) {}
 
   async read(scope: BrowserScope, context: TrustedExecutionContext): Promise<WorldStatus> {
+    const { stored, clock, time, dayLength, feed } = await this.rankedFeed(
+      scope,
+      context,
+      (history, authorization, partition, stored, _dayLength, shown) =>
+        history.readTypes(
+          authorization,
+          partition,
+          stored.coveredHeadSequence + 1n,
+          WORLD_FEED_EVENT_TYPES,
+          100,
+          shown,
+        ),
+    );
+    // The developer's mode of the space (0085), shown to every observer when it is not active.
+    const mode = await worldMode(this.client, scope);
+    return {
+      version: 1,
+      privacyClass: "public_scene",
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+      spaceId: scope.spaceId,
+      revision: stored.revision.toString(),
+      clock: {
+        simulationTime: time.toString(),
+        runState: clock.running ? "running" : "paused",
+        speed: clock.simulationMillisecondsPerWallMillisecond,
+        dayLengthMs: dayLength === undefined ? null : dayLength.toString(),
+        day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),
+        timeOfDayMs: dayLength === undefined ? null : (time % dayLength).toString(),
+      },
+      feed,
+      ...(mode.mode === "active" ? {} : { mode }),
+    };
+  }
+
+  /**
+   * One past or current in-world day's material feed, ranked as the live status ranks it. A world
+   * without a day length, or a day not yet reached, is refused rather than answered empty.
+   */
+  async readDay(
+    scope: BrowserScope,
+    day: bigint,
+    context: TrustedExecutionContext,
+  ): Promise<WorldDayFeed> {
+    const { stored, dayLength, feed } = await this.rankedFeed(
+      scope,
+      context,
+      (history, authorization, partition, stored, dayLength, shown, time) => {
+        if (dayLength === undefined) throw new DayFeedRefusedError("no_day_length");
+        if (day > time / dayLength + 1n) throw new DayFeedRefusedError("day_not_reached");
+        return history.readWindow(
+          authorization,
+          partition,
+          stored.coveredHeadSequence,
+          (day - 1n) * dayLength,
+          day * dayLength,
+          WORLD_FEED_EVENT_TYPES,
+          100,
+          shown,
+        );
+      },
+    );
+    return {
+      version: 1,
+      privacyClass: "public_scene",
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+      spaceId: scope.spaceId,
+      revision: stored.revision.toString(),
+      day: day.toString(),
+      dayLengthMs: (dayLength as bigint).toString(),
+      feed,
+    };
+  }
+
+  private async rankedFeed(
+    scope: BrowserScope,
+    context: TrustedExecutionContext,
+    fetch: (
+      history: PostgreSqlObjectHistoryReader,
+      authorization: RuntimeAuthorizationContext,
+      partition: PartitionScope,
+      stored: HydratedWorldOwner,
+      dayLength: bigint | undefined,
+      shown: (event: StoredEvent) => boolean,
+      time: bigint,
+    ) => Promise<readonly StoredEvent[]>,
+  ) {
     const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
     const { stored, authorization } = await new PostgreSqlLivingSceneReader(
       owner.reader,
@@ -640,13 +733,14 @@ export class PostgreSqlWorldStatusReader {
       );
     };
     const cut = await this.branches?.readHistoryCut(authorization, scope);
-    const recent = await new PostgreSqlObjectHistoryReader(this.client, cut).readTypes(
+    const recent = await fetch(
+      new PostgreSqlObjectHistoryReader(this.client, cut),
       authorization,
       { tenantId: scope.tenantId, timelineId: scope.timelineId, partitionId: stored.partitionId },
-      stored.coveredHeadSequence + 1n,
-      WORLD_FEED_EVENT_TYPES,
-      100,
+      stored,
+      dayLength,
       shown,
+      time,
     );
     const materiality = installedMaterialityPolicy(
       (await this.reader.installedResources(authorization, scope, "policies")).resources,
@@ -684,35 +778,23 @@ export class PostgreSqlWorldStatusReader {
       }),
       materiality,
     );
-    // The developer's mode of the space (0085), shown to every observer when it is not active.
-    const mode = await worldMode(this.client, scope);
-    return {
-      version: 1,
-      privacyClass: "public_scene",
-      tenantId: scope.tenantId,
-      worldId: scope.worldId,
-      timelineId: scope.timelineId,
-      spaceId: scope.spaceId,
-      revision: stored.revision.toString(),
-      clock: {
-        simulationTime: time.toString(),
-        runState: clock.running ? "running" : "paused",
-        speed: clock.simulationMillisecondsPerWallMillisecond,
-        dayLengthMs: dayLength === undefined ? null : dayLength.toString(),
-        day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),
-        timeOfDayMs: dayLength === undefined ? null : (time % dayLength).toString(),
-      },
-      feed: ranked.map((item) => ({
-        id: item.id,
-        simTimeMs: item.simTimeMs as WorldStatus["feed"][number]["simTimeMs"],
-        kind: "material",
-        text: [...new Set(item.texts)].join(" "),
-        sourceEventIds: item.sourceEventIds,
-        category: item.category,
-        objectId: item.objectId,
-      })),
-      ...(mode.mode === "active" ? {} : { mode }),
-    };
+    const feed: WorldFeedItem[] = ranked.map((item) => ({
+      id: item.id,
+      simTimeMs: item.simTimeMs as WorldFeedItem["simTimeMs"],
+      kind: "material",
+      text: [...new Set(item.texts)].join(" "),
+      sourceEventIds: item.sourceEventIds,
+      category: item.category,
+      objectId: item.objectId,
+    }));
+    return { stored, clock, time, dayLength, feed };
+  }
+}
+
+/** A day feed the world cannot answer: no day length in its pack, or a day not yet reached. */
+export class DayFeedRefusedError extends Error {
+  constructor(readonly code: "day_not_reached" | "no_day_length") {
+    super(code);
   }
 }
 
