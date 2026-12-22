@@ -24,6 +24,11 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/winnability-scale.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack winnability finishes a nine-room looping world, finds a one-way trap with its route and refuses a world past its position limit"
+  },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
