@@ -3,8 +3,10 @@
  *
  * Vocabulary: the pack's visitor policy entities and spaces ({id, name}; the policy is the one
  * whose resource has the visitor policy type), every {id, name} object in any `people` array of
- * any player's answers (a private look's own "you" entry gives no name), and every player's own
- * ids: its personaId and every string under a `guestId` or `personaId` key in its answers.
+ * any player's answers (a private look's own "you" entry gives no name), every joined guest's
+ * personaId with its public name ("Guest <6 hex>", as the runtime names it) whether or not a
+ * look listed it, and every player's own ids: its personaId and every string under a `guestId`
+ * or `personaId` key in its answers.
  * Perceivable on a call: the id of every object with a string `id` anywhere in that answer,
  * every string under a `to`, `placeId` or `personId` key (so a visitor a perception names keeps
  * its name perceivable after it left the look), the player's own ids, the actor (first
@@ -40,6 +42,8 @@ const narrativeKeys = new Set([
 ]);
 // Keys under which an answer names the player itself.
 const selfKeys = new Set(["guestId", "personaId"]);
+// GUEST_PERSONA and publicVisitor in apps/runtime/src/world-commands.ts.
+const guestPersona = /^persona-guest-([0-9a-f]{6})/u;
 const speech =
   /^(You said|You whispered to [^:]*|You emoted|\S+ said|\S+ whispered[^:]*|\S+ emoted):/u;
 
@@ -88,6 +92,11 @@ export function checkPerception({ vocabulary, players }) {
     else if (!names.has(id)) names.set(id, undefined);
   };
   for (const { id, name } of vocabulary) add(id, name);
+  // Every joined guest has its public name whether or not a look listed it: "Guest 4bdb35".
+  for (const { personaId } of players) {
+    const short = personaId && guestPersona.exec(personaId)?.[1];
+    if (short) add(/** @type {string} */ (personaId), `Guest ${short}`);
+  }
   /** @type {Map<number, Set<string>>} the ids each player's answers give the player itself */
   const selves = new Map();
   for (const { player, personaId, calls } of players) {

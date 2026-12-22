@@ -415,6 +415,26 @@ it("checks names at a sentence's end and knows a private guest as itself", async
       field: "observation",
     },
   ]);
+  // A guest no look listed is still caught by its public name, as by its id (#1869).
+  const unseen = "persona-guest-4bdb351cd0b3e1e7";
+  const shared = (personaId: string, calls: unknown[]) => ({
+    player: personaId === unseen ? 3 : 2,
+    runId: `run-${personaId}`,
+    personaId,
+    calls,
+  });
+  const told = [
+    { name: "shared_wait", answer: { perceived: ["You hear Guest 4bdb35 nearby."] } },
+    { name: "shared_wait", answer: { perceived: [`You hear ${unseen} nearby.`] } },
+  ];
+  const named = checkPerception({
+    vocabulary,
+    players: [shared("persona-guest-0a0a0a0a0a0a0a0a", told), shared(unseen, [])],
+  });
+  expect(named).toEqual([
+    expect.objectContaining({ call: 1, id: unseen, name: "Guest 4bdb35" }),
+    expect.objectContaining({ call: 2, id: unseen }),
+  ]);
 });
 
 it("credits a pending action at the retry that settles it and never an unanswered call", async () => {
