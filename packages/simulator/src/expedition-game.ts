@@ -52,7 +52,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       case "move":
         return available.includes(`go ${action.exit}`)
           ? `go ${action.exit}`
-          : refused("no-exit", `There is no way ${action.exit} you can take now.`);
+          : refused("no-exit", "There is no such exit here.");
       case "pickup": {
         // A typed key by the id alone: the expedition selects the thing by it, never by a name.
         const take = `take:${action.objectId}` as const;

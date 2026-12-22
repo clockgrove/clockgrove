@@ -50,13 +50,20 @@ type PlayerAnswer = {
       };
 };
 
+/** A missing exit's reason may repeat the player's own operand, an id or any word; saved ones too. */
+export const NO_EXIT_REASON = "There is no such exit here.";
+
 export function playerRefusal({ code, reason }: NonNullable<GameAnswer["refusal"]>) {
   // Mobility appends the binding ID and version to the sentence, including in saved games.
   return {
     code,
     reason:
       refereeWord(code) ??
-      (code === "policy-denied" ? reason.replace(/ here under .*/su, " here.") : reason),
+      (code === "no-exit"
+        ? NO_EXIT_REASON
+        : code === "policy-denied"
+          ? reason.replace(/ here under .*/su, " here.")
+          : reason),
   };
 }
 

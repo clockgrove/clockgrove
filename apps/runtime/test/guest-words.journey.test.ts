@@ -10,6 +10,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { NO_EXIT_REASON, playerRefusal } from "../src/private-game-view.js";
 
 const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
@@ -202,10 +203,31 @@ it("tells a guest the renamed cave's goal, refusals and perceptions in its own w
     reason: "Light your glow jar before entering the dark.",
   });
 
+  // Entry 5: status names the carried light by the pack's name, never the engine's enum.
+  await guest.act({ kind: "light", target: "cave.glim" });
+  expect((await guest.act({ kind: "move", exit: "ledge" })).value.refusal).toBeUndefined();
+  const { guestId } = (await guest.call("look")).value.answer;
+  const status = await guest.act({ kind: "status", characterId: guestId });
+  expect(status.value.observation).toMatch(/Light: glow jar\.$/u);
+
+  // Entries 3 and 4: a missing exit, named by an id or any word, is refused without echoing it.
+  for (const exit of ["cave.glim", "model"]) {
+    const nowhere = await guest.act({ kind: "move", exit });
+    expect(nowhere.value.refusal).toEqual({ code: "no-exit", reason: NO_EXIT_REASON });
+    expect((await guest.call("why", { topic: "refusal" })).value.refusal).toEqual(
+      nowhere.value.refusal,
+    );
+  }
+
   // Entry 2: an action the world cannot rule on is refused in words a player can act on.
   const juggled = await guest.act({ kind: "attempt", text: "Juggle the stones." });
-  expect(juggled.value.refusal?.reason).toEqual(expect.any(String));
-  await guest.call("why", { topic: "refusal" });
+  expect(juggled.value.refusal).toEqual({
+    code: "referee-off",
+    reason: "That isn't something this world can work out. Try one of the actions look lists.",
+  });
+  expect((await guest.call("why", { topic: "refusal" })).value.refusal).toEqual(
+    juggled.value.refusal,
+  );
   await guest.call("wait_for_perceptions", { after: 0, waitMs: 0 });
 
   // Entry 1: recap repeats the pack's goal, and every recapped event explains itself in words.
@@ -228,3 +250,10 @@ it("tells a guest of a points game what earns points, with no engine codes", asy
   const { value } = await guest.call("recap");
   expect(value.goal).toBe("You earn points by reaching places. You win by earning them all.");
 }, 60_000);
+
+it("refuses a saved expedition move without the exit word it was given", () => {
+  for (const exit of ["cave.lantern", "model"])
+    expect(
+      playerRefusal({ code: "no-exit", reason: `There is no way ${exit} you can take now.` }),
+    ).toEqual({ code: "no-exit", reason: NO_EXIT_REASON });
+});
