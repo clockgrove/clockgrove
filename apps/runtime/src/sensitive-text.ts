@@ -43,8 +43,23 @@ const IBAN_MAX_LENGTH = 34;
 // Digit groups joined by spaces or tabs, or by one hyphen.
 const DIGIT_CHAIN = /\d+(?:(?:[ \t]+|-)\d+)*/g;
 
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
+
+/**
+ * Whether the character at `at` joins a digit chain to a longer identifier: a letter, digit or
+ * underscore, or a hyphen with one on its far side (`step` -1 looks before the chain, 1 after).
+ * A random id such as a UUID can hold a card-valid run; a card number stands apart.
+ */
+function joinsWord(text: string, at: number, step: -1 | 1): boolean {
+  const next = text[at] ?? "";
+  if (WORD_CHARACTER.test(next)) return true;
+  return next === "-" && WORD_CHARACTER.test(text[at + step] ?? "");
+}
+
 function findPaymentCards(text: string, hits: PositionedHit[]): void {
   for (const chain of text.matchAll(DIGIT_CHAIN)) {
+    const end = chain.index + chain[0].length;
+    if (joinsWord(text, chain.index - 1, -1) || joinsWord(text, end, 1)) continue;
     const groups: { digits: string; index: number }[] = [];
     for (const group of chain[0].matchAll(/\d+/g)) {
       groups.push({ digits: group[0], index: chain.index + group.index });

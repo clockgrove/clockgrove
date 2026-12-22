@@ -115,6 +115,18 @@
     "expect": "accepted"
   },
   {
+    "name": "random id holding a card-valid run",
+    "parts": ["Ticket ce748311-3cca-4d57-8198-43602462d59c is open."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "prefixed id holding a card-valid run",
+    "parts": ["See ref_675900000000 for details."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
     "name": "twenty-digit reference",
     "parts": ["Reference 98765432109876543210"],
     "sensitive": false,
