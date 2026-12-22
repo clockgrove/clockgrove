@@ -194,8 +194,8 @@ discoveries, remembered passages, seen names, hints and assists. Seen names incl
 other visitor's turn leaves in view at the visitor's place, so replay rebuilds them. Another
 visitor's holdings are neither shown nor offered. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
-Its entry and `why()` carry `by`: the visitor who acted or, for a sound point, the first
-visitor to hear it. Every visitor in range of a sound change gets a `hearing` entry in the
+Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
+cause is that visitor's own hearing of the change, or their action when they did not hear it. Every visitor in range of a sound change gets a `hearing` entry in the
 pack's words.
 
 Each visitor reads only what is theirs. `history()` lists their own entries: their start or

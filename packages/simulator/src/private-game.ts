@@ -1530,11 +1530,25 @@ export function createPrivateGameWorld(
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
           if (listener.guestId === guestId) changes.push(change);
-          causes.push({
-            cause: position,
-            event: { kind: hearing.kind, soundId: hearing.soundId },
-            by: listener.guestId,
-          });
+          // A sound change is the actor's doing: its cause is the actor's own hearing of it, or
+          // the action when the actor was out of range.
+          const own = listener.guestId === guestId;
+          const known = causes.find(
+            ({ event }, index) =>
+              index > 0 &&
+              event.kind === hearing.kind &&
+              "soundId" in event &&
+              event.soundId === hearing.soundId,
+          );
+          if (known) {
+            if (own) known.cause = position;
+          } else {
+            causes.push({
+              cause: own ? position : cause,
+              event: { kind: hearing.kind, soundId: hearing.soundId },
+              by: guestId,
+            });
+          }
         }
       }
       const earned = [...before.earned];
