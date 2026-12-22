@@ -7,7 +7,12 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import type { decideVisitorSense, decideVisitorUse, VisitorSenses } from "@clockgrove/kernel";
+import type {
+  decideVisitorSense,
+  decideVisitorUse,
+  VisitorMediaFact,
+  VisitorSenses,
+} from "@clockgrove/kernel";
 import {
   decideVisitorAction,
   replayVisitorTransition,
@@ -17,7 +22,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
-import { VISITOR_REFEREE, VISITOR_SENSE, VISITOR_USE } from "./event-registry.js";
+import { VISITOR_PLAY, VISITOR_REFEREE, VISITOR_SENSE, VISITOR_USE } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -77,6 +82,7 @@ export function isVisitorCommand(type: string) {
     type === VISITOR_USE ||
     type === VISITOR_SENSE ||
     type === VISITOR_REFEREE ||
+    type === VISITOR_PLAY ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -118,6 +124,7 @@ export function visitorAction(
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
+  readonly play?: { readonly target: string };
 } {
   const {
     command,
@@ -186,6 +193,18 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, speech };
+    }
+    if (
+      command.type === VISITOR_PLAY &&
+      Object.keys(payload).length === 2 &&
+      "target" in payload &&
+      validSpeechText(payload.target)
+    ) {
+      const play = { target: payload.target };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, play };
     }
     const confirmation =
       (command.type === VISITOR_REFEREE || command.type === VISITOR_USE) &&
@@ -365,6 +384,46 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
 /** Command and inspection surfaces never carry the words, recipient or witnesses. */
 export function speechReceipt(event: StoredEvent): StoredEvent {
   const payload = { kind: decodeVisitorSpeech(event).kind };
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}
+
+export interface VisitorMediaPayload extends VisitorMediaFact {
+  readonly spaceId: SpaceId;
+}
+
+export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
+  if (!event || typeof event !== "object" || !("payload" in event) || !("payloadHash" in event))
+    throw new PartitionStateIntegrityError("malformed-document");
+  const { payload, payloadHash } = event;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("objectId" in payload) ||
+    !("spaceId" in payload) ||
+    !("kind" in payload) ||
+    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film") ||
+    !("text" in payload) ||
+    typeof payload.text !== "string" ||
+    payload.text.trim() === "" ||
+    payload.text.length > 4000 ||
+    Object.keys(payload).length !== ("assetId" in payload ? 5 : 4) ||
+    ("assetId" in payload && typeof payload.assetId !== "string") ||
+    computePayloadHash(payload) !== payloadHash
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  const { kind, text } = payload;
+  return {
+    objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+    spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+    kind,
+    text,
+    ...("assetId" in payload && { assetId: payload.assetId as string }),
+  };
+}
+
+/** Command and inspection surfaces carry only what kind of medium was played. */
+export function mediaReceipt(event: StoredEvent): StoredEvent {
+  const payload = { kind: decodeVisitorMedia(event).kind };
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 

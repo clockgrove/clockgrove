@@ -260,6 +260,25 @@ it("lists each carried thing once even when light groups them under one handle",
   expect(inventory[1]).toEqual(inventory[0]);
 });
 
+it("says a grouped light burns under the group's handle once it lights the room", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools", discoverBy: "touch" as const, light: item.id === hammer }
+        : item,
+    ),
+  }));
+  const game = world.start(issuer);
+  game.act({ kind: "touch" });
+  const lit = game.act({ kind: "light", target: decodeOpaqueId("visitor-object-5", "ObjectId") });
+  expect(lit).toMatchObject({ turn: 2, light: "lantern" });
+  expect(lit.look.ok && lit.look.entities).toContainEqual(
+    expect.objectContaining({ id: "visitor-group-5", lit: true }),
+  );
+});
+
 it("retrieves a placed hammer from the open chest after resume", async () => {
   const { issuer, world } = await lighthouse();
   const game = world.start(issuer);

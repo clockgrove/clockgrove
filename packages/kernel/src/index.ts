@@ -22,6 +22,7 @@ export {
 export * from "./cognition/policy-counterfactual.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
+export * from "./commons.js";
 export * from "./deterministic-id.js";
 export * from "./execute/executor.js";
 export * from "./execute/refusal.js";
@@ -56,6 +57,7 @@ export * from "./systems/utility/index.js";
 export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./transition.js";
+export * from "./visitor-media.js";
 export * from "./visitor-referee.js";
 export * from "./visitor-senses.js";
 export * from "./visitor-use.js";

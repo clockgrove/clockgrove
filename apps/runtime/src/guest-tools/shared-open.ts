@@ -1,16 +1,25 @@
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
-import { text } from "./schema.js";
-import { defineSharedTool } from "./shared-play.js";
+import { citations, paperDay, readPaper } from "./paper.js";
+import { list, text } from "./schema.js";
+import { defineSharedTool, SharedRefusal } from "./shared-play.js";
 
-defineSharedTool<{ token: string; eventIds: string[] }>({
+defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
   name: "shared_open",
   description:
-    "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items.",
-  properties: { token: text, eventIds: { type: "array", items: text, minItems: 1 } },
-  run: async ({ scopeOf, observe }, { token, eventIds }) => {
+    "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items. With a gazette item's day, the ids you did not perceive are read from that day's public feed.",
+  properties: { token: text, eventIds: citations, day: paperDay },
+  optional: ["day"],
+  run: async ({ scopeOf, observe }, { token, eventIds, day }, { cited }) => {
     const scope = await scopeOf(token);
     const { events } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { eventIds });
-    return { events };
+    if (day === undefined) return { events };
+    // A guest that joined later perceived none of an earlier day: the paper's citations are public.
+    const perceived = new Set(list(events).map(({ eventId }) => eventId));
+    const rest = eventIds.filter((id) => !perceived.has(id));
+    if (!rest.length) return { events };
+    const paper = await readPaper(() => cited(BigInt(day), rest));
+    if ("ok" in paper) throw new SharedRefusal(paper);
+    return { events: [...list(events), ...paper.events] };
   },
   readOnly: true,
 });

@@ -117,28 +117,30 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
   and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
-- `why {event?,topic?}` accepts one-based `event` (perceived `chain`, selected first) or `topic`
-  (`refusal` by default, latest only, or `score` with causes).
+- `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
+  `topic` (default `refusal`, latest only, or `score` with causes).
 - `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Answers include positions.
-  Goals name required senses/uses (with point conditions), not target ids.
+  Goals name required senses/uses (point conditions), not target ids.
 - `hint {level?}` previews `{hint:{level,text}}` or `{refusal}`. After committed hints, escalate `level`:
-  `nudge` (default), `pointer`, `answer`. Previews ignore assists but respect disabled hints.
+  `nudge` (default), `pointer`, `answer`. Previews ignore assists, respect disabled hints.
+- `gazette {day}`: finished day's [paper](gazette.md); `why`/`shared_open` [take](gazette.md#citations)
+  `eventIds`+`day`.
 
 `game.perception {gameId,token}` delivers authenticated `{position,cause,perception}` (push-only, one-second checks).
-Null cursors start live. Decimal journal positions resume.
+Null cursors start live. Decimal positions resume.
 `speech` quotes `{speaker:{id,name,kind},text}` stay apart from descriptions, without authority.
 
 First replies relay `howTo`/`suggestions` matching `look` actions.
 Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
-`examine` targets the first visible `objectId=answer.look.entities[0].id`.
+`examine` targets `look`'s first `things` id.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
 Errors return `{ok:false,status,error}`. Winning `look`/`act` append `You have won.`
 
-Add custom connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
+Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
-or `null`. Follow the instructed default voice. Add no facts. Quote speech exactly.
+or `null`. Follow instructed default voice. Add no facts. Quote speech exactly.
 Never invent/paraphrase player speech or mock terse input. Only player input supplies fields.
 JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
@@ -158,7 +160,7 @@ Otherwise "This world does not let guests join its shared space."
 - `shared_whisper {personId,text}` (confirms listener name).
 - `shared_wait {placeId?}` waits.
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
-- `shared_open {eventIds}` returns perceived `events` as
+- `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 

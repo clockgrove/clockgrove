@@ -1,8 +1,10 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorMedia,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  VISITOR_MEDIA,
   VISITOR_TRANSITION,
   VISITOR_USE,
 } from "@clockgrove/application";
@@ -22,6 +24,7 @@ import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgro
 import {
   CANDIDATE_SOURCES,
   lookAsVisitor,
+  mediaModality,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
@@ -67,6 +70,11 @@ const speechDescriptions = {
   say: "A visitor speaks.",
   emote: "A visitor gestures.",
   whisper: "A visitor whispers to you.",
+};
+const mediaCaptions = {
+  recording: "A recording plays:",
+  photograph: "A photograph shows:",
+  film: "A film plays:",
 };
 
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
@@ -704,6 +712,36 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: speechDescriptions[kind],
         speech: { kind, speakerPersonaId, text },
+      });
+      continue;
+    }
+    if (event.type === VISITOR_MEDIA) {
+      // The player perceives it too, a shared guest included: the receipt carries only the kind.
+      const { objectId, kind, text, assetId, spaceId: playedAt } = decodeVisitorMedia(event);
+      if (playedAt !== spaceId) continue;
+      const modality = mediaModality(kind);
+      if (dark && modality === "sight") continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, modality)) continue;
+      const map = visitors ?? visitor?.policy;
+      const item = map?.entities.find(({ id }) => id === objectId);
+      // Name the object only as this listener's senses show it; the words reach them regardless.
+      const shown =
+        map && item
+          ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
+          : objectId;
+      emit(event.partitionSequence, event, "media", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-media@1",
+        reasonCode: "space-contents",
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: `${mediaCaptions[kind]} ${text}`,
+        ...(shown === undefined ? {} : { targetId: shown }),
+        media: { kind, text, ...(assetId && { assetId }) },
       });
       continue;
     }

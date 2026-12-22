@@ -221,7 +221,7 @@ and a new value needs an owner decision.
 | POST /assists | Send `{enabled: boolean}`. Returns `{assists: boolean}` |
 | GET /way-back?place=NAME | Shortest `path` of `{exit, place}` steps to a visited room by name |
 | GET /actions | `actions` accepted here now using perceived exits, items and inventory |
-| GET /look | `{answer, place, exits, things, actions}`: the current answer, the place and exits takeable now as `{id, name, description}`, things in reach as `{id, name, description, carried}` including those found in the dark, and accepted actions. Not an assist |
+| GET /look | `{answer, place, exits, things, actions}`: the current answer, the place and the answer's exits as `{id, name, description}`, things in reach as `{id, name, description, carried}` including those found in the dark, and accepted actions. Not an assist |
 | GET /hint | `{hint}` with a `move` action for the first visible exit, or `null` after a win or if no exit is visible |
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
@@ -253,12 +253,23 @@ record the resulting room's visible name in `place` when available. The current 
 `inventory` lists each carried thing, in object id order, as `{id, name, description}` with
 the name's declared `proper` or `article` when the pack made one, the
 same entry it would have in `look.entities` in the same light. In the light, each carried
-member of a group gives its own entry, reading as the group's entry. Action entries show the submitted action with a normalized
+member of a group gives its own entry, reading as the group's entry. A light source's entry in
+`look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
+player, a group's entry while any of its lights burns, and a light in an open container is
+listed with its `lit` though `look.entities` lists only loose things; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted
 action clears the last refusal. Undo cannot cross a reset.
 
-A player's look lists exits by name. The player sees public handles for perceived entities,
+A player's look lists exits by name. In the dark, an answer's exits are the ones the player
+can take there: a lit exit or a passage they remember crossing. GET /look's `exits` are always
+the answer's exits. Every id in its `actions` is one the same look lists: a thing, an exit, a
+person or the player's own id. Its `examine` names a thing in `things`, and examine answers
+for every thing listed. It offers only the one of `light` and `extinguish` that would change
+something. It lists `listen` and `touch` whenever the world accepts them or refuses them with
+the pack's own reason (`state-condition`). The player sees public handles for perceived entities,
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.
 In a copy, the guest's reads, including `/why`, reflect only what the player perceived
 during replay and subsequent play. Even for the owner, `/recap` and `/hint` use only
@@ -299,10 +310,10 @@ Use public handles for objects. All operands are strings.
 | kind | Other fields |
 | --- | --- |
 | move | exit |
-| take (alias pickup), drop | objectId |
+| pickup, drop | objectId |
 | put | objectId, containerId |
 | use | toolId, targetId, use (strike, pry, open or consume) |
-| light, put-out (alias extinguish) | target |
+| light, extinguish | target |
 | listen, touch | none |
 | referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |
@@ -315,13 +326,16 @@ Use public handles for objects. All operands are strings.
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
 or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not
-know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. The codes are as follows.
+know as a refusal with its raw `code`, its `reason` and `unknownCode: true`. In every game,
+cave and expedition included, `light` on a burning light is refused `light-unchanged` ("The
+lantern is already lit.") and so is `extinguish` on one already out ("The lantern is not lit.").
+The codes are as follows.
 
 | Rule family | Codes |
 | --- | --- |
 | Progress | `won`, `turn-limit` |
 | Travel | `not-joined`, `unknown-space`, `no-exit`, `too-dark`, `entry-denied` |
-| Discovery | `unknown-target`, `group`, `not-light` |
+| Discovery | `unknown-target`, `group`, `not-light`, `light-unchanged` |
 | State conditions | `state-condition` |
 | Mobility and policy | `policy-denied`, `unavailable`, `anchored`, `space-only`, `invalid-crossing`, `wrong-placement`, `not-held`, `inaccessible`, `full` |
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |

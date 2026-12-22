@@ -97,6 +97,19 @@ allow a win within the [turn limit](#turns-and-history) when reached by its shor
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
 the player. Undo and restart are outside the check.
 
+The check treats two positions as the same when nothing that can still affect winning differs.
+The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
+take an unlit exit of a dark room they crossed before. The check keeps only the set of such exits
+remembered. It ignores which way a passage was crossed, every other passage walked and the
+order of all of them. The order in which lights were lit or things were found doesn't matter
+either. Reported routes are still the shortest real routes.
+
+`--max-positions <n>` limits how many positions each search checks, in both `pack winnability`
+and `pack winnability-worst-case`. This covers the ordinary, expedition and cave searches. For a cave, it also covers the worst-case search, the shared
+boards and the recovery after a shared recall. The default is 2,000,000. The largest world known to finish is a
+23-place cave at 1,682,497 positions. A value that is not a positive integer exits 2 with a
+usage refusal.
+
 On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
 only available actions are to go north to the gallery and then up to the tower, the
 command returns this shortest solution.
@@ -113,6 +126,9 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
   combined, the list contains the whole required set.
 - `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
   `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
+- `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
+  `result.positions` gives the number of positions checked. Such a world is never reported as
+  winnable. Raise `--max-positions` or make the world smaller.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
 
@@ -123,6 +139,13 @@ Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The 
 `found` list gives each new name and public handle. Use those handles in inventory actions.
 To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
 `extinguish` with the same target to put it out. Successful sense actions take a turn.
+Lighting a burning light or putting out a dark one is refused `light-unchanged` ("The Lamp
+is already lit." or "The Lamp is not lit."), in caves and expeditions too.
+A light source's entry in `look.entities`, `inventory` and `scene().things` carries `lit`,
+true while it burns for this player, so the change shows in the same answer, in daylight too.
+A group's entry is lit while any of its lights burns, and a light in an open container joins
+`look.entities` with its `lit`. Caves and expeditions mark every declared light source, only
+their own light ever lit. Other entries have no `lit`.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.
@@ -164,12 +187,17 @@ Neither spends a turn or changes the journal.
 - `game.availableActions()` returns accepted actions using visible exits, public item
   handles, local discoveries and inventory. After winning it returns an empty list.
 - `game.scene()` returns `{ place, exits, things, actions }`: the place as `{ id, name,
-  description }` with a public `visitor-place-<n>` id, the exits the player can take now (a
-  lit one even in the dark) as `{ id, name, description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
+  description }` with a public `visitor-place-<n>` id, the answer's exits as `{ id, name,
+  description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
   including things found in the dark and after winning, and `availableActions()`. A thing whose
   public id would not resolve to exactly it (another thing's name is that id) gets a world-issued
   `visitor-object-<n>` handle, as hidden things do; no name stands in. A cave or an expedition
   lists its answer's place, exits, things and `people` by pack id, and the actions it would take.
+  In the dark, the answer's exits are those the player can take there: a lit exit or a
+  passage they remember crossing. Every id in the actions is one the scene lists, or the
+  player's own id; `examine` names a thing in `things`, and examine answers for each. Only
+  the one of `light` and `extinguish` that would change something is offered. `listen` and
+  `touch` are offered when the world accepts them or refuses them `state-condition`.
 
 ## Request a hint
 
@@ -287,7 +315,8 @@ position, including every return to the hut after death, has a route to victory.
 On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
 `deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
 after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
-winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
+winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it). It also
+exits 1 with `TOO_LARGE` when the search reaches `--max-positions`.
 
 ## Cave turns
 
@@ -332,7 +361,7 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
-Run `clockgrove pack winnability-worst-case --pack <dir>` for the separate solo
+Run `clockgrove pack winnability-worst-case --pack <dir> [--max-positions <n>]` for the separate solo
 proof against live decisions. It checks every reachable position, including
 those reached when the tinker passes or picks another legal exchange. The
 visitor uses explicit names. Speech, corner responses and inspections have
@@ -458,7 +487,7 @@ turn adds `speech` when someone spoke.
 
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
 a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
-`listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
+`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
 `give { objectId, characterId }`. A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
@@ -467,7 +496,7 @@ for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit t
 …"); talk and give answer in `speech`. A solo game takes each action as a typed move
 by its ids, never by matching a name. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
-fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
+fork, which earns her clue. `put` and `touch` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an
 absent one with `not-present` and any other gift with `declined`. A refusal never
 spends a turn or changes the journal.

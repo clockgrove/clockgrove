@@ -69,3 +69,23 @@ destruction and lethal blows. It also offers `found` for eligible local hidden
 things under opaque references. Recheck the proposal against current facts
 with `decideVisitorReferee` or `decideVisitorRefereeFound`. Replay discovery
 through the same private sense facts as listening and touching.
+
+## Found media
+
+`decideVisitorMedia` plays a recording, views a photograph or watches a film named
+by a public operand. It checks, in order:
+
+1. The target resolves within reach like `light`, or the refusal is returned
+   unchanged (`unknown-target`).
+2. The entity declares `media` (`not-media`).
+3. Its world entity is neither broken nor consumed (`unplayable`).
+4. A declared `playerId` is also within reach, neither broken nor consumed
+   (`no-player`, naming the player only as the visitor's
+   senses show it, otherwise "player").
+5. With `needsLight`, the room is not dark for this visitor (`too-dark`).
+
+Success returns the canonical object ID, the kind, the transcript or description
+as `text`, and the `assetId` when declared. `mediaModality` gives `sound` for a
+recording and `sight` for a photograph or film. Characters perceive a recorded
+`visitor.media` event through `perceiveVisitorUse` with that `type` and
+`modality`; a perception at full detail forms an episode.

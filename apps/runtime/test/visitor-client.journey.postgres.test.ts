@@ -27,7 +27,14 @@ const switched = await client.joinVisitor({
 const before = await client.moveVisitor(player, "north");
 const host = await client.joinVisitor(owner);
 const guest = await client.joinVisitor(third);
-const initial = await client.readAwaySummary(owner.credential, scope, signal);
+// The summary reads only transactions below the cluster's snapshot xmin, which a concurrent
+// transaction elsewhere can hold back; wait until the guest's join is readable before marking.
+let initial = await client.readAwaySummary(owner.credential, scope, signal);
+for (let tries = 0; initial.readThroughEventId !== guest.commandId + ":event:0"; tries++) {
+  if (tries === 200) throw new Error("guest join never became readable: " + initial.readThroughEventId);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  initial = await client.readAwaySummary(owner.credential, scope, signal);
+}
 await client.markSummaryRead(owner.credential, scope, initial.readThroughEventId, signal);
 const join = await client.joinVisitor(player);
 const missing = await client.moveVisitor(player, "west");

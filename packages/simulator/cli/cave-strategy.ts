@@ -12,13 +12,14 @@ interface Action {
   unresolved: number;
 }
 
-export function caveStrategy(game: ReturnType<typeof bindCave>) {
+export function caveStrategy(game: ReturnType<typeof bindCave>, limit = Infinity) {
   const positions = new Map<string, Position>();
   const forced: Position[] = [];
   function visit(state: CaveState, previous?: Position["previous"]) {
     const key = game.position(state);
     const known = positions.get(key);
     if (known) return known;
+    if (positions.size >= limit) return undefined;
     const position: Position = {
       state,
       distance: state.won ? 0 : Infinity,
@@ -30,11 +31,15 @@ export function caveStrategy(game: ReturnType<typeof bindCave>) {
     return position;
   }
 
-  const start = visit(game.initial());
+  const start = visit(game.initial())!;
   for (const from of positions.values()) {
     for (const { action, outcomes } of game.responses(from.state)) {
       const choice = { from, unresolved: outcomes.length };
-      for (const state of outcomes) visit(state, { from, action }).incoming.push(choice);
+      for (const state of outcomes) {
+        const target = visit(state, { from, action });
+        if (!target) return { tooLarge: positions.size } as const;
+        target.incoming.push(choice);
+      }
     }
   }
 

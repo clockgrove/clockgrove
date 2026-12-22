@@ -19,3 +19,4 @@ search, persistence, rendering or process execution.
 - [Component catalog](docs/component-catalog.md): the bounded component catalog.
 - [Component composition](docs/component-composition.md): versioned components and pinned composition.
 - [Surfaces](docs/surfaces.md): surface zones, channels, bands, marks and carried matter.
+- [Commons](docs/commons.md): visitor commons state, facts and `applyCommonsFact`.

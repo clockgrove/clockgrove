@@ -145,9 +145,10 @@ it("judges a group playtest set only with calibrated judges of other families, r
   await writeFile(saved, JSON.stringify({ ...report, seeds: unquoted }));
   expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
   expect(await requests()).toBe([A, B, C].map((id) => `${id} ${ALL}\n`.repeat(5)).join(""));
+  // C's call ledger still holds its 5 answers on the unchanged seeds, so none is asked again.
   expect(await judge("--seeded", "--judge", C)).toEqual({
     code: 0,
-    stdout: `${seededLines[C].join("\n")}\n`,
+    stdout: `${[...seededLines[C], "Reused 5 saved answers."].join("\n")}\n`,
     stderr: "",
   });
   await writeFile(log, "");

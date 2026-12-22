@@ -102,16 +102,12 @@ function observation(value: unknown, path: string) {
 
 export type PrivateGameAction =
   | ReturnType<typeof observation>
-  | ReturnType<typeof normalizedAction>
-  | { readonly kind: "take"; readonly objectId: string }
-  | { readonly kind: "put-out"; readonly target: string };
+  | ReturnType<typeof normalizedAction>;
 
 export function decodePrivateGameAction(value: unknown, path = "action"): PrivateGameAction {
   const { kind } = record(value, path);
   if (kind === "status" || kind === "inventory" || kind === "examine")
     return observation(value, path);
-  if (kind === "take") return fields({ kind: choice(kind), objectId: string })(value, path);
-  if (kind === "put-out") return fields({ kind: choice(kind), target: string })(value, path);
   return normalizedAction(value, path);
 }
 
@@ -162,6 +158,7 @@ const refusalCodes = [
   "unknown-target",
   "group",
   "not-light",
+  "light-unchanged",
   "state-condition",
   "policy-denied",
   "unavailable",
@@ -274,7 +271,7 @@ function look(value: unknown, path: string) {
       entities: list(
         fields(
           { id: string, name: string, description: string },
-          { damageEventId: string, ...reading },
+          { damageEventId: string, lit: boolean, ...reading },
         ),
       ),
     },
@@ -347,7 +344,9 @@ export const decodePrivateGameAnswer = fields(
     outcome: choice("playing", "won"),
     look,
     light: decodePrivateGameLight,
-    inventory: list(fields({ id: string, name: string, description: string }, reading)),
+    inventory: list(
+      fields({ id: string, name: string, description: string }, { lit: boolean, ...reading }),
+    ),
     people: list(decodePrivateGamePerson),
   },
   {

@@ -250,6 +250,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
+      "gazette",
       "hint",
       "look",
       "recap",
@@ -302,6 +303,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       name: "Hammer",
       description: "A claw hammer with a worn ash handle.",
       carried: false,
+      lit: false,
     },
   ]);
   expect(dark.actions).toContainEqual({ kind: "pickup", objectId: "visitor-object-5" });

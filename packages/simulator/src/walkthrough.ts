@@ -1,5 +1,12 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { canonicalSerialize, visitorDark, visitorItem } from "@clockgrove/kernel";
+import {
+  canonicalSerialize,
+  emptyVisitorSenses,
+  remembersVisitorExit,
+  type VisitorSenses,
+  visitorDark,
+  visitorItem,
+} from "@clockgrove/kernel";
 import {
   type GameAction,
   type GameSnapshot,
@@ -89,24 +96,60 @@ export function explore(
   policy: PrivateGameDefinition["policy"],
   fork: Fork,
   mode: "first-win" | "complete",
+  limit = Infinity,
 ) {
   const positions = new Map<string, Position>();
   const reached = new Set<string>();
   const winning: Position[] = [];
+  let complete = true;
+
+  // A walked passage only matters to a turn when it lets the visitor take an unlit exit of a dark
+  // room; every other crossing is guidance alone and must not split positions. The key holds the
+  // set of such exits remembered, so crossing a passage back adds nothing.
+  const unlitExits = policy.spaces.flatMap((room) =>
+    room.dark ? room.exits.filter((exit) => !exit.lit).map((exit) => ({ room, exit })) : [],
+  );
+  const relevance = new Map<string, string[]>();
+  function remembered(crossing: VisitorSenses["crossings"][number]) {
+    const key = canonicalSerialize(crossing);
+    let exits = relevance.get(key);
+    if (exits === undefined) {
+      const visitor = {
+        personaId: crossing.personaId,
+        senses: { ...emptyVisitorSenses, crossings: [crossing] },
+      };
+      exits = unlitExits
+        .filter(({ room, exit }) => remembersVisitorExit(policy, visitor, room, exit))
+        .map(({ room, exit }) => canonicalSerialize([crossing.personaId, room.id, exit.name]));
+      relevance.set(key, exits);
+    }
+    return exits;
+  }
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
     const { spaceId, state, inventory, earned, outcome } = snapshot;
-    // Journal offsets and point order cannot affect a turn.
+    // Journal offsets, point order and the order lights were lit or things found cannot affect a
+    // turn: the kernel asks only whether each is there.
+    const crossings = [...new Set(snapshot.senses.crossings.flatMap(remembered))].sort();
     const key = canonicalSerialize([
       spaceId,
       state.entities,
-      snapshot.senses,
+      {
+        ...snapshot.senses,
+        burning: [...snapshot.senses.burning].sort(),
+        discoveries: snapshot.senses.discoveries.map((d) => canonicalSerialize(d)).sort(),
+        crossings,
+      },
       inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
     ]);
     const known = positions.get(key);
     if (known) return known;
+    if (positions.size >= limit) {
+      complete = false;
+      return undefined;
+    }
     for (const point of earned) reached.add(point.id);
     const position: Position = {
       spaceId,
@@ -122,7 +165,7 @@ export function explore(
 
   // Map iteration picks up newly discovered positions in BFS order, so first arrival is shortest.
   const initial = ordinarySnapshot(fork().snapshot());
-  const start = visit(initial, []);
+  const start = visit(initial, [])!;
   search: for (const position of positions.values()) {
     if (!position.remaining || initial.turn + position.route.length >= SCENARIO_LIMITS.steps)
       continue;
@@ -131,6 +174,7 @@ export function explore(
     for (const action of actions(policy, ordinarySnapshot(game.snapshot()))) {
       if (game.act(action).refusal) continue;
       const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
+      if (!target) break search;
       if (mode === "complete") {
         target.previous.push(position);
         position.moves.push({ action, target });
@@ -139,5 +183,5 @@ export function explore(
     }
   }
 
-  return { start, winning, reached };
+  return { start, winning, reached, positions: positions.size, complete };
 }

@@ -27,6 +27,7 @@ import {
   type Journal,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
+  mediaReceipt,
   normalizeInboundEnvelope,
   PAIRED_FIXTURE_INPUT,
   PartitionStateIntegrityError,
@@ -47,6 +48,7 @@ import {
   speechReceipt,
   TokenRefusedError,
   VISITOR_HEARING,
+  VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -3790,6 +3792,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
     }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
+    if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };

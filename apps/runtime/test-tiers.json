@@ -1190,6 +1190,11 @@
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
   },
+  "test/found-media.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2.3,
+    "claim": "A found recording that needs light refuses in the dark and out of reach, then plays without changing the world, and both visitors in its room perceive its transcript and asset id while a visitor in another room does not"
+  },
   "test/guest-perceptions-window.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.5,
@@ -1209,6 +1214,11 @@
     "tier": 0,
     "seconds": 4.8,
     "claim": "A shared guest's attempt commits the referee's mark or no-effect ruling and is refused when the referee is over budget, unavailable or returns an invalid target"
+  },
+  "test/gazette.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11,
+    "claim": "Private and shared guests read a finished day's paper, pack-named or default, as that day's ranked public feed with names, hidden entities unnamed, and event ids that why and shared_open resolve for a guest joining later, identical twice, and an unfinished day is refused with its reason"
   },
   "test/guest-shared-go.journey.postgres.test.ts": {
     "tier": 0,
@@ -1234,6 +1244,11 @@
     "tier": 0,
     "seconds": 4.6,
     "claim": "A private game's outcome events reach only its own player without touching its activity, end with the game and replay from a cursor up to the win after a restart"
+  },
+  "test/guest-look-act.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.4,
+    "claim": "A guest plays a cave over /mcp where look and act agree: a light says whether it is lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions name only listed ids, authored listen refusals are offered, and take and put-out are not act verbs"
   },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,
