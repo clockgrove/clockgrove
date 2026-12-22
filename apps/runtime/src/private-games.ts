@@ -1184,7 +1184,7 @@ export function openPrivateGames(options: {
             token,
           }),
           call: callRecord(joinNote, "joined", saved.journal.length, journal),
-          // The game's stored turn and status stay the starter's, as before anyone joined.
+          // The store counts the game's turns from the journal once someone joined.
           next: { answer: game.read(), journal, name: name?.trim() ?? null },
         };
       });
@@ -1195,7 +1195,10 @@ export function openPrivateGames(options: {
     }
     // Ask the referee before the store's transaction, then apply its ruling only while the game
     // still offers the caller the menu it ruled on.
-    let peeked: { input: GameAction & { kind: "referee" }; menu: string } | undefined;
+    // A game nobody joined keeps its journal too: any turn since refuses the ruling, as before.
+    let peeked:
+      | { input: GameAction & { kind: "referee" }; menu: string; journal?: string }
+      | undefined;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1214,21 +1217,28 @@ export function openPrivateGames(options: {
     if (id && !copy && actionId !== null && !ACTION_ID.test(actionId))
       return json({ error: "invalid-action-id" }, 400);
     // Any act under an ID still in flight is refused before dispatch, whatever action it is.
-    if (id && !copy && actionId !== null && acting.has(`${id}/${actionId}`))
+    if (id && !copy && actionId !== null && acting.has(`${id}/${owner}/${actionId}`))
       return json({ error: "duplicate-action" }, 409);
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
       const journal = store.peek(id, owner);
       if (journal) {
-        if (actionId && (acting.has(`${id}/${actionId}`) || store.acted(id, actionId)))
+        if (
+          actionId &&
+          (acting.has(`${id}/${owner}/${actionId}`) || store.acted(id, owner, actionId))
+        )
           return json({ error: "duplicate-action" }, 409);
         const menu = own(
           createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
         ).referee(input);
         if (menu.ok) {
-          peeked = { input, menu: JSON.stringify(menu.request) };
-          if (actionId) hold(`${id}/${actionId}`);
+          peeked = {
+            input,
+            menu: JSON.stringify(menu.request),
+            ...(!sharedJournal(journal) && { journal: JSON.stringify(journal) }),
+          };
+          if (actionId) hold(`${id}/${owner}/${actionId}`);
           try {
             const ruling: RefereeRuling = referee
               ? await referee(menu.request)
@@ -1339,8 +1349,11 @@ export function openPrivateGames(options: {
         if (operation === "calls") return { call: callRecord(note, "not-understood") };
         const changed = () => {
           if (!peeked) return false;
+          if (peeked.journal !== undefined) return JSON.stringify(saved.journal) !== peeked.journal;
           const menu = own(world.resume(issuer, saved.journal)).referee(peeked.input);
-          return !menu.ok || JSON.stringify(menu.request) !== peeked.menu;
+          // Another visitor's turn made the action impossible: the act below refuses it, naming
+          // the change, and keeps that refusal for why.
+          return menu.ok && JSON.stringify(menu.request) !== peeked.menu;
         };
         if (changed())
           return {
@@ -1601,9 +1614,9 @@ export function openPrivateGames(options: {
       if (saved) {
         // A used or in-flight action ID is refused before any billable choice.
         if (actionId !== null && !settle) {
-          if (acting.has(`${id}/${actionId}`) || store.actionTaken(id, actionId))
+          if (acting.has(`${id}/${owner}/${actionId}`) || store.actionTaken(id, owner, actionId))
             return json({ error: "duplicate-action" }, 409);
-          hold(`${id}/${actionId}`);
+          hold(`${id}/${owner}/${actionId}`);
         }
         try {
           const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);

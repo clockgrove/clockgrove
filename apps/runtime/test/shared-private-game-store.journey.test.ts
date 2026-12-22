@@ -1,0 +1,215 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { GameAnswer, GameEvent, RefereeRuling } from "@clockgrove/simulator";
+import { expect, it } from "vitest";
+import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
+import { openPrivateGames } from "../src/private-games.js";
+
+const origin = "https://shared.example";
+const HOUR = 60 * 60 * 1000;
+const scratch = "Pry at the desk drawer with the hammer claw, scratching the wood.";
+const strike = {
+  kind: "referee",
+  action: scratch,
+  toolId: "beacon.hammer",
+  targetId: "beacon.desk",
+};
+const refused = { error: "invitation-refused", reason: "This invitation can't be used." };
+const completion = { answerBytes: 1, elapsedMs: 1, modelCalls: [] };
+
+/** node:sqlite as a Durable Object's SQL storage, the hosted store's own port. */
+function storage() {
+  const db = new DatabaseSync(":memory:");
+  return {
+    sql: {
+      exec(query: string, ...bindings: unknown[]) {
+        const many = query.split(";").filter((part) => part.trim()).length > 1;
+        if (many) db.exec(query);
+        const rows = many ? [] : db.prepare(query).all(...(bindings as never[]));
+        return { toArray: () => rows as Record<string, unknown>[] };
+      },
+    },
+    transactionSync<T>(run: () => T): T {
+      db.exec("BEGIN");
+      try {
+        const result = run();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+
+/** A world serving the lighthouse game in-process, its referee answering only when released. */
+async function world(maximum: number, onTestFinished: (cleanup: () => Promise<void>) => void) {
+  const directory = await mkdtemp(join(tmpdir(), "shared-private-game-store-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const game = { points: [], win: { kind: "moved", spaceId: "beacon.tower" } };
+  await writeLighthouseGame(directory, { ...game, visitors: { maximum } }, "cyclic");
+  const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
+  let shift = 0;
+  const store = openGameStore(durableObjectGameSql(storage()), () => Date.now() + shift);
+  const { tenantId, worldId, timelineId } = definition.state;
+  const games = openPrivateGames({
+    scope: { tenantId, worldId, timelineId },
+    spaces: [...new Set(definition.policy.spaceDefinitions.map((space) => space.id))],
+    definition,
+    worldId,
+    telemetry: {} as never,
+    store,
+    guest: { issuer: `${origin}/private-games`, audience: origin },
+    issuers: [],
+    keys: {},
+    environment: "local",
+  });
+  let asked: (() => void) | undefined;
+  let rule: ((ruling: RefereeRuling) => void) | undefined;
+  const referee = () => {
+    asked?.();
+    return new Promise<RefereeRuling>((resolve) => {
+      rule = resolve;
+    });
+  };
+  const { fetch } = games.bind(async () => undefined, undefined, undefined, referee);
+  const call = async (route: string, token?: string, body?: object) => {
+    const response = await fetch(
+      new Request(`${origin}/v1/private-games${route}`, {
+        method: body ? "POST" : "GET",
+        ...(token && { headers: { authorization: `Bearer ${token}` } }),
+        ...(body && { body: JSON.stringify(body) }),
+      }),
+    );
+    return { status: response.status, body: JSON.parse(await response.text()) };
+  };
+  /** Sends `body` as a referee act and answers once the referee has been asked. */
+  const pending = async (route: string, token: string) => {
+    const reached = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const answer = call(route, token, strike);
+    await reached;
+    return { answer, rule: (ruling: RefereeRuling) => rule!(ruling) };
+  };
+  const later = (ms: number) => {
+    shift += ms;
+  };
+  return { call, pending, store, later };
+}
+
+it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
+  onTestFinished,
+}) => {
+  const { call, pending, store, later } = await world(5, onTestFinished);
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+
+  // Five seats: three outstanding invitations withdraw none, and the first still works.
+  const invitations = [];
+  for (let index = 0; index < 3; index++)
+    invitations.push((await call(`${id}/invitations`, ada.token, {})).body.invitation);
+  const bo = (await call("/join", undefined, { invitation: invitations[0], name: "Bo" })).body;
+  expect(bo.answer.look.name).toBe("Lighthouse hall");
+
+  // A member presenting an unused invitation keeps the game alive; the invitation stays usable.
+  const active = async () => (await store.list(ada.answer.guestId, 10)).games[0]!.lastActiveAtMs;
+  const before = await active();
+  later(HOUR);
+  expect(await call("/join", bo.token, { invitation: invitations[1] })).toMatchObject({
+    status: 409,
+    body: { error: "already-member" },
+  });
+  expect((await active()) - before).toBeGreaterThanOrEqual(HOUR);
+
+  // One action ID sent by both: each is applied and answered as its own sender's.
+  const actionId = crypto.randomUUID();
+  const listened = await call(`${id}/act?actionId=${actionId}`, ada.token, { kind: "listen" });
+  const moved = await call(`${id}/act?actionId=${actionId}`, bo.token, {
+    kind: "move",
+    exit: "north",
+  });
+  expect([listened.status, moved.status]).toEqual([200, 200]);
+  expect(moved.body.look.name).toBe("Chart gallery");
+  expect(await call(`${id}/act?actionId=${actionId}`, ada.token, { kind: "listen" })).toEqual({
+    status: 409,
+    body: { error: "duplicate-action" },
+  });
+  const gameId = ada.answer.gameId as string;
+  expect(JSON.parse(store.actionAnswer(gameId, bo.answer.guestId, actionId)!.body).look.name).toBe(
+    "Chart gallery",
+  );
+
+  // Only the visitor who made a call completes it, by sequence or by action ID.
+  expect(await call(`${id}/calls/1/complete`, bo.token, completion)).toEqual({
+    status: 404,
+    body: { error: "unknown-call" },
+  });
+  expect(await call(`${id}/calls/1/complete`, ada.token, completion)).toEqual({
+    status: 200,
+    body: { sequence: 1 },
+  });
+  const adaCall = await call(`${id}/calls/${actionId}/complete`, ada.token, completion);
+  const boCall = await call(`${id}/calls/${actionId}/complete`, bo.token, completion);
+  expect([adaCall.status, boCall.status]).toEqual([200, 200]);
+  expect(adaCall.body.sequence).not.toBe(boCall.body.sequence);
+
+  // Bo comes back and takes the hammer while the referee rules on Ada's strike with it.
+  expect((await call(`${id}/act`, bo.token, { kind: "move", exit: "south" })).status).toBe(200);
+  const strikes = await pending(`${id}/act`, ada.token);
+  expect(
+    (await call(`${id}/act`, bo.token, { kind: "pickup", objectId: "beacon.hammer" })).status,
+  ).toBe(200);
+  strikes.rule({ kind: "none" });
+  const struck = await strikes.answer;
+  const told = "Since you last looked, Bo took the Hammer.";
+  expect(struck.status).toBe(200);
+  expect(struck.body.refusal.reason).toContain(told);
+  expect(JSON.stringify((await call(`${id}/why`, ada.token)).body)).toContain(told);
+
+  // The game's turns are everyone's together: at the limit it ends and takes nobody more.
+  const journal = store.inspectJournal(gameId)!;
+  const actions = journal.filter((entry) => entry.kind === "action");
+  // Ada's listen, which any turn may repeat.
+  const filler = actions[0]!;
+  store.play(gameId, bo.answer.guestId, false, null, null, (saved) => ({
+    call: {} as never,
+    next: {
+      answer: { turn: 128, outcome: "playing" } as GameAnswer,
+      journal: [
+        ...saved.journal,
+        ...Array.from({ length: 256 - actions.length }, (): GameEvent => filler),
+      ],
+    },
+  }));
+  expect((await store.list(ada.answer.guestId, 10)).games[0]).toMatchObject({
+    turn: 256,
+    status: "ended",
+  });
+  expect(await call("/join", undefined, { invitation: invitations[2] })).toEqual({
+    status: 403,
+    body: refused,
+  });
+  expect(await call(`${id}/invitations`, ada.token, {})).toMatchObject({
+    status: 409,
+    body: { error: "game-finished" },
+  });
+});
+
+it("refuses a pending ruling after any turn in a game nobody joined, as before", async ({
+  onTestFinished,
+}) => {
+  const { call, pending } = await world(5, onTestFinished);
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const strikes = await pending(`${id}/act`, ada.token);
+  expect((await call(`${id}/act`, ada.token, { kind: "listen" })).status).toBe(200);
+  strikes.rule({ kind: "none" });
+  expect(await strikes.answer).toEqual({ status: 409, body: { error: "game-changed" } });
+  expect((await call(id, ada.token)).body.turn).toBe(1);
+});

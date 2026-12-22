@@ -31,6 +31,18 @@ function status({ outcome, turn }: GameAnswer) {
   return turn >= SCENARIO_LIMITS.steps ? "ended" : "playing";
 }
 
+/**
+ * The game's own active turns after `answer`: the caller's count while one visitor plays, and every
+ * visitor's actions together once someone joined, as the simulator's shared turn limit counts them.
+ */
+function gameTurn(answer: GameAnswer, journal: readonly GameEvent[]) {
+  if (!journal.some((entry) => entry.kind === "joined")) return answer.turn;
+  return journal.filter((entry) => entry.kind === "action").length;
+}
+
+/** The key an action ID is kept under: each visitor's action IDs are their own. */
+const actionKey = (viewer: string, actionId: string) => JSON.stringify([viewer, actionId]);
+
 /** What one visitor of a game keeps for themselves: their refusals and assists switch. */
 interface VisitorState {
   assists: boolean;
@@ -197,6 +209,10 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_invitations_game ON game_invitations(game_id, created_at);
     CREATE INDEX IF NOT EXISTS game_invitations_expiry ON game_invitations(expires_at);
+    CREATE TABLE IF NOT EXISTS game_call_viewers (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL, viewer TEXT NOT NULL, PRIMARY KEY (game_id, sequence)
+    ) STRICT;
   `);
   db.query(
     "INSERT OR IGNORE INTO issuer VALUES (1, ?)",
@@ -309,8 +325,14 @@ export function openGameStore(db: GameSql, now: () => number) {
     SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM game_calls WHERE game_id = ?
     RETURNING sequence
   `);
-  const actionSequence = first(
+  const keyedSequence = first(
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
+  );
+  const actionSequence = (id: string, viewer: string, actionId: string) =>
+    keyedSequence(id, actionKey(viewer, actionId));
+  const keepCallViewer = statement("INSERT INTO game_call_viewers VALUES (?, ?, ?)");
+  const callOf = first(
+    "SELECT 1 AS hit FROM game_call_viewers WHERE game_id = ? AND sequence = ? AND viewer = ?",
   );
   const keepAnswer = statement("INSERT INTO game_action_answers VALUES (?, ?, ?, ?, ?)");
   // Status 0 marks an answer the MCP gave before the game acted: a read or a refused id.
@@ -321,28 +343,32 @@ export function openGameStore(db: GameSql, now: () => number) {
   const answered = first(
     "SELECT 1 AS hit FROM game_action_answers WHERE game_id = ? AND action_id = ?",
   );
-  const taken = (id: string, actionId: string) =>
-    !!actionSequence(id, actionId) || !!answered(id, actionId);
+  const taken = (id: string, viewer: string, actionId: string) =>
+    !!actionSequence(id, viewer, actionId) || !!answered(id, actionKey(viewer, actionId));
   const storedAnswer = first(`
     SELECT request, game_action_answers.status, body FROM game_action_answers
     JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND ${member}
   `);
+  // Logs `viewer`'s call; only they may complete it, by its sequence or their action ID.
   function log(
     id: string,
+    viewer: string,
     call: Call,
     response?: Response,
     actionId: string | null = null,
     request: string | null = null,
   ) {
-    const sequence = append(id, JSON.stringify(call), actionId, id)?.sequence;
+    const key = actionId === null ? null : actionKey(viewer, actionId);
+    const sequence = append(id, JSON.stringify(call), key, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
+    keepCallViewer(id, sequence, viewer);
     response ??= jsonAnswer({ sequence });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
     if (actionId) {
       const body = bodies.get(response);
       if (body === undefined) throw new Error("Unrecorded act answer");
       // An act with no readable body keeps an empty request, which no repeat matches.
-      keepAnswer(id, actionId, request ?? "", response.status, body);
+      keepAnswer(id, key, request ?? "", response.status, body);
     }
     return response;
   }
@@ -380,13 +406,14 @@ export function openGameStore(db: GameSql, now: () => number) {
     visitor: VisitorState,
   ) {
     const stored: StoredState = JSON.parse(prior);
-    const outcome = status(answer);
+    const turn = gameTurn(answer, journal);
+    const outcome = status({ ...answer, turn });
     let { endings } = stored;
     if (previous === "playing" && outcome !== "playing")
       (endings ??= []).push({ position: journal.length, status: outcome });
     const visitors = { ...stored.visitors, [guestId]: visitor };
     const updated = JSON.stringify({ journal, endings, visitors });
-    return change(updated, answer.turn, outcome, id, prior).length === 1;
+    return change(updated, turn, outcome, id, prior).length === 1;
   }
   const owns = first(`SELECT 1 FROM games WHERE id = ? AND ${member}`);
   const finish = statement(
@@ -487,12 +514,12 @@ export function openGameStore(db: GameSql, now: () => number) {
           return;
         addMember(id, owner, name, time);
         recordActivity(id);
-        return log(id, call, response);
+        return log(id, owner, call, response);
       });
     },
-    /** Whether the game already stored a call under the action ID `actionId`. */
-    actionTaken(id: string, actionId: string): boolean {
-      return access(() => taken(id, actionId));
+    /** Whether the game already stored a call under `viewer`'s action ID `actionId`. */
+    actionTaken(id: string, viewer: string, actionId: string): boolean {
+      return access(() => taken(id, viewer, actionId));
     },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
@@ -508,8 +535,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     actionAnswer(id: string, owner: string, actionId: string, request?: string, answer?: string) {
       return access((time) => {
         if (answer !== undefined && request !== undefined)
-          keepToolAnswer(actionId, request, answer, id, owner);
-        const row = storedAnswer(id, actionId, owner);
+          keepToolAnswer(actionKey(owner, actionId), request, answer, id, owner);
+        const row = storedAnswer(id, actionKey(owner, actionId), owner);
         if (!row) return undefined;
         const player = load(time, id, owner);
         if (player) recordActivity(id, player.status);
@@ -572,9 +599,9 @@ export function openGameStore(db: GameSql, now: () => number) {
         return { state: running ? "running" : "free" };
       });
     },
-    /** Whether the game already committed an action under this ID. */
-    acted(id: string, actionId: string) {
-      return taken(id, actionId);
+    /** Whether the game already committed an action under `viewer`'s action ID. */
+    acted(id: string, viewer: string, actionId: string) {
+      return taken(id, viewer, actionId);
     },
     /** The member's saved journal, read without extending, recording or auditing anything. */
     peek(id: string, viewer: string) {
@@ -616,7 +643,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         const inspected = player ? undefined : inspector ? inspectGame(id) : undefined;
         const prior = (player ?? inspected)?.state;
         if (typeof prior !== "string") return;
-        if (actionId && taken(id, actionId)) {
+        if (actionId && taken(id, owner, actionId)) {
           if (player) recordActivity(id, player.status);
           return Response.json(
             { error: "duplicate-action" },
@@ -640,7 +667,7 @@ export function openGameStore(db: GameSql, now: () => number) {
             );
         }
         recordActivity(id, player.status);
-        return log(id, call, response, actionId, request);
+        return log(id, owner, call, response, actionId, request);
       });
     },
     /**
@@ -670,11 +697,12 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!game) return undefined;
         if (game.owner !== caller) return "not-starter";
         if (maximum <= 1) return "single-visitor";
-        if (finished || game.status === "won") return "game-finished";
+        // A won game, or one whose visitors together used every turn, takes nobody more.
+        if (finished || game.status !== "playing") return "game-finished";
         const open = maximum - memberRows(id).length;
         if (open <= 0) return "game-full";
         const pending = outstanding(id);
-        for (const { digest: oldest } of pending.slice(0, pending.length - open + 1))
+        for (const { digest: oldest } of pending.slice(0, Math.max(0, pending.length - open + 1)))
           forgetInvitation(oldest!);
         const expiresAt = time + INVITATION_MS;
         keepInvitation(digest, id, time, expiresAt);
@@ -722,7 +750,14 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (typeof found !== "string") return "invitation-refused";
         const game = inspectGame(found);
         if (typeof game?.state !== "string") return "invitation-refused";
-        if (isMember(found, viewer)) return "already-member";
+        if (isMember(found, viewer)) {
+          // The member's request keeps the game alive; the invitation stays unused.
+          const player = load(time, found, viewer);
+          if (player) recordActivity(found, player.status);
+          return "already-member";
+        }
+        // A finished game refuses as any unusable invitation does.
+        if (game.status !== "playing") return "invitation-refused";
         const prior = game.state;
         const { response, call, next } = run(visitorView(JSON.parse(prior), viewer), found);
         if (!next) return response;
@@ -732,7 +767,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           throw new Error("Game changed inside its transaction");
         load(time, found, viewer);
         recordActivity(found, game.status);
-        return log(found, call, response);
+        return log(found, viewer, call, response);
       });
     },
     /** The members of game `id` in join order, the starter first; empty for an unknown game. */
@@ -765,8 +800,10 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access((time) => {
         if (!owns(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        const sequence = typeof target === "number" ? target : actionSequence(id, target)?.sequence;
-        if (typeof sequence !== "number") return "unknown-call";
+        const sequence =
+          typeof target === "number" ? target : actionSequence(id, owner, target)?.sequence;
+        // Only the visitor who made a call completes it.
+        if (typeof sequence !== "number" || !callOf(id, sequence, owner)) return "unknown-call";
         if (finish(JSON.stringify(value), time, id, sequence).length) return sequence;
         return exists(id, sequence) ? "call-completed" : "unknown-call";
       });

@@ -1441,6 +1441,12 @@ export function createPrivateGameWorld(
         const tool = resolverOf(then.before)(then.action.toolId);
         if (tool.ok) mine.add(tool.objectId);
       }
+      // A referee action needs the tool and target it names.
+      if (then.action.kind === "referee")
+        for (const named of [then.action.toolId, then.action.targetId]) {
+          const thing = named === undefined ? undefined : resolverOf(then.before)(named);
+          if (thing?.ok) mine.add(thing.objectId);
+        }
       const id = [...touched(entry.event, entry.facts)].find((id) => mine.has(id));
       const item = policy.entities.find((item) => item.id === id);
       return told(didTo(item, entry.event, entry.facts));
