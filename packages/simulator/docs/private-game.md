@@ -194,7 +194,28 @@ discoveries, remembered passages, seen names, hints and assists. Once someone ha
 each `action` and `hint-request` entry carries `by: guestId`. A point pays once for the game.
 Its entry and `why()` carry `by`: the visitor who acted or, for a sound point, the first
 visitor to hear it. Every visitor in range of a sound change gets a `hearing` entry in the
-pack's words; `changes` and `whySounds()` list only the reader's own.
+pack's words.
+
+Each visitor reads only what is theirs. `history()` lists their own entries: their start or
+join, actions, hint requests and hints, hearings, credited points and perceptions. They are
+numbered from 1 in their own order, with every `cause` in those positions. A cause that was
+another visitor's action becomes the entry's own position. `why()` lists only
+their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` list only their own.
+`turn` counts only their own accepted actions. `snapshot().journal` stays the whole shared
+record for the host to store; never show it to a visitor. Before anyone joins, the visitor's
+view is the whole journal.
+
+`perceptions(after?)` is the visitor's feed after their own position `after`, as
+`{ position, cause, perception }`. It holds `{ kind: "heard", text }` for each of their
+hearings and `{ kind: "won", text }` when another visitor wins ("Bo won the game." or
+"Another visitor won the game."), journalled as `{ kind: "won", cause, for, text }`.
+Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
+`perception` entries.
+
+The host applies actions one at a time, each answered to its sender. Suppose another visitor's
+action has since made yours impossible, but the turn you last saw would have taken it. The
+refusal then adds who did what to the same thing, or else "changed something here", for example
+"Try listening or feeling around here. Since you last looked, Bo took the Hammer."
 
 From the first join, `undo()` and `startOver()` return the current answer with
 `refusal: { code: "shared-game" }` and record nothing. After a win, actions are refused `won`

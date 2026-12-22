@@ -41,6 +41,8 @@ export {
   type JoinResult,
   type PlayableGameSession,
   type PrivateGameDefinition,
+  type PrivateGameFeedEntry,
+  type PrivateGameFeedPerception,
   type PrivateGameLight,
   type PrivateGamePerception,
   type PrivateGamePerson,

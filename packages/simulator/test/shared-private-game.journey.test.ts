@@ -99,68 +99,48 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   expect(names(bo.read())).toContain("Axe");
   expect(names(ada.read())).not.toContain("Axe");
 
+  // Both reach for the hammer at once: Bo's arrives first, so Ada's is refused and told why.
+  const pickup = { kind: "pickup", objectId: hammer } as const;
+  expect(bo.act(pickup).inventory.map(({ id }) => id)).toEqual([hammer]);
+  expect(ada.act(pickup)).toMatchObject({
+    turn: 0,
+    inventory: [],
+    refusal: {
+      code: "unknown-target",
+      reason: "Try listening or feeling around here. Since you last looked, Bo took the Hammer.",
+    },
+  });
+
   // Bo takes the lantern-hammer north and up; Ada stays in the hall.
-  bo.act({ kind: "pickup", objectId: hammer });
-  expect(bo.act(north)).toMatchObject({ guestId: "guest-2", score: 1 });
+  expect(bo.act(north)).toMatchObject({ guestId: "guest-2", turn: 3, score: 1 });
   const tower = bo.act(up);
   expect(tower).toMatchObject({ look: { spaceId: "beacon.tower" }, inventory: [{ id: hammer }] });
-  expect(ada.read()).toMatchObject({ guestId: "guest-1", score: 1, inventory: [] });
+  expect(ada.read()).toMatchObject({ guestId: "guest-1", turn: 0, score: 1, inventory: [] });
   expect(ada.read().look).toMatchObject({ spaceId: "beacon.hall" });
 
   // A hint for each visitor is chosen from what that visitor has seen.
-  const asked = bo.snapshot().journal.length;
   expect(bo.hint()).toEqual({ hint: { level: "nudge", text: "TOWER", cost: 0 } });
-  expect(ada.hint()).toEqual({
-    hint: { level: "nudge", text: "Something you haven't found yet would help.", cost: 0 },
-  });
+  const unseen = "Something you haven't found yet would help.";
+  expect(ada.hint()).toEqual({ hint: { level: "nudge", text: unseen, cost: 0 } });
 
   const lit = bo.act({ kind: "light", target: hammer });
   const won = { outcome: "won", score: 2, maximumScore: 2 };
-  expect(lit).toMatchObject(won);
-  expect(ada.read()).toMatchObject({ ...won, sounds: [] });
+  expect(lit).toMatchObject({ ...won, turn: 5 });
+  expect(ada.read()).toMatchObject({ ...won, turn: 0, sounds: [] });
+
+  // The shared record: each hearing, one point credited to the first hearer, Ada told of the win.
   const journal = ada.snapshot().journal;
-  const light = journal.findIndex(
-    (entry) => entry.kind === "action" && entry.action.kind === "light",
-  );
-  expect(journal.slice(light + 1)).toEqual([
-    {
-      kind: "hearing",
-      cause: light + 1,
-      hearing: {
-        ...stopped,
-        personaId: "guest-1",
-        spaceId: "beacon.hall",
-        commandId: String(light + 1),
-        text: "The hum stops.",
-      },
-    },
-    {
-      kind: "hearing",
-      cause: light + 1,
-      hearing: {
-        ...stopped,
-        personaId: "guest-2",
-        spaceId: "beacon.tower",
-        commandId: String(light + 1),
-        text: "The hum stops.",
-      },
-    },
-    // The first hearing in the kernel's listener order earns the point: Ada's, in the hall.
-    { kind: "point", id: "quiet", cause: light + 2, by: "guest-1" },
-  ]);
-  expect(journal.filter((entry) => entry.kind === "point")).toHaveLength(2);
-  const own = { kind: "sound-stopped", text: "The hum stops.", cause: light + 1, act: "light" };
-  expect(lit.changes).toEqual([{ ...own, position: light + 3 }]);
-  expect(ada.whySounds()).toEqual([{ ...own, position: light + 2 }]);
-  expect(ada.why()).toEqual(bo.why());
-  expect(bo.why()).toEqual([
-    {
-      id: "charts",
-      cause: 5,
-      event: { kind: "moved", spaceId: "beacon.gallery" },
-      by: "guest-2",
-    },
-    { id: "quiet", cause: light + 2, event: stopped, by: "guest-1" },
+  const light = journal.length - 4;
+  const heard = (personaId: string, spaceId: string) => ({
+    kind: "hearing",
+    cause: light,
+    hearing: { ...stopped, personaId, spaceId, commandId: String(light), text: "The hum stops." },
+  });
+  expect(journal.slice(light)).toEqual([
+    heard("guest-1", "beacon.hall"),
+    heard("guest-2", "beacon.tower"),
+    { kind: "point", id: "quiet", cause: light + 1, by: "guest-1" },
+    { kind: "won", cause: light, for: "guest-1", text: "Bo won the game." },
   ]);
   expect(journal.slice(1, 3)).toEqual([
     { kind: "joined", guestId: "guest-2", name: "Bo" },
@@ -172,10 +152,46 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
       by: "guest-2",
     },
   ]);
-  expect(journal.slice(asked)).toContainEqual({ kind: "hint-request", by: "guest-1" });
+  expect(journal).toContainEqual({ kind: "hint-request", by: "guest-1" });
   expect(
     journal.filter((entry) => entry.kind === "action").every((entry) => entry.by === "guest-2"),
   ).toBe(true);
+
+  // Each visitor reads only their own entries, numbered from 1.
+  const kinds = (game: typeof ada) => game.history().map(({ entry }) => entry.kind);
+  expect(kinds(ada)).toEqual(["started", "hint-request", "hint", "hearing", "point", "won"]);
+  expect(kinds(bo)).toEqual([
+    ...["joined", "action", "action", "action", "point", "action"],
+    ...["hint-request", "hint", "action", "hearing"],
+  ]);
+  const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light" };
+  expect(lit.changes).toEqual([{ ...hum, cause: 9, position: 10 }]);
+  expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
+  expect(ada.whySounds()).toEqual([{ ...hum, cause: 4, position: 4 }]);
+  expect(bo.why()).toEqual([
+    { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },
+  ]);
+  expect(ada.why()).toEqual([{ id: "quiet", cause: 4, event: stopped, by: "guest-1" }]);
+  expect(ada.hintCosts()).toEqual([{ cause: 2, cost: 0 }]);
+  expect(bo.hintCosts()).toEqual([{ cause: 7, cost: 0 }]);
+  expect(ada.perceptions()).toEqual([
+    { position: 4, cause: 4, perception: { kind: "heard", text: "The hum stops." } },
+    { position: 6, cause: 6, perception: { kind: "won", text: "Bo won the game." } },
+  ]);
+  expect(ada.perceptions(4)).toEqual(ada.perceptions().slice(1));
+  expect(bo.perceptions()).toEqual([
+    { position: 10, cause: 9, perception: { kind: "heard", text: "The hum stops." } },
+  ]);
+  // What only Bo found appears nowhere in what Ada reads.
+  for (const read of [
+    ada.read(),
+    ada.history(),
+    ada.why(),
+    ada.whySounds(),
+    ada.perceptions(),
+    ada.hintCosts(),
+  ])
+    expect(JSON.stringify(read)).not.toMatch(/Axe|visitor-object-9|listen/u);
 
   const shared = {
     code: "shared-game",
@@ -191,9 +207,19 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
 
   expect(world.replay(journal)).toEqual(ada.snapshot());
   const resumed = world.resume(issuer, journal);
-  expect(resumed.read()).toEqual(ada.read());
-  expect(resumed.visitor("guest-2")?.read()).toEqual(bo.read());
-  expect(resumed.visitor("guest-2")?.snapshot()).toEqual(bo.snapshot());
+  const again = resumed.visitor("guest-2")!;
+  for (const [before, after] of [
+    [ada, resumed],
+    [bo, again],
+  ] as const) {
+    expect(after.read()).toEqual(before.read());
+    expect(after.snapshot()).toEqual(before.snapshot());
+    expect(after.history()).toEqual(before.history());
+    expect(after.why()).toEqual(before.why());
+    expect(after.whySounds()).toEqual(before.whySounds());
+    expect(after.perceptions()).toEqual(before.perceptions());
+    expect(after.hintCosts()).toEqual(before.hintCosts());
+  }
 });
 
 it("refuses a second visitor in a game for one", async () => {
