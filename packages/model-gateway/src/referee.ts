@@ -213,6 +213,7 @@ function structuredRequest(
   return {
     alias,
     callId,
+    spendFor: "referee",
     attribution: {
       tenantId,
       worldId,
