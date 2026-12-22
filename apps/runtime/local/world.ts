@@ -125,7 +125,10 @@ export interface LocalWorldOptions {
   /** A cave pack serves a private game per visitor by default, or one board shared by members. */
   readonly caveMode?: "private" | "shared";
   /** Test journeys: awaited at each step of a guest's keyed shared action, to force an overlap. */
-  readonly onGuestAction?: (step: "claim" | "bytes" | "answer" | "wait", key: string) => unknown;
+  readonly onGuestAction?: (
+    step: "claim" | "bytes" | "check" | "answer" | "wait",
+    key: string,
+  ) => unknown;
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
   readonly privateGameNow?: () => number;
   /** Restrict owner inspection even when membership permits conversation. */

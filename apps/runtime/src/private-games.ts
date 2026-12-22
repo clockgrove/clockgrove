@@ -6,7 +6,7 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
-import type { LiveDecisionRecord } from "@clockgrove/kernel";
+import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
@@ -33,7 +33,6 @@ import { callNote, callRecord, completion, page, promptEntry } from "./private-g
 import { gameEventQuery } from "./private-game-events.js";
 import {
   type GameStore,
-  GUEST_RETRY_MS,
   type GuestActionStep,
   jsonAnswer,
   microdollars,
@@ -316,6 +315,11 @@ async function viewerId({ issuer, subject }: IssuedToken) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** A keyed action's stored identity: a digest of its request, so no text a guest sent is kept. */
+function actionDigest(request: string) {
+  return sha256Hex(new TextEncoder().encode(request));
+}
+
 function listPage(params: URLSearchParams) {
   const cursors = params.getAll("cursor");
   if (cursors.length > 1 || params.has("after")) return;
@@ -391,10 +395,11 @@ export function openPrivateGames(options: {
   environment: string;
   /**
    * Test journeys only: awaited at each step of a keyed shared action (after a claim is granted,
-   * after its bytes are kept, before its answer is kept, before a repeat waits), so a journey can
+   * after its bytes are kept, before the holder's check before observing, before its answer is
+   * kept, before a repeat waits), so a journey can
    * hold one call there and force another to overlap it.
    */
-  onGuestAction?: (step: "claim" | "bytes" | "answer" | "wait", key: string) => unknown;
+  onGuestAction?: (step: "claim" | "bytes" | "check" | "answer" | "wait", key: string) => unknown;
 }) {
   const pending = new Set<Promise<unknown>>();
   let authored: ReadonlySet<string> | undefined;
@@ -635,9 +640,10 @@ export function openPrivateGames(options: {
       try {
         value = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
       } catch {}
-      const { request: asked, answer } = (value ?? {}) as Record<string, unknown>;
-      if (typeof asked !== "string" || (answer !== undefined && typeof answer !== "string"))
+      const { request: sent, answer } = (value ?? {}) as Record<string, unknown>;
+      if (typeof sent !== "string" || (answer !== undefined && typeof answer !== "string"))
         return json({ error: "invalid-body" }, 400);
+      const asked = actionDigest(sent);
       const key = `${gameId}/${actionId}`;
       for (let turn = acting.get(key); turn; turn = acting.get(key)) await turn;
       // No await from here to the store, so no act under the key starts between them.
@@ -662,23 +668,24 @@ export function openPrivateGames(options: {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
         if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
       } catch {}
-      const { key, request: asked, step, holder, bytes, listener, answer } = value;
+      const { key, request: sent, step, holder, bytes, listener, answer } = value;
       if (
         typeof key !== "string" ||
         key.length < 1 ||
         key.length > 64 ||
-        typeof asked !== "string" ||
+        typeof sent !== "string" ||
         [holder, bytes, listener, answer].some(
           (kept) => kept !== undefined && typeof kept !== "string",
         )
       )
         return json({ error: "invalid-body" }, 400);
+      const asked = actionDigest(sent);
       const at = (step: GuestActionStep) => store.guestAction(owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {
         const claim = crypto.randomUUID();
-        const state = at({ claim, ms: GUEST_RETRY_MS });
+        const state = at({ claim });
         if (state.state !== "run") return json(state);
         await hook("claim", key);
         return json({ ...state, holder: claim });
@@ -687,6 +694,11 @@ export function openPrivateGames(options: {
         const state = at({ holder, bytes, ...(typeof listener === "string" && { listener }) });
         await hook("bytes", key);
         return json(state);
+      }
+      if (step === "check" && typeof holder === "string") {
+        // Just before the holder observes: it reads nothing unless it still holds its claim.
+        await hook("check", key);
+        return json(at({ check: holder }));
       }
       if (step === "answer" && typeof answer === "string") {
         await hook("answer", key);
@@ -967,7 +979,7 @@ export function openPrivateGames(options: {
     }
     const error = validate();
     // A keyed act's request is its body as sent, so an identical repeat matches even when refused.
-    const asked = operation === "act" && typeof text === "string" ? text : null;
+    const asked = operation === "act" && typeof text === "string" ? actionDigest(text) : null;
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     // Ask the referee before the store's transaction, then refuse to apply its ruling to a game

@@ -407,12 +407,21 @@ The helper sends a fresh lowercase UUID v4 as `?actionId=` on each `POST /act`.
 The game stores it with the action in the same transaction. Reuse in the same game
 returns 409 `duplicate-action`. The guest MCP reads a stored `actionId`'s first answer, and
 keeps shared-play action keys for the guest token's 365 days, through internal routes no public
-router forwards. A stored answer read so restarts the owner's inactivity interval.
+router forwards. A stored answer read so restarts the owner's inactivity interval. Keys are
+stored with a SHA-256 digest of the action, never its text, and a shared command holding a
+sensitive-looking detail keeps no bytes; a call that takes such a key over answers `pending` code
+`action-unknown`.
 Only one call with a shared key runs at a time: the first lookup claims the key, and a repeat that
 finds it claimed waits up to 30 seconds (the perceptions wait limit) for the first answer, else
-answers `pending` code `action-running`. A claim ends when its answer is kept, when the call ends
-without one, or after five minutes, the `shared_retry` window of a pending command; the next call
-then takes it over and resubmits any command bytes the lost holder kept.
+answers `pending` code `action-running`. A guest request may work under a claim for five
+minutes, the `shared_retry` window of a pending command (`GUEST_ACTION_REQUEST_MS`). The store
+enforces that limit: past it, the holder is refused its bytes step and its check just before it
+observes, so it neither submits nor reads perceptions again. The claim lasts one minute longer
+(`GUEST_ACTION_CLAIM_MS`), so a holder whose claim has run out is a request that has already
+ended. A claim also ends when its answer is kept, or when the call ends without one; the next call
+then takes it over and resubmits any command bytes the lost holder kept. A holder that stops
+between its last check and the next step can still read perceptions early or send the one line
+the player asked to send; that is accepted for speech in a shared space.
 If the response is lost, the player can submit
 `POST /calls/{actionId}/complete` once in place of the sequence form. The server
 resolves the original sequence within that game before writing the receipt, returning

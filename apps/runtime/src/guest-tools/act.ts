@@ -194,8 +194,10 @@ defineGuestTool({
 
           // Text with a sensitive-looking detail goes straight to the door, which screens it before
           // anything is kept; the look first would record a call for an action it then refuses.
+          // A key goes with it, so an action the door lets through is answered once.
           if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
-            const response = await call(`/${gameId}/act`, token, { method: "POST", body });
+            const query = id === undefined ? "" : `?actionId=${id}`;
+            const response = await call(`/${gameId}/act${query}`, token, { method: "POST", body });
             return answer(response, (body) => body);
           }
           const seen = await call(`/${gameId}/look`, token);

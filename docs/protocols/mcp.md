@@ -116,7 +116,7 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
   Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
   and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
-  Reusing `key?` replays the first answer; for another action, 409 `key-reused`.
+  Repeating `key?` replays its answer; another action: 409 `key-reused`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
   `topic` (default `refusal`, latest only, or `score` with causes).

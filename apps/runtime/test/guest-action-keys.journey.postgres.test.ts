@@ -211,19 +211,25 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
   expect(await call("shared_say", later)).toEqual(no);
   expect(await heard(b.token)).toEqual([]);
 
-  // A holder lost after keeping its command: once its claim expires the next call takes it over,
-  // resubmitting those bytes, and the world hears the line once.
+  // A holder lost after submitting, just before it observes: once its six-minute claim expires
+  // the next call takes it over, resubmitting the kept bytes, and the world hears the line once.
+  // The lost holder then resumes, finds its claim gone and reads nothing: a later line stays unread.
   const found = { token: a.token, text: "Lost and found.", key: "lost-1" };
-  const lost = hold("bytes", "lost-1");
+  const lost = hold("check", "lost-1");
   const stuck = call("shared_say", found);
-  await reached("bytes", "lost-1");
-  skew = 5 * 60_000 + 1_000;
+  await reached("check", "lost-1");
+  skew = 6 * 60_000 + 1_000;
   const taken = await call("shared_say", found);
   expect(taken.value.outcome).toMatchObject({
     status: "committed",
     text: "You said: Lost and found.",
   });
+  await call("shared_say", { token: c.token, text: "Later." });
   lost();
   expect(await stuck).toEqual(taken);
-  expect(await heard(b.token)).toEqual([line(a.personaId, "Lost and found.")]);
+  expect(await heard(b.token)).toEqual([
+    line(a.personaId, "Lost and found."),
+    line(c.personaId, "Later."),
+  ]);
+  expect(await heard(a.token)).toEqual([line(c.personaId, "Later.")]);
 });

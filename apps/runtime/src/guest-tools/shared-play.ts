@@ -70,11 +70,16 @@ export const encoder = new TextEncoder();
 export const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
 const GUEST_ACTIONS = "/internal/guest-actions";
 
-/** Stores a keyed action's command bytes before they are submitted; answers the bytes to submit. */
-export type Claim = (
-  bytes: string,
-  listener?: string,
-) => Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
+/** A keyed action's claim, held by the one call that runs it. */
+export interface Claim {
+  /** Stores the command bytes before they are submitted; answers the bytes to submit. */
+  keep(
+    bytes: string,
+    listener?: string,
+  ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
+  /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
+  held(): Promise<void>;
+}
 
 /** A keyed action's claim taken over by another call while this one was away. */
 class Superseded extends Error {
@@ -82,6 +87,14 @@ class Superseded extends Error {
     super("keyed action superseded");
   }
 }
+
+/** A lost holder's command held a sensitive-looking detail, so its bytes were not kept to resend. */
+const WITHHELD = {
+  status: "pending",
+  code: "action-unknown",
+  reason:
+    "An earlier call with this key may have done this, and its text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+};
 
 /** A keyed action another call is still running: the same key and action again is safe. */
 const RUNNING = {
@@ -316,7 +329,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
     });
     if (claim === undefined) return submit(token, bytes, listener);
-    const claimed = await claim(bytes, listener);
+    const claimed = await claim.keep(bytes, listener);
     return submit(token, claimed.bytes, claimed.listener);
   }
 
@@ -402,6 +415,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
           }
         : await command(token, scope, kind, payload, listener, claim);
+    await claim?.held();
     return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
   }
 
@@ -418,8 +432,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * kept answer (replayed as it was, consuming nothing again), `running` (this call neither submits
    * nor observes: it waits for that call's answer, else answers pending), or this call's to run,
    * with the command bytes a lost holder kept, which are resubmitted unchanged and answered from
-   * their one receipt. Every answer but a pending one, and every refusal of the request itself, is
-   * kept under the key; a pending answer or a failure releases the claim.
+   * their one receipt. Just before observing, the holder checks it still holds the claim; a call
+   * that lost it answers as the key now stands and reads nothing. Every answer but a pending one,
+   * and every refusal of the request itself, is kept under the key; a pending answer or a failure
+   * releases the claim. The store keeps a digest of `request`, never its text.
    */
   async function keyed(
     token: string,
@@ -442,13 +458,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const holder = String(claimed.holder);
     const keep = async (answer: Fields) =>
       settled(await step({ step: "answer", answer: JSON.stringify(answer) }));
+    // Nothing is read for this call unless it still holds its claim just before observing.
+    const held = async () => {
+      const row = await step({ step: "check", holder });
+      if (row.state !== "run") throw new Superseded(row);
+    };
     let result: Fields;
     try {
+      if (claimed.bytes === "") {
+        // A lost holder's sensitive-looking text was never kept, so it cannot be resent safely.
+        await step({ step: "release", holder }).catch(() => undefined);
+        return { outcome: WITHHELD };
+      }
       if (typeof claimed.bytes === "string") {
         const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
+        await held();
         result = await observed(
           token,
           scope,
@@ -458,18 +485,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           listener,
         );
       } else
-        result = await run(async (bytes, listener) => {
-          const row = await step({
-            step: "bytes",
-            holder,
-            bytes,
-            ...(listener !== undefined && { listener }),
-          });
-          if (row.state !== "run") throw new Superseded(row);
-          return {
-            bytes: typeof row.bytes === "string" ? row.bytes : bytes,
-            listener: typeof row.listener === "string" ? row.listener : undefined,
-          };
+        result = await run({
+          async keep(bytes, listener) {
+            // Text the runtime may refuse as sensitive is never kept: an empty marker stands in.
+            const row = await step({
+              step: "bytes",
+              holder,
+              bytes: holdsSensitiveText(bytes) ? "" : bytes,
+              ...(listener !== undefined && { listener }),
+            });
+            if (row.state !== "run") throw new Superseded(row);
+            return {
+              bytes: typeof row.bytes === "string" && row.bytes !== "" ? row.bytes : bytes,
+              listener: typeof row.listener === "string" ? row.listener : undefined,
+            };
+          },
+          held,
         });
     } catch (error) {
       // Another call took the claim over (this one was lost) or answered: answer as it did.

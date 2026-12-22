@@ -44,15 +44,30 @@ export type SqlValue = string | number | null;
 
 /**
  * How long a pending shared command's `retry` stays valid: five minutes for a client to recover a
- * timed-out answer. A keyed shared action's claim lasts as long, so a lost holder's key is free then.
+ * timed-out answer.
  */
 export const GUEST_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * The longest a guest request may work under a keyed shared action's claim: the `shared_retry`
+ * window. The store enforces it: past it, the holder's bytes step and its check before observing
+ * are refused, so the holder neither submits nor reads perceptions again.
+ */
+export const GUEST_ACTION_REQUEST_MS = GUEST_RETRY_MS;
+/**
+ * A claim outlasts its holder's request by this margin, so a holder whose last check passed has
+ * finished that step before another call can take the key over.
+ */
+export const GUEST_ACTION_MARGIN_MS = 60 * 1000;
+/** How long a keyed shared action's claim lasts: its request lifetime and the margin. */
+export const GUEST_ACTION_CLAIM_MS = GUEST_ACTION_REQUEST_MS + GUEST_ACTION_MARGIN_MS;
 
 /** One step of a keyed shared-play action; see `guestAction`. */
 export type GuestActionStep =
   | Record<string, never>
-  | { claim: string; ms: number }
+  | { claim: string }
   | { holder: string; bytes: string; listener?: string }
+  | { check: string }
   | { answer: string }
   | { release: string };
 export type GuestActionState =
@@ -144,6 +159,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
       PRIMARY KEY (owner, key)
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS guest_actions_created ON guest_actions(created_at);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
   db.query(
@@ -424,13 +440,16 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /**
      * One step of the shared-play action the owner keys `key` (pendulum issue 1876), in one
-     * transaction: only one call with a key runs at a time. A key bound to another request is
-     * `reused`; a kept answer is `answer`, whatever the step. `claim` makes `holder` the one call
-     * that runs it for `ms` (`run`, with the command bytes kept so far), unless another holds
-     * an unexpired claim (`running`). `bytes` keeps the holder's command bytes unless some are kept
-     * and answers the kept ones, or `running` once another call took the claim over. `answer` keeps
-     * the first answer and ends the claim; `release` ends the holder's claim with none. With no
-     * step, the key is `running` while claimed, else `free`.
+     * transaction: only one call with a key runs at a time. `request` is the action's identity (a
+     * digest, never its text). A key bound to another request is `reused`; a kept answer is
+     * `answer`, whatever the step. `claim` makes `holder` the one call that runs it for
+     * `GUEST_ACTION_CLAIM_MS` (`run`, with the command bytes kept so far), unless another holds an
+     * unexpired claim (`running`). The holder's own steps pass only within its request lifetime,
+     * `GUEST_ACTION_REQUEST_MS`: `bytes` keeps its command bytes unless some are kept and answers
+     * the kept ones, and `check` answers `run` while it may still observe; past that, or once
+     * another call took the claim over, either answers the key's state instead. `answer` keeps the
+     * first answer and ends the claim; `release` ends the holder's claim with none. With no step,
+     * the key is `running` while claimed, else `free`.
      */
     guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
       return db.transaction((): GuestActionState => {
@@ -455,14 +474,19 @@ export function openGameStore(db: GameSql, now: () => number) {
         };
         if ("claim" in step) {
           if (running) return { state: "running" };
-          claimGuestAction(owner, key, request, step.claim, time + step.ms, time);
+          claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time);
           return { state: "run", ...kept() };
         }
+        // The holder works only within its request lifetime, a margin before its claim expires.
+        const mine = (holding: string) =>
+          holder === holding && Number(row?.claimed_until) - GUEST_ACTION_MARGIN_MS > time;
         if ("bytes" in step) {
-          if (holder !== step.holder) return { state: "running" };
+          if (!mine(step.holder)) return { state: running ? "running" : "free" };
           keepGuestBytes(step.bytes, step.listener ?? null, owner, key);
           return { state: "run", ...kept() };
         }
+        if ("check" in step)
+          return mine(step.check) ? { state: "run" } : { state: running ? "running" : "free" };
         if ("release" in step && holder === step.release) {
           releaseGuestAction(owner, key, step.release);
           return { state: "free" };
