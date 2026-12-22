@@ -252,3 +252,29 @@ it("refuses a made object without inputs and an aggregate that hides spent mater
   expect(made.consumed).toEqual([{ material: "reed", quantity: 3 }]);
   expect(() => validateCommonsState({ ...made, consumed: [] }, "commons")).toThrow();
 });
+
+it("refuses a recorded vote whose outcome or choice is not one the rules know", () => {
+  const raised = applyCommonsFact(undefined, {
+    action: "propose",
+    personaId: "ada",
+    proposalId: "proposal-1",
+    settingId: "market-hours",
+    optionId: "late",
+  });
+  const vote = {
+    action: "vote",
+    personaId: "bo",
+    proposalId: "proposal-1",
+    choice: "yes",
+    outcome: "passed",
+    settingId: "market-hours",
+    optionId: "late",
+  } as const;
+  expect(applyCommonsFact(raised, vote).settings).toEqual([
+    { settingId: "market-hours", optionId: "late" },
+  ]);
+  const pending = { ...vote, outcome: "pending" } as unknown as typeof vote;
+  expect(() => applyCommonsFact(raised, pending)).toThrow("outcome");
+  const maybe = { ...vote, choice: "maybe" } as unknown as typeof vote;
+  expect(() => applyCommonsFact(raised, maybe)).toThrow("choice");
+});

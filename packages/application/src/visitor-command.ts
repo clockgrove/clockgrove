@@ -168,6 +168,9 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
   vote: ["proposalId", "choice", "outcome", "settingId", "optionId"],
 };
 
+const COMMONS_CHOICES: readonly unknown[] = ["yes", "no"];
+const COMMONS_OUTCOMES: readonly unknown[] = ["open", "passed", "failed"];
+
 function commonsFact(value: unknown): CommonsFact {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
@@ -193,7 +196,9 @@ function commonsFact(value: unknown): CommonsFact {
                   typeof (entry as { material?: unknown }).material === "string" &&
                   Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
               )
-            : typeof record[field] === "string",
+            : typeof record[field] === "string" &&
+              (field !== "choice" || COMMONS_CHOICES.includes(record[field])) &&
+              (field !== "outcome" || COMMONS_OUTCOMES.includes(record[field])),
       )
     )
       return record as CommonsFact;

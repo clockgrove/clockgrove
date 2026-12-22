@@ -599,12 +599,14 @@ export class PostgreSqlCommandOwner {
           )
           .map(({ name }) => name)
       : undefined;
-    const made = policy.commons
-      ? (commons?.objects ?? [])
-          .filter(({ spaceId }) => spaceId === view.spaceId)
-          .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
-          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      : [];
+    // Made objects are local things: the dark hides them as it hides the room's entities.
+    const made =
+      policy.commons && !visitorDark(policy, view.spaceId, state.document.state, observer.senses)
+        ? (commons?.objects ?? [])
+            .filter(({ spaceId }) => spaceId === view.spaceId)
+            .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        : [];
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
