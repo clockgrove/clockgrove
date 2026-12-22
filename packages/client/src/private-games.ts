@@ -520,6 +520,20 @@ export interface PrivateGamePlayerOptions extends TraceOptions {
   readonly call?: PrivateGameCallNote;
 }
 
+/** `name` is how other visitors see you; one matching a place, thing or person is refused. */
+export interface PrivateGameStartOptions extends PrivateGamePlayerOptions {
+  readonly name?: string;
+}
+
+export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
+export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
+function yes(value: unknown, path: string): true {
+  if (value !== true) throw new ContractDecodeError(path, "expected true");
+  return true;
+}
+export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
+export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
+
 type PlayerResult<T> = Traced<T & { readonly callSequence?: number }>;
 
 function callHeader(note: PrivateGameCallNote) {
@@ -829,8 +843,58 @@ export class PrivateGameClient {
     );
   }
 
-  start(token?: string, options?: PrivateGamePlayerOptions): PlayerResult<PrivateGameStart> {
-    return this.request(options, "", token, decodePrivateGameStart, "POST");
+  start(token?: string, options?: PrivateGameStartOptions): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(
+      options,
+      "",
+      token,
+      decodePrivateGameStart,
+      "POST",
+      name === undefined ? undefined : { name: string(name, "name") },
+    );
+  }
+  /** Join through an invitation; without `token` the answer carries a new guest token. */
+  join(
+    invitation: string,
+    token?: string,
+    options?: PrivateGameStartOptions,
+  ): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(options, "/join", token, decodePrivateGameStart, "POST", {
+      invitation: string(invitation, "invitation"),
+      ...(name === undefined ? {} : { name: string(name, "name") }),
+    });
+  }
+  /** Only the starter may invite; each invitation admits one visitor until `expiresAt`. */
+  invite(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameInvitation> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/invitations`,
+      token,
+      decodePrivateGameInvitation,
+      "POST",
+      {},
+    );
+  }
+  withdrawInvitation(
+    gameId: string,
+    token: string,
+    invitation: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWithdrawal> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/invitations/withdraw`,
+      token,
+      decodePrivateGameWithdrawal,
+      "POST",
+      { invitation: string(invitation, "invitation") },
+    );
   }
   /**
    * Copy a recorded game through journal `position` (1 selects `started`) with the world

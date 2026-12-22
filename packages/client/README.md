@@ -169,6 +169,8 @@ if (next.refusal) console.log(await games.why(answer.gameId, token));
 
 Keep `gameId` and guest token; trusted visitors use `start(token)`.
 
+Play together: the starter calls `invite(gameId, token)` for a one-use `invitation` (and `withdrawInvitation(gameId, token, invitation)` while unused); a guest calls `join(invitation)`, which answers like `start` with a new token. `start` and `join` take `{ name }`; a name already used in the game is refused.
+
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
 Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). New actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; shared caves: `mode`, `credit`, `burningLanterns`, `recall`.
