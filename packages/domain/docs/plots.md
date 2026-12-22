@@ -13,7 +13,7 @@ Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit,
 | `entries` | at most 64 `{id, name, plantId, ownerActorId}` |
 | `id`, `name` | at most 512 characters; ids unique |
 | `plantId` | a declared ecology plant, unique across plots |
-| `ownerActorId` | an actor (an entity with needs), or a dead one lifecycle compaction moved to `lineage` |
+| `ownerActorId` | an actor (an entity with needs) at genesis; later it may die and leave the state |
 
 `WorldState.plots` is present exactly when the policy has plots: one `{plotId, grants}` per plot in
 policy order, starting with no grants. `grants` holds at most 64 `{actorId, uses}`, sorted by actor

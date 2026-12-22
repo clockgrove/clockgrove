@@ -117,7 +117,11 @@ export function validatePlotState(value: unknown): asserts value is readonly Plo
 export function initialPlots(policy: PlotsPolicy): readonly PlotState[] {
   return policy.entries.map((plot) => ({ plotId: plot.id, grants: [] }));
 }
-/** The first path where `state.plots` disagrees with `policy.plots`, else undefined. */
+/**
+ * The first path where `state.plots` disagrees with `policy.plots`, else undefined. It never asks
+ * the owner to be present: after genesis an owner leaves `entities` only by dying, and lifecycle
+ * compaction may then drop it from the lineage too (`plotOwnerDisagreement` checks genesis).
+ */
 export function plotDisagreement(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -130,15 +134,21 @@ export function plotDisagreement(
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
     if (cursor.grants.some((value) => value.actorId === plot.ownerActorId))
       return `state.plots[${index}].grants`;
-    // A dead owner that lifecycle compaction moved out of `entities` resolves through lineage.
+  }
+  return undefined;
+}
+/** Genesis: the first plot whose owner is not an actor (an entity with needs), else undefined. */
+export function plotOwnerDisagreement(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+): string | undefined {
+  for (const [index, plot] of (policy.plots?.entries ?? []).entries())
     if (
       !state.entities.some(
         (entity) => entity.objectId === plot.ownerActorId && entity.needs !== undefined,
-      ) &&
-      state.lifecycle?.lineage?.some((entry) => entry.objectId === plot.ownerActorId) !== true
+      )
     )
       return `policy.plots.entries[${index}].ownerActorId`;
-  }
   return undefined;
 }
 /** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */

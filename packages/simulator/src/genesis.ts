@@ -29,6 +29,7 @@ import {
   physicalWorldState,
   plantStageIndex,
   plotDisagreement,
+  plotOwnerDisagreement,
   projectEffectiveObjectsToWorldState,
   resolveEffectiveObject,
   SCRIPTED_COGNITION_VERSION,
@@ -538,6 +539,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     surfaceDisagreement(policy, next) ??
     boundaryExchangeDisagreement(policy, next) ??
     plotDisagreement(policy, next) ??
+    plotOwnerDisagreement(policy, next) ??
     tradeDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??

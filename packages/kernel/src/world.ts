@@ -2339,6 +2339,8 @@ function runWorld(
   }
   /** Actors that completed a movement in the group just emitted. */
   let arrivedActors: readonly string[] = [];
+  /** Whether a spoiling stage emptied a crop in the current group. */
+  let cropSpoiled = false;
   let complete = true;
   let stage: WorldContinuation["stage"] = "scheduled";
   const environment = policy.environment;
@@ -2806,6 +2808,7 @@ function runWorld(
           ...(spoiled === 0 ? {} : { spoiled: { quantity: spoiled } }),
         }),
       );
+      if (spoiled > 0) cropSpoiled = true;
     }
     if (wellbeingPolicy !== undefined) {
       // Integrate the concerned actors in object id order, then emit need crossings (hunger before
@@ -3191,6 +3194,7 @@ function runWorld(
       let rebuildAt: SimTimeMs | undefined;
       for (const group of groups) {
         arrivedActors = [];
+        cropSpoiled = false;
         unserved.clear();
         if (!emitGroup(group)) {
           fits = false;
@@ -3200,9 +3204,13 @@ function runWorld(
           rebuildAt = group.time;
           break;
         }
-        // Food that an arrival ate, spoiled or evaporated leaves other actors' selections impossible.
+        // Food that an arrival ate, spoiled (held or on the plant) or evaporated leaves other actors'
+        // selections impossible.
         if (
-          (arrivedActors.length > 0 || group.spoiled.length > 0 || group.water.length > 0) &&
+          (arrivedActors.length > 0 ||
+            group.spoiled.length > 0 ||
+            cropSpoiled ||
+            group.water.length > 0) &&
           redecideImpossible(group.time)
         ) {
           restartAt = group.time;

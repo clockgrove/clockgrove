@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import { describePlotRefusal, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import {
+  describePlotRefusal,
+  plotDisagreement,
+  plotOwnerDisagreement,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -108,6 +114,14 @@ it("builds 24 owned plots of seeded crops beside a well, rain barrels and weathe
     { objectId: "wick.well", resource: { quantity: 1200 } },
   ]);
   expect(state.environment).toMatchObject({ phase: "night", segmentIndex: 0 });
+});
+
+it("keeps a plot whose dead owner lifecycle compaction dropped from the state", () => {
+  // Neither an entity nor a lineage entry: a full lineage evicted the dead owner after genesis.
+  const plots = policy.plots!.entries.map((plot) => ({ plotId: plot.id, grants: [] }));
+  const compacted = { entities: [], plots } as unknown as WorldState;
+  expect(plotDisagreement(policy, compacted)).toBeUndefined();
+  expect(plotOwnerDisagreement(policy, compacted)).toBe("policy.plots.entries[0].ownerActorId");
 });
 
 it("grows a watered crop to ripe and spoiled while dry crops wait, every unit with a cause", async () => {

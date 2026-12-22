@@ -71,6 +71,66 @@ it("re-decides at the instant the food its actor walks toward is eaten, not a de
   ]);
 });
 
+it("re-decides at the instant a crop its actor walks toward spoils, not at arrival", async () => {
+  // The bin is a plant whose second stage spoils at 1000 ms, before the walker arrives at 1450 ms.
+  const spec = WITH({
+    intervalMs: 10000,
+    actors: [["a-weather", null]],
+    starts: [[0, 0]],
+    items: [food("bin", [2900, 0], 3)],
+  });
+  const base = await utilityWorld(spec);
+  const sample = utilitySample(spec);
+  const plant = ecologySample(
+    baseSpec({
+      plants: [
+        {
+          objectId: "bin",
+          bands: ["all"],
+          stages: [
+            ["ripe", 0],
+            ["spoiled", 1000],
+          ],
+          protection: null,
+          initialWetness: 10000,
+        },
+      ],
+    }),
+  );
+  const ecology = plant.pack.policy.ecology as { plants: { stages: Record<string, unknown>[] }[] };
+  ecology.plants[0]!.stages[1]!.spoils = true;
+  sample.pack.policy.ecology = ecology as never;
+  sample.initialState.ecology = plant.initialState.ecology;
+  const decoded = decodeWorldScenario(sample, base.template.pack.pack.contentHash);
+  const state = { ...base.state, ecology: decoded.initialState.ecology! };
+  const template = await scenarioInput(undefined, 0, 32, {}, 32, {
+    pack: decoded.pack,
+    initialState: state,
+  });
+  const run = runChain({ ...base, state, template }, "spoiling-crop", 3000n);
+  const journal = run.events
+    .filter((event) =>
+      [
+        "routine.selected",
+        "growth.stage-changed",
+        "movement.completed",
+        "movement.interrupted",
+      ].includes(event.type),
+    )
+    .map((event) => [
+      event.simulationTime,
+      event.type,
+      (event.payload as { objectId: string }).objectId,
+      (event.payload as { action?: { kind: string } }).action?.kind,
+    ]);
+  expect(journal).toEqual([
+    [0n, "routine.selected", "a-weather", "seek-food"],
+    [1000n, "growth.stage-changed", "bin", undefined],
+    [1000n, "routine.selected", "a-weather", "stay"],
+    [1000n, "movement.interrupted", "a-weather", undefined],
+  ]);
+});
+
 it("keeps advancing a rule-based policy once a shelter an actor selected is retired", async () => {
   const before = runChain(await environmentWorld(GOLDEN_SPEC), "to-9500", 9500n).world;
   const retire = commandInput(before, "object.retire" as "world.advance", "retire-shelter", {
