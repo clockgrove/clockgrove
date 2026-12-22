@@ -130,7 +130,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
 
   // The shared record: each hearing, one point credited to the first hearer, Ada told of the win.
   const journal = ada.snapshot().journal;
-  const light = journal.length - 4;
+  const light = journal.length - 5;
   const heard = (personaId: string, spaceId: string) => ({
     kind: "hearing",
     cause: light,
@@ -141,6 +141,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     heard("guest-2", "beacon.tower"),
     { kind: "point", id: "quiet", cause: light + 1, by: "guest-1" },
     { kind: "won", cause: light, for: "guest-1", text: "Bo won the game." },
+    { kind: "won", cause: light, for: "guest-2", text: "You won the game." },
   ]);
   expect(journal.slice(1, 3)).toEqual([
     { kind: "joined", guestId: "guest-2", name: "Bo" },
@@ -162,12 +163,15 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   expect(kinds(ada)).toEqual(["started", "hint-request", "hint", "hearing", "point", "won"]);
   expect(kinds(bo)).toEqual([
     ...["joined", "action", "action", "action", "point", "action"],
-    ...["hint-request", "hint", "action", "hearing"],
+    ...["hint-request", "hint", "action", "hearing", "won"],
   ]);
   const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light" };
   expect(lit.changes).toEqual([{ ...hum, cause: 9, position: 10 }]);
   expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
-  expect(ada.whySounds()).toEqual([{ ...hum, cause: 4, position: 4 }]);
+  // Ada heard the hum stop; what Bo did to stop it is not hers to know.
+  expect(ada.whySounds()).toEqual([
+    { kind: "sound-stopped", text: "The hum stops.", cause: 4, position: 4 },
+  ]);
   expect(bo.why()).toEqual([
     { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },
   ]);
@@ -181,6 +185,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   expect(ada.perceptions(4)).toEqual(ada.perceptions().slice(1));
   expect(bo.perceptions()).toEqual([
     { position: 10, cause: 9, perception: { kind: "heard", text: "The hum stops." } },
+    { position: 11, cause: 9, perception: { kind: "won", text: "You won the game." } },
   ]);
   // What only Bo found appears nowhere in what Ada reads.
   for (const read of [
@@ -234,3 +239,86 @@ it("refuses a second visitor in a game for one", async () => {
   });
   expect(game.visitors()).toEqual([{ guestId: "guest-1" }]);
 });
+
+it("names a group's collective name taken", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.desk" || item.id === "beacon.chair" ? { ...item, group: "shapes" } : item,
+    ),
+    game: { visitors: { maximum: 2 } },
+  }));
+  const taken = { code: "name-taken", reason: "That name is already used in this game." };
+  expect(world.nameRefusal("Shapes")).toEqual(taken);
+  const game = world.start(issuer);
+  expect(world.join(issuer, game, { name: " SHAPES " })).toEqual({ ok: false, refusal: taken });
+});
+
+it("keeps each visitor's sight and refusals true to the record, and names every actor", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    game: { visitors: { maximum: 4 } },
+  }));
+  const pickup = { kind: "pickup", objectId: hammer } as const;
+  const drop = { kind: "drop", objectId: hammer } as const;
+  const south = { kind: "move", exit: "south" } as const;
+  const names = (answer: ReturnType<PlayableGame["read"]>) =>
+    answer.look.ok ? answer.look.entities.map(({ name }) => name) : [];
+  const things = (game: PlayableGame) => game.scene().things.map(({ name }) => name);
+
+  // Ada carries the hammer north before anyone joins; her actions then name her.
+  const ada = world.start(issuer, { name: "Ada" });
+  ada.act(pickup);
+  ada.act(north);
+  const bo = joined(world.join(issuer, ada, { name: "Bo" }));
+  const actions = ada.snapshot().journal.filter((entry) => entry.kind === "action");
+  expect(actions.map((entry) => entry.kind === "action" && entry.by)).toEqual([
+    "guest-1",
+    "guest-1",
+  ]);
+
+  // A guest id the issuer got wrong changes nothing in the game.
+  const before = ada.snapshot().journal;
+  const issue = issuer.issue;
+  issuer.issue = () => ({ gameId: "game-9", guestId: " guest-9 " });
+  expect(() => world.join(issuer, ada, { name: "Dee" })).toThrow();
+  issuer.issue = issue;
+  expect(ada.snapshot().journal).toEqual(before);
+  expect(world.replay(before)).toEqual(ada.snapshot());
+
+  // Bo never saw the hammer; Ada brings it back to the hall and drops it beside him.
+  expect(names(bo.read())).not.toContain("Hammer");
+  ada.act(south);
+  ada.act(drop);
+  expect(names(bo.read())).toContain("Hammer");
+  expect(things(bo)).toContain("Hammer");
+
+  // Bo takes it and Cal, newly arrived, listens: Ada is shown only what she can still reach,
+  // and told that Bo's turn, not Cal's, made her strike impossible.
+  const cal = joined(world.join(issuer, ada, { name: "Cal" }));
+  bo.act(pickup);
+  expect(names(ada.read())).not.toContain("Hammer");
+  expect(things(ada)).not.toContain("Hammer");
+  cal.act({ kind: "listen" });
+  const strike = {
+    kind: "use",
+    toolId: hammer,
+    targetId: decodeOpaqueId("beacon.desk", "ObjectId"),
+    use: "strike",
+  } as const;
+  const live = ada.act(strike);
+  expect(live.refusal?.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  // Resuming the record gives Ada the same answer.
+  const resumed = world.resume(issuer, bo.snapshot().journal);
+  expect(resumed.act(strike)).toEqual(live);
+  expect(resumed.visitor("guest-2")!.scene()).toEqual(bo.scene());
+});
+
+type PlayableGame = ReturnType<Awaited<ReturnType<typeof lighthouse>>["world"]["start"]>;
+
+function joined(
+  result: { ok: true; session: PlayableGame } | { ok: false; refusal: { reason: string } },
+) {
+  if (!result.ok) throw new Error(result.refusal.reason);
+  return result.session;
+}

@@ -179,7 +179,7 @@ An ordinary game holds up to `game.visitors.maximum` visitors (default 1, at mos
 `world.start(issuer, { name })` and `world.join(issuer, game, { name })` take an optional
 name, kept trimmed. Check it first with `world.nameRefusal(name, game?)`: `name-invalid` for
 a blank, over-64-unit, malformed or NUL-containing name, and `name-taken` when it matches a
-place, a thing or another visitor of the game, ignoring case. Starting with a refused name throws.
+place, a thing, a group's collective name or another visitor of the game, ignoring case. Starting with a refused name throws.
 
 `join` returns `{ ok: true, session }` for a new guest id from the issuer, or
 `{ ok: false, refusal }` with `single-visitor` (maximum 1, caves and expeditions),
@@ -190,8 +190,10 @@ gives a member's own session. Each session plays as its visitor.
 
 The visitors share the world, its things where they lie, burning lights, the score, hint
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
-discoveries, remembered passages, seen names, hints and assists. Once someone has joined,
-each `action` and `hint-request` entry carries `by: guestId`. A point pays once for the game.
+discoveries, remembered passages, seen names, hints and assists. Seen names include what each
+other visitor's turn leaves in view at the visitor's place, so replay rebuilds them. Another
+visitor's holdings are neither shown nor offered. From the first join on, each `action`,
+`hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
 Its entry and `why()` carry `by`: the visitor who acted or, for a sound point, the first
 visitor to hear it. Every visitor in range of a sound change gets a `hearing` entry in the
 pack's words.
@@ -201,20 +203,23 @@ join, actions, hint requests and hints, hearings, credited points and perception
 numbered from 1 in their own order, with every `cause` in those positions. A cause that was
 another visitor's action becomes the entry's own position. `why()` lists only
 their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` list only their own.
+A hearing that another visitor's action caused leaves out `act`: the listener knows only the sound.
 `turn` counts only their own accepted actions. `snapshot().journal` stays the whole shared
 record for the host to store; never show it to a visitor. Before anyone joins, the visitor's
 view is the whole journal.
 
 `perceptions(after?)` is the visitor's feed after their own position `after`, as
 `{ position, cause, perception }`. It holds `{ kind: "heard", text }` for each of their
-hearings and `{ kind: "won", text }` when another visitor wins ("Bo won the game." or
-"Another visitor won the game."), journalled as `{ kind: "won", cause, for, text }`.
+hearings and `{ kind: "won", text }` when the game is won ("You won the game." for the winner,
+"Bo won the game." or "Another visitor won the game." for the others), journalled as
+`{ kind: "won", cause, for, text }`.
 Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
 `perception` entries.
 
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
-action has since made yours impossible, but the turn you last saw would have taken it. The
-refusal then adds who did what to the same thing, or else "changed something here", for example
+action has since made yours impossible, but the turn of your last action or arrival would have
+taken it. The refusal then names the visitor whose turn made it impossible and what they did to
+a thing yours needed (a use's tool too), or else "changed something here", for example
 "Try listening or feeling around here. Since you last looked, Bo took the Hammer."
 
 From the first join, `undo()` and `startOver()` return the current answer with
