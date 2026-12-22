@@ -201,6 +201,7 @@ it("carries a pack's declared name readings, and only those, in the answer's JSO
     name: "lantern",
     article: "a",
     description: "The lamp has a flat copper foot for warming things.",
+    lit: false,
   };
   const start = json(game.read());
   expect(start.people).toContainEqual({

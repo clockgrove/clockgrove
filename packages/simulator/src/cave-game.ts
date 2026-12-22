@@ -144,11 +144,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       ...items.filter(({ id }) => loose(s, id, where)).map(({ id }) => entities.get(id)!),
       ...fixtures.filter(({ id }) => origin.get(id) === where),
     ];
+    const burning = holds(s, actor, lightId) && s.lit;
     const view = (entity: (typeof policy.entities)[number]) => ({
       id: decodeOpaqueId(entity.id, "ObjectId"),
       name: entity.name,
       ...nameReading(entity),
       description: entity.description,
+      // A loose lantern is out: the cave puts it out whenever it leaves a hand.
+      ...(entity.id === lightId && { lit: burning }),
     });
     return {
       look: {
@@ -176,11 +179,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         .map(({ id }) => view(entities.get(id)!)),
       people: present(s, where),
       // As the cave's own view decides it: a dark room is lit only by the actor's own lit lantern.
-      light: (!room.dark
-        ? "daylight"
-        : holds(s, actor, lightId) && s.lit
-          ? "lantern"
-          : "dark") as PrivateGameLight,
+      light: (!room.dark ? "daylight" : burning ? "lantern" : "dark") as PrivateGameLight,
     };
   }
 
@@ -272,6 +271,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const { target } = input;
         if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
         if (target !== lightId) return deny("unusable", "That does not light.");
+        if (s.lit) return deny("light-unchanged", `The ${name(target)} is already lit.`);
         return {
           action: { kind: "light", target },
           event: { kind: "sensed", sense: "light" },
@@ -349,6 +349,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const { target } = input;
         if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
         if (target !== lightId) return deny("unusable", "That does not light.");
+        if (!s.lit) return deny("light-unchanged", `The ${name(target)} is not lit.`);
         return {
           action: { kind: "extinguish", target },
           event: { kind: "sensed", sense: "extinguish" },

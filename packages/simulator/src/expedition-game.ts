@@ -1,7 +1,12 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { canonicalBytes, lookAsVisitor, nameReading } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
-import { bindExpedition, type ExpeditionAction, type ExpeditionEvent } from "./expedition.js";
+import {
+  bindExpedition,
+  type ExpeditionAction,
+  type ExpeditionEvent,
+  type ExpeditionState,
+} from "./expedition.js";
 import { type ExpeditionCommand, expeditionGames } from "./expedition-session.js";
 import type {
   GameAction,
@@ -39,6 +44,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   function command(
     action: GameAction,
     available: readonly ExpeditionCommand[],
+    s: ExpeditionState,
   ): ExpeditionAction | Refusal {
     const refused = (code: string, reason: string) => ({ code, reason });
     switch (action.kind) {
@@ -57,9 +63,13 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       case "extinguish":
         // Only the lamp lights: another target is refused, so it cannot confirm a warning.
         if (action.target !== lamp.id) return refused("unusable", "That does not light.");
-        return available.includes(action.kind)
-          ? action.kind
-          : refused("not-held", `You cannot ${action.kind} the ${lamp.name} now.`);
+        if (available.includes(action.kind)) return action.kind;
+        if (s.lamp === "carried" && s.lit === (action.kind === "light"))
+          return refused(
+            "light-unchanged",
+            `The ${lamp.name} is ${action.kind === "light" ? "already lit" : "not lit"}.`,
+          );
+        return refused("not-held", `You cannot ${action.kind} the ${lamp.name} now.`);
       case "use":
         return action.toolId === lamp.id &&
           action.targetId === lamp.id &&
@@ -104,7 +114,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           // The fixtures from the world, the lamp and the treasure where they are now.
           entities: [
             ...look.entities.filter((entity) => entity.id !== lamp.id && entity.id !== treasure.id),
-            ...(here(s.lamp) ? [lamp] : []),
+            ...(here(s.lamp) ? [{ ...lamp, lit: s.lit }] : []),
             ...(here(s.treasure) ? [treasure] : []),
           ],
         },
@@ -119,6 +129,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           name,
           ...nameReading(rest),
           description,
+          ...(id === lamp.id && { lit: s.lit }),
         })),
         people: [],
         ...(last.length ? { sounds: sounds(last) } : {}),
@@ -149,7 +160,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       const limit = turn >= SCENARIO_LIMITS.steps;
       const chosen = limit
         ? { code: "turn-limit", reason: "Undo or start over to continue." }
-        : command(action, prompt ? bound.actions(s, true) : commands);
+        : command(action, prompt ? bound.actions(s, true) : commands, s);
       // The journal keeps its own copy of the action: the caller may reuse theirs.
       const recorded = clonePlain(action);
       // Any other action cancels a pending warning, a refused one too, and the journal
@@ -229,7 +240,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     function accepts(action: GameAction) {
       const { state: s, prompt, commands } = game.view();
       if (s.won || turn >= SCENARIO_LIMITS.steps) return false;
-      const chosen = command(action, prompt ? bound.actions(s, true) : commands);
+      const chosen = command(action, prompt ? bound.actions(s, true) : commands, s);
       if (typeof chosen !== "string") return false;
       if (prompt?.command === chosen) return true;
       const next = bound.turn(s, chosen);

@@ -15,7 +15,9 @@ import {
   type LiveDecisionRecord,
   lookAsVisitor,
   type MobilityState,
+  nameReading,
   type ObjectUse,
+  remembersVisitorExit,
   replayVisitorSense,
   resolveVisitorTarget,
   type SoundHearing,
@@ -24,6 +26,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   visitorDark,
+  visitorHandle,
   visitorInventory,
   visitorItem,
   visitorRefereeChoices,
@@ -231,13 +234,20 @@ export type Refusal = { readonly code: string; readonly reason: string };
 
 export type PrivateGameLight = "daylight" | "lantern" | "dark";
 
+type VisitorLook = ReturnType<typeof lookAsVisitor>;
+type SeenLook = Extract<VisitorLook, { ok: true }>;
+
 export interface GameAnswer extends Guest {
   readonly turn: number;
   readonly score: number;
   readonly maximumScore?: number;
   readonly rank?: string;
   readonly outcome: Turn["outcome"];
-  readonly look: ReturnType<typeof lookAsVisitor>;
+  readonly look:
+    | Exclude<VisitorLook, { ok: true }>
+    | (SeenLook & {
+        readonly entities: readonly (SeenLook["entities"][number] & { readonly lit?: boolean })[];
+      });
   readonly light: PrivateGameLight;
   readonly inventory: readonly {
     readonly id: ObjectId;
@@ -245,6 +255,8 @@ export interface GameAnswer extends Guest {
     readonly proper?: true;
     readonly article?: string;
     readonly description: string;
+    /** On a light source only: whether it burns. */
+    readonly lit?: boolean;
   }[];
   readonly people: readonly PrivateGamePerson[];
   readonly speech?: readonly PrivateGameSpeech[];
@@ -377,14 +389,23 @@ function playedScene(
 ): PrivateGameScene {
   const { look, inventory, people } = game.read();
   if (!look.ok) return { exits: [], things: [], actions: [] };
+  const seen: readonly ((typeof look.entities)[number] & { readonly lit?: boolean })[] =
+    look.entities;
   const things: SceneThing[] = [
-    ...look.entities.map(({ id, name, description }) => ({
+    ...seen.map(({ id, name, description, lit }) => ({
       id,
       name,
       description,
       carried: false,
+      ...(lit !== undefined && { lit }),
     })),
-    ...inventory.map(({ id, name, description }) => ({ id, name, description, carried: true })),
+    ...inventory.map(({ id, name, description, lit }) => ({
+      id,
+      name,
+      description,
+      carried: true,
+      ...(lit !== undefined && { lit }),
+    })),
   ];
   const inhabitants = people.filter(({ kind }) => kind === "inhabitant");
   const candidates: GameAction[] = [
@@ -580,12 +601,49 @@ export function createPrivateGameWorld(
           item.group && lit
             ? view.description
             : view.description + describeUseCondition(entity?.useCondition);
-        entries.push({ ...view, description });
+        entries.push({
+          ...view,
+          description,
+          ...(item.light && { lit: senses.burning.some((id) => id === item.id) }),
+        });
       }
       return entries;
     }
     function why() {
       return clonePlain([...current().earned]);
+    }
+    // Each light source says whether it burns; in the dark, the exits the visitor can still take.
+    function seenLook(
+      look: VisitorLook,
+      spaceId: SpaceId,
+      state: WorldState,
+      senses: VisitorSenses,
+    ): GameAnswer["look"] {
+      if (!look.ok) return look;
+      const entities = look.entities.map((entity) => {
+        const item = policy.entities.find(
+          (item) => item.light && visitorHandle(policy, item) === entity.id,
+        );
+        return item ? { ...entity, lit: senses.burning.some((id) => id === item.id) } : entity;
+      });
+      if (!visitorDark(policy, spaceId, state, senses)) return { ...look, entities };
+      const room = policy.spaces.find(({ id }) => id === spaceId)!;
+      const exits = room.exits
+        .filter(
+          (exit) => exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
+        )
+        .map(({ name, to }) => {
+          const destination = policy.spaces.find(({ id }) => id === to)!;
+          const { proper, article } = nameReading(destination);
+          return {
+            name,
+            to: decodeOpaqueId(to, "SpaceId"),
+            destination: destination.name,
+            ...(proper && { destinationProper: proper }),
+            ...(article !== undefined && { destinationArticle: article }),
+          };
+        });
+      return { ...look, entities, exits };
     }
     function read(
       refusal?: Refusal,
@@ -604,7 +662,12 @@ export function createPrivateGameWorld(
         ...(points.length && { maximumScore }),
         ...(rank && { rank }),
         outcome,
-        look: lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+        look: seenLook(
+          lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+          spaceId,
+          state,
+          senses,
+        ),
         light: !policy.spaces.find((space) => space.id === spaceId)?.dark
           ? "daylight"
           : visitorDark(policy, spaceId, state, senses)
@@ -918,6 +981,21 @@ export function createPrivateGameWorld(
             kind === "light" || kind === "extinguish" ? { kind, target: input.target } : { kind };
           const result = decideVisitorSense(policy, before, visitor, action);
           if (!result.ok) return result;
+          if (
+            (action.kind === "light" || action.kind === "extinguish") &&
+            !result.facts.some((fact) => fact.kind === "light-changed")
+          ) {
+            const target = resolveVisitorTarget(policy, before, visitor, action.target);
+            const { name } = policy.entities.find(
+              (item) => target.ok && item.id === target.objectId,
+            )!;
+            return {
+              ok: false,
+              code: "light-unchanged",
+              reason:
+                action.kind === "light" ? `The ${name} is already lit.` : `The ${name} is not lit.`,
+            } as const;
+          }
           facts = result.facts;
           found = result.found;
           senses = facts.reduce(replayVisitorSense, senses);
@@ -1170,8 +1248,10 @@ export function createPrivateGameWorld(
       const before = current();
       const { spaceId, state, senses } = before;
       const visitor = { personaId, spaceId, senses };
-      const exits = rooms.exits(spaceId);
       const answer = read();
+      const exits = answer.look.ok
+        ? new Set(answer.look.exits.map(({ name }) => name))
+        : rooms.exits(spaceId);
       const { issued: byHandle, lost } = handlesOf(before);
       const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
       for (const [handle, id] of byHandle) issued.set(id, handle);
@@ -1188,7 +1268,7 @@ export function createPrivateGameWorld(
           visitor,
           (itemId) => issued.get(itemId),
           protectedItems,
-          (action) => decide(action).ok,
+          decide,
         ),
       };
     }
@@ -1225,9 +1305,13 @@ export function createPrivateGameWorld(
         return {
           ...(place && { place }),
           exits: [...exits].map((name) => {
+            // In the dark, only a place the visitor has been is named.
             const to =
-              (look.ok ? look.exits.find((exit) => exit.name === name)?.destination : undefined) ??
-              rooms.leadsTo(spaceId, name);
+              answer.light === "dark"
+                ? rooms.leadsTo(spaceId, name)
+                : ((look.ok
+                    ? look.exits.find((exit) => exit.name === name)?.destination
+                    : undefined) ?? rooms.leadsTo(spaceId, name));
             return {
               id: name,
               name,
