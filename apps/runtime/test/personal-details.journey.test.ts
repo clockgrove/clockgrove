@@ -16,9 +16,10 @@ const SCOPE = {
   spaceId: "space-runtime",
 };
 const PHONE = "Call me on 555-0100.";
-const PASSWORD = "My bank password is hunter2.";
+const PASSWORD_LINE = "My bank password is hunter2.";
 const GOVERNMENT_ID = "My national id is AB123456C.";
 const HELLO = "Hello, Keeper.";
+const TICKET_KEY = "a-test-personal-details-key";
 
 /** Answers as the judge would: a kind is a hit when the message holds its scripted detail. */
 const scripted: ShadowDecider["pick"] = async ({ state }) => {
@@ -62,7 +63,7 @@ function runtime(
       decider: () => ({ pick }),
       policy: moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" })),
       optOut: false,
-      secret: "a-test-personal-details-key",
+      secret: TICKET_KEY,
       ...port,
     },
   });
@@ -143,7 +144,7 @@ describe("personal details at the runtime's doors", () => {
     const optedOut = runtime("observer", { optOut: true });
     for (const door of [invited, optedOut])
       for (const [text, kind] of [
-        [PASSWORD, "password"],
+        [PASSWORD_LINE, "password"],
         [GOVERNMENT_ID, "government_id"],
       ] as const) {
         const answer = await door.say(text);
@@ -160,14 +161,14 @@ describe("personal details at the runtime's doors", () => {
         await invited.send("/v1/runtime/talk", {
           sessionId: "s-1",
           messageId: "m-1",
-          text: PASSWORD,
+          text: PASSWORD_LINE,
         })
       ).body.outcome,
     ).toBe("refused");
     expect(
       await invited.send("/v1/runtime/conversations/create", {
         actorId: "fixture.keeper",
-        title: PASSWORD,
+        title: PASSWORD_LINE,
       }),
     ).toEqual({ status: 503, body: { error: "conversation_unavailable" } });
 
@@ -239,15 +240,15 @@ describe("personal details at the runtime's doors", () => {
     vi.useRealTimers();
 
     // Entry 6: the correction from a refusal lets the same text go ahead, logged without content.
-    const wrong = await invited.say(PASSWORD);
+    const wrong = await invited.say(PASSWORD_LINE);
     const correction = wrong.body.correction as string;
     const other = runtime("operator", {});
     // Another principal's ticket, and a ticket for other text, are ignored: the text is judged.
-    expect((await other.say(PASSWORD, correction)).body.outcome).toBe("refused");
+    expect((await other.say(PASSWORD_LINE, correction)).body.outcome).toBe("refused");
     expect((await invited.say(GOVERNMENT_ID, correction)).body.outcome).toBe("refused");
-    expect((await invited.say(PASSWORD, "not.a-ticket")).body.outcome).toBe("refused");
+    expect((await invited.say(PASSWORD_LINE, "not.a-ticket")).body.outcome).toBe("refused");
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining("personal-details-corrected"));
-    expect((await invited.say(PASSWORD, correction)).status).toBe(200);
+    expect((await invited.say(PASSWORD_LINE, correction)).status).toBe(200);
     const corrected = info.mock.calls
       .map(([line]) => String(line))
       .filter((line) => line.includes("personal-details-corrected"));
