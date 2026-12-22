@@ -24,6 +24,11 @@
     "seconds": 10,
     "claim": "Installed playtest judge replays recorded gateway answers: refuses judges without their own complete rubric v1 seeded-set report or from the players' family, names the seed flaws each judge caught, and scores a saved shared set on rubric v1 with a false quote rejected, disputes tie-broken, Cohen's kappa and each judge's cost, saving judgement and report together"
   },
+  "test/group-playtest-referee.journey.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Installed group playtest with a gateway key refuses to start a world without --spend-cap, and with one starts a capped referee whose replayed unavailable, ruled and over-budget answers count only the ruled odd action, reports the unruled ones and the referee's provider-reported spend apart from the player's, and keeps the key out of the player's environment, transcripts, report and output"
+  },
   "test/group-playtest.journey.test.ts": {
     "tier": 0,
     "seconds": 25,
