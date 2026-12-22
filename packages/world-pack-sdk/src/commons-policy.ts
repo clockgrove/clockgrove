@@ -53,6 +53,7 @@ export function parseCommonsPolicy(
   value: unknown,
   path: string,
   spaces: readonly CommonsSpace[],
+  entrySpaceId: string,
 ): CommonsPolicy {
   const record = exact(
     value,
@@ -134,6 +135,9 @@ export function parseCommonsPolicy(
     if (!byId.has(spaceId))
       fail("INVALID_POLICY", `${at}.spaceId`, "expected a listed visitor space");
     if (lotSet.has(spaceId)) fail("INVALID_POLICY", `${at}.spaceId`, "a setting cannot be a lot");
+    // A fresh visitor joins straight into the entry space, so it must never close.
+    if (spaceId === entrySpaceId)
+      fail("INVALID_POLICY", `${at}.spaceId`, "a setting cannot be the entry space");
     const dayLengthMs = positive(setting.dayLengthMs, `${at}.dayLengthMs`);
     const optionIds = new Set<string>();
     const options = list(setting.options, `${at}.options`, true).map((item, j) => {

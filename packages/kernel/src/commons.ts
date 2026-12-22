@@ -1,5 +1,7 @@
 import {
   applyCommonsFact,
+  COMMONS_MAX_ADMITTED,
+  COMMONS_MAX_OWNERS,
   type CommonsFact,
   type CommonsPolicy,
   type CommonsState,
@@ -57,6 +59,9 @@ export type CommonsRefusalCode =
   | "invalid-text"
   | "unknown-space"
   | "already-shared"
+  | "owners-full"
+  | "admit-full"
+  | "same-exit"
   | "unknown-recipe"
   | "short-materials"
   | "unknown-object"
@@ -160,8 +165,12 @@ function decide(
       const returnExit = cleanText(action.returnExit, 64);
       const name = cleanText(action.name, 64);
       const description = cleanText(action.description, 512);
-      if (!exit || !returnExit || exit === returnExit || !name || !description)
-        return refuse("invalid-text", invalidText);
+      if (!exit || !returnExit || !name || !description) return refuse("invalid-text", invalidText);
+      if (exit === returnExit)
+        return refuse(
+          "same-exit",
+          `The way in and the way back are both called ${exit}; give them different names.`,
+        );
       const from = commonsVisitorMap(policy, commons, personaId, 0n).spaces.find(
         (entry) => entry.id === fromSpaceId,
       );
@@ -191,14 +200,31 @@ function decide(
       if (!known) return refuse("unknown-space", "That is not a place you can change.");
       if (!owns(spaceId)) return notOwner(policy, commons, spaceId);
       if (action.kind === "share") {
-        if (ownersOf(commons, spaceId).includes(action.personaId))
+        const owners = ownersOf(commons, spaceId);
+        if (owners.includes(action.personaId))
           return refuse("already-shared", `${named(spaceId)} is already shared with them.`);
+        if (owners.length >= COMMONS_MAX_OWNERS)
+          return refuse(
+            "owners-full",
+            `${named(spaceId)} already has ${COMMONS_MAX_OWNERS} owners, the most a place may have.`,
+          );
+        // A plot shared is a plot held: the one-plot rule binds the recipient too.
+        if (
+          rules.claimable.includes(spaceId) &&
+          rules.claimable.some((id) => ownersOf(commons, id).includes(action.personaId))
+        )
+          return refuse("has-claim", "They already hold a plot.");
         return { action: "share", personaId, spaceId, sharedWith: action.personaId };
       }
       if (action.kind === "access") {
         const admitted = action.admit
           ? [...new Set(action.admit)].sort()
           : [...(commons.rooms.find((room) => room.spaceId === spaceId)?.admitted ?? [])];
+        if (admitted.length > COMMONS_MAX_ADMITTED)
+          return refuse(
+            "admit-full",
+            `A room may admit at most ${COMMONS_MAX_ADMITTED} people by invitation.`,
+          );
         return { action: "access", personaId, spaceId, entry: action.entry, admitted };
       }
       const name = cleanText(action.name, 64);
@@ -302,16 +328,28 @@ export function decideCommons(
   return { ok: true, fact: decided, commons: applyCommonsFact(commons, decided) };
 }
 
-/** The visitor map moves read for one persona: built rooms, their exits, entry and opening hours. */
+/**
+ * The visitor map moves read for one persona: built rooms, their exits, entry and opening hours.
+ * Closures govern entry only. Given the persona's `anchor`, neither the space they stand in nor,
+ * when that is a built room, the space it was built from is closed to them, so a change of access
+ * or hours never strands anyone: the return exits always lead back toward the declared map.
+ */
 export function commonsVisitorMap(
   policy: VisitorMap,
   commons: CommonsState | undefined,
   personaId: string,
   simulationTime: bigint,
+  anchor?: string,
 ): VisitorMap {
   const rules = policy.commons;
   if (!rules) return policy;
   const state = commons ?? empty;
+  const way = new Set<string>();
+  if (anchor !== undefined) {
+    way.add(anchor);
+    const from = state.rooms.find((entry) => entry.spaceId === anchor)?.fromSpaceId;
+    if (from !== undefined) way.add(from);
+  }
   const closed = new Map<string, string>();
   for (const setting of rules.settings) {
     const option = setting.options.find((entry) => entry.id === currentOption(state, setting));
@@ -339,13 +377,14 @@ export function commonsVisitorMap(
           name: room.name,
           description: room.description,
           exits: [...open.exits, { name: room.returnExit, to: room.fromSpaceId }],
-          ...(!welcome && {
-            denyEntry: `${room.name} is open only to those its owners invite.`,
-          }),
+          ...(!welcome &&
+            !way.has(room.spaceId) && {
+              denyEntry: `${room.name} is open only to those its owners invite.`,
+            }),
         };
       }
       const reason = closed.get(space.id);
-      return reason === undefined ? next : { ...next, denyEntry: reason };
+      return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
     }),
   };
 }

@@ -525,7 +525,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }
       : {}),
     ...(Object.hasOwn(policy, "commons")
-      ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces) }
+      ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces, entrySpaceId) }
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   });

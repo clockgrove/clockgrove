@@ -17,8 +17,10 @@ read the clock or random streams.
   goes on the first unbuilt `lot` in policy order. The `exit` leads to the room and `returnExit`
   leads back. The builder owns the new room, so further rooms can be built from it.
 - `describe` and `access` change a built room. `share` adds a co-owner to any owned space. All
-  three need the actor to own the space. Entry is `open` or `invited`. `admit` replaces the list
-  of admitted personas. When `admit` is absent, the list stays the same.
+  three need the actor to own the space. A space has at most `COMMONS_MAX_OWNERS` (8) owners, and a
+  plot is shared only with someone who holds no plot. Entry is `open` or `invited`. `admit` replaces the list
+  of admitted personas, at most `COMMONS_MAX_ADMITTED` (32). When `admit` is absent, the list stays
+  the same.
 
 ## Refusals
 
@@ -36,6 +38,10 @@ read the clock or random streams.
 | `invalid-text` | Give a name of at most 64 characters and a description of at most 512. |
 | `unknown-space` | That is not a place you can change. |
 | `already-shared` | <Space> is already shared with them. |
+| `owners-full` | <Space> already has 8 owners, the most a place may have. |
+| `has-claim` | They already hold a plot. (sharing a plot) |
+| `admit-full` | A room may admit at most 32 people by invitation. |
+| `same-exit` | The way in and the way back are both called <exit>; give them different names. |
 | `unknown-recipe` | There is no such recipe. |
 | `short-materials` | Not enough <material> remains. |
 | `unknown-object` | There is no such thing. |
@@ -55,7 +61,8 @@ Text is trimmed before it is checked. Names may be at most 64 characters and des
 Each declared material has a finite `quantity`. `make` follows a recipe and puts the object, with
 the id `made-<n>`, in the actor's current space. It is refused unless every input still has enough
 material left: the declared quantity minus everything already consumed. The `make` fact lists the
-consumed materials as the cause of the object. Nothing else creates objects or material. Only the
+consumed materials as the cause of the object. An object always consumes something, and the
+state's `consumed` totals equal the sum of its objects' inputs. Nothing else creates objects or material. Only the
 maker may rename an object with `name`.
 
 ## Votes
@@ -68,8 +75,10 @@ Otherwise it stays open. When a proposal passes, its option becomes the setting'
 
 ## Opening hours and the overlay
 
-`commonsVisitorMap(map, commons, personaId, simulationTime)` returns the map that moves read for that
-persona. Pass it to `decideVisitorAction` and `lookAsVisitor`.
+`commonsVisitorMap(map, commons, personaId, simulationTime, anchor?)` returns the map that moves
+read for that persona. Pass it to `decideVisitorAction` and `lookAsVisitor`. Closures govern entry
+only: with the persona's `anchor`, neither that space nor, when it is a built room, the space it was
+built from is closed to them, so the return exits always lead back.
 
 - A built lot takes the room's name and description and gains its return exit. The space it was
   built from gains the room's exit. The lot's declared `denyEntry` is removed. If entry is `invited`

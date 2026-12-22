@@ -1,5 +1,11 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { CommonsState } from "@clockgrove/domain";
+import {
+  applyCommonsFact,
+  COMMONS_MAX_ADMITTED,
+  COMMONS_MAX_OWNERS,
+  type CommonsState,
+  validateCommonsState,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { type CommonsAction, commonsVisitorMap, decideCommons } from "../src/commons.js";
 import { decideVisitorAction, type VisitorMap } from "../src/visitors.js";
@@ -21,6 +27,7 @@ const map: VisitorMap = {
       description: "A patch of turf.",
       exits: [{ name: "south", to: "lamp-court" }],
     },
+    { id: "finch-plot", name: "Finch Plot", description: "A strip of clover.", exits: [] },
     { id: "lot-1", name: "Vacant lot", description: "Bare earth.", exits: [], denyEntry: fence },
     { id: "lot-2", name: "Vacant lot", description: "Bare earth.", exits: [], denyEntry: fence },
   ],
@@ -28,7 +35,7 @@ const map: VisitorMap = {
   commons: {
     builderRoles: ["builder"],
     residentRoles: ["resident"],
-    claimable: ["wren-plot"],
+    claimable: ["finch-plot", "wren-plot"],
     lots: ["lot-1", "lot-2"],
     materials: [],
     recipes: [],
@@ -61,7 +68,7 @@ function step(
 }
 
 function enter(state: CommonsState, personaId: string, from: string, exit: string) {
-  const view = commonsVisitorMap(map, state, personaId, 0n);
+  const view = commonsVisitorMap(map, state, personaId, 0n, from);
   return decideVisitorAction(view, decodeOpaqueId(from, "SpaceId"), { kind: "move", exit });
 }
 
@@ -155,4 +162,93 @@ it("a builder adds, describes and guards a room off a plot they own, and the rul
     ok: true,
     spaceId: "lot-1",
   });
+});
+
+it("keeps the one-plot rule, bounded owner lists and a way back when a room's access changes", () => {
+  const plots = step(
+    step(undefined, builder("ada", "wren-plot"), { kind: "claim" }).commons,
+    builder("bram", "finch-plot"),
+    { kind: "claim" },
+  ).commons;
+  expect(
+    decideCommons(map, plots, builder("ada", "wren-plot"), {
+      kind: "share",
+      spaceId: "wren-plot",
+      personaId: "bram",
+    }),
+  ).toEqual({ ok: false, code: "has-claim", reason: "They already hold a plot." });
+  expect(
+    decideCommons(map, plots, builder("ada", "wren-plot"), { ...kiln, returnExit: "gate" }),
+  ).toEqual({
+    ok: false,
+    code: "same-exit",
+    reason: "The way in and the way back are both called gate; give them different names.",
+  });
+
+  let state = step(plots, builder("ada", "wren-plot"), kiln).commons;
+  for (let n = 1; n < COMMONS_MAX_OWNERS; n += 1)
+    state = step(state, builder("ada", "lot-1"), {
+      kind: "share",
+      spaceId: "lot-1",
+      personaId: `guest-${n}`,
+    }).commons;
+  expect(
+    decideCommons(map, state, builder("ada", "lot-1"), {
+      kind: "share",
+      spaceId: "lot-1",
+      personaId: "one-too-many",
+    }),
+  ).toMatchObject({ ok: false, code: "owners-full" });
+  const crowd = Array.from({ length: COMMONS_MAX_ADMITTED + 1 }, (_, n) => `friend-${n}`);
+  expect(
+    decideCommons(map, state, builder("ada", "lot-1"), {
+      kind: "access",
+      spaceId: "lot-1",
+      entry: "invited",
+      admit: crowd,
+    }),
+  ).toMatchObject({ ok: false, code: "admit-full" });
+
+  // Cass walks in through two open rooms; then the first is made invitation-only behind her.
+  state = step(state, builder("ada", "lot-1"), {
+    kind: "build",
+    exit: "stair",
+    returnExit: "down",
+    name: "Loft",
+    description: "Low beams under the roof.",
+  }).commons;
+  expect(enter(state, "cass", "wren-plot", "gate")).toMatchObject({ ok: true, spaceId: "lot-1" });
+  expect(enter(state, "cass", "lot-1", "stair")).toMatchObject({ ok: true, spaceId: "lot-2" });
+  state = step(state, builder("ada", "lot-1"), {
+    kind: "access",
+    spaceId: "lot-1",
+    entry: "invited",
+    admit: [],
+  }).commons;
+  expect(enter(state, "cass", "wren-plot", "gate")).toMatchObject({ code: "entry-denied" });
+  expect(enter(state, "cass", "lot-2", "down")).toMatchObject({ ok: true, spaceId: "lot-1" });
+  const inside = commonsVisitorMap(map, state, "cass", 0n, "lot-1");
+  expect(
+    decideVisitorAction(inside, decodeOpaqueId("lot-1", "SpaceId"), { kind: "join" }),
+  ).toMatchObject({ ok: true, spaceId: "lot-1" });
+  expect(enter(state, "cass", "lot-1", "out")).toMatchObject({ ok: true, spaceId: "wren-plot" });
+});
+
+it("refuses a made object without inputs and an aggregate that hides spent material", () => {
+  const make = {
+    action: "make",
+    personaId: "ada",
+    objectId: "made-1",
+    recipeId: "basket",
+    spaceId: "wren-plot",
+    name: "reed basket",
+    description: "Woven reed.",
+  } as const;
+  expect(() => applyCommonsFact(undefined, { ...make, consumed: [] })).toThrow();
+  const made = applyCommonsFact(undefined, {
+    ...make,
+    consumed: [{ material: "reed", quantity: 3 }],
+  });
+  expect(made.consumed).toEqual([{ material: "reed", quantity: 3 }]);
+  expect(() => validateCommonsState({ ...made, consumed: [] }, "commons")).toThrow();
 });

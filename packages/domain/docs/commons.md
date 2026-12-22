@@ -12,10 +12,10 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 
 | Field | Contract |
 | --- | --- |
-| `owners` | `{spaceId, personaIds}` by `spaceId`; `personaIds` nonempty |
-| `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, entry: "open" \| "invited", admitted}` by `spaceId` |
-| `consumed` | material totals `{material, quantity}` by `material`; quantities positive |
-| `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId` |
+| `owners` | `{spaceId, personaIds}` by `spaceId`; `personaIds` nonempty, at most `COMMONS_MAX_OWNERS` (8) |
+| `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, entry: "open" \| "invited", admitted}` by `spaceId`; at most `COMMONS_MAX_ADMITTED` (32) admitted |
+| `consumed` | material totals `{material, quantity}` by `material`; quantities positive; exactly the sum of the objects' `consumed` |
+| `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId`; `consumed` nonempty |
 | `settings` | `{settingId, optionId}` by `settingId`; only settings changed by a vote |
 | `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, yes, no}` by `proposalId` |
 | `made`, `proposed` | nonnegative safe integers: objects made and proposals raised so far |

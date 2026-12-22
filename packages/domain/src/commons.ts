@@ -15,7 +15,10 @@ export interface CommonsPolicy {
     readonly id: string;
     readonly name: string;
     readonly description: string;
-    readonly inputs: readonly { readonly material: string; readonly quantity: number }[];
+    readonly inputs: readonly {
+      readonly material: string;
+      readonly quantity: number;
+    }[];
   }[];
   readonly settings: readonly {
     readonly id: string;
@@ -79,7 +82,10 @@ export interface CommonsState {
   readonly rooms: readonly CommonsRoom[];
   readonly consumed: readonly CommonsMaterialQuantity[];
   readonly objects: readonly CommonsObject[];
-  readonly settings: readonly { readonly settingId: string; readonly optionId: string }[];
+  readonly settings: readonly {
+    readonly settingId: string;
+    readonly optionId: string;
+  }[];
   readonly proposals: readonly CommonsProposal[];
   readonly made: number;
   readonly proposed: number;
@@ -104,7 +110,12 @@ export type CommonsFact =
       name: string;
       description: string;
     }>
-  | Readonly<{ action: "share"; personaId: string; spaceId: string; sharedWith: string }>
+  | Readonly<{
+      action: "share";
+      personaId: string;
+      spaceId: string;
+      sharedWith: string;
+    }>
   | Readonly<{
       action: "access";
       personaId: string;
@@ -154,10 +165,18 @@ function ascending(values: readonly string[]): boolean {
   return values.every((value, index) => index === 0 || compare(values[index - 1]!, value) < 0);
 }
 
+/** Most owners one space may have; `share` past it is refused, so stored state stays bounded. */
+export const COMMONS_MAX_OWNERS = 8;
+/** Most personas one built room may admit by invitation. */
+export const COMMONS_MAX_ADMITTED = 32;
+
 const id = z.string().min(1);
 const text = z.string();
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const ids = z.array(id).refine(ascending, "must be sorted and distinct");
+function idList(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.array(id).min(min).max(max).refine(ascending, "must be sorted and distinct");
+}
+const ids = idList(0);
 function sortedBy<T extends z.ZodTypeAny>(entry: T, key: (value: z.infer<T>) => string) {
   return z
     .array(entry)
@@ -167,52 +186,72 @@ const quantities = sortedBy(
   z.strictObject({ material: id, quantity: count.min(1) }),
   (value) => value.material,
 );
-const commonsSchema = z.strictObject({
-  owners: sortedBy(
-    z.strictObject({ spaceId: id, personaIds: ids.min(1) }),
-    (value) => value.spaceId,
-  ),
-  rooms: sortedBy(
-    z.strictObject({
-      spaceId: id,
-      fromSpaceId: id,
-      exit: id,
-      returnExit: id,
-      name: text,
-      description: text,
-      entry: z.enum(["open", "invited"]),
-      admitted: ids,
-    }),
-    (value) => value.spaceId,
-  ),
-  consumed: quantities,
-  objects: sortedBy(
-    z.strictObject({
-      objectId: id,
-      recipeId: id,
-      makerId: id,
-      spaceId: id,
-      name: text,
-      description: text,
-      consumed: quantities,
-    }),
-    (value) => value.objectId,
-  ),
-  settings: sortedBy(z.strictObject({ settingId: id, optionId: id }), (value) => value.settingId),
-  proposals: sortedBy(
-    z.strictObject({
-      proposalId: id,
-      settingId: id,
-      optionId: id,
-      proposerId: id,
-      yes: ids,
-      no: ids,
-    }),
-    (value) => value.proposalId,
-  ),
-  made: count,
-  proposed: count,
-});
+const inputs = quantities.refine((values) => values.length > 0, "must not be empty");
+const commonsSchema = z
+  .strictObject({
+    owners: sortedBy(
+      z.strictObject({
+        spaceId: id,
+        personaIds: idList(1, COMMONS_MAX_OWNERS),
+      }),
+      (value) => value.spaceId,
+    ),
+    rooms: sortedBy(
+      z.strictObject({
+        spaceId: id,
+        fromSpaceId: id,
+        exit: id,
+        returnExit: id,
+        name: text,
+        description: text,
+        entry: z.enum(["open", "invited"]),
+        admitted: idList(0, COMMONS_MAX_ADMITTED),
+      }),
+      (value) => value.spaceId,
+    ),
+    consumed: quantities,
+    objects: sortedBy(
+      z.strictObject({
+        objectId: id,
+        recipeId: id,
+        makerId: id,
+        spaceId: id,
+        name: text,
+        description: text,
+        consumed: inputs,
+      }),
+      (value) => value.objectId,
+    ),
+    settings: sortedBy(z.strictObject({ settingId: id, optionId: id }), (value) => value.settingId),
+    proposals: sortedBy(
+      z.strictObject({
+        proposalId: id,
+        settingId: id,
+        optionId: id,
+        proposerId: id,
+        yes: ids,
+        no: ids,
+      }),
+      (value) => value.proposalId,
+    ),
+    made: count,
+    proposed: count,
+  })
+  .refine(
+    // The aggregate is exactly what the made objects consumed, so it cannot hide spent material.
+    (state) =>
+      JSON.stringify(state.consumed) ===
+      JSON.stringify(
+        addQuantities(
+          [],
+          state.objects.flatMap((entry) => entry.consumed),
+        ),
+      ),
+    {
+      message: "must equal the sum of the objects' inputs",
+      path: ["consumed"],
+    },
+  );
 
 export function validateCommonsState(value: unknown, path: string): asserts value is CommonsState {
   const parsed = commonsSchema.safeParse(value);
@@ -340,7 +379,10 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ...commons,
         owners: upsert(
           commons.owners,
-          { spaceId: owner.spaceId, personaIds: sortedUnion(owner.personaIds, fact.sharedWith) },
+          {
+            spaceId: owner.spaceId,
+            personaIds: sortedUnion(owner.personaIds, fact.sharedWith),
+          },
           (entry) => entry.spaceId,
         ),
       };

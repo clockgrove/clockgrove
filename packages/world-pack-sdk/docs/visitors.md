@@ -210,7 +210,7 @@ on shared settings. Omit the record and nothing changes. Every field is required
   `description` and one or more `inputs`. Each input names a declared `material`
   once, with a positive integer `quantity`.
 - `settings` lists shared hours that residents vote on. Each has a distinct `id`,
-  a `name` and a `spaceId`, a listed space that is not a lot. `dayLengthMs` is
+  a `name` and a `spaceId`, a listed space that is neither a lot nor the entry space. `dayLengthMs` is
   the length of a day in milliseconds, a positive integer. `options` lists one or
   more choices, each with a distinct `id`, a `label`, `opensAtMs` and
   `closesAtMs`. A choice opens before it closes, within the day. `initial` names
