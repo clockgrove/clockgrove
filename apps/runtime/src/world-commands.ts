@@ -131,6 +131,7 @@ import {
 } from "./purchases.js";
 import { recordCommittedRuleFirings } from "./rule-firings.js";
 import { seesVisitorsAt } from "./scene-perceptions.js";
+import { authoredSensitiveValues } from "./sensitive-text.js";
 import {
   RuntimeEpochConflictError,
   type RuntimeEpochs,
@@ -1953,6 +1954,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
   ): Promise<WorldBehaviorPack> {
     return (await this.readInstalled(authorization, scope)).pack;
+  }
+  /** The sensitive-looking values the installed pack's author wrote, read under the caller's authorization. */
+  async authoredSensitiveValues(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+  ): Promise<ReadonlySet<string>> {
+    const installed = await this.reader.installedResources(authorization, scope);
+    return authoredSensitiveValues(installed.resources.map((resource) => resource.content));
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);

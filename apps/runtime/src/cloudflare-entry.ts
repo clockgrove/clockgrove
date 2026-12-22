@@ -3571,6 +3571,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        authoredSensitiveValues: (scope, context) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.authoredSensitiveValues(worldAuthorization(context), scope),
+          ),
       },
       getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
         const stub = durableObject(env, env.SPACE_DO, routeName);

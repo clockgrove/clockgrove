@@ -324,6 +324,13 @@ import {
 } from "./rule-inspector.js";
 import { RunNotFoundError } from "./runs.js";
 import {
+  findSensitiveText,
+  SENSITIVE_TEXT_STATUS,
+  screenSensitiveText,
+  sensitiveTextRefusal,
+  stringLeaves,
+} from "./sensitive-text.js";
+import {
   authenticationRefusalBody,
   type IdentifiedRuntimeRequest,
   type RuntimeRequestMetadata,
@@ -470,6 +477,11 @@ export interface RuntimeOwnerBindings {
       readonly mode?: WorldModeState;
     }>;
     submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
+    /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
+    authoredSensitiveValues?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): Promise<ReadonlySet<string>>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -1649,8 +1661,16 @@ export class RuntimeWorker {
       note,
       async () => {
         const input = decodeWorldCommandInput(await request.json());
-        if (isVisitorCommand(input.command.type)) visitor = input.command;
-        return { input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) } };
+        let sensitive: readonly string[] | undefined;
+        if (isVisitorCommand(input.command.type)) {
+          visitor = input.command;
+          const texts = stringLeaves(input.command.payload);
+          if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
+        }
+        return {
+          input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
+          ...(sensitive === undefined ? {} : { sensitive }),
+        };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
       { physicalCommand: mcpClientId === undefined },
@@ -1802,6 +1822,8 @@ export class RuntimeWorker {
           readonly prepared?: PreparedBuiltCommand;
           /** Refused after authorization, before the command is submitted. */
           readonly refused?: "purchase_not_granted";
+          /** A visitor's texts holding a sensitive-looking detail; screened once the caller is authorized. */
+          readonly sensitive?: readonly string[];
         }
       | {
           readonly resourceError:
@@ -1899,7 +1921,9 @@ export class RuntimeWorker {
           error instanceof AuthorizationRefusedError &&
           error.denial !== undefined &&
           !privateRetry &&
-          options.recordDenial !== false
+          options.recordDenial !== false &&
+          // A denied receipt would keep the sensitive text; such a caller gets the plain refusal.
+          decoded.sensitive === undefined
         ) {
           note.authorization = "denied";
           let result: WorldCommandResult;
@@ -1932,6 +1956,10 @@ export class RuntimeWorker {
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
       note.authorization = "authorized";
+      if (decoded.sensitive !== undefined) {
+        const refused = await this.sensitiveText(decoded.sensitive, input.scope, context, note);
+        if (refused !== undefined) return refused;
+      }
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
@@ -2507,7 +2535,8 @@ export class RuntimeWorker {
   ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const call = conversationCall(route, await request.json());
+      const body: unknown = await request.json();
+      const call = conversationCall(route, body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...call.scope, ...metadata };
       const branchSession =
@@ -2530,6 +2559,13 @@ export class RuntimeWorker {
         const unsafe = this.freeTextSafety(context, note);
         if (unsafe !== undefined) return unsafe;
       }
+      const sensitive = await this.sensitiveText(
+        conversationTexts(route, body),
+        call.scope,
+        context,
+        note,
+      );
+      if (sensitive !== undefined) return sensitive;
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -2653,6 +2689,8 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
+      const sensitive = await this.sensitiveText([say.text], say.scope, context, note);
+      if (sensitive !== undefined) return sensitive;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -2697,6 +2735,26 @@ export class RuntimeWorker {
         return jsonResponse({ error: error.code }, CONVERSATION_REFUSAL_STATUS[error.code]);
       return this.observationRefusal(note, error);
     }
+  }
+
+  /**
+   * The refusal for a visitor's text holding a card number, IBAN, private key or API key the world's
+   * pack did not write; none when clean. It names only the category, and reads the pack only on a hit.
+   */
+  private async sensitiveText(
+    texts: readonly string[],
+    scope: RuntimeScope,
+    context: TrustedContext,
+    note: RequestNote,
+  ): Promise<Response | undefined> {
+    const category = await screenSensitiveText(
+      texts,
+      () =>
+        this.bindings.worldCommands?.authoredSensitiveValues?.(scope, context) ?? new Set<string>(),
+    );
+    if (category === undefined) return undefined;
+    note.outcome = "refused";
+    return jsonResponse(sensitiveTextRefusal(category), SENSITIVE_TEXT_STATUS);
   }
 
   /**
@@ -3725,6 +3783,19 @@ function authenticationRefusal(note: RequestNote, error: unknown): Response {
 
 function holdsOperateGrant(context: TrustedContext): boolean {
   return context.grants.some((grant) => grant === OPERATE_GRANT);
+}
+
+/** The free text a conversation call sends: Talk's text and a session's title. */
+function conversationTexts(route: ConversationRoute, body: unknown): string[] {
+  if (
+    route !== "/v1/runtime/conversations/create" &&
+    route !== "/v1/runtime/conversations/title" &&
+    route !== "/v1/runtime/talk"
+  )
+    return [];
+  if (typeof body !== "object" || body === null) return [];
+  const { text, title } = body as { text?: unknown; title?: unknown };
+  return [text, title].filter((value): value is string => typeof value === "string");
 }
 
 /** A refusal answered with its stable code. */
