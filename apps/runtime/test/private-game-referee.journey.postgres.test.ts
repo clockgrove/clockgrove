@@ -82,7 +82,7 @@ it("rules a free-text referee action through the packed client and replays it wi
     new URL("../../../packages/client/release/pack.mjs", import.meta.url),
   );
   const [workerScript, { stdout }] = await Promise.all([
-    bundleLocalWorker(work),
+    process.env.CLOCKGROVE_TEST_LOCAL_WORKER || bundleLocalWorker(work),
     run(process.execPath, [build, join(work, "out")]),
   ]);
   const installed = join(work, "node_modules/@clockgrove/client");

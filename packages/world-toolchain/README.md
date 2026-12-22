@@ -51,7 +51,7 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
-### Playtest a private game
+### Playtest a world
 
 With Claude Code on PATH and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, run
 `npx clockgrove world playtest --pack pack --app claude-code --runs 2`.
@@ -65,6 +65,12 @@ and tokens offline. Use `--set ID` with a saved [setId](https://github.com/clock
 to select one invocation.
 Run `npx clockgrove world playtest compare <before> <after>` with two set IDs or
 folders to see which measures improved, got worse or stayed within noise.
+
+To watch several players at once, give a goals file and a player count, for example
+`npx clockgrove world playtest --pack pack --app claude-code --goals goals.json --players 6 --shared`.
+The players share one world (with `--shared`, its shared space) and the run saves
+`playtests/<setId>/report.json` with each player's outcome and any
+[perception violations](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#group-playtests).
 
 ### Test a client against the example worlds
 

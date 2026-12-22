@@ -1,0 +1,199 @@
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
+import { expect, it } from "vitest";
+import releases from "../../../db/migrations/releases.json" with { type: "json" };
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { deployDatabase, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { installReleasedSchema } from "../../../scripts/database/verify-releases.mjs";
+import {
+  bundleLocalWorker,
+  type LocalDatabaseFixture,
+  type LocalWorldReady,
+  runLocalWorld,
+} from "../local/world.js";
+import { call } from "./private-game-http.js";
+
+database.needsOwnDatabaseServer("installs a released schema and enables the deploy migrator login");
+
+async function post(
+  { origin, scope, player }: LocalWorldReady,
+  route: string,
+  body: object = { version: 1, ...scope },
+) {
+  const response = await fetch(new URL(`/v1/runtime/${route}`, origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${player.credential}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(200);
+  return JSON.parse(await response.text());
+}
+
+async function snapshot(world: LocalWorldReady, ids: string[]) {
+  const games = [];
+  for (const id of ids) {
+    const read = (suffix: string) => call(world.origin, `/${id}${suffix}`, world.player.credential);
+    games.push({ current: await read(""), journal: await read("/journal") });
+  }
+  return {
+    games,
+    feed: (await post(world, "world-status")).feed,
+    summary: await post(world, "away-summary"),
+  };
+}
+
+it("preserves signed-in games, journal entries and the player's read cursor across a deploy upgrade", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "upgrade-world-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const workerScript = await bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const { tools, environment } = fixture;
+    const current = releases.length - 1;
+    const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
+    await installReleasedSchema(tools, environment, current - 1);
+    const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
+    const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
+    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-2)?.baseline}`);
+    const serve = async <T>(
+      mode: "provision" | "resume",
+      play: (world: LocalWorldReady) => Promise<T>,
+    ) => {
+      const stop = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<LocalWorldReady>();
+      const running = runLocalWorld(
+        {
+          database: { fixture, mode },
+          workerScript,
+          pack,
+          privateGameDirectory: path.join(directory, "games"),
+          port: 0,
+          sessionMs: 5 * 60_000,
+        },
+        ready.resolve,
+        stop.promise,
+        "",
+      );
+      try {
+        return await play(
+          await Promise.race([
+            ready.promise,
+            running.then(() => {
+              throw new Error("Stopped before ready");
+            }),
+          ]),
+        );
+      } finally {
+        stop.resolve();
+        await running;
+      }
+    };
+    const { ids, before } = await serve("provision", async (world) => {
+      const { scope, origin, player } = world;
+      const start = async () => (await call(origin, "", player.credential, {})).answer.gameId;
+      const ids = [await start(), await start()];
+      expect(ids[0]).not.toBe(ids[1]);
+      await call(origin, `/${ids[0]}/act`, player.credential, { kind: "move", exit: "north" });
+      const commandId = "upgrade-rain";
+      const result = await post(world, "commands", {
+        schemaVersion: 1,
+        ...scope,
+        routingEpoch: "1",
+        authorityEpoch: "1",
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId,
+          type: "world.weather.set",
+          target: {
+            version: 1,
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            timelineId: scope.timelineId,
+            kind: "world",
+            id: scope.worldId,
+          },
+          expected: {},
+          issuedAt: "2026-12-01T00:00:00.000Z",
+          context: { version: 1, correlationId: commandId, requestId: commandId },
+          attribution: { effectiveActorId: player.principalId, causalRootActionId: commandId },
+          payload: { schemaVersion: 2, rainIntensity: 1000 },
+        }),
+      });
+      expect(decodeCanonicalNode(result)).toMatchObject({ outcome: "committed" });
+      const readThroughEventId = `${commandId}:event:2`;
+      expect((await post(world, "away-summary")).readThroughEventId).toBe(readThroughEventId);
+      await post(world, "away-summary/read", { version: 1, ...scope, readThroughEventId });
+      const before = await snapshot(world, ids);
+      expect(before.summary.items).toEqual([]);
+      expect(before.feed).toMatchObject([
+        { sourceEventIds: [readThroughEventId], text: "It is raining." },
+      ]);
+      expect(before.games[0]?.journal.journal.length).toBeGreaterThan(1);
+      expect(before.games[0]?.current.turn).toBe(1);
+      return { ids, before };
+    });
+    const migrator = randomBytes(32).toString("hex");
+    // The local cluster's admin created the roles that a hosted migrator administers.
+    await database.psql(
+      tools,
+      environment,
+      `ALTER ROLE clockgrove_migrator LOGIN CREATEROLE
+      PASSWORD '${database.scramVerifier(migrator)}';
+      GRANT clockgrove_runtime, clockgrove_support, clockgrove_backup, clockgrove_management_reader,
+        clockgrove_world_reader, clockgrove_guest_admission, clockgrove_mcp_secrets
+        TO clockgrove_migrator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`,
+    );
+    await fixture.withLoopbackTransport(async (port) => {
+      // The local Worker uses the fixture's shared password for its TCP connections.
+      const rolePasswords = Object.fromEntries(
+        restrictedRoleKeys.map((key: string) => [
+          key,
+          environment.PGPASSWORD ?? randomBytes(32).toString("hex"),
+        ]),
+      );
+      const url = (role: string, password: string) => {
+        const connection = new URL(`postgresql://127.0.0.1:${port}/${environment.PGDATABASE}`);
+        connection.username = `clockgrove_${role}`;
+        connection.password = password;
+        return connection.toString();
+      };
+      const outcome = await deployDatabase({
+        phase: recordDeploymentPhase.bind(null, { phases: [] }, {}),
+        log: console.log,
+        config: {
+          resources: { database: { database: environment.PGDATABASE } },
+          authentication: {},
+        },
+        target: "development",
+        world: { directory: pack },
+        fixture: false,
+        connections: {
+          MIGRATION_DATABASE_URL: url("migrator", migrator),
+          DATABASE_URL: url("runtime", rolePasswords.runtime),
+          MANAGEMENT_DATABASE_URL: url("management_reader", rolePasswords.management),
+          WORLD_AUTHORIZATION_DATABASE_URL: url("world_reader", rolePasswords.worldAuthorization),
+          GUEST_ADMISSION_DATABASE_URL: url("guest_admission", rolePasswords.guestAdmission),
+        },
+        rolePasswords,
+        migrationEnv: { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator },
+      });
+      expect(outcome).toBe("present");
+    });
+    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-1)?.baseline}`);
+    expect(
+      await query(
+        "SELECT version, digest FROM clockgrove_release.schema_upgrades ORDER BY version",
+      ),
+    ).toBe(`${current}|${releases.at(-1)?.upgrade}`);
+    expect(await serve("resume", (world) => snapshot(world, ids))).toEqual(before);
+  });
+});

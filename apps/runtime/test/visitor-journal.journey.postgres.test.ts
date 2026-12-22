@@ -28,9 +28,11 @@ import {
   sceneVisitorAnchor,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { needsOwnDatabaseServer, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import startServer from "../../../packages/testkit/src/postgres.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { sharedServerVariable, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { installedChangesetCatalog } from "../src/authoring-catalog.js";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
@@ -48,7 +50,22 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-needsOwnDatabaseServer("summary visibility depends on the cluster-wide snapshot xmin");
+// Summary visibility depends on cluster-wide snapshot xmin. Only this file's sequential
+// cases may share this server, each with its own fresh copy of the migrated baseline.
+const inheritedServer = process.env[sharedServerVariable];
+let stopServer: (() => Promise<void>) | undefined;
+beforeAll(async () => {
+  delete process.env[sharedServerVariable];
+  stopServer = await startServer();
+});
+afterAll(async () => {
+  try {
+    await stopServer?.();
+  } finally {
+    if (inheritedServer === undefined) delete process.env[sharedServerVariable];
+    else process.env[sharedServerVariable] = inheritedServer;
+  }
+});
 
 async function observeAsReader({
   sql,
