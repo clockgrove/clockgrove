@@ -177,5 +177,36 @@ it("recalls what each character itself perceived of a recording and a visitor's 
         expect(JSON.stringify(assembled.parts)).not.toContain("third stone");
       }),
     );
+    // Once the character is dead, an evidence reader recalls only what a readable manifest cites.
+    await seed("death", "lifecycle.died", "'lifecycleActorId','beacon.master'", []);
+    await sql(`UPDATE clockgrove.world_memberships SET grants=grants||'runtime:world-inspect'::text,
+        privacy_ceiling='{"version":1,"allowedCategories":["conversation","operator_evidence"]}'
+      WHERE membership_id='member-beacon.hall'`);
+    const evidence = {
+      ...provisioned.authorization,
+      privacyCeiling: decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: ["conversation", "operator_evidence"],
+      }),
+    };
+    await withClient(fixture.environment, (client) =>
+      withClientTransaction(client, { authorization: evidence }, async () => {
+        const recall = (historical: boolean) =>
+          client.query(
+            "SELECT source_id FROM clockgrove.actor_memory_recall($1,'session-a',$2::text[],$3)",
+            [tenantId, ["episode-beacon.master-media", "episode-beacon.master-use"], historical],
+          );
+        expect(
+          (
+            await client.query(
+              "SELECT count(*)::int AS n FROM clockgrove.actor_memory_scope($1,'session-a',true)",
+              [tenantId],
+            )
+          ).rows[0],
+        ).toEqual({ n: 1 });
+        expect((await recall(true)).rows).toEqual([]);
+        expect((await recall(false)).rows).toEqual([]);
+      }),
+    );
   });
 });

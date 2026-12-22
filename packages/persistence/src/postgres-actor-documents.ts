@@ -801,6 +801,28 @@ export class PostgreSqlActorDocuments {
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       };
+      // Recalled episode text may hold more than the indexed one, so every budget check
+      // (overflow, menu, restored selection, admission) costs an episode by its recalled text.
+      const recalled = new Map<string, string>();
+      const encoder = new TextEncoder();
+      const estimate = async (
+        entries: readonly RankedMemoryCandidate[],
+      ): Promise<RankedMemoryCandidate[]> => {
+        const episodes = entries.filter(
+          (item) => item.withheldBy === undefined && item.kind === "episode",
+        );
+        if (episodes.length) {
+          await bound();
+          for (const [key, text] of await this.memories(tenantId, sessionId, episodes))
+            recalled.set(key, text);
+        }
+        return entries.map((item) => {
+          const text = item.withheldBy === undefined ? recalled.get(memoryKey(item)) : undefined;
+          return text === undefined
+            ? item
+            : { ...item, tokens: tokensOfBytes(encoder.encode(text).length) };
+        });
+      };
       // Recheck current authorization, disclosure, revision and hash. The old menu
       // position may now belong to a different memory.
       const restore = async (selected: string): Promise<Row[] | undefined> => {
@@ -819,7 +841,7 @@ export class PostgreSqlActorDocuments {
             ],
           );
           const [current] = (result.rows[0] as Row).candidates as Row[];
-          const item = current && candidate(current);
+          const [item] = current ? await estimate([candidate(current)]) : [];
           if (current && item && item.withheldBy === undefined && admit([item]).length) {
             return [{ ...current, semantic: saved.semantic }];
           }
@@ -830,7 +852,7 @@ export class PostgreSqlActorDocuments {
         rows = await restore(selection.selected);
         vectorUnavailable = !rows;
       }
-      let manifestEntries = (rows ?? (await ranked())).map(candidate);
+      let manifestEntries = await estimate((rows ?? (await ranked())).map(candidate));
       const disclosed = () => manifestEntries.filter((item) => item.withheldBy === undefined);
       let selectionCallId = selection?.callId;
       let selectionSucceeded = !!selection?.selected;
@@ -882,23 +904,10 @@ export class PostgreSqlActorDocuments {
           selectionSucceeded = !!selection?.selected;
           const restored = selection?.selected ? await restore(selection.selected) : undefined;
           vectorUnavailable = !restored;
-          manifestEntries = (restored ?? (await ranked())).map(candidate);
+          manifestEntries = await estimate((restored ?? (await ranked())).map(candidate));
         }
       }
       await bound();
-      // Admission budgets the recalled episode text, which may hold more than the indexed one.
-      const recalled = await this.memories(
-        tenantId,
-        sessionId,
-        disclosed().filter((item) => item.kind === "episode"),
-      );
-      const encoder = new TextEncoder();
-      manifestEntries = manifestEntries.map((item) => {
-        const text = item.withheldBy === undefined ? recalled.get(memoryKey(item)) : undefined;
-        return text === undefined
-          ? item
-          : { ...item, tokens: tokensOfBytes(encoder.encode(text).length) };
-      });
       const candidates = disclosed();
       const admitted = admit(candidates);
       const rest = admitted.filter((item) => item.kind !== "episode");
