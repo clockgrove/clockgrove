@@ -13,6 +13,8 @@ fixtureIt(
     const url = "https://receiver.example.test/events";
     const events = new EventsClientExtension({ webhook: { url } });
     const renewal = new EventsClientExtension({ webhook: { url } });
+    const commandId = "webhook-rain";
+    let callbacks = 0;
     let receive = events.createWebhookHandler();
     await withNativeWorldOwner(
       async (owner) => {
@@ -25,9 +27,9 @@ fixtureIt(
         const successor = makeClient(renewal);
         const token = await owner.token();
         const leases: { id: string; refreshBefore: string }[] = [];
-        const transport = () =>
+        const transport = (credential: string) =>
           new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
-            authProvider: { token: async () => token },
+            authProvider: { token: async () => credential },
             fetch: async (input, init) => {
               const response = await owner.fetchStream(new Request(input, init));
               if (response.headers.get("content-type")?.includes("application/json")) {
@@ -40,7 +42,7 @@ fixtureIt(
             },
           });
         try {
-          await client.connect(transport());
+          await client.connect(transport(token));
           expect((await events.list()).events).toContainEqual(
             expect.objectContaining({
               name: "world.journal",
@@ -62,7 +64,9 @@ fixtureIt(
           );
           const original = await subscribe();
           // A single SDK client coalesces identical subscriptions locally.
-          await successor.connect(transport());
+          const replacement = await owner.token();
+          expect(replacement === token).toBe(false);
+          await successor.connect(transport(replacement));
           receive = renewal.createWebhookHandler();
           const renewed = await subscribe(renewal);
           expect(leases).toHaveLength(2);
@@ -88,13 +92,13 @@ fixtureIt(
               `SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject='journal' AND principal_id='principal-runtime' AND decision='${decision}'`,
             );
           const before = Number(await audit("allow"));
-          const commandId = "webhook-rain";
           const eventId = await weather(commandId, 1000);
           const iterator = renewed[Symbol.asyncIterator]();
           const event = await iterator.next();
           expect(event.done).toBe(false);
           expect(event.value.data).toEqual({ ...owner.scope, eventId, commandId });
-          expect(Number(await audit("allow"))).toBeGreaterThan(before);
+          // The source check and callback dispatch each require an audited read.
+          expect(Number(await audit("allow"))).toBeGreaterThanOrEqual(before + 2);
           const denied = Number(await audit("deny"));
           await owner.sql(
             "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-inspect')",
@@ -102,6 +106,8 @@ fixtureIt(
           await weather("webhook-clear", 0);
           await expect(iterator.next()).rejects.toMatchObject({ kind: "forbidden" });
           expect(Number(await audit("deny"))).toBeGreaterThan(denied);
+          // Count even callbacks signed with the superseded lease secret.
+          expect(callbacks).toBe(1);
           await renewed.cancel();
           await original.cancel();
         } finally {
@@ -111,8 +117,11 @@ fixtureIt(
       {
         eventWebhook: {
           url,
-          receive: async (request) =>
-            request.url === url ? receive(request) : new Response(null, { status: 403 }),
+          receive: async (request) => {
+            if (request.url !== url) return new Response(null, { status: 403 });
+            if ((await request.clone().text()).includes(commandId)) callbacks++;
+            return receive(request);
+          },
         },
       },
     );
