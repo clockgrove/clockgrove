@@ -164,7 +164,7 @@ per-subject request budget, 1,024 guests/world (`world-full`).
 Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer plus
 `{tenantId,worldId,timelineId,spaceId}`. Payloads use look ids.
 
-- `visitor.speech` — `{speakerId,kind,text}` (recipient-only whispers).
+- `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`.
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Look for changed conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
@@ -380,29 +380,24 @@ endpoints never receive it. Raw and decoded credential echoes are refused.
 
 ## Local runtime composition
 
-`McpRuntimeOperator` keeps provider ownership across authenticated operator requests: OAuth
-begin/callback, refresh and revoke. It checks installation authority before outbound work and
-Journal commits. The browser sees fixed refusal codes, discovery data and policy state, never a
-credential reference.
+`McpRuntimeOperator` retains provider ownership across authenticated OAuth begin/callback, refresh
+and revoke requests. It checks installation authority before outbound work and Journal commits.
+Browsers receive fixed refusal codes, discovery data and policy state, never credential references.
 
-`pnpm dev:world` composes it in `apps/runtime/local/world-entry.ts` with a per-run keyring, the
-`clockgrove_mcp_secrets` connection and a network port that answers only the in-process fixture
-server (`apps/runtime/local/mcp-fixture.ts`, a reserved `.test` origin). The same entry composes
-governed research (`researchConfiguration`), so local actors call bound tools through the
-external-effects queue ([local world scenarios](../runbooks/runtime.md#local-world-scenarios)).
+`pnpm dev:world` (`apps/runtime/local/world-entry.ts`) uses a per-run keyring, `clockgrove_mcp_secrets`
+and a fixture-only network port (`apps/runtime/local/mcp-fixture.ts`, in-process reserved `.test`
+origin). Its `researchConfiguration` routes actors' bound tools through the external-effects queue
+([local world scenarios](../runbooks/runtime.md#local-world-scenarios)).
 
-`composeMcpOperator` needs a direct secret database connection, a dedicated keyring and network/OAuth
-configuration. Workers forward operator requests over `MCP_OPERATOR_DO` to `McpOperatorDO`, one
-Durable Object that holds the sockets so callbacks and refreshes work across requests. Its name holds
-no credential, endpoint or installation data, and it writes no Durable Object storage. Closing the
-provider disables credential installations; a lost owner is never recreated from a pool.
+`composeMcpOperator` requires direct secret database access, a dedicated keyring and network/OAuth
+configuration. Workers route operator requests via `MCP_OPERATOR_DO` to one `McpOperatorDO` holding
+sockets across callbacks and refreshes. It writes no Durable Object storage. Its name excludes credentials, endpoints and
+installations. Provider closure disables credential installations. Pools never recreate lost owners.
 `RuntimeComposition.mcpConfiguration` wires owner lifetime and actor revision notification.
 
-`actor_mcp_admission` reads the live participant and membership and returns a scoped registry
-snapshot without endpoint, owner or secret data. Admission spans spaces in the tenant/world/timeline
-scope; the participant still needs membership in the session's space. Actor owners reload admission
-before claim, model context and proposal, so revocation stops new use even after a missed
-notification.
+`actor_mcp_admission` checks live participation and session-space membership, returning a
+tenant/world/timeline registry across spaces without endpoints, owners or secrets. Actor owners
+reload admission before claim, model context and proposal so revocation survives missed notifications.
 
 ## Effect ledger
 
