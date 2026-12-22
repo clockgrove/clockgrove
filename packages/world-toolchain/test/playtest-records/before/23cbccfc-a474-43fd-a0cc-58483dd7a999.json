@@ -208,12 +208,8 @@
             "description": "key"
           }
         ],
-        "sounds": [
-          "You take the key."
-        ],
-        "explanations": [
-          "cave.tinker walked to cave.seep, the next stop on his patrol."
-        ],
+        "sounds": ["You take the key."],
+        "explanations": ["cave.tinker walked to cave.seep, the next stop on his patrol."],
         "people": [
           {
             "id": "cave.hermit",
@@ -265,12 +261,8 @@
             "description": "key"
           }
         ],
-        "sounds": [
-          "A cool draft slips through the cave mouth."
-        ],
-        "explanations": [
-          "cave.tinker walked to cave.stairs, the next stop on his patrol."
-        ],
+        "sounds": ["A cool draft slips through the cave mouth."],
+        "explanations": ["cave.tinker walked to cave.stairs, the next stop on his patrol."],
         "people": [],
         "look": {
           "ok": true,
@@ -329,12 +321,8 @@
             "description": "stone"
           }
         ],
-        "sounds": [
-          "You take the singing stone."
-        ],
-        "explanations": [
-          "cave.tinker walked to cave.seep, the next stop on his patrol."
-        ],
+        "sounds": ["You take the singing stone."],
+        "explanations": ["cave.tinker walked to cave.seep, the next stop on his patrol."],
         "people": [],
         "look": {
           "ok": true,
@@ -388,12 +376,8 @@
             "description": "stone"
           }
         ],
-        "sounds": [
-          "A dry hut shelters the trailhead."
-        ],
-        "explanations": [
-          "cave.tinker walked to cave.mouth, the next stop on his patrol."
-        ],
+        "sounds": ["A dry hut shelters the trailhead."],
+        "explanations": ["cave.tinker walked to cave.mouth, the next stop on his patrol."],
         "people": [
           {
             "id": "cave.hermit",
@@ -445,12 +429,8 @@
             "description": "key"
           }
         ],
-        "sounds": [
-          "You deposit the singing stone."
-        ],
-        "explanations": [
-          "cave.tinker walked to cave.seep, the next stop on his patrol."
-        ],
+        "sounds": ["You deposit the singing stone."],
+        "explanations": ["cave.tinker walked to cave.seep, the next stop on his patrol."],
         "people": [
           {
             "id": "cave.hermit",

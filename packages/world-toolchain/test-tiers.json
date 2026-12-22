@@ -4,6 +4,11 @@
     "seconds": 25,
     "claim": "Installed playtest records wins and losses over guest cave MCP without retaining credentials"
   },
+  "test/playtest-compare.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Installed playtest compare judges saved scripted-player sets: itself within noise, a removed exit worse with the failing run and call named"
+  },
   "test/package.journey.test.ts": {
     "tier": 0,
     "seconds": 10,
