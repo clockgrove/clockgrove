@@ -80,7 +80,10 @@ function options(args) {
         shared: values.shared === true,
         steps: Number(steps),
         timeLimit: Number(timeLimit),
-        spendCap: spendCap === undefined ? undefined : { dollars: spendCap, capMicrousd },
+        spendCap:
+          spendCap === undefined || capMicrousd === undefined
+            ? undefined
+            : { dollars: spendCap, capMicrousd },
       };
     }
     return undefined;
@@ -608,7 +611,7 @@ async function refereeSpend(ready, capMicrousd, interrupt) {
       signal: AbortSignal.any([interrupt, AbortSignal.timeout(30_000)]),
     });
     if (!response.ok) return unknown;
-    const body = await response.json();
+    const body = /** @type {any} */ (await response.json());
     const count = (/** @type {unknown} */ value) =>
       Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
         ? /** @type {number} */ (value)
