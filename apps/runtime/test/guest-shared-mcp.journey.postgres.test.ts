@@ -495,10 +495,9 @@ it("lets guests with no account play beside each other in a shared world that al
     });
   }
   const whisperText = "Meet me at the jetty at dusk";
-  // Speech needs no previous revision. Overlap three requests within the fixture's
-  // connection limit, keeping the whisper between the two sets of fifteen lines.
+  // Each background command owns the shared connection for its whole transaction.
   const lines = new Map<string, string>();
-  for (let line = 0; line < 30; line += 3) {
+  for (let line = 0; line < 30; line++) {
     if (line === 15) {
       await say({
         kind: "whisper",
@@ -506,12 +505,8 @@ it("lets guests with no account play beside each other in a shared world that al
         text: whisperText,
       });
     }
-    await Promise.all(
-      [line, line + 1, line + 2].map(async (index) => {
-        const text = `Nearby ${index}`;
-        lines.set(await say({ kind: "say", text }), text);
-      }),
-    );
+    const text = `Nearby ${line}`;
+    lines.set(await say({ kind: "say", text }), text);
   }
   const newcomers = new Set<string>();
   for (let i = 0; i < 5; i++) {
