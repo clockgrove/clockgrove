@@ -103,13 +103,8 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 (`_meta.ui.visibility=["app"]`) from models. Game credentials apply.
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
-  ([answer](private-games.md#play), policy-dependent opening/goal). `name` (1–64 characters) is what other
-  visitors and refusals call you by.
-- `join_game {invitation,name?}` posts `/v1/private-games/join` (no bearer) and returns what `start_game` does,
-  with the joined game's `gameId` and the joiner's own `token`.
-- `invite {gameId,token}` (starter only) returns `{invitation,expiresAt}`; `withdraw_invitation
-  {gameId,token,invitation}` returns `{withdrawn:true}`. See [private games](private-games.md) for refusals.
-  Every member's `look`, `recap`, `why` and `game.perception` answer in that member's own view.
+  ([answer](private-games.md#play), policy-dependent opening/goal).
+- `join_game {invitation,name?}` answers likewise; `invite`/`withdraw_invitation {invitation}` serve the starter.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
