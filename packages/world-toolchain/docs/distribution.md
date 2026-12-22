@@ -409,8 +409,13 @@ with `rubricVersion`, `judge`, `transcript` (SHA-256 of the rendered transcript)
 `costMicrousd` (null when not reported), `inputTokens`, `outputTokens`, and the accepted answer
 as `output` or the failure as `error`. Rerunning the command reuses a saved answer with the same
 rubric version, judge, transcript and items (its quotes checked again) instead of asking; when
-it reused any it prints `Reused N saved answers.` as its last line. A ledger that cannot be
-appended stops the command with `Could not save the judgement.`.
+it reused any it prints `Reused N saved answers.` as its last line. A last line left without its
+newline (an interrupted write) is ended before the next try is appended, so that line alone is
+skipped. A ledger that exists but cannot be read stops the command, before any call, with
+`Could not read the call ledger <path>.`; one that cannot be appended stops it with
+`Could not save the judgement.`. `--seeded` holds `playtests/judges/.judgement.lock` while it
+runs, as a set's judging holds `<set>/.judgement.lock`: while it exists another `--seeded` is
+refused with exit 2.
 
 Rubric v1 (`rubricVersion` 1, sent to each judge with the transcript, which it must treat as
 untrusted data) has five items: `consistent` (does the world stay consistent from turn to

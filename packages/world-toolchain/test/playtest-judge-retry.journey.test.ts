@@ -5,7 +5,7 @@
 // timed-out or unavailable try reports neither cost nor tokens.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -120,17 +120,43 @@ it("retries failed judge calls, counts every try's cost, marks what still failed
   });
   expect(await requests()).toBe("");
 
-  expect(await judge([], "--seeded", "--judge", C)).toEqual({
+  // A line cut short by an interruption is ended before the next try is appended.
+  const ledgerC = join(cwd, "playtests", "judges", "xai", "grok-5.calls.jsonl");
+  await appendFile(ledgerC, '{"rubricVersion":1,"jud');
+  const calibratedC = (reused: number) => ({
     code: 0,
     stdout: [
       `Judge ${C}: caught 3/5 (consistent, reachable, encounters), missed responsive, interesting`,
       `Cost ${C}: at least $0.012000, 8 calls, unknown input + unknown output tokens`,
-      "Reused 4 saved answers.",
+      `Reused ${reused} saved answers.`,
       "",
     ].join("\n"),
     stderr: "",
   });
+  expect(await judge([], "--seeded", "--judge", C)).toEqual(calibratedC(4));
   expect(await requests()).toBe(`${C} ${ALL}\n`);
+  expect(await judge([], "--seeded", "--judge", C)).toEqual(calibratedC(5));
+  expect(await requests()).toBe("");
+
+  // A ledger that exists but cannot be read asks nothing; another calibration's lock refuses.
+  await rename(ledgerC, `${ledgerC}.saved`);
+  await mkdir(ledgerC);
+  expect(await judge([], "--seeded", "--judge", C)).toEqual({
+    code: 1,
+    stdout: "",
+    stderr: `Could not read the call ledger ${join("playtests", "judges", "xai", "grok-5.calls.jsonl")}.\n`,
+  });
+  await rm(ledgerC, { recursive: true });
+  await rename(`${ledgerC}.saved`, ledgerC);
+  const lock = join("playtests", "judges", ".judgement.lock");
+  await writeFile(join(cwd, lock), "");
+  expect(await judge([], "--seeded", "--judge", C)).toEqual({
+    code: 2,
+    stdout: "",
+    stderr: `Refused: ${lock} exists, so another judge command may be running on the seeded set. Delete it if no other judge command is running on that seeded set.\n`,
+  });
+  await rm(join(cwd, lock));
+  expect(await requests()).toBe("");
 
   const timingOut = [{ model: A, items: ALL, transcript: player2, kind: "timeout", times: null }];
   const partial = await judge(timingOut, ...onSet);

@@ -162,16 +162,33 @@ class LedgerUnsaved extends Error {}
  * passed the answer check holds that answer, so a later run asks again only for what is missing.
  */
 class Ledger {
-  /** @param {string} path @param {Record<string, any>[]} entries */
-  constructor(path, entries) {
+  /**
+   * @param {string} path @param {Record<string, any>[]} entries
+   * @param {boolean} unended whether the file's last line has no newline yet
+   */
+  constructor(path, entries, unended) {
     this.path = path;
     this.entries = entries;
     this.reused = 0;
+    this.unended = unended;
   }
 
-  /** @param {string} path */
+  /**
+   * A missing ledger is empty; one that exists but cannot be read is printed and gives null, so
+   * no call is asked again that a saved answer may already hold.
+   * @param {string} path @returns {Promise<Ledger|null>}
+   */
   static async open(path) {
-    const text = await readFile(path, "utf8").catch(() => "");
+    let text;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if (/** @type {any} */ (error)?.code !== "ENOENT") {
+        console.error(`Could not read the call ledger ${path}.`);
+        return null;
+      }
+      text = "";
+    }
     /** @type {Record<string, any>[]} */
     const entries = [];
     for (const line of text.split("\n")) {
@@ -183,7 +200,7 @@ class Ledger {
         // An unreadable line is skipped.
       }
     }
-    return new Ledger(path, entries);
+    return new Ledger(path, entries, text !== "" && !text.endsWith("\n"));
   }
 
   /**
@@ -236,9 +253,15 @@ class Ledger {
         outputTokens: result.outputTokens,
         ...(scores && result.ok ? { output: result.output } : { error: reasonOf(error) }),
       };
+      // A last line without its newline (an answer cut short, or a hand-edited file) is ended
+      // first, so this try starts a line of its own.
       try {
-        await appendFile(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+        await appendFile(this.path, `${this.unended ? "\n" : ""}${JSON.stringify(entry)}\n`, {
+          mode: 0o600,
+        });
+        this.unended = false;
       } catch {
+        this.unended = true;
         throw new LedgerUnsaved();
       }
       this.entries.push(entry);
@@ -320,9 +343,13 @@ async function replaceTogether(files) {
  * before any gateway request and removed when judge ends or the command is interrupted, so two
  * judge commands on one set never run at once. When the lock already exists, judge never runs.
  * An interruption during the paired save waits for it to complete or roll back, then exits 130.
- * @param {string} directory @param {() => Promise<number>} judge @returns {Promise<number>}
+ * Calibration holds `playtests/judges/.judgement.lock` the same way, so two `--seeded` commands
+ * never ask for, or count the cost of, the same judge's seeds at once.
+ * @param {string} directory @param {() => Promise<number>} judge
+ * @param {string} [what] what the lock guards, for the refusal
+ * @returns {Promise<number>}
  */
-async function locked(directory, judge) {
+async function locked(directory, judge, what = "this set") {
   const lock = join(directory, ".judgement.lock");
   try {
     await writeFile(lock, "", { flag: "wx", mode: 0o600 });
@@ -332,7 +359,7 @@ async function locked(directory, judge) {
       return 1;
     }
     console.error(
-      `Refused: ${lock} exists, so another judge command may be running on this set. Delete it if no other judge command is running on that set.`,
+      `Refused: ${lock} exists, so another judge command may be running on ${what}. Delete it if no other judge command is running on that ${what === "this set" ? "set" : "seeded set"}.`,
     );
     return 2;
   }
@@ -380,6 +407,7 @@ async function seeded(ask, judges) {
     const path = reportPath(judge);
     const ledgerPath = path.replace(/\.json$/u, ".calls.jsonl");
     const ledger = await Ledger.open(ledgerPath);
+    if (!ledger) return 1;
     const scored = [];
     /** @type {{flaw: string, reason: string}[]} */
     const failures = [];
@@ -600,6 +628,7 @@ async function judgeLocked(directory, report, judges, tieBreak, calibration, tra
   const all = [...judges, tieBreak];
   const ask = await connect();
   const ledger = await Ledger.open(join(directory, "judge-calls.jsonl"));
+  if (!ledger) return 1;
   const [first, second] = judges;
   const lines = [
     `Rubric v${RUBRIC_VERSION}: ${DIMENSIONS.join(", ")}`,
@@ -756,7 +785,14 @@ export async function playtestJudge(args) {
   }
   const { seeded: isSeeded, judge = [], "tie-break": tieBreak } = options.values;
   if (isSeeded) {
-    return seeded(await gatewayJudge(apiKey), judge);
+    const judges = join("playtests", "judges");
+    try {
+      await mkdir(judges, { recursive: true });
+    } catch {
+      console.error("Could not save the judgement.");
+      return 1;
+    }
+    return locked(judges, async () => seeded(await gatewayJudge(apiKey), judge), "the seeded set");
   }
   let directory;
   try {
