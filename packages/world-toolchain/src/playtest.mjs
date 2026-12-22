@@ -114,6 +114,8 @@ async function gameTotal(ready, gameId, signal) {
   return costs && typeof costs === "object" && "total" in costs ? (costs.total ?? null) : null;
 }
 
+const WORLD_START_LIMIT = 10 * 60_000;
+
 /** @param {string} pack @param {AbortSignal} interrupt @param {number} limit */
 async function attempt(pack, interrupt, limit) {
   // world dev normally retains private games between launches.
@@ -134,7 +136,8 @@ async function attempt(pack, interrupt, limit) {
     );
     const closed = new Promise((resolve) => world.once("close", resolve));
     const stop = () => !world.killed && world.kill("SIGTERM");
-    const starting = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
+    // Start-up keeps the previous per-attempt bound; --time-limit bounds only the agent session.
+    const starting = AbortSignal.any([interrupt, AbortSignal.timeout(WORLD_START_LIMIT)]);
     starting.addEventListener("abort", stop, { once: true });
     interrupt.addEventListener("abort", stop, { once: true });
     try {

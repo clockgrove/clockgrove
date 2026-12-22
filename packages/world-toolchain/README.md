@@ -56,7 +56,8 @@ connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start wit
 With Claude Code on PATH and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, run
 `npx clockgrove world playtest --pack pack --app claude-code --runs 2`.
 Each attempt uses your Claude account and saves a JSON record in `playtests/`.
-Add `--time-limit SECONDS` (default 600) to bound each attempt; each prints
+Add `--time-limit SECONDS` (default 600) to bound each agent session (world start-up has
+ten minutes); each attempt prints
 `won`, `played without winning`, `ran out of time` or `agent failed (<reason>)`.
 The command succeeds if at least one attempt wins.
 Run `npx clockgrove world playtest cost` to compare agent, world and judge costs

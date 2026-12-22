@@ -137,7 +137,7 @@ starts one disposable world per attempt. Install Claude Code on PATH and set `CL
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
 Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
 (default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
-bounds world start-up and, separately, the agent session.
+bounds the agent session in seconds; world start-up has ten minutes.
 
 Each attempt ends in one `outcome`: `won`, `played` (printed "played without winning"),
 `timed-out` (printed "ran out of time": the session reached the time limit) or `failed`
