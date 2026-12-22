@@ -19,8 +19,7 @@ import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
 import { type PackFiles, readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { packPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
-import { checkWinnability } from "../winnability.js";
-import { privateGameCommand, winnability } from "./winnability.js";
+import { winnability, worstCaseWinnability } from "./winnability.js";
 
 const validate: CommandSpec = {
   options: ["--pack"],
@@ -140,10 +139,7 @@ export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack from-text", fromText],
   ["pack validate", validate],
   ["pack winnability", winnability],
-  [
-    "pack winnability-worst-case",
-    privateGameCommand((definition) => checkWinnability(definition, "worst-case")),
-  ],
+  ["pack winnability-worst-case", worstCaseWinnability],
   ["pack build", packBuildCommand(packPorts)],
   ["pack test", test],
 ]);

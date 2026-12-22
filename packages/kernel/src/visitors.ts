@@ -53,6 +53,14 @@ export interface VisitorMap {
     readonly visitorUses?: readonly ObjectUse[];
     readonly irreversible?: boolean;
     readonly irreversibleUses?: readonly ObjectUse[];
+    readonly media?: {
+      readonly kind: "recording" | "photograph" | "film";
+      readonly transcript?: string;
+      readonly description?: string;
+      readonly assetId?: string;
+      readonly playerId?: string;
+      readonly needsLight?: true;
+    };
   })[];
 }
 

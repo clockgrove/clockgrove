@@ -455,6 +455,9 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         refuse("settingId", "does not match the proposal");
       if (current.yes.includes(fact.personaId) || current.no.includes(fact.personaId))
         refuse("personaId", "already voted");
+      if (fact.choice !== "yes" && fact.choice !== "no") refuse("choice", "not yes or no");
+      if (fact.outcome !== "open" && fact.outcome !== "passed" && fact.outcome !== "failed")
+        refuse("outcome", "not open, passed or failed");
       if (fact.outcome === "open") {
         const voted = {
           ...current,

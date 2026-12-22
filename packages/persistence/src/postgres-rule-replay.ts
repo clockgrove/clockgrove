@@ -8,6 +8,7 @@ import {
   type PhysicalReplayReader,
   type RuntimeAuthorizationContext,
   type SequenceRange,
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
@@ -23,6 +24,7 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 
 const physicalTypes = new Set([
   ...WORLD_KERNEL_EVENT_TYPES,
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,

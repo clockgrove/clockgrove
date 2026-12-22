@@ -16,12 +16,21 @@ function canonical(state: CaveState) {
   return { board: { ...state, locations, visitors: [] }, holders: owners.size };
 }
 
-export function exploreShared(game: Cave, rules: Rules, home: string, hermitRoom: string) {
+export function exploreShared(
+  game: Cave,
+  rules: Rules,
+  home: string,
+  hermitRoom: string,
+  limit = Infinity,
+) {
   const queue = new Map<string, ReturnType<typeof canonical>>();
+  let complete = true;
   function visit(state: CaveState) {
     const position = canonical(state);
     const key = game.position(position.board);
-    if (!queue.has(key)) queue.set(key, position);
+    if (queue.has(key)) return;
+    if (queue.size >= limit) complete = false;
+    else queue.set(key, position);
   }
 
   const uses = new Map<number, Set<string>>();
@@ -37,6 +46,7 @@ export function exploreShared(game: Cave, rules: Rules, home: string, hermitRoom
   let simultaneousExchanges = 0;
   visit(game.initial());
   for (const { board, holders } of queue.values()) {
+    if (!complete) break;
     if (holders > 1) simultaneous++;
     if (board.won) continue;
     // A new visitor at home can recall each item and wait for phase zero.
@@ -73,5 +83,9 @@ export function exploreShared(game: Cave, rules: Rules, home: string, hermitRoom
       }
     }
   }
-  return { shared: { boards: queue.size, simultaneous, simultaneousExchanges }, recoveries };
+  return {
+    shared: { boards: queue.size, simultaneous, simultaneousExchanges },
+    recoveries,
+    complete,
+  };
 }

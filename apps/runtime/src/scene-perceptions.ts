@@ -1,8 +1,10 @@
 import {
   AuthorizationRefusedError,
+  decodeVisitorMedia,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  VISITOR_MEDIA,
   VISITOR_TRANSITION,
   VISITOR_USE,
 } from "@clockgrove/application";
@@ -21,7 +23,9 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
+  commonsVisitorMap,
   lookAsVisitor,
+  mediaModality,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
@@ -67,6 +71,11 @@ const speechDescriptions = {
   say: "A visitor speaks.",
   emote: "A visitor gestures.",
   whisper: "A visitor whispers to you.",
+};
+const mediaCaptions = {
+  recording: "A recording plays:",
+  photograph: "A photograph shows:",
+  film: "A film plays:",
 };
 
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
@@ -475,7 +484,10 @@ export async function readScenePerceptions(
         return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     }
     const state = historical ?? stored.document.state;
-    const map = visitors ?? sceneLabels(state, spaceId);
+    // Built rooms read as the visitor's own look and moves read them, not as the pack's lots.
+    const map = visitors
+      ? commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId)
+      : sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };
     const visitor = (await readObserver(through))(through);
@@ -535,10 +547,12 @@ export async function readScenePerceptions(
         ).policy
       : undefined;
     const visitor = (await readObserver(head))(head);
+    const spaceId = await anchorAt(head);
     const room = describeRoom(
       state,
-      await anchorAt(head),
-      visitors,
+      spaceId,
+      visitors &&
+        commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
       possessions,
       behavior,
       visitor,
@@ -707,6 +721,36 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    if (event.type === VISITOR_MEDIA) {
+      // The player perceives it too, a shared guest included: the receipt carries only the kind.
+      const { objectId, kind, text, assetId, spaceId: playedAt } = decodeVisitorMedia(event);
+      if (playedAt !== spaceId) continue;
+      const modality = mediaModality(kind);
+      if (dark && modality === "sight") continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, modality)) continue;
+      const map = visitors ?? visitor?.policy;
+      const item = map?.entities.find(({ id }) => id === objectId);
+      // Name the object only as this listener's senses show it; the words reach them regardless.
+      const shown =
+        map && item
+          ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
+          : objectId;
+      emit(event.partitionSequence, event, "media", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-media@1",
+        reasonCode: "space-contents",
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: `${mediaCaptions[kind]} ${text}`,
+        ...(shown === undefined ? {} : { targetId: shown }),
+        media: { kind, text, ...(assetId && { assetId }) },
+      });
+      continue;
+    }
     if (event.type === VISITOR_TRANSITION) {
       if (
         event.principalId === principalId &&
@@ -739,7 +783,10 @@ export async function readScenePerceptions(
           if (request.after === undefined) continue;
           // Named as look names people and places; the ids travel only as the subject.
           const person = publicVisitor(event.attribution.personaId).name;
-          const place = visitors?.spaces.find(({ id }) => id === spaceId)?.name;
+          const place = (
+            visitors &&
+            commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId)
+          )?.spaces.find(({ id }) => id === spaceId)?.name;
           const placeless = { joined: "joined", "moved into": "arrived", left: "left" }[action];
           const subject = { personId: event.attribution.personaId, placeId: spaceId };
           emit(

@@ -35,6 +35,7 @@ import {
   scheduleQueueHash,
   snapshotCompatibility,
   type TimelineClockPolicy,
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
@@ -512,7 +513,13 @@ export class PostgreSqlTimelineForks {
           tenantId,
           worldId,
           timelineId,
-          [...WORLD_KERNEL_EVENT_TYPES, VISITOR_MOBILITY, VISITOR_REFEREE, VISITOR_USE],
+          [
+            ...WORLD_KERNEL_EVENT_TYPES,
+            VISITOR_COMMONS,
+            VISITOR_MOBILITY,
+            VISITOR_REFEREE,
+            VISITOR_USE,
+          ],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
       const { cut, partitions: reads } = barrier;

@@ -15,11 +15,29 @@ import { caveStrategy } from "./cave-strategy.js";
 import { failed, succeed } from "./envelope.js";
 import { exploreShared } from "./shared-cave.js";
 
+/**
+ * Decision: the default bound on positions an ordinary check records, above the largest world issue
+ * 1893 records finishing (a 23-place cave at 1,682,497 positions).
+ */
+export const WINNABILITY_POSITION_LIMIT = 2_000_000;
+
+function tooLarge(limit: number) {
+  return failed(
+    {
+      code: "TOO_LARGE",
+      path: "game",
+      message: `The world is too large to finish checking within ${limit} positions.`,
+    },
+    { positions: limit },
+  );
+}
+
 const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
 
 export function checkWinnability(
   definition: PrivateGameDefinition,
   decisions: "fixed" | "worst-case" = "fixed",
+  limit = WINNABILITY_POSITION_LIMIT,
 ) {
   const { win, expedition, cave, points = [] } = definition.policy.game ?? {};
   if (cave) {
@@ -34,7 +52,8 @@ export function checkWinnability(
       });
     }
     if (decisions === "worst-case") {
-      const proof = caveStrategy(game);
+      const proof = caveStrategy(game, limit);
+      if ("tooLarge" in proof) return tooLarge(proof.tooLarge);
       if (proof.trapped)
         return failed(
           {
@@ -49,7 +68,7 @@ export function checkWinnability(
     const hermit = definition.state.entities.find(
       (e) => e.objectId === cave.decisions.hermit.actorId,
     )!;
-    return checkCave(game, cave, definition.policy.entrySpaceId, hermit.spaceId);
+    return checkCave(game, cave, definition.policy.entrySpaceId, hermit.spaceId, limit);
   }
   if (decisions === "worst-case")
     return failed({
@@ -75,13 +94,15 @@ export function checkWinnability(
         message: "The visitor policy cannot run this expedition.",
       });
     }
-    return checkExpedition(game);
+    return checkExpedition(game, limit);
   }
-  const { start, winning, reached } = explore(
+  const { start, winning, reached, positions, complete } = explore(
     definition.policy,
     () => world.start(issuer),
     "complete",
+    limit,
   );
+  if (!complete) return tooLarge(positions);
 
   const goals = points.filter(({ id }) => !reached.has(id));
   const first = winning[0];
@@ -144,6 +165,7 @@ interface ExpeditionPosition extends SearchPosition {
 /** Check all physical turns, including accepting every fatal confirmation. */
 function checkExpedition(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["expedition"]>,
+  limit: number,
 ) {
   const positions = new Map<string, ExpeditionPosition>();
   const winning: ExpeditionPosition[] = [];
@@ -154,6 +176,7 @@ function checkExpedition(
     const key = canonicalSerialize(state);
     const known = positions.get(key);
     if (known) return known;
+    if (positions.size >= limit) return undefined;
     const position: ExpeditionPosition = {
       state,
       route,
@@ -170,6 +193,7 @@ function checkExpedition(
     for (const action of game.actions(position.state)) {
       const turn = game.turn(position.state, action)!;
       const target = visit(turn.state, [...position.route, action]);
+      if (!target) return tooLarge(positions.size);
       target.previous.push(position);
       if (turn.events.some((event) => event.kind === "death")) {
         deaths[action] = (deaths[action] ?? 0) + 1;
@@ -223,13 +247,14 @@ function caveRoute(position: CavePosition) {
 
 type Cave = ReturnType<typeof bindCave>;
 
-function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
+function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, limit: number) {
   const positions = new Map<string, CavePosition>();
   const winning: CavePosition[] = [];
   function visit(state: CaveState, action?: string) {
     const key = game.position(state);
     const known = positions.get(key);
     if (known) return known;
+    if (positions.size >= limit) return undefined;
     const position: CavePosition = {
       state,
       action,
@@ -245,6 +270,7 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
   for (const position of positions.values()) {
     for (const { state, action } of game.transitions(position.state)) {
       const target = visit(state, action);
+      if (!target) return tooLarge(positions.size);
       if (target.previous.at(-1) !== position) target.previous.push(position);
     }
   }
@@ -308,12 +334,15 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
       );
     return succeed({ walkthrough, positions: positions.size, shared });
   }
-  const { shared, recoveries } = exploreShared(game, rules, home, hermitRoom);
+  const { shared, recoveries, complete } = exploreShared(game, rules, home, hermitRoom, limit);
+  if (!complete) return tooLarge(shared.boards);
   // Report failures closest to a completed game first.
   const deposits = (s: CaveState) =>
     s.locations.filter((slot) => typeof slot === "object" && "credit" in slot).length;
   for (const state of [...recoveries.values()].sort((a, b) => deposits(b) - deposits(a))) {
-    if (!canFinish(game, state, positions))
+    const finishes = canFinish(game, state, positions, limit);
+    if (finishes === undefined) return tooLarge(limit);
+    if (!finishes)
       return failed(
         {
           code: "UNPROVEN_RECOVERY",
@@ -326,11 +355,17 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string) {
   return succeed({ walkthrough, positions: positions.size, shared });
 }
 
-function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>) {
+/** Whether some route from `start` wins, or undefined past `limit` positions. */
+function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>, limit: number) {
   const queue = new Map([[game.position(start), start]]);
   for (const [key, board] of queue) {
     if (board.won || proven.has(key)) return true;
-    for (const { state } of game.transitions(board)) queue.set(game.position(state), state);
+    for (const { state } of game.transitions(board)) {
+      const next = game.position(state);
+      if (queue.has(next)) continue;
+      if (queue.size >= limit) return undefined;
+      queue.set(next, state);
+    }
   }
   return false;
 }

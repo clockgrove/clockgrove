@@ -1,4 +1,10 @@
-import { ContractDecodeError, decodeNarrator, type Narrator } from "@clockgrove/contracts";
+import {
+  ContractDecodeError,
+  decodeNarrator,
+  MEDIA_KINDS,
+  type MediaKind,
+  type Narrator,
+} from "@clockgrove/contracts";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
 import { type PrivateGameRules, parseGame, uses } from "./game.js";
@@ -8,6 +14,7 @@ import { deepFreeze } from "./validation/collections.js";
 import {
   compareText,
   exact,
+  identity,
   isRecord,
   nonNegativeInteger,
   type Rec,
@@ -38,6 +45,44 @@ interface VisitorEntity extends Description {
   readonly visitorUses?: readonly ObjectUse[];
   readonly irreversible?: boolean;
   readonly irreversibleUses?: readonly ObjectUse[];
+  readonly media?: FoundMedia;
+}
+
+interface FoundMedia {
+  readonly kind: "recording" | "photograph" | "film";
+  readonly transcript?: string;
+  readonly description?: string;
+  readonly assetId?: string;
+  readonly playerId?: string;
+  readonly needsLight?: true;
+}
+
+// 4000 leaves room for a caption under 96 units within the 4096-unit perception description.
+const MEDIA_TEXT_LIMIT = 4000;
+
+function foundMedia(media: unknown, path: string): FoundMedia {
+  if (!isRecord(media)) return fail("INVALID_POLICY", path, "expected a record");
+  const kind = media.kind;
+  if (kind !== "recording" && kind !== "photograph" && kind !== "film")
+    return fail("INVALID_POLICY", `${path}.kind`, "expected recording, photograph or film");
+  const words = kind === "recording" ? "transcript" : "description";
+  const keys = ["kind", words, "assetId", "playerId", "needsLight"];
+  for (const key of Object.keys(media).sort(compareText))
+    if (!keys.includes(key)) fail("INVALID_POLICY", `${path}.${key}`, `not allowed on a ${kind}`);
+  const written = text(media[words], `${path}.${words}`, "INVALID_POLICY");
+  if (written.length > MEDIA_TEXT_LIMIT)
+    fail("INVALID_POLICY", `${path}.${words}`, `expected at most ${MEDIA_TEXT_LIMIT} characters`);
+  if (Object.hasOwn(media, "needsLight") && media.needsLight !== true)
+    fail("INVALID_POLICY", `${path}.needsLight`, "expected true; omit needsLight otherwise");
+  return {
+    kind,
+    [words]: written,
+    ...(Object.hasOwn(media, "assetId") && { assetId: identity(media.assetId, `${path}.assetId`) }),
+    ...(Object.hasOwn(media, "playerId") && {
+      playerId: text(media.playerId, `${path}.playerId`, "INVALID_POLICY"),
+    }),
+    ...(media.needsLight === true && { needsLight: true as const }),
+  };
 }
 
 interface VisitorExit {
@@ -92,6 +137,8 @@ export interface VisitorPolicy {
     readonly voice: string;
     readonly media: readonly ("text" | "image" | "audio")[];
   };
+  /** Media kinds the world allows visitors; absent allows none. */
+  readonly allowedMedia?: readonly MediaKind[];
   readonly game?: PrivateGameRules;
   readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
@@ -117,6 +164,16 @@ function presentation(value: unknown, path: string): NonNullable<VisitorPolicy["
   });
   if (!allowed.includes("text")) fail("INVALID_POLICY", `${path}.media`, "text is required");
   return { voice, media: allowed };
+}
+
+function allowedMedia(value: unknown, path: string): readonly MediaKind[] {
+  const kinds = list(value, path).map((item, i) => {
+    if (!MEDIA_KINDS.includes(item as MediaKind))
+      fail("INVALID_POLICY", `${path}[${i}]`, `expected one of ${MEDIA_KINDS.join(", ")}`);
+    return item as MediaKind;
+  });
+  if (new Set(kinds).size !== kinds.length) fail("INVALID_POLICY", path, "duplicate media kind");
+  return kinds;
 }
 
 function unique(value: unknown, path: string, seen: Set<string>): string {
@@ -347,6 +404,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "presentation",
       "narrator",
       "gazette",
+      "allowedMedia",
     ],
     path,
     "INVALID_POLICY",
@@ -438,6 +496,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "group",
         "proper",
         "article",
+        "media",
       ],
       at,
       "INVALID_POLICY",
@@ -473,7 +532,13 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ...(Object.hasOwn(entity, "visitorUses")
         ? { visitorUses: actionList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),
+      ...(Object.hasOwn(entity, "media") ? { media: foundMedia(entity.media, `${at}.media`) } : {}),
     };
+  });
+  entities.forEach((entity, i) => {
+    const playerId = entity.media?.playerId;
+    if (playerId !== undefined && (playerId === entity.id || !entityIds.has(playerId)))
+      fail("INVALID_POLICY", `${path}.entities[${i}].media.playerId`, "expected another entity");
   });
   if (entities.some((entity) => entity.discoverBy || entity.group)) {
     entities.forEach((entity, i) => {
@@ -508,6 +573,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entities,
     ...(Object.hasOwn(policy, "presentation")
       ? { presentation: presentation(policy.presentation, `${path}.presentation`) }
+      : {}),
+    ...(Object.hasOwn(policy, "allowedMedia")
+      ? { allowedMedia: allowedMedia(policy.allowedMedia, `${path}.allowedMedia`) }
       : {}),
     ...(standingSounds && { standingSounds }),
     ...(Object.hasOwn(policy, "narrator")

@@ -379,6 +379,11 @@ type PerceptionFrame<Time> = {
         readonly speakerPersonaId: WorldPersonaId;
         readonly text: string;
       };
+      readonly media?: {
+        readonly kind: "recording" | "photograph" | "film";
+        readonly text: string;
+        readonly assetId?: string;
+      };
     }
   | { readonly detailLevel: "reduced" }
 );
@@ -486,6 +491,8 @@ export function decodeSceneConnectionControl(
         throw new ContractDecodeError(`${path}.description`, "expected at most 4096 UTF-16 units");
       if (frame.detailLevel === "full" && frame.speech && frame.speech.text.length > 512)
         throw new ContractDecodeError(`${path}.speech.text`, "expected at most 512 UTF-16 units");
+      if (frame.detailLevel === "full" && frame.media && frame.media.text.length > 4000)
+        throw new ContractDecodeError(`${path}.media.text`, "expected at most 4000 UTF-16 units");
       return { ...frame, simulationTime: BigInt(frame.simulationTime) };
     }
     case "recovery": {

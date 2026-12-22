@@ -221,7 +221,10 @@ function perceive(
   return { perceptions, state, ownerDeaths };
 }
 
-/** A visitor has no physical actor pose. Sound originates at the object they used. */
+/**
+ * A visitor has no physical actor pose. The event originates at the object they used or played,
+ * heard by default or seen when `source.modality` is "sight".
+ */
 export function perceiveVisitorUse(
   state: WorldState,
   source: UseSource,

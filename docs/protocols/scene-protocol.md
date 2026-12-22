@@ -329,8 +329,8 @@ their authorized view. Controls lack projection revisions.
 
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
-  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId` or
-  [`speech`](perception-feed.md). `reduced` describes modality alone.
+  `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`,
+  [`speech`](perception-feed.md) or [`media`](perception-feed.md#found-media). `reduced` describes modality alone.
   Supplementary characters count as two UTF-16 units.
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
 - `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)

@@ -7,9 +7,18 @@ import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { refereeWord } from "../private-game-view.js";
+import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, list, message, object } from "./schema.js";
+
+function holdsSensitiveText(bytes: string) {
+  let leaves: string[] = [];
+  try {
+    leaves = stringLeaves(JSON.parse(bytes));
+  } catch {}
+  return [bytes, ...leaves].some((text) => findSensitiveText(text).length > 0);
+}
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
@@ -100,6 +109,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ok: false,
       status,
       error: value?.error ?? value?.code ?? body,
+      ...(typeof value?.category === "string" && { category: value.category }),
       ...(value?.reason !== undefined && { reason: value.reason }),
     });
   }
@@ -143,6 +153,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
       ],
       things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+      ...(Array.isArray(seen.made) && {
+        made: list(seen.made).map(({ id, name, description }) => ({ id, name, description })),
+      }),
+      ...(Array.isArray(seen.proposals) && {
+        proposals: list(seen.proposals).map(({ id, settingId, optionId, yes, no }) => ({
+          id,
+          settingId,
+          optionId,
+          yes,
+          no,
+        })),
+      }),
       people,
       actions: [
         ...[...enterable].map((exit) => ({ kind: "go", exit })),
@@ -203,6 +225,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason: plain(value.reasonCode, value.reason),
       };
     const error = message(body);
+    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    if (status >= 500 && holdsSensitiveText(bytes))
+      return {
+        status: "pending",
+        code: error?.error ?? `http-${status}`,
+        reason:
+          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+      };
     if (status >= 500)
       return {
         status: "pending",
@@ -218,6 +248,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
+      ...(typeof error?.category === "string" && { category: error.category }),
       ...(error?.reason !== undefined && { reason: plain(error.error, error.reason) }),
     };
   }

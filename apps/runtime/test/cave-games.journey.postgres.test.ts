@@ -512,11 +512,14 @@ it("projects, deduplicates, keeps alive and answers a shared feed wait by its ar
     join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
   );
   const issuer = await createTestIssuer();
-  // The test's controlled clock: an authorization costs `step` of it while `slow` is set.
+  // The test's own clock, which a busy machine doesn't move: an authorization costs `step` of it
+  // while `slow` is set, and each of the mover's turns below costs `tick`.
+  const started = Date.now();
   let offset = 0;
   let slow = false;
   const step = 200;
-  const clock = () => Date.now() + offset;
+  const tick = 30;
+  const clock = () => started + offset;
   const games = openCaveBoard({
     directory: directory.path,
     definition: (await privateGameDefinition(source))!.definition,
@@ -579,17 +582,19 @@ it("projects, deduplicates, keeps alive and answers a shared feed wait by its ar
     slow = true;
     const waitMs = 1000;
     const arrived = clock();
-    let settled = false;
+    let settledAt: number | undefined;
     const quiet = send(reader, `${board}/perceptions?after=0&waitMs=${waitMs}`).finally(() => {
-      settled = true;
+      settledAt = clock();
     });
-    for (let i = 0; i < 100 && !settled; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      if (!settled) await send(mover, `${board}/act`, wait);
+    for (let i = 0; i < 100 && settledAt === undefined; i++) {
+      await new Promise((resolve) => setTimeout(resolve, tick));
+      offset += tick;
+      if (settledAt === undefined) await send(mover, `${board}/act`, wait);
     }
     expect((await quiet).body).toEqual({ perceptions: [] });
-    // No later than its deadline plus one retry's processing, with timer slack.
-    expect(clock() - arrived).toBeLessThanOrEqual(waitMs + step + 100);
+    // No later than its deadline plus one retry's processing and the turn that woke it.
+    expect(settledAt! - arrived).toBeGreaterThanOrEqual(waitMs);
+    expect(settledAt! - arrived).toBeLessThanOrEqual(waitMs + step + tick);
   } finally {
     games.close();
   }

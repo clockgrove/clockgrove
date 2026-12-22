@@ -7,6 +7,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "./ids.js";
+import { decodeMediaKinds, type MediaKind } from "./media.js";
 import type { PrivacyCeiling } from "./privacy.js";
 import {
   ContractDecodeError,
@@ -23,11 +24,13 @@ export const CALLER_KINDS = ["person", "service", "system"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
 /** The verified facts the engine reads about a caller; nothing else from a token travels inward. */
-export const ENGINE_FACT_NAMES = ["role", "ageVerified", "region"] as const;
+export const ENGINE_FACT_NAMES = ["role", "ageVerified", "region", "media"] as const;
 export interface EngineFacts {
   readonly role?: string;
   readonly ageVerified?: boolean;
   readonly region?: string;
+  /** The media kinds a trusted issuer's token grants. */
+  readonly media?: readonly MediaKind[];
 }
 
 /** How and when a caller was authenticated. Times are milliseconds since the epoch. */
@@ -68,10 +71,12 @@ export function decodeEngineFacts(value: unknown, path = "facts"): EngineFacts {
   const role = optional(input, "role", string, path);
   const ageVerified = optional(input, "ageVerified", boolean, path);
   const region = optional(input, "region", string, path);
+  const media = optional(input, "media", decodeMediaKinds, path);
   return freeze({
     ...(role === undefined ? {} : { role }),
     ...(ageVerified === undefined ? {} : { ageVerified }),
     ...(region === undefined ? {} : { region }),
+    ...(media === undefined ? {} : { media }),
   });
 }
 

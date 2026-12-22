@@ -187,6 +187,14 @@ it("reads Settings through dev:world with scoped consent, mute, privacy and safe
           ],
         },
         safety: { rules: ["adults-only-free-text-chat"], freeText: { status: "allowed" } },
+        media: {
+          picture: { allowed: false, reason: "world_disallows" },
+          ambient_sound: { allowed: false, reason: "world_disallows" },
+          voice: { allowed: false, reason: "world_disallows" },
+          comic_strip: { allowed: false, reason: "world_disallows" },
+          gazette: { allowed: false, reason: "world_disallows" },
+          video: { allowed: false, reason: "world_disallows" },
+        },
       },
       {
         version: 1,
@@ -195,6 +203,14 @@ it("reads Settings through dev:world with scoped consent, mute, privacy and safe
         safety: {
           rules: ["adults-only-free-text-chat"],
           freeText: { status: "refused", rule: "adults-only-free-text-chat", claim: "ageVerified" },
+        },
+        media: {
+          picture: { allowed: false, reason: "world_disallows" },
+          ambient_sound: { allowed: false, reason: "world_disallows" },
+          voice: { allowed: false, reason: "world_disallows" },
+          comic_strip: { allowed: false, reason: "world_disallows" },
+          gazette: { allowed: false, reason: "world_disallows" },
+          video: { allowed: false, reason: "world_disallows" },
         },
       },
     ]);

@@ -144,11 +144,16 @@ export interface LocalWorldOptions {
   readonly sessionMs: number;
   /**
    * An owner of a shared-key issuer (`key`: its base64url key, at least 32 bytes), linked as a
-   * hosted deploy links its test owner (./hosted-fixture.ts).
+   * hosted deploy links its test owner (./hosted-fixture.ts). `issuer.claims` maps engine facts to
+   * the claims of the tokens minted with that key (`{ media: "media" }`, say); none when absent.
    */
   readonly testOwner?:
     | {
-        readonly issuer: { readonly issuer: string; readonly audience: string };
+        readonly issuer: {
+          readonly issuer: string;
+          readonly audience: string;
+          readonly claims?: Readonly<Record<string, string>>;
+        };
         readonly subject: string;
         readonly key: string;
       }
