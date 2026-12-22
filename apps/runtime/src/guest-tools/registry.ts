@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { GuestEdition } from "../gazette.js";
+import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { PrivateAnswers } from "./private-play.js";
 import type { SharedPlay } from "./shared-play.js";
 
@@ -12,6 +12,11 @@ export interface GuestToolContext extends PrivateAnswers {
   readonly shared: SharedPlay;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */
   readonly gazette: (day: bigint) => Promise<GuestEdition | undefined>;
+  /** The causes of `eventIds` that `day`'s public feed published; undefined where there is no paper. */
+  readonly cited: (
+    day: bigint,
+    eventIds: readonly string[],
+  ) => Promise<PublishedCitations | undefined>;
 }
 
 export interface GuestTool {

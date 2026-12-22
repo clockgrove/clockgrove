@@ -25,6 +25,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  guestCitations,
   guestGazette,
   guestMcpCharge,
   injectRuntimeComposition,
@@ -338,6 +339,7 @@ export default {
               retrySecret: env.RUNTIME_SIGNING_SECRET,
               charge: guestMcpCharge(runtimeEnv),
               gazette: guestGazette(runtimeEnv),
+              citations: guestCitations(runtimeEnv),
             }),
             ownOrigin: origin,
             clientOrigins: origins,

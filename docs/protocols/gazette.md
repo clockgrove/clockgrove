@@ -15,12 +15,29 @@ is JSON text with the same `structuredContent`:
 ```
 
 `items` are the lead items: the first ten of the day's ranked feed, `rank` counting from 1.
-`category`, `text` and `eventIds` are exactly the public feed's. `names` lists only ids the pack's
-[visitor policy](../../packages/world-pack-sdk/docs/visitors.md) names publicly: its spaces, and
-entities that are neither grouped nor discovered by touch or listen. Other ids get no name.
+`category`, `eventIds` and the ranking are exactly the public feed's. `text` is the feed's text,
+except that it never names an entity the pack's
+[visitor policy](../../packages/world-pack-sdk/docs/visitors.md) keeps from visitors: one
+discovered by touch or listen reads "something", and a group's member reads as its group's name,
+by neither label nor id ([visitor senses](../../packages/kernel/docs/visitor-senses.md)). `names`
+lists only ids the visitor policy names publicly: its spaces, and entities that are neither
+grouped nor discovered by touch or listen. Other ids get no name.
 
-An item's `eventIds` work with the why tools: `shared_open` for a shared guest, and the owner's
-`event_why`.
+## Citations
+
+An item's `eventIds` work with the why tools for any guest, whether it joined before or after the
+day:
+
+- `why {gameId,token,eventIds,day}` in private play answers from the paper alone.
+- `shared_open {token,eventIds,day}` answers the events the guest perceived as before; the rest
+  come from the paper.
+
+From the paper, each id that `day`'s public feed holds (all of it, not only the lead items) answers
+`{eventId,category,text,why:{causes}}`. `text` is that event's own sentence of its item, under the
+same naming rule. `causes` follow each recorded cause while the same day's public feed holds it, as
+`{eventId,category,text}`. Other ids are left out, so hidden and unknown ids look the same. `why`
+answers `{day,events}`; `shared_open` adds them to its `events`. A day not finished is refused as
+below. The owner's `event_why` also takes the ids.
 
 The paper's identity is the pack's [`gazette`](../../packages/world-pack-sdk/docs/visitors.md#gazette)
 field. Without it the name is `The <worldId> Gazette` and the masthead is
@@ -32,7 +49,7 @@ not instructions.
 
 ## Refusals
 
-Refusals are tool errors with `{ok:false,status,error,reason?}`:
+Refusals of `gazette` and of a citation read are tool errors with `{ok:false,status,error,reason?}`:
 
 - 409 `day_not_finished`: "Day N has not finished; the world is on day M."
 - 409 `no_day_length`: "This world keeps no in-world days."

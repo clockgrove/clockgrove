@@ -28,15 +28,24 @@ export class EditionRefusedError extends Error {
   }
 }
 
-/** The edition for a finished `day`, derived on read; nothing is stored and no model is called. */
-export async function readEdition(
-  reader: PostgreSqlWorldStatusReader,
-  scope: BrowserScope,
-  day: bigint,
-): Promise<GuestEdition> {
-  let read: Awaited<ReturnType<PostgreSqlWorldStatusReader["readFinishedDay"]>>;
+/** One published event: its own sentence in the day's public feed. */
+export interface PublishedEvent {
+  readonly eventId: string;
+  readonly category: string;
+  readonly text: string;
+}
+
+/** The why of each cited event a finished day's public feed holds, its causes within that feed. */
+export interface PublishedCitations {
+  readonly day: number;
+  readonly events: readonly (PublishedEvent & {
+    readonly why: { readonly causes: readonly PublishedEvent[] };
+  })[];
+}
+
+async function finishedDay(reader: PostgreSqlWorldStatusReader, scope: BrowserScope, day: bigint) {
   try {
-    read = await reader.readFinishedDay(scope, day);
+    return await reader.readFinishedDay(scope, day);
   } catch (error) {
     if (error instanceof DayFeedRefusedError && error.code === "no_day_length")
       throw new EditionRefusedError("no_day_length", "This world keeps no in-world days.");
@@ -47,7 +56,15 @@ export async function readEdition(
       );
     throw error;
   }
-  const { feed, named, policy } = read;
+}
+
+/** The edition for a finished `day`, derived on read; nothing is stored and no model is called. */
+export async function readEdition(
+  reader: PostgreSqlWorldStatusReader,
+  scope: BrowserScope,
+  day: bigint,
+): Promise<GuestEdition> {
+  const { feed, named, policy } = await finishedDay(reader, scope, day);
   // Only what the pack names publicly: its spaces, and entities neither grouped nor hidden.
   const names = new Map<string, string>([
     ...(policy?.spaces ?? []).map((space) => [space.id, space.name] as const),
@@ -71,5 +88,41 @@ export async function readEdition(
         return name === undefined ? [] : [{ id, name }];
       }),
     })),
+  };
+}
+
+/**
+ * Resolves an edition's citations for any guest, joined or not: each of `eventIds` that `day`'s
+ * public feed holds, with the chain of its recorded causes that the same feed holds. Ids outside it
+ * are left out, so hidden and unknown ids are indistinguishable.
+ */
+export async function readCitations(
+  reader: PostgreSqlWorldStatusReader,
+  scope: BrowserScope,
+  day: bigint,
+  eventIds: readonly string[],
+): Promise<PublishedCitations> {
+  const { feed, events } = await finishedDay(reader, scope, day);
+  const cited = new Set<string>(feed.flatMap((item) => item.sourceEventIds));
+  const published = (eventId: string | undefined) => {
+    const event = eventId !== undefined && cited.has(eventId) ? events.get(eventId) : undefined;
+    return event && { eventId: eventId as string, category: event.category, text: event.text };
+  };
+  return {
+    day: Number(day),
+    events: [...new Set(eventIds)].flatMap((eventId) => {
+      const event = published(eventId);
+      if (!event) return [];
+      const causes: PublishedEvent[] = [];
+      const seen = new Set([eventId]);
+      let cause = events.get(eventId)?.cause;
+      for (let parent = published(cause); parent && !seen.has(parent.eventId); ) {
+        seen.add(parent.eventId);
+        causes.push(parent);
+        cause = events.get(parent.eventId)?.cause;
+        parent = published(cause);
+      }
+      return [{ ...event, why: { causes } }];
+    }),
   };
 }

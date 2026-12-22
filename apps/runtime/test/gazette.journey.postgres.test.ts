@@ -25,6 +25,28 @@ async function refused(play: World, day: number, now: number) {
   });
 }
 
+type Published = {
+  day?: number;
+  events: {
+    eventId: string;
+    category: string;
+    text: string;
+    why: { causes: { eventId: string }[] };
+  }[];
+};
+
+/** Each published event is one sentence of the edition item that cites it; its causes are cited too. */
+function published(answer: Published, edition: GuestEdition) {
+  const cited = new Set(answer.events.map(({ eventId }) => eventId));
+  for (const event of answer.events) {
+    const item = edition.items.find(({ eventIds }) => eventIds.includes(event.eventId));
+    expect(item?.category).toBe(event.category);
+    expect(item?.text).toContain(event.text);
+    for (const cause of event.why.causes) expect(cause.eventId).not.toBe(event.eventId);
+  }
+  expect(cited.size).toBe(answer.events.length);
+}
+
 /**
  * The owner moves the paused clock into day 2, in as many advances as the route needs; an advance
  * to an absolute time may be repeated after a 503.
@@ -52,13 +74,17 @@ it("prints a finished day's paper from its public feed to private and shared gue
   let policy:
     | { spaces: { id: string; name: string }[]; entities: { id: string; name: string }[] }
     | undefined;
+  await lighthouseSource((value) => {
+    policy = value as unknown as typeof policy;
+    return value;
+  });
+  // The private world's keeper is discovered by listening: unknown to the paper by name or id.
+  const entities = policy!.entities.map((entity) =>
+    entity.id === "beacon.master" ? { ...entity, discoverBy: "listen" } : entity,
+  );
   const [shared, alone] = await Promise.all([
     start("shared", true, undefined, { policy: { gazette }, ...short }),
-    start("alone", false, undefined, short),
-    lighthouseSource((value) => {
-      policy = value as unknown as typeof policy;
-      return value;
-    }),
+    start("alone", false, undefined, { policy: { entities }, ...short }),
   ]);
   const named = new Map([...policy!.spaces, ...policy!.entities].map(({ id, name }) => [id, name]));
   const tool = (await shared.client.listTools()).tools.find(({ name }) => name === "gazette");
@@ -67,7 +93,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   );
 
   await shared.call("shared_join");
-  await alone.call("start_game");
+  const game = (await alone.call("start_game")).value as { gameId: string; token: string };
   await Promise.all([refused(shared, 1, 1), refused(alone, 1, 1)]);
   await Promise.all([intoDayTwo(shared), intoDayTwo(alone)]);
 
@@ -142,15 +168,61 @@ it("prints a finished day's paper from its public feed to private and shared gue
   expect((await shared.call("gazette", { day: 1 })).text).toBe(first.text);
   await refused(shared, 2, 2);
 
+  // A guest joining on day 2 perceived nothing of day 1; the paper's citations still open with it.
+  const late = (await shared.call("shared_join")).value as { token: string };
+  const lead = edition.items[0]!;
+  const open = (args: Record<string, unknown>) =>
+    shared.call("shared_open", { token: late.token, eventIds: lead.eventIds, ...args });
+  expect((await open({})).value).toEqual({ events: [] });
+  const opened = (await open({ day: 1 })).value as Published;
+  expect(opened.events.map(({ eventId }) => eventId)).toEqual([...new Set(lead.eventIds)]);
+  published(opened, edition);
+  expect((await open({ day: 2 })).value).toMatchObject({ status: 409, error: "day_not_finished" });
+
   const own = await alone.call("gazette", { day: 1 });
   const { worldId } = alone.world.scope;
   expect(own.error).toBe(false);
-  expect(own.value.items.length).toBeGreaterThan(0);
-  expect(own.value).toMatchObject({
+  const paper = own.value as GuestEdition;
+  expect(paper.items.length).toBeGreaterThan(0);
+  expect(paper).toMatchObject({
     day: 1,
     paper: {
       name: `The ${worldId} Gazette`,
       masthead: `Public news of ${worldId}, one in-world day at a time.`,
     },
   });
+  // The hidden keeper is "something" in the paper: same ranking and citations as the day feed.
+  const ownFeed = decodeWorldDayFeed(
+    await (
+      await poster(alone.world.origin)(
+        "/v1/runtime/world-day-feed",
+        { version: 1, ...alone.world.scope, day: "1" },
+        alone.world.owner.credential,
+      )
+    ).json(),
+  );
+  expect(paper.items.map(({ rank, category, eventIds }) => ({ rank, category, eventIds }))).toEqual(
+    ownFeed.feed.slice(0, 10).map((item, index) => ({
+      rank: index + 1,
+      category: item.category,
+      eventIds: item.sourceEventIds,
+    })),
+  );
+  const keeper = ownFeed.feed.slice(0, 10).filter(({ text }) => text.includes("beacon.master"));
+  expect(keeper.length).toBeGreaterThan(0);
+  for (const item of paper.items) {
+    expect(item.text).not.toMatch(/beacon\.master|Keeper/);
+    expect(item.names.map(({ id }) => id)).not.toContain("beacon.master");
+  }
+  expect(paper.items.some(({ text }) => /\b[Ss]omething\b/.test(text))).toBe(true);
+  // A private player passes the same citations to why.
+  const cites = paper.items.flatMap(({ eventIds }) => eventIds);
+  const whyOf = (day: number) =>
+    alone.call("why", { gameId: game.gameId, token: game.token, eventIds: cites, day });
+  const explained = (await whyOf(1)).value as Published;
+  expect(explained.events.map(({ eventId }) => eventId)).toEqual([...new Set(cites)]);
+  expect(explained.day).toBe(1);
+  published(explained, paper);
+  for (const { text } of explained.events) expect(text).not.toMatch(/beacon\.master|Keeper/);
+  expect(await whyOf(2)).toMatchObject({ error: true, value: { error: "day_not_finished" } });
 });

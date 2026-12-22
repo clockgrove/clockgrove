@@ -685,8 +685,11 @@ export class PostgreSqlWorldStatusReader {
 
   /**
    * A finished in-world day's ranked public feed, read under the world's own system principal so
-   * it is the same for every visitor; with the ids each item's sentences named and the visitor
-   * policy. A day not yet finished, or a world without days, is refused.
+   * it is the same for every visitor; with the ids each item's sentences named, each shown event's
+   * own sentence and cause, and the visitor policy. Sentences name an entity the visitor policy
+   * keeps from visitors (one discovered by touch or listen, or a group's member) as "something" or
+   * its group's name, never by its label or id. A day not yet finished, or a world without days, is
+   * refused.
    */
   async readFinishedDay(scope: BrowserScope, day: bigint) {
     const authorization = {
@@ -694,7 +697,7 @@ export class PostgreSqlWorldStatusReader {
       principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
       privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
     };
-    const { dayLength, feed, named, policies } = await this.rankedFeed(
+    const { dayLength, feed, named, events, policy } = await this.rankedFeed(
       scope,
       async () => {
         if (!(await this.reader.isReady(authorization, scope)))
@@ -716,11 +719,9 @@ export class PostgreSqlWorldStatusReader {
           shown,
         );
       },
+      true,
     );
-    const policy = visitorPolicyOf(
-      policies.filter((r) => r.kind === "policies").map((r) => decodeResource(r.content, r.path)),
-    );
-    return { day, dayLengthMs: dayLength as bigint, feed, named, policy };
+    return { day, dayLengthMs: dayLength as bigint, feed, named, events, policy };
   }
 
   private observed(scope: BrowserScope, context: TrustedExecutionContext) {
@@ -742,6 +743,7 @@ export class PostgreSqlWorldStatusReader {
       shown: (event: StoredEvent) => boolean,
       time: bigint,
     ) => Promise<readonly StoredEvent[]>,
+    published = false,
   ) {
     const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
     const { stored, authorization } = await authorize();
@@ -759,13 +761,15 @@ export class PostgreSqlWorldStatusReader {
     );
     // The ids each event's sentence named, so an item can carry names for them.
     const namedBy = new Map<string, string[]>();
+    // What a published sentence says instead of an entity visitors may not know by name.
+    const hidden = new Map<string, string>();
     const namingFor =
       (eventId: string) =>
       (objectId: string): string => {
         const ids = namedBy.get(eventId) ?? [];
         ids.push(objectId);
         namedBy.set(eventId, ids);
-        return labels.get(objectId) ?? objectId;
+        return hidden.get(objectId) ?? labels.get(objectId) ?? objectId;
       };
     // The feed is the newest 100 shown material events in the bounded scan below the covered head,
     // so routine events of many busy actors, and weather integrations that moved no water, cannot
@@ -798,11 +802,35 @@ export class PostgreSqlWorldStatusReader {
     );
     const policies = (await this.reader.installedResources(authorization, scope, "policies"))
       .resources;
+    const visitors = published
+      ? visitorPolicyOf(
+          policies
+            .filter((r) => r.kind === "policies")
+            .map((r) => decodeResource(r.content, r.path)),
+        )
+      : undefined;
+    // Undiscovered entities stay unknown; a group's members show as the group (visitor-senses.md).
+    for (const entity of visitors?.entities ?? [])
+      if (entity.discoverBy) hidden.set(entity.id, "something");
+      else if (entity.group) hidden.set(entity.id, entity.group);
+    // Each shown event's own sentence and recorded cause, for a published citation.
+    const events = new Map<
+      string,
+      { readonly category: string; readonly text: string; readonly cause: string | undefined }
+    >();
     const materiality = installedMaterialityPolicy(policies);
     const ranked = rankMaterialFeed(
       recent.flatMap((event) => {
         const category = worldEventFeedCategory(event.type);
         if (category === undefined) return [];
+        const sentence = feedSentence(
+          event.type,
+          kernelPayloadOf(event),
+          FEED_FALLBACKS[category],
+          namingFor(event.eventId),
+        );
+        const text = /^something\b/.test(sentence) ? `S${sentence.slice(1)}` : sentence;
+        events.set(event.eventId, { category, text, cause: event.causationId });
         return [
           {
             eventId: event.eventId,
@@ -811,12 +839,7 @@ export class PostgreSqlWorldStatusReader {
             category,
             eventType: event.type,
             objectId: concernedObjectId(event),
-            text: feedSentence(
-              event.type,
-              kernelPayloadOf(event),
-              FEED_FALLBACKS[category],
-              namingFor(event.eventId),
-            ),
+            text,
             signals: {
               semanticImportance: 1,
               lifecycle: category === "lifecycle" ? 1 : 0,
@@ -847,7 +870,7 @@ export class PostgreSqlWorldStatusReader {
         [...new Set(item.sourceEventIds.flatMap((id) => namedBy.get(id) ?? []))],
       ]),
     );
-    return { stored, clock, time, dayLength, feed, named, policies };
+    return { stored, clock, time, dayLength, feed, named, events, policy: visitors };
   }
 }
 

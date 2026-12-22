@@ -7,7 +7,7 @@ import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
-import { defineGuestTool, type GuestTool } from "./registry.js";
+import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, list, message, object } from "./schema.js";
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
@@ -375,7 +375,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly name: string;
   readonly description: string;
   readonly properties: Record<string, JsonSchemaType>;
-  readonly run: (shared: SharedPlay, args: Args) => Promise<Fields>;
+  readonly run: (shared: SharedPlay, args: Args, context: GuestToolContext) => Promise<Fields>;
   readonly optional?: readonly string[];
   readonly readOnly?: boolean;
   /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
@@ -393,8 +393,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   for (const type of commands) retryable.add(type);
   return defineGuestTool({
     names: [name],
-    register: ({ server, fail, shared }) =>
-      server.registerTool(
+    register: (context) =>
+      context.server.registerTool(
         name,
         {
           description,
@@ -412,7 +412,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               WORLD_MCP_READ_MAX_ARGUMENT_BYTES
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            const result = await run(shared, args as Args);
+            const result = await run(context.shared, args as Args, context);
             return {
               content: [{ type: "text" as const, text: JSON.stringify(result) }],
               structuredContent: result,
@@ -420,7 +420,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           } catch (error) {
             if (!(error instanceof SharedRefusal)) throw error;
             const text = JSON.stringify(error.body);
-            fail(text);
+            context.fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }
         },
