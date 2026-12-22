@@ -185,6 +185,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'document_change_sets', 'participant'),
   ('clockgrove', 'context_manifests', 'participant'),
   ('clockgrove', 'conversation_turn_fibers', 'participant'),
+  ('clockgrove', 'turn_memory_selections', 'none'),
   ('clockgrove', 'actor_activation_policies', 'participant'),
   ('clockgrove', 'actor_activations', 'participant'),
   ('clockgrove', 'pilot_world_budgets', 'none'),
@@ -2969,6 +2970,10 @@ BEGIN
     RAISE EXCEPTION 'another tenant sees a process';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF has_table_privilege(current_user,'clockgrove.turn_memory_selections',
+      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') THEN
+    RAISE EXCEPTION 'a participant has direct access to private memory selections';
+  END IF;
   UPDATE clockgrove.conversation_turn_fibers SET phase = 'context_pending', attempt = 1, lease_epoch = 1;
   -- A referral the message decoder would refuse never freezes: every key, nonempty strings, and
   -- no protocol edge JavaScript's trim() removes (U+FEFF, U+3000, U+00A0 among them).

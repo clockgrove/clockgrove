@@ -158,6 +158,7 @@ export interface MemoryCandidate {
   readonly semantic?: ContextRankFeatures["semantic"];
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
+  readonly notSelected?: boolean;
 }
 
 /** Additive paging on the bounded lexical retrieval port. */
@@ -214,6 +215,7 @@ export interface ContextInputs {
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
   readonly vectorUnavailable?: boolean;
+  readonly selectionCallId?: string;
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
   /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
@@ -354,7 +356,7 @@ export interface MemoryDecision {
   /** The memory's place in search order, from 1. */
   readonly position: number;
   /** `null` admits it. */
-  readonly rule: "token_budget" | "disclosure_withheld" | null;
+  readonly rule: "token_budget" | "disclosure_withheld" | "not_selected" | null;
 }
 
 /**
@@ -384,6 +386,7 @@ export function memoryDecisions(
     .map((memory, index) => {
       if (memory.withheldBy !== undefined)
         return { memory, position: index + 1, rule: "disclosure_withheld" as const };
+      if (memory.notSelected) return { memory, position: index + 1, rule: "not_selected" as const };
       const fits = used + memory.tokens <= limit;
       if (fits) used += memory.tokens;
       return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
@@ -523,13 +526,13 @@ export async function assembleContext(
       order: 1 + ["protected", "governed", "untrusted"].indexOf(section),
     });
   }
-  if (inputs.vectorUnavailable)
+  if (inputs.vectorUnavailable || inputs.selectionCallId)
     drafts.push({
       entry: {
         source: "retrieval",
-        sourceId: "vector",
+        sourceId: inputs.selectionCallId ? "memory_selection" : "vector",
         version: 0,
-        label: "retrieval",
+        label: inputs.selectionCallId ?? "retrieval",
         scope: "actor",
         writeClass: null,
         sessionId: null,
@@ -537,7 +540,7 @@ export async function assembleContext(
         sourceHash: null,
         tokens: 0,
         decision: "excluded",
-        rule: "vector_unavailable",
+        rule: inputs.vectorUnavailable ? "vector_unavailable" : "selection_recorded",
         section: null,
         trust: "untrusted",
       },
@@ -828,6 +831,7 @@ export function recordedInputs(
           relationship: entry.rank.relationship,
           ...(entry.rank.semantic === undefined ? {} : { semantic: entry.rank.semantic }),
           ...(withheld ? { withheldBy: entry.policyRule } : {}),
+          ...(entry.rule === "not_selected" ? { notSelected: true } : {}),
         },
         position: entry.rank.position,
       });
@@ -838,6 +842,9 @@ export function recordedInputs(
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
   }
+  const selection = manifest.entries.find(
+    (entry) => entry.source === "retrieval" && entry.sourceId === "memory_selection",
+  );
   const retrieved = unavailable
     ? ("unavailable" as const)
     : memories.sort((a, b) => a.position - b.position).map(({ memory }) => memory);
@@ -856,6 +863,7 @@ export function recordedInputs(
     ...(memories.some(({ memory }) => memory.withheldBy !== undefined) || excludedScopes.length
       ? { declaresDisclosure: true }
       : {}),
+    ...(selection ? { selectionCallId: selection.label } : {}),
     ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
       ? { vectorUnavailable: true }
       : {}),

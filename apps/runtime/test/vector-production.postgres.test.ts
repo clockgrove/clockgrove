@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   assembleContext,
   type ConversationParticipant,
+  computePayloadHash,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -112,7 +113,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
     const adapter = new ScriptedEmbeddingAdapter("scripted/vector-turn-axes-v1", (text) => {
       calls++;
       const vector = Array<number>(1536).fill(0);
-      if (text === "food") {
+      if (text === "food" || text === "foods") {
         // A normalized 3-4-5 query has fractional cosine against both indexed axes.
         vector[0] = 4;
         vector[1] = 3;
@@ -410,7 +411,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       );
       expect(await sourceMenu()).toEqual([[requestId, 0, "1"]]);
       const definition = await sql(
-        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb)'::regprocedure)",
+        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb)'::regprocedure)",
       );
       const lookup = definition.match(/SELECT e\.embedding[\s\S]*?e\.version=route_version/)?.[0];
       expect(lookup).toBeDefined();
@@ -452,7 +453,9 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         timelineId: "branch-1",
         spaceId: "space-a",
       });
-      for (const available of [true, false]) {
+      for (const mode of ["ready", "failed", "unprojected"]) {
+        const available = mode === "ready";
+        let queryCalls = 0;
         const store = new PostgreSqlConversationStore(
           client,
           artifacts,
@@ -461,17 +464,19 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           undefined,
           undefined,
           undefined,
-          available
-            ? embed
-            : async () => {
-                throw new Error("vector_unavailable");
-              },
+          async (text) => {
+            queryCalls++;
+            if (mode === "failed") throw new Error("vector_unavailable");
+            if (mode === "unprojected") return { ...(await embed(text)), ...EMBEDDING_ROUTE };
+            return embed(text);
+          },
         );
         const accepted = await store.acceptTurn(participant, {
           scope,
           sessionId: "session-m1",
-          messageId: `vector-${available}`,
-          text: "food",
+          messageId: `vector-${mode}`,
+          // The singular is the fixture's exact object id and bypasses embedding.
+          text: "foods",
         });
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "vector-owner", 1))!;
         const entries = JSON.parse(
@@ -500,12 +505,21 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
           manifest!.manifest.manifestHash,
         );
+        fiber = (await store.claimTurn(participant, fiber, "pre-answer-replacement", 1))!;
+        expect(queryCalls).toBe(1);
         fiber = (await store.assembleTurn(participant, fiber))!;
         fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Remembered food.",
           usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
         }))!;
+        fiber = (await store.claimTurn(participant, fiber, "replacement", 1))!;
+        expect(queryCalls).toBe(1);
+        expect(
+          await sql(
+            `SELECT manifest_hash FROM clockgrove.context_manifests WHERE run_id='${fiber.runId}'`,
+          ),
+        ).toBe(manifest!.manifest.manifestHash);
         fiber = (await store.commitTurn(participant, fiber))!;
         await store.endTurn(participant, fiber, "completed");
         expect((await store.turnReceipt(participant, fiber)).reply.text).toBe("Remembered food.");
@@ -643,6 +657,191 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(await page(cursor)).toBeUndefined();
         expect(pages).toEqual(["episode-x", "memory-x-branch"]);
       });
+      // Both principals use persona-a on the live timeline. Only principal-a discovers the dish.
+      await sql(`
+        INSERT INTO clockgrove_birth.pack_artifact_resources
+          (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
+        SELECT 'tenant-a','pack','1','policies','visitor',1,'policies/visitor.json',encode(sha256(content),'hex'),content
+        FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[
+          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"}
+        ]}','UTF8') AS content) policy;
+        INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+          VALUES ('tenant-a','session-m3','principal-a','persona-a');
+        INSERT INTO clockgrove.conversation_sessions
+          (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+          VALUES ('tenant-a','session-m3','world-a','timeline-a','partition-a','space-a','actor-x','cognitive');
+      `);
+      const exact = (authorization: ConversationParticipant, session: string, token: string) =>
+        withClientTransaction(client, { authorization }, async () => {
+          const result = await client.query(
+            `SELECT hit->>'source_id' AS id FROM jsonb_array_elements(
+              clockgrove.turn_exact_candidates('tenant-a',$1,ARRAY[$2::text],'[]')) hit`,
+            [session, token],
+          );
+          return result.rows;
+        });
+      // The source event's subject can withhold testimony above, but only perceived
+      // participants identify the episode on the exact path.
+      expect(await exact(participant, "session-m1", "cloud")).toEqual([]);
+      expect(await exact(participant, "session-m1", "speaker")).toHaveLength(20);
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      const discovery = { kind: "discovered", personaId: "persona-a", objectId: "snack-dish" };
+      const recordDiscovery = (position: number, principalId: string | undefined, hash: string) =>
+        sql(`
+        INSERT INTO clockgrove.events (
+          event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
+          partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+          principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+        VALUES ('dish-discovery-${position}','tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',
+          ${position},${position},'visitor.sense',2,2,'command-a','correlation-a','principal-a','operator_evidence','${hash}',
+          '${JSON.stringify({ principalId, personaId: "persona-a", worldMembershipId: "world-membership-a" })}','{}',
+          '${JSON.stringify(discovery)}',convert_to('{"schemaVersion":2}','UTF8'));
+      `);
+      await recordDiscovery(3, undefined, computePayloadHash(discovery));
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      await recordDiscovery(4, "principal-a", "dish-hash");
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      await recordDiscovery(5, "principal-a", computePayloadHash(discovery));
+      expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
+      expect(await exact(reader, "session-m2", "Platter")).toEqual([]);
+      expect(await exact(participant, "session-m3", "Platter")).toEqual([{ id: "belief-x" }]);
+      const replacement = new PostgreSqlConversationStore(
+        client,
+        artifacts,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        embed,
+      );
+      const beforeRecovery = calls;
+      const selected = JSON.stringify(
+        distant.candidates.find((item) => item.sourceId === "episode-x"),
+      );
+      for (const messageId of ["cancel", "lost", "settled"]) {
+        const request = { scope: sourceScope, sessionId: "session-m3", messageId, text: "repas" };
+        const fiber = (await replacement.acceptTurn(participant, request)).fiber!;
+        const callId = `memory-selection:${messageId}`;
+        const operation = (expression: string, ...args: string[]) =>
+          withClientTransaction(
+            client,
+            { authorization: participant },
+            async () =>
+              (
+                await client.query(`SELECT clockgrove.${expression} AS result`, [
+                  "tenant-a",
+                  request.sessionId,
+                  messageId,
+                  fiber.leaseEpoch,
+                  ...args,
+                ])
+              ).rows[0],
+          );
+        const reserve = (id: string) =>
+          operation("reserve_memory_selection($1,$2,$3,$4,NULL,NULL,1,0,$5)", id);
+        const dispatch = async () => {
+          expect(await reserve(callId)).toEqual({ result: true });
+          expect(
+            (await replacement.admitUsage(participant, fiber, "model_call", "memory.selection"))
+              .decision,
+          ).toBe("admitted");
+          expect(await operation("dispatch_memory_selection($1,$2,$3,$4)")).toEqual({
+            result: true,
+          });
+        };
+        const settle = () =>
+          operation(
+            "settle_memory_selection($1,$2,$3,$4,$5::jsonb)",
+            JSON.stringify({
+              status: "succeeded",
+              calls: 1,
+              inputTokens: 7,
+              outputTokens: 1,
+              selected,
+            }),
+          );
+        if (messageId === "settled") {
+          const rival = connect(fixture.environment);
+          try {
+            let reservation: unknown;
+            const documents = new PostgreSqlActorDocuments(rival, async () => ({
+              ...route,
+              vector,
+            }));
+            const recalled = await withClientTransaction(
+              rival,
+              { authorization: participant },
+              () =>
+                documents.retrieve(
+                  "tenant-a",
+                  request.sessionId,
+                  request.text,
+                  (items) => items.slice(0, 1),
+                  undefined,
+                  undefined,
+                  participant.principalId,
+                  {
+                    request: fiber,
+                    participant,
+                    async select(_, rivalId) {
+                      // The other owner finishes between this read and reservation.
+                      await dispatch();
+                      await settle();
+                      reservation = await reserve(rivalId);
+                      return undefined;
+                    },
+                  },
+                ),
+            );
+            expect(reservation).toEqual({ result: false });
+            expect(recalled).toMatchObject({
+              selectionCallId: callId,
+              candidates: [{ sourceId: "episode-x" }],
+            });
+          } finally {
+            await rival.close();
+          }
+        } else await dispatch();
+        if (messageId !== "cancel") {
+          const claimed = (await replacement.claimTurn(participant, fiber, "new-owner", 1))!;
+          const entries = JSON.parse(
+            await sql(
+              `SELECT entries FROM clockgrove.context_manifests WHERE run_id='${claimed.runId}'`,
+            ),
+          );
+          expect(entries).toContainEqual(
+            expect.objectContaining({
+              sourceId: "memory_selection",
+              label: callId,
+              rule: messageId === "settled" ? "selection_recorded" : "vector_unavailable",
+            }),
+          );
+          if (messageId === "settled")
+            expect(entries).toContainEqual(
+              expect.objectContaining({ sourceId: "episode-x", decision: "included" }),
+            );
+        }
+        await replacement.cancelTurn(participant, request);
+        // A late result cannot replace the lost dispatch or charge it a second time.
+        await settle();
+        expect(
+          await sql(
+            "SELECT count(*) FROM clockgrove.usage_reservations WHERE session_id='session-m3'",
+          ),
+        ).toBe("0");
+      }
+      expect(calls).toBe(beforeRecovery);
+      expect(
+        JSON.parse(
+          await sql(`SELECT jsonb_agg(jsonb_build_array(status,quantities->'calls',quantities->'inputTokens') ORDER BY status)
+        FROM clockgrove.usage_events WHERE session_id='session-m3' AND resource='memory.selection'`),
+        ),
+      ).toEqual([
+        ["succeeded", 1, 7],
+        ["unsettled", 1, null],
+        ["unsettled", 1, null],
+      ]);
       await recordWave6Observation("embeddingRebuild", {
         file: "apps/runtime/test/vector-production.postgres.test.ts",
         fullName:
