@@ -302,6 +302,12 @@ import {
   storedNoOpOutcome,
 } from "./owners.js";
 import {
+  PERSONAL_DETAILS_HEADER,
+  type PersonalDetailsPort,
+  personalDetailsDoor,
+  personalDetailsSeen,
+} from "./personal-details.js";
+import {
   decodePolicyBindingRetireRequest,
   decodePolicyBindingsRequest,
   PolicyBindingNotFoundError,
@@ -392,6 +398,8 @@ export interface RuntimeOwnerBindings {
   readonly identityLinking?: IdentityLinkPort | undefined;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
   readonly connectionTickets?: { readonly secret: string };
+  /** Holds heard text with real personal details (issue 1889); absent, nothing is judged. */
+  readonly personalDetails?: PersonalDetailsPort;
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
@@ -1682,8 +1690,10 @@ export class RuntimeWorker {
       async () => {
         const input = decodeWorldCommandInput(await request.json());
         let sensitive: readonly string[] | undefined;
+        let heard: readonly string[] | undefined;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
+          heard = stringLeaves(input.command.payload);
           // The caller's own metadata is screened too: it reaches the request log and receipts.
           const texts = [
             ...stringLeaves(input.command.payload),
@@ -1695,6 +1705,7 @@ export class RuntimeWorker {
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
+          ...(heard === undefined ? {} : { heard }),
         };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
@@ -1849,6 +1860,8 @@ export class RuntimeWorker {
           readonly refused?: "purchase_not_granted";
           /** A visitor's texts holding a sensitive-looking detail; screened once the caller is authorized. */
           readonly sensitive?: readonly string[];
+          /** A visitor's texts others will hear; judged for personal details once authorized. */
+          readonly heard?: readonly string[];
         }
       | {
           readonly resourceError:
@@ -1989,6 +2002,11 @@ export class RuntimeWorker {
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
+      }
+      // A stored command was judged when it was first sent; its replay answers without a new call.
+      if (decoded.heard !== undefined) {
+        const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
+        if (held !== undefined) return held;
       }
       // Operators can control the clock and rule execution in any world mode.
       if (
@@ -2599,6 +2617,20 @@ export class RuntimeWorker {
         note,
       );
       if (sensitive !== undefined) return sensitive;
+      const held = await this.personalDetails(
+        conversationHeard(route, body),
+        call.scope,
+        context,
+        note,
+        request,
+      );
+      if (held !== undefined) return held;
+      personalDetailsSeen({
+        port: this.bindings.personalDetails,
+        texts: conversationTitle(route, body),
+        scope: call.scope,
+        context,
+      });
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -2724,6 +2756,8 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const sensitive = await this.sensitiveText([say.text], say.scope, context, note);
       if (sensitive !== undefined) return sensitive;
+      const held = await this.personalDetails([say.text], say.scope, context, note, request);
+      if (held !== undefined) return held;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -2788,6 +2822,29 @@ export class RuntimeWorker {
     if (category === undefined) return undefined;
     note.outcome = "refused";
     return jsonResponse(sensitiveTextRefusal(category), SENSITIVE_TEXT_STATUS);
+  }
+
+  /**
+   * Holds text others will hear until the personal-details judge answers (issue 1889): the
+   * refusal, the confirmation request or the unavailable answer; none when it goes ahead.
+   */
+  private async personalDetails(
+    texts: readonly string[],
+    scope: RuntimeScope,
+    context: TrustedContext,
+    note: RequestNote,
+    request: Request,
+  ): Promise<Response | undefined> {
+    const answer = await personalDetailsDoor({
+      port: this.bindings.personalDetails,
+      texts,
+      scope,
+      context,
+      ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+    });
+    if (answer === undefined) return undefined;
+    note.outcome = answer.status === 503 ? "unavailable" : "refused";
+    return jsonResponse(answer.body, answer.status);
   }
 
   /**
@@ -3837,6 +3894,21 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   if (typeof body !== "object" || body === null) return [];
   const { text, title } = body as { text?: unknown; title?: unknown };
   return [text, title].filter((value): value is string => typeof value === "string");
+}
+
+/** The conversation text the actor will hear: Talk's message, or the one a new chat opens with. */
+function conversationHeard(route: ConversationRoute, body: unknown): string[] {
+  if (route !== "/v1/runtime/conversations/create" && route !== "/v1/runtime/talk") return [];
+  const { text } = (typeof body === "object" && body !== null ? body : {}) as { text?: unknown };
+  return typeof text === "string" ? [text] : [];
+}
+
+/** A conversation's title, which only its sender sees. */
+function conversationTitle(route: ConversationRoute, body: unknown): string[] {
+  if (route !== "/v1/runtime/conversations/create" && route !== "/v1/runtime/conversations/title")
+    return [];
+  const { title } = (typeof body === "object" && body !== null ? body : {}) as { title?: unknown };
+  return typeof title === "string" ? [title] : [];
 }
 
 /** A refusal answered with its stable code. */

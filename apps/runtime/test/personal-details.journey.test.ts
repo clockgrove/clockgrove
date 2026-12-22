@@ -1,0 +1,265 @@
+// Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
+// sender sees does not. Through the runtime's HTTP surface with a scripted judge.
+
+import type { ShadowDecider } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { moderationShadowPolicy } from "../src/moderation-shadow.js";
+import type { PersonalDetailsPort } from "../src/personal-details.js";
+import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
+import { authenticationFixture } from "./auth-fixture.js";
+
+const SCOPE = {
+  tenantId: "tenant-runtime",
+  worldId: "world-runtime",
+  timelineId: "timeline-runtime",
+  spaceId: "space-runtime",
+};
+const PHONE = "Call me on 555-0100.";
+const PASSWORD = "My bank password is hunter2.";
+const GOVERNMENT_ID = "My national id is AB123456C.";
+const HELLO = "Hello, Keeper.";
+
+/** Answers as the judge would: a kind is a hit when the message holds its scripted detail. */
+const scripted: ShadowDecider["pick"] = async ({ state }) => {
+  const { message } = JSON.parse(state) as { message: string };
+  return {
+    status: "completed",
+    label: "allow",
+    confidence: 0.9,
+    answers: {
+      phone_number: message.includes("555-0100"),
+      password: message.includes("hunter2"),
+      government_id: message.includes("AB123456C"),
+    },
+    model: "test/judge",
+    latencyMs: 1,
+    costMicrousd: 0,
+  };
+};
+
+function runtime(
+  role: "observer" | "operator",
+  port: Partial<PersonalDetailsPort> & { pick?: ShadowDecider["pick"] },
+) {
+  const fixture = authenticationFixture(undefined, role);
+  fixture.setWorldGrants([decodeOpaqueId("runtime:world-observe", "GrantRef")]);
+  fixture.setPrivacyCeiling({ version: 1, allowedCategories: ["public_scene", "conversation"] });
+  const pick = port.pick ?? scripted;
+  const worker = new RuntimeWorker(fixture.authenticator, {
+    getSpace: vi.fn<RuntimeOwnerBindings["getSpace"]>(() => {
+      throw new Error("must not route");
+    }),
+    observation: {
+      observe: async () => {
+        throw new Error("must not observe");
+      },
+      select: async () =>
+        ({ physical: { lifecycle: "alive", conversationMode: "canonical" } }) as never,
+    },
+    personalDetails: {
+      world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
+      decider: () => ({ pick }),
+      policy: moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" })),
+      optOut: false,
+      secret: "a-test-personal-details-key",
+      ...port,
+    },
+  });
+  const send = async (path: string, fields: object, ticket?: string) => {
+    const response = await worker.fetch(
+      new Request(`http://runtime.test${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${fixture.event.credential}`,
+          "content-type": "application/json",
+          ...(ticket === undefined ? {} : { "x-clockgrove-personal-details": ticket }),
+        },
+        body: JSON.stringify({ version: 1, ...SCOPE, ...fields }),
+      }),
+    );
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  const say = (text: string, ticket?: string) =>
+    send("/v1/runtime/say", { actorId: "fixture.keeper", messageId: "say-1", text }, ticket);
+  return { send, say };
+}
+
+const OPEN_REASON =
+  "That looks like a real phone number, home address, email or full name, and strangers can see this space, so nothing was sent or kept. Leave it out and try again.";
+const ALWAYS_REASON =
+  "That looks like a real password or ID number, so nothing was sent or kept. Leave it out and try again.";
+const UNAVAILABLE = {
+  error: "personal-details-unavailable",
+  reason:
+    "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.",
+};
+
+describe("personal details at the runtime's doors", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("holds heard text for the judge, asks once among invited players, refuses always-refused kinds and lets a correction through", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const invited = runtime("observer", {});
+
+    // Entry 2: among invited players a phone number asks once; the confirmed resend goes ahead.
+    const confirm = await invited.say(PHONE);
+    expect(confirm.status).toBe(422);
+    expect(confirm.body).toMatchObject({
+      error: "personal-details",
+      outcome: "confirm",
+      kinds: ["phone_number"],
+      reason:
+        "That looks like a real phone number, home address, email or full name. Send it again to confirm you mean to share it with the players here.",
+    });
+    expect(JSON.stringify(confirm.body)).not.toContain("555-0100");
+    expect((await invited.say(PHONE, confirm.body.confirmation as string)).status).toBe(200);
+    expect((await invited.say(HELLO)).status).toBe(200);
+
+    // In a space open to strangers the same text is refused, with nothing to confirm.
+    const open = runtime("observer", {
+      world: async () => ({ names: [], places: [], open: true }),
+    });
+    const refused = await open.say(PHONE);
+    expect(refused.status).toBe(422);
+    expect(Object.keys(refused.body).sort()).toEqual([
+      "correction",
+      "error",
+      "kinds",
+      "outcome",
+      "reason",
+    ]);
+    expect(refused.body).toMatchObject({
+      error: "personal-details",
+      outcome: "refused",
+      kinds: ["phone_number"],
+      reason: OPEN_REASON,
+    });
+
+    // A password and a government id are refused among invited players and with opt-out.
+    const optedOut = runtime("observer", { optOut: true });
+    for (const door of [invited, optedOut])
+      for (const [text, kind] of [
+        [PASSWORD, "password"],
+        [GOVERNMENT_ID, "government_id"],
+      ] as const) {
+        const answer = await door.say(text);
+        expect([answer.status, answer.body.outcome, answer.body.kinds, answer.body.reason]).toEqual(
+          [422, "refused", [kind], ALWAYS_REASON],
+        );
+      }
+    // Opt-out lets a phone number through.
+    expect((await optedOut.say(PHONE)).status).toBe(200);
+
+    // Talk waits too; a new chat's title, which only its sender sees, does not.
+    expect(
+      (
+        await invited.send("/v1/runtime/talk", {
+          sessionId: "s-1",
+          messageId: "m-1",
+          text: PASSWORD,
+        })
+      ).body.outcome,
+    ).toBe("refused");
+    expect(
+      await invited.send("/v1/runtime/conversations/create", {
+        actorId: "fixture.keeper",
+        title: PASSWORD,
+      }),
+    ).toEqual({ status: 503, body: { error: "conversation_unavailable" } });
+
+    // Entry 5: heard text waits for the judge's answer.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waiting = runtime("observer", {
+      pick: async (request) => {
+        await gate;
+        return scripted(request);
+      },
+    });
+    let answered = false;
+    const held = waiting.say(HELLO).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(answered).toBe(false);
+    release();
+    expect((await held).status).toBe(200);
+
+    // A title only its sender sees answers though the judge never does (no store is bound here).
+    const silent = runtime("observer", { pick: () => new Promise(() => undefined) });
+    expect(
+      await silent.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: PHONE }),
+    ).toEqual({ status: 503, body: { error: "conversation_unavailable" } });
+
+    // A judge that fails, throws or answers late holds heard text, retryably.
+    const failed = runtime("observer", {
+      pick: async () => ({
+        status: "failed",
+        code: "unavailable",
+        model: "test/judge",
+        latencyMs: 1,
+        costMicrousd: 0,
+      }),
+    });
+    expect(await failed.say(HELLO)).toEqual({ status: 503, body: UNAVAILABLE });
+    const throwing = runtime("observer", {
+      pick: async () => {
+        throw new Error("judge down");
+      },
+    });
+    expect(await throwing.say(HELLO)).toEqual({ status: 503, body: UNAVAILABLE });
+    let asked: () => void = () => undefined;
+    const judging = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const slow = runtime("observer", {
+      pick: () => {
+        asked();
+        return new Promise(() => undefined);
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let lateAnswered = false;
+    const late = slow.say(HELLO).then((answer) => {
+      lateAnswered = true;
+      return answer;
+    });
+    await judging;
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(lateAnswered).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await late).toEqual({ status: 503, body: UNAVAILABLE });
+    vi.useRealTimers();
+
+    // Entry 6: the correction from a refusal lets the same text go ahead, logged without content.
+    const wrong = await invited.say(PASSWORD);
+    const correction = wrong.body.correction as string;
+    const other = runtime("operator", {});
+    // Another principal's ticket, and a ticket for other text, are ignored: the text is judged.
+    expect((await other.say(PASSWORD, correction)).body.outcome).toBe("refused");
+    expect((await invited.say(GOVERNMENT_ID, correction)).body.outcome).toBe("refused");
+    expect((await invited.say(PASSWORD, "not.a-ticket")).body.outcome).toBe("refused");
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining("personal-details-corrected"));
+    expect((await invited.say(PASSWORD, correction)).status).toBe(200);
+    const corrected = info.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes("personal-details-corrected"));
+    expect(corrected.map((line) => JSON.parse(line))).toEqual([
+      {
+        event: "personal-details-corrected",
+        tenantId: "tenant-runtime",
+        worldId: "world-runtime",
+        principalId: "principal-observer",
+        kinds: ["password"],
+      },
+    ]);
+    expect(corrected[0]).not.toContain("hunter2");
+  });
+});

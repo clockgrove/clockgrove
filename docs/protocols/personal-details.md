@@ -54,18 +54,55 @@ and a door code (`door-code`).
 `personalDetailsEvaluation(observations, cases)` reports misses, wrong refusals, a miss rate and
 a wrong-refusal rate per kind, results per cohort, and cases without an observation.
 
+## The doors
+
+The runtime holds text others will hear until the judge answers, after the
+[sensitive-text](sensitive-text.md) check. That text is Say, Talk and the string values of a
+visitor's world command `payload`. One request's texts are joined into one message and judged in
+one call. The wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`).
+
+Text only its sender sees does not wait: a conversation title is judged in the background. A hit
+logs one line, `personal-details-seen`, with the world, the principal and the kinds, never the text.
+
+A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
+players are invited. The policy's entity and space names are the world's own names and places.
+`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off nothing is judged.
+
+A hit answers `422` and never repeats the text or the detail:
+
+- `{ error: "personal-details", outcome: "confirm", kinds, reason, confirmation, correction }`
+- `{ error: "personal-details", outcome: "refused", kinds, reason, correction }`
+
+A judge that fails, throws or is late answers `503 { error: "personal-details-unavailable", reason }`.
+Nothing is kept; the sender may try again.
+
+To confirm, the sender sends the same text again with the `confirmation` ticket in the
+`X-Clockgrove-Personal-Details` header. The text then goes ahead unjudged. A ticket is signed with
+the runtime's signing secret and names the principal, the world, a hash of the exact text and the
+kinds. It lasts 10 minutes. A ticket for another principal, world or text, or an expired one, is
+ignored and the text is judged as usual.
+
+## Correcting a wrong refusal
+
+Every `confirm` and `refused` answer carries a `correction` ticket. A sender who believes the
+refusal is wrong sends the same text again with it in the same header. The text goes ahead
+unjudged and the runtime logs one line, `personal-details-corrected`, with the world, the
+principal and the kinds. No text or hash is logged. Only the principal the ticket names can use
+it.
+
 ## Code paths
 
 - Judge, questions and verdict: `packages/application/src/personal-details.ts`.
 - Example set and its report: `packages/application/src/personal-details-cases.ts`.
+- Doors, tickets and the judge's model call: `apps/runtime/src/personal-details.ts`, called from
+  `apps/runtime/src/worker.ts`; the world's names and the open rule:
+  `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
 
 ## Not yet
 
-Later parts of issue 1889 add:
+The rule for the words the engine's own models write already ships; see
+[the model gateway](../../packages/model-gateway/docs/model-gateway.md). A later part of issue 1889
+adds:
 
-- The runtime doors. Text others will hear waits for the check; text only its sender will see
-  does not hold up their turn. Confirm-once and the refusal body.
-- An attributed correction that reverses a wrong refusal.
-- The same rule for the words the engine's own models write.
 - The opt-out in the world's configuration, and a deploy check that fails when a deployed world
   with models off does not state it.

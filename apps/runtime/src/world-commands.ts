@@ -124,6 +124,7 @@ import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
+import type { PersonalDetailsSpace } from "./personal-details.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -2029,6 +2030,24 @@ export class PostgreSqlCommandOwner {
         }
       }),
     );
+  }
+  /**
+   * The world's own names and places, never personal details, and whether its space is open to
+   * strangers (`sharedGuests`), from the installed visitor policy; without one, none and invited.
+   */
+  async personalDetailsWorld(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+  ): Promise<PersonalDetailsSpace> {
+    const installed = await this.reader.installedResources(authorization, scope, "policies");
+    const policy = visitorPolicyOf(
+      installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
+    );
+    return {
+      names: policy?.entities.map((entity) => entity.name) ?? [],
+      places: policy?.spaces.map((space) => space.name) ?? [],
+      open: policy?.sharedGuests === true,
+    };
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);
