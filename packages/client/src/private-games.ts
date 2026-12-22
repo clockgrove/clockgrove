@@ -189,6 +189,7 @@ const refusalCodes = [
   "declined",
   "board-changed",
   "confirm",
+  "shared-game",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -299,8 +300,12 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kind = literal(record(value, path).kind, ["speech", "arrived", "left", "act"], path);
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won"] as const;
+  const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
+    case "heard":
+    case "won":
+      return fields({ kind: choice(kind), text: string })(value, path);
     case "speech":
       return fields({ kind: choice(kind), speaker: decodePrivateGamePerson, text: string })(
         value,
@@ -520,6 +525,20 @@ export interface PrivateGamePlayerOptions extends TraceOptions {
   readonly call?: PrivateGameCallNote;
 }
 
+/** `name` is how other visitors see you; one matching a place, thing or person is refused. */
+export interface PrivateGameStartOptions extends PrivateGamePlayerOptions {
+  readonly name?: string;
+}
+
+export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
+export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
+function yes(value: unknown, path: string): true {
+  if (value !== true) throw new ContractDecodeError(path, "expected true");
+  return true;
+}
+export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
+export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
+
 type PlayerResult<T> = Traced<T & { readonly callSequence?: number }>;
 
 function callHeader(note: PrivateGameCallNote) {
@@ -590,11 +609,15 @@ export const decodePrivateGameWhyScore = fields(
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
+/** In a game someone joined: the guest whose request it was. */
+const by = { by: string };
 function entry(value: unknown, path: string) {
   const kind = literal(
     record(value, path).kind,
     [
       "started",
+      "joined",
+      "won",
       "action",
       "hearing",
       "perception",
@@ -608,11 +631,21 @@ function entry(value: unknown, path: string) {
   );
   switch (kind) {
     case "started":
-      return fields({ kind: choice(kind), ...player }, visit)(value, path);
+      return fields({ kind: choice(kind), ...player }, { ...visit, name: string })(value, path);
+    case "joined":
+      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string })(
+        value,
+        path,
+      );
+    case "won":
+      return fields(
+        { kind: choice(kind), cause: nonNegativeInteger, text: string },
+        { for: string },
+      )(value, path);
     case "action": {
       const result = fields(
         { kind: choice(kind), action: normalizedAction },
-        { ...visit, ruling: decodeRefereeRuling },
+        { ...visit, ruling: decodeRefereeRuling, ...by },
       )(value, path);
       if (result.ruling && result.action.kind !== "referee")
         throw new ContractDecodeError(
@@ -633,7 +666,7 @@ function entry(value: unknown, path: string) {
         perception: decodePrivateGamePerception,
       })(value, path);
     case "hint-request":
-      return fields({ kind: choice(kind) })(value, path);
+      return fields({ kind: choice(kind) }, by)(value, path);
     case "hint":
       return fields({
         kind: choice(kind),
@@ -643,7 +676,7 @@ function entry(value: unknown, path: string) {
         text: string,
       })(value, path);
     case "point":
-      return fields({ kind: choice(kind), ...point }, award)(value, path);
+      return fields({ kind: choice(kind), ...point }, { ...award, ...by })(value, path);
     case "undo":
       return fields(
         {
@@ -829,8 +862,58 @@ export class PrivateGameClient {
     );
   }
 
-  start(token?: string, options?: PrivateGamePlayerOptions): PlayerResult<PrivateGameStart> {
-    return this.request(options, "", token, decodePrivateGameStart, "POST");
+  start(token?: string, options?: PrivateGameStartOptions): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(
+      options,
+      "",
+      token,
+      decodePrivateGameStart,
+      "POST",
+      name === undefined ? undefined : { name: string(name, "name") },
+    );
+  }
+  /** Join through an invitation; without `token` the answer carries a new guest token. */
+  join(
+    invitation: string,
+    token?: string,
+    options?: PrivateGameStartOptions,
+  ): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(options, "/join", token, decodePrivateGameStart, "POST", {
+      invitation: string(invitation, "invitation"),
+      ...(name === undefined ? {} : { name: string(name, "name") }),
+    });
+  }
+  /** Only the starter may invite; each invitation admits one visitor until `expiresAt`. */
+  invite(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameInvitation> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/invitations`,
+      token,
+      decodePrivateGameInvitation,
+      "POST",
+      {},
+    );
+  }
+  withdrawInvitation(
+    gameId: string,
+    token: string,
+    invitation: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWithdrawal> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/invitations/withdraw`,
+      token,
+      decodePrivateGameWithdrawal,
+      "POST",
+      { invitation: string(invitation, "invitation") },
+    );
   }
   /**
    * Copy a recorded game through journal `position` (1 selects `started`) with the world

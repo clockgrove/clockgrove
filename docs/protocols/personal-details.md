@@ -54,18 +54,90 @@ and a door code (`door-code`).
 `personalDetailsEvaluation(observations, cases)` reports misses, wrong refusals, a miss rate and
 a wrong-refusal rate per kind, results per cohort, and cases without an observation.
 
+## The doors
+
+The runtime holds text others will hear until the judge answers, after the
+[sensitive-text](sensitive-text.md) check and, for a world command, after the world mode's refusal.
+That text is Say, Talk and the string values of a visitor's world command `payload`, with its
+`commandId`, `correlationId`, `requestId` and attribution's `causalRootActionId` and
+`immediateCauseId` unless each is a generated UUID: bare, or after one of the fixed prefixes our
+clients write (`correlation-`, `action-`). Any other prefix is judged as text. A command's IDs reach
+the request log, and the owner's and its mailbox's failure records, only in that generated form,
+whatever the verdict. One
+request's texts are joined into one message and judged in one call. The
+wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused
+authorization records no denial while its text would be judged, heard or not: the caller gets the
+plain refusal, so unjudged text is never kept. A retry of a Talk message its session already
+accepted is not judged again: it joins or resumes its turn.
+
+Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
+`visitor.sense` are judged in the background, kept alive past the response. Their caller-made IDs
+not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
+`personal-details-seen`, with the world, the principal and the kinds, never the text.
+
+A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
+players are invited. The policy's entity and space names are the world's own names and places.
+`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
+passwords and government ids. With models off for this check (no gateway key, no judge configured
+in `MODERATION_SHADOW_CONFIG`, which a deploy publishes empty when the world names none so a kept
+earlier judge is cleared, or a timeline whose stored kind is `branch`, whose live provider
+bindings are withheld) nothing is judged. With models on, a judge that cannot be reached holds
+heard text as unjudged.
+
+A world sets these in its environment manifest: `personalDetails` (`"on"` or `"opt-out"`) and its
+judge as `moderationJudge`. The deploy refuses a world with models off (no `modelGateway` or no
+`moderationJudge`) that does not state `"opt-out"`. The opt-out waives only the confirmable kinds:
+without a judge, passwords and government ids are caught only by the exact checks (#1888).
+
+A hit answers `422` and never repeats the text or the detail:
+
+- `{ error: "personal-details", outcome: "confirm", kinds, reason, confirmation, correction }`
+- `{ error: "personal-details", outcome: "refused", kinds, reason, correction }`
+
+A judge that is missing, fails, throws or is late answers
+`503 { error: "personal-details-unavailable", reason }`.
+Nothing is kept; the sender may try again.
+
+To confirm, the sender sends the same text again with the `confirmation` ticket in the
+`X-Clockgrove-Personal-Details` header. The text then goes ahead unjudged. A ticket is an HS256
+JWT signed with the runtime's signing secret; it names the principal, the world, a hash of the
+exact text and the kinds. It lasts 10 minutes. A ticket for another principal, world or text, or an expired one, is
+ignored and the text is judged as usual.
+
+The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
+`say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
+`personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper` and
+`shared_commons`; and `personalDetailsTicket` beside the command
+in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
+`code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id
+it chose) only once the command commits. A guest command held after an earlier attempt that may
+have committed answers `pending`, never a refusal: with the usual `retry` when the check could not
+run, without one when held for personal details. A retry token records that an attempt may have
+committed, and `shared_retry` starts from that.
+
+## Correcting a wrong refusal
+
+Every `confirm` and `refused` answer carries a `correction` ticket. A sender who believes the
+refusal is wrong sends the same text again with it in the same header. The runtime logs one line,
+`personal-details-corrected`, with the world, the principal and the kinds; no text or hash. The
+ticket also carries every other kind the earlier judgement found. The text is judged again; that
+judgement's kinds and the ticket's other kinds, less the corrected ones, get their own verdict: it
+goes ahead unless another kind still holds it, whose answer carries a correction naming every kind
+so far. Only the principal
+the ticket names can use it.
+
 ## Code paths
 
 - Judge, questions and verdict: `packages/application/src/personal-details.ts`.
 - Example set and its report: `packages/application/src/personal-details-cases.ts`.
+- Doors, tickets and the judge's model call: `apps/runtime/src/personal-details.ts`, called from
+  `apps/runtime/src/worker.ts`; the world's names and the open rule:
+  `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
 
 ## Not yet
 
-Later parts of issue 1889 add:
+The rule for the words the engine's own models write already ships; see
+[the model gateway](../../packages/model-gateway/docs/model-gateway.md). A later part of issue 1889
+adds:
 
-- The runtime doors. Text others will hear waits for the check; text only its sender will see
-  does not hold up their turn. Confirm-once and the refusal body.
-- An attributed correction that reverses a wrong refusal.
-- The same rule for the words the engine's own models write.
-- The opt-out in the world's configuration, and a deploy check that fails when a deployed world
-  with models off does not state it.
+- Usage admission of the judge's call, as [usage](usage.md) asks of each shadow's model call.

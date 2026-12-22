@@ -24,6 +24,7 @@ import {
   type LifecycleSeasonalHook,
   type LifecycleState,
 } from "./lifecycle/lifecycle.js";
+import type { PlotState, PlotsPolicy } from "./plots.js";
 import { validateWorldPromises } from "./promises.js";
 import {
   type FixedPointVector,
@@ -43,6 +44,7 @@ import {
   validateSurfacePolicy,
   validateSurfaceState,
 } from "./surface.js";
+import type { TradeOffer, TradingPolicy } from "./trades.js";
 import {
   AMBIGUITY_DECLARATION_VERSION,
   type AmbiguityCondition,
@@ -102,6 +104,8 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "plots",
+      "trading",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -130,6 +134,8 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
     ...(rawPolicy.boundaryExchanges === undefined
       ? {}
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
+    ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
+    ...(rawPolicy.trading === undefined ? {} : { trading: rawPolicy.trading as TradingPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined
@@ -220,6 +226,8 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "plots",
+      "trades",
       "surfaces",
     ],
   );
@@ -252,6 +260,8 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       ? {}
       : { confrontationMemories: raw.confrontationMemories }),
     ...(raw.boundaryExchanges === undefined ? {} : { boundaryExchanges: raw.boundaryExchanges }),
+    ...(raw.plots === undefined ? {} : { plots: raw.plots as readonly PlotState[] }),
+    ...(raw.trades === undefined ? {} : { trades: raw.trades as readonly TradeOffer[] }),
     schemaVersion: 1,
     ...(raw.surfaces === undefined
       ? {}
@@ -425,7 +435,7 @@ function ecologyPolicy(input: unknown, path: string): EcologyPolicy {
         objectId: decodeOpaqueId(plant.objectId, "ObjectId", `${at}.objectId`),
         growingLightBands: list(plant.growingLightBands, `${at}.growingLightBands`, text),
         stages: list(plant.stages, `${at}.stages`, (stageValue, stageAt) => {
-          const stage = object(stageValue, ["name", "thresholdMs"], stageAt, ["yield"]);
+          const stage = object(stageValue, ["name", "thresholdMs"], stageAt, ["yield", "spoils"]);
           const yieldPolicy =
             stage.yield === undefined
               ? undefined
@@ -438,6 +448,7 @@ function ecologyPolicy(input: unknown, path: string): EcologyPolicy {
               : {
                   yield: { quantity: integer(yieldPolicy.quantity, `${stageAt}.yield.quantity`) },
                 }),
+            ...(stage.spoils === undefined ? {} : { spoils: stage.spoils as true }),
           };
         }),
       };

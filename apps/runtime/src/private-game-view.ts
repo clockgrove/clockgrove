@@ -5,6 +5,7 @@ import type {
   GameAction,
   GameAnswer,
   GameEvent,
+  PrivateGameFeedPerception,
   PrivateGamePerception,
 } from "@clockgrove/simulator";
 
@@ -141,7 +142,9 @@ export function redactAction(action: GameAction): GameAction {
   return action;
 }
 
-export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception {
+export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception;
+export function redactPerception(perception: PrivateGameFeedPerception): PrivateGameFeedPerception;
+export function redactPerception(perception: PrivateGameFeedPerception) {
   return perception.kind === "speech" && perception.speaker.kind === "visitor"
     ? { ...perception, text: REDACTED }
     : perception;
@@ -179,9 +182,12 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         return { kind };
       case "hint":
         return { ...entry };
+      case "won":
+        return { kind, cause: entry.cause, text: entry.text };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
       case "started":
+      case "joined":
       case "undo":
       case "start-over":
         return { ...entry, place };

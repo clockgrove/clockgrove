@@ -37,6 +37,7 @@ import {
   authoredSchedule,
   authoredSeedTransfer,
   authoredSuccessor,
+  type BoundaryExchange,
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
   CONFRONTATION_COMMAND_DEFINITIONS,
@@ -77,6 +78,7 @@ import {
   LIFECYCLE_MAX_LINEAGE,
   lifecycleDisagreement,
   lifecycleForKind,
+  MAX_OPEN_TRADES,
   MOVEMENT_COMMAND_TYPES,
   type MovementCommand,
   type MovementCommandType,
@@ -85,6 +87,10 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  type PlotGrantPayload,
+  type PlotHarvestPayload,
+  type PlotUse,
+  type PlotWaterPayload,
   PORTAL_COMMAND_TYPES,
   type PortalCommand,
   type PortalCommandType,
@@ -100,6 +106,8 @@ import {
   planSurfaceRepair,
   planSurfaceTraffic,
   plantStageIndex,
+  plotAllows,
+  plotDisagreement,
   portalIsOpen,
   positionAt,
   purchaseCommandId,
@@ -122,6 +130,10 @@ import {
   surfaceDisagreement,
   surfaceRainHold,
   THRESHOLD_QUANTITIES,
+  type TradeAcceptPayload,
+  type TradeOffer,
+  type TradeOfferPayload,
+  tradeDisagreement,
   validateLearnedCognition,
   validateNamedRandomState,
   validateWorldBehaviorPack,
@@ -2327,6 +2339,8 @@ function runWorld(
   }
   /** Actors that completed a movement in the group just emitted. */
   let arrivedActors: readonly string[] = [];
+  /** Whether a spoiling stage emptied a crop in the current group. */
+  let cropSpoiled = false;
   let complete = true;
   let stage: WorldContinuation["stage"] = "scheduled";
   const environment = policy.environment;
@@ -2532,9 +2546,10 @@ function runWorld(
         const quantity = arrivalFood.get(change.objectId);
         if (quantity === undefined) continue;
         const plant = ecologyPolicy?.plants.find((entry) => entry.objectId === change.objectId);
+        const stage = plant?.stages[change.stageIndex];
         arrivalFood.set(
           change.objectId,
-          quantity + (plant?.stages[change.stageIndex]?.yield?.quantity ?? 0),
+          stage?.spoils === true ? 0 : quantity + (stage?.yield?.quantity ?? 0),
         );
       }
       const arrivalViewAt = (objectId: string): WorldState => {
@@ -2779,14 +2794,21 @@ function runWorld(
         entry.stage + 1 !== change.stageIndex
       )
         throw new RangeError("stage change disagrees with the growth integrator");
+      const held = current().entities.find((candidate) => candidate.objectId === entry.objectId);
+      const spoiled =
+        stage.spoils === true && held?.resource?.kind === "food" && held.resource.quantity > 0
+          ? held.resource.quantity
+          : 0;
       emit(
         event("growth.stage-changed", at, {
           objectId: entry.objectId,
           stageIndex: change.stageIndex,
           stageName: stage.name,
           ...(stage.yield === undefined ? {} : { yield: stage.yield }),
+          ...(spoiled === 0 ? {} : { spoiled: { quantity: spoiled } }),
         }),
       );
+      if (spoiled > 0) cropSpoiled = true;
     }
     if (wellbeingPolicy !== undefined) {
       // Integrate the concerned actors in object id order, then emit need crossings (hunger before
@@ -3172,20 +3194,26 @@ function runWorld(
       let rebuildAt: SimTimeMs | undefined;
       for (const group of groups) {
         arrivedActors = [];
+        cropSpoiled = false;
         unserved.clear();
         if (!emitGroup(group)) {
           fits = false;
           break;
         }
+        // Food that an arrival ate, spoiled (held or on the plant) or evaporated leaves other actors'
+        // selections impossible. This runs before a lifecycle rebuild, which would otherwise skip it
+        // when a death or birth falls in the same group.
+        const redecided =
+          (arrivedActors.length > 0 ||
+            group.spoiled.length > 0 ||
+            cropSpoiled ||
+            group.water.length > 0) &&
+          redecideImpossible(group.time);
         if (lifecycleChanged || shelterChanged) {
           rebuildAt = group.time;
           break;
         }
-        // Food that an arrival ate, spoiled or evaporated leaves other actors' selections impossible.
-        if (
-          (arrivedActors.length > 0 || group.spoiled.length > 0 || group.water.length > 0) &&
-          redecideImpossible(group.time)
-        ) {
+        if (redecided) {
           restartAt = group.time;
           break;
         }
@@ -3879,12 +3907,28 @@ function registerWorldChecks(
         const stages = new Map(
           initial.ecology?.plants.map((plant) => [plant.objectId, plant.stage]),
         );
+        const spoiling = activePolicy.ecology?.plants.some((plant) =>
+          plant.stages.some((stage) => stage.spoils === true),
+        );
+        // The reducer pins a spoiled quantity to the food held; this catches an omitted one.
+        let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
+          const before = held;
+          if (held !== undefined) held = reduceWorldEvent(held, event);
           if (event.type !== "growth.stage-changed") continue;
           const plant = activePolicy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,
           );
           const stage = plant?.stages[event.payload.stageIndex];
+          if (stage?.spoils !== true && event.payload.spoiled !== undefined)
+            return `events[${index}].payload.spoiled`;
+          if (
+            stage?.spoils === true &&
+            event.payload.spoiled === undefined &&
+            (before?.entities.find((entity) => entity.objectId === event.payload.objectId)?.resource
+              ?.quantity ?? 0) > 0
+          )
+            return `events[${index}].payload.spoiled`;
           if (
             !plant?.stages.some((candidate) => candidate.yield !== undefined) &&
             event.payload.yield === undefined
@@ -6013,12 +6057,18 @@ export function addResourceQuantityChanges(
         change(event.payload.objectId, "water", delta);
         break;
       }
-      case "growth.stage-changed":
-        if (event.payload.yield !== undefined) {
-          const quantity = BigInt(event.payload.yield.quantity);
+      case "growth.stage-changed": {
+        const quantity =
+          BigInt(event.payload.yield?.quantity ?? 0) - BigInt(event.payload.spoiled?.quantity ?? 0);
+        if (event.payload.yield !== undefined || event.payload.spoiled !== undefined) {
           changes.totals.food! += quantity;
           change(event.payload.objectId, "food", quantity);
         }
+        break;
+      }
+      case "plot.watered":
+        changes.totals.water! -= BigInt(event.payload.quantity);
+        change(event.payload.fromObjectId, "water", -BigInt(event.payload.quantity));
         break;
       case "resource.purchase-granted":
       case "resource.purchase-refunded": {
@@ -6035,6 +6085,10 @@ export function addResourceQuantityChanges(
         change(event.payload.objectId, event.payload.kind, delta);
         break;
       }
+      case "resource.boundary-paid":
+        changes.totals[event.payload.kind]! += BigInt(event.payload.quantity);
+        change(event.payload.objectId, event.payload.kind, BigInt(event.payload.quantity));
+        break;
       case "resource.transferred":
         change(event.payload.fromObjectId, event.payload.kind, -BigInt(event.payload.quantity));
         change(event.payload.toObjectId, event.payload.kind, BigInt(event.payload.quantity));
@@ -6512,17 +6566,85 @@ function runContainmentCommand(
         (entry) => entry.id === p.boundaryId,
       )!;
       const crossing = { boundaryId: p.boundaryId, actorId: p.actorId };
+      const { paymentObjectId, ...exchanged } = withoutVersion(payload) as BoundaryExchangePayload;
       emit({ type: "boundary.departed", payload: crossing });
       emit({
         type: "resource.boundary-exchanged",
-        payload: { ...(withoutVersion(payload) as object), boundaryName: source.name },
+        payload: { ...exchanged, boundaryName: source.name },
       });
+      if (paymentObjectId !== undefined)
+        emit({
+          type: "resource.boundary-paid",
+          payload: boundaryPayment(state, source, p, paymentObjectId),
+        });
       emit({ type: "boundary.returned", payload: crossing });
+      break;
+    }
+    case "trade.offer":
+    case "trade.withdraw":
+      emit({
+        type: type === "trade.offer" ? "trade.offered" : "trade.withdrawn",
+        payload: withoutVersion(payload),
+      });
+      break;
+    case "trade.accept": {
+      const p = payload as TradeAcceptPayload;
+      const open = state.trades!.find((entry) => entry.tradeId === p.tradeId)!;
+      for (const transfer of tradeTransfers(open, p.receiveObjectId))
+        emit({ type: "resource.transferred", payload: withoutVersion(transfer) });
+      emit({
+        type: "trade.settled",
+        payload: {
+          tradeId: p.tradeId,
+          actorId: p.actorId,
+          offererActorId: open.actorId,
+          receiveObjectId: p.receiveObjectId,
+        },
+      });
       break;
     }
     case "object.give":
     case "resource.transfer":
       emit({ type: "resource.transferred", payload: withoutVersion(payload) });
+      break;
+    case "plot.grant": {
+      const p = payload as PlotGrantPayload;
+      const { schemaVersion: _version, ...granted } = p;
+      emit({ type: "plot.granted", payload: { ...granted, uses: [...p.uses].sort() } });
+      break;
+    }
+    case "plot.water": {
+      const p = payload as PlotWaterPayload;
+      const policy = input.pack.pack.policy;
+      const plantId = plotNamed(policy, p.plotId)!.plantId;
+      // Growth and wetness settle to the command instant before the water lands.
+      const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
+        (entry) => entry.objectId === plantId,
+      );
+      if (growth !== undefined)
+        emit({
+          type: "growth.integrated",
+          payload: { ...growth, integratedAt: state.simulationTime },
+        });
+      const before = state.ecology!.plants.find((entry) => entry.objectId === plantId)!;
+      emit({
+        type: "plot.watered",
+        payload: {
+          plotId: p.plotId,
+          actorId: p.actorId,
+          fromObjectId: p.fromObjectId,
+          quantity: p.quantity,
+          plantId,
+          wetness: wateredWetness(policy, growth?.wetness ?? before.wetness, p.quantity),
+        },
+      });
+      break;
+    }
+    case "plot.harvest":
+      emit({
+        type: "resource.transferred",
+        payload: harvestTransfer(input.pack.pack.policy, payload as PlotHarvestPayload),
+      });
       break;
     case "purchase.grant":
       emit({ type: "resource.purchase-granted", payload: withoutVersion(payload) });
@@ -6554,14 +6676,17 @@ function runContainmentCommand(
       : [];
   for (const change of mutations)
     if (change.kind === "cancel") schedules = cancelSchedule(schedules, change.scheduleId);
-  // A retired target, or food consumed or moved away, brings forward the decision of each actor
-  // whose selected action it was.
+  // A retired target, or food consumed or moved away (by a transfer, a harvest, watering or a
+  // settled trade), brings forward the decision of each actor whose selected action it was.
   const brought: WorldScheduleMutation[] = [];
   if (
     type === "object.retire" ||
     type === "resource.consume" ||
     type === "resource.transfer" ||
-    type === "object.give"
+    type === "object.give" ||
+    type === "plot.harvest" ||
+    type === "plot.water" ||
+    type === "trade.accept"
   ) {
     for (const objectId of impossibleSelections(final, new Set(), {
       policy: input.pack.pack.policy,
@@ -6699,6 +6824,8 @@ function passedTimeDisagreement(
     } else if (event.type === "resource.consumed") {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) - event.payload.quantity);
       if (quantities.get(objectId) === 0 && arrived.has(objectId)) arrived.set(objectId, null);
+    } else if (event.type === "growth.stage-changed" && event.payload.spoiled !== undefined) {
+      quantities.set(objectId, 0);
     } else if (event.type === "growth.stage-changed" && event.payload.yield !== undefined) {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) + event.payload.yield.quantity);
     }
@@ -7186,6 +7313,338 @@ function surfaceJournalDisagreement(
   return undefined;
 }
 
+function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
+  return policy.plots?.entries.find((entry) => entry.id === plotId);
+}
+/** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
+function wateredWetness(policy: WorldBehaviorPolicy, wetness: number, quantity: number): number {
+  return Number(
+    clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
+  );
+}
+function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayload) {
+  return {
+    fromObjectId: plotNamed(policy, payload.plotId)!.plantId as ObjectId,
+    toObjectId: payload.toObjectId as ObjectId,
+    kind: "food" as const,
+    quantity: payload.quantity,
+  };
+}
+/** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */
+function heldBy(state: WorldState, objectId: string, actorId: string): WorldEntity | undefined {
+  const holder = state.entities.find((entry) => entry.objectId === objectId);
+  let ancestor: WorldEntity | undefined = holder;
+  const seen = new Set<string>();
+  while (ancestor !== undefined && ancestor.objectId !== actorId && !seen.has(ancestor.objectId)) {
+    if (!active(ancestor)) return undefined;
+    seen.add(ancestor.objectId);
+    ancestor = state.entities.find(
+      (entry) => entry.objectId === ancestor!.containment?.containerId,
+    );
+  }
+  return ancestor?.objectId === actorId && active(holder!) ? holder : undefined;
+}
+/**
+ * The first plot check a command fails ([plots](../../domain/docs/plots.md)): a `plot.*` command,
+ * or a transfer out of a plot's plant by an actor that is neither its owner nor granted `harvest`.
+ */
+function plotRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type === "resource.transfer" || type === "object.give") {
+    const from = (payload as { fromObjectId: string }).fromObjectId;
+    const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
+    return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
+      ? undefined
+      : { path: "uses.harvest", check: "plot.permission@1" };
+  }
+  if (type !== "plot.grant" && type !== "plot.water" && type !== "plot.harvest") return undefined;
+  const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
+  const plot = plotNamed(policy, p.plotId);
+  const plant = state.entities.find((entry) => entry.objectId === plot?.plantId);
+  if (plot === undefined || plant === undefined || !active(plant))
+    return { path: "payload.plotId", check: "plot.plot@1" };
+  const actor = state.entities.find((entry) => entry.objectId === p.actorId);
+  if (
+    actor === undefined ||
+    actor.needs === undefined ||
+    !active(actor) ||
+    actor.movement?.status === "active"
+  )
+    return { path: "payload.actorId", check: "plot.actor@1" };
+  if (effectiveActorId !== p.actorId)
+    return { path: "attribution.effectiveActorId", check: "plot.actor@1" };
+  if (type === "plot.grant") {
+    if (plot.ownerActorId !== p.actorId) return { path: "payload.actorId", check: "plot.owner@1" };
+    const grantee = state.entities.find((entry) => entry.objectId === p.granteeActorId);
+    return grantee?.needs === undefined || p.granteeActorId === p.actorId
+      ? { path: "payload.granteeActorId", check: "plot.actor@1" }
+      : undefined;
+  }
+  const use: PlotUse = type === "plot.water" ? "water" : "harvest";
+  if (!plotAllows(policy, state, plot.id, p.actorId, use))
+    return { path: `uses.${use}`, check: "plot.permission@1" };
+  if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
+    return { path: "payload.actorId", check: "plot.reach@1" };
+  const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
+  const holder = heldBy(state, p[key], actor.objectId);
+  if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
+    return { path: `payload.${key}`, check: "plot.holder@1" };
+  if (type === "plot.water")
+    return holder.resource.quantity < p.quantity
+      ? { path: "payload.quantity", check: "plot.quantity@1" }
+      : undefined;
+  const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
+  if (transferBatchPath(state, transfer) !== undefined)
+    return { path: "payload.toObjectId", check: "plot.holder@1" };
+  return transferAvailablePath(state, transfer) === undefined
+    ? undefined
+    : { path: "payload.quantity", check: "plot.quantity@1" };
+}
+/** `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed. */
+function plotJournalDisagreement(
+  initial: WorldState,
+  final: WorldState,
+  events: readonly WorldSemanticEvent[],
+): string | undefined {
+  const policy = activePolicy;
+  const plantPlot = (id: string) => policy?.plots?.entries.find((entry) => entry.plantId === id);
+  const relevant = events.some(
+    (event) =>
+      event.type === "plot.granted" ||
+      event.type === "plot.watered" ||
+      (event.type === "resource.transferred" &&
+        plantPlot(event.payload.fromObjectId) !== undefined),
+  );
+  if (policy === undefined || !relevant)
+    return relevant
+      ? "events"
+      : canonicalSerialize(initial.plots ?? null) === canonicalSerialize(final.plots ?? null)
+        ? policy === undefined
+          ? undefined
+          : plotDisagreement(policy, final)
+        : "state.plots";
+  const mismatch = plotDisagreement(policy, final);
+  if (mismatch !== undefined) return mismatch;
+  let state = initial;
+  for (const [index, event] of events.entries()) {
+    const actor = event.attribution.effectiveActorId;
+    let problem: string | undefined;
+    if (event.type === "plot.granted") {
+      problem = plotRefusal(state, policy, "plot.grant", event.payload, actor)?.path;
+    } else if (event.type === "plot.watered") {
+      const { plantId, wetness, ...ordinary } = event.payload;
+      problem = plotRefusal(state, policy, "plot.water", ordinary, actor)?.path;
+      const entry = state.ecology?.plants.find((plant) => plant.objectId === plantId);
+      if (
+        plotNamed(policy, ordinary.plotId)?.plantId !== plantId ||
+        entry === undefined ||
+        wetness !== wateredWetness(policy, entry.wetness, ordinary.quantity)
+      )
+        problem ??= "payload.wetness";
+    } else if (event.type === "resource.transferred") {
+      const plot = plantPlot(event.payload.fromObjectId);
+      if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
+        problem = "attribution.effectiveActorId";
+    }
+    if (problem !== undefined) return `events[${index}].${problem}`;
+    state = reduceWorldEvent(state, event);
+  }
+  return canonicalSerialize(state.plots ?? null) === canonicalSerialize(final.plots ?? null)
+    ? undefined
+    : "state.plots";
+}
+
+/** The two ordinary transfers that settle `open` when its counterpart receives into `receiveObjectId`. */
+function tradeTransfers(
+  open: TradeOffer,
+  receiveObjectId: string,
+): readonly [ContainmentPayload<"resource.transfer">, ContainmentPayload<"resource.transfer">] {
+  return [
+    {
+      schemaVersion: 1 as const,
+      fromObjectId: open.give.objectId,
+      toObjectId: receiveObjectId,
+      kind: open.give.kind,
+      quantity: open.give.quantity,
+    },
+    {
+      schemaVersion: 1 as const,
+      fromObjectId: open.want.objectId,
+      toObjectId: open.receiveObjectId,
+      kind: open.want.kind,
+      quantity: open.want.quantity,
+    },
+  ];
+}
+function afterTransfer(
+  state: WorldState,
+  transfer: ContainmentPayload<"resource.transfer">,
+): WorldState {
+  const delta = (id: string) =>
+    id === transfer.fromObjectId
+      ? -transfer.quantity
+      : id === transfer.toObjectId
+        ? transfer.quantity
+        : 0;
+  return {
+    ...state,
+    entities: state.entities.map((entity) =>
+      delta(entity.objectId) === 0
+        ? entity
+        : {
+            ...entity,
+            resource: {
+              ...entity.resource!,
+              quantity: entity.resource!.quantity + delta(entity.objectId),
+            },
+          },
+    ),
+  };
+}
+/**
+ * The first trade check a `trade.*` command fails ([trades](../../domain/docs/trades.md)). Every
+ * holder is the trader's own or carried by it and never a plant, so a plot's harvest gate holds.
+ */
+function tradeRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type !== "trade.offer" && type !== "trade.accept" && type !== "trade.withdraw")
+    return undefined;
+  const refuse = (path: string, check: string) => ({ path, check: `trade.${check}@1` });
+  if (policy.trading === undefined || state.trades === undefined)
+    return refuse("policy.trading", "trading");
+  const trader = (id: string) => {
+    const entity = state.entities.find((entry) => entry.objectId === id);
+    return entity?.needs !== undefined && active(entity) && entity.movement?.status !== "active"
+      ? entity
+      : undefined;
+  };
+  const holds = (objectId: string, ownerId: string, kind: string) =>
+    !state.ecology?.plants.some((plant) => plant.objectId === objectId) &&
+    heldBy(state, objectId, ownerId)?.resource?.kind === kind;
+  const p = payload as TradeOfferPayload & TradeAcceptPayload;
+  const actor = trader(p.actorId);
+  if (actor === undefined) return refuse("payload.actorId", "actor");
+  if (effectiveActorId !== p.actorId) return refuse("attribution.effectiveActorId", "actor");
+  if (type === "trade.offer") {
+    if (state.trades.some((entry) => entry.tradeId === p.tradeId))
+      return refuse("payload.tradeId", "offer");
+    if (state.trades.length >= MAX_OPEN_TRADES) return refuse("state.trades", "offer");
+    const counterpart = state.entities.find((entry) => entry.objectId === p.toActorId);
+    if (p.toActorId === p.actorId || counterpart?.needs === undefined || !active(counterpart))
+      return refuse("payload.toActorId", "actor");
+    if (!holds(p.give.objectId, p.actorId, p.give.kind))
+      return refuse("payload.give.objectId", "holder");
+    if (!holds(p.receiveObjectId, p.actorId, p.want.kind))
+      return refuse("payload.receiveObjectId", "holder");
+    if (!holds(p.want.objectId, p.toActorId, p.want.kind))
+      return refuse("payload.want.objectId", "holder");
+    return heldBy(state, p.give.objectId, p.actorId)!.resource!.quantity < p.give.quantity
+      ? refuse("payload.give.quantity", "quantity")
+      : undefined;
+  }
+  const index = state.trades.findIndex((entry) => entry.tradeId === p.tradeId);
+  const open = state.trades[index];
+  if (open === undefined) return refuse("payload.tradeId", "offer");
+  if (type === "trade.withdraw")
+    return open.actorId === p.actorId ? undefined : refuse("payload.actorId", "actor");
+  const at = `state.trades[${index}]`;
+  if (open.toActorId !== p.actorId) return refuse("payload.actorId", "actor");
+  const offerer = trader(open.actorId);
+  if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
+  if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+  if (!holds(open.give.objectId, open.actorId, open.give.kind))
+    return refuse(`${at}.give.objectId`, "holder");
+  if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
+    return refuse(`${at}.receiveObjectId`, "holder");
+  if (!holds(open.want.objectId, p.actorId, open.want.kind))
+    return refuse(`${at}.want.objectId`, "holder");
+  if (!holds(p.receiveObjectId, p.actorId, open.give.kind))
+    return refuse("payload.receiveObjectId", "holder");
+  const [give, want] = tradeTransfers(open, p.receiveObjectId);
+  if (transferBatchPath(state, give) !== undefined)
+    return refuse("payload.receiveObjectId", "holder");
+  if (transferAvailablePath(state, give) !== undefined)
+    return refuse(`${at}.give.quantity`, "quantity");
+  const moved = afterTransfer(state, give);
+  if (transferBatchPath(moved, want) !== undefined)
+    return refuse(`${at}.receiveObjectId`, "holder");
+  return transferAvailablePath(moved, want) === undefined
+    ? undefined
+    : refuse(`${at}.want.quantity`, "quantity");
+}
+/**
+ * `trades.journaled@1`: every trade event was allowed where it was journaled, and a settlement
+ * follows exactly the two transfers its offer and receiving holder name.
+ */
+function tradeJournalDisagreement(
+  initial: WorldState,
+  final: WorldState,
+  events: readonly WorldSemanticEvent[],
+): string | undefined {
+  const policy = activePolicy;
+  const relevant = events.some((event) => event.type.startsWith("trade."));
+  if (policy === undefined || !relevant)
+    return relevant
+      ? "events"
+      : canonicalSerialize(initial.trades ?? null) === canonicalSerialize(final.trades ?? null)
+        ? policy === undefined
+          ? undefined
+          : tradeDisagreement(policy, final)
+        : "state.trades";
+  const mismatch = tradeDisagreement(policy, final);
+  if (mismatch !== undefined) return mismatch;
+  const states: WorldState[] = [];
+  let state = initial;
+  for (const [index, event] of events.entries()) {
+    states.push(state);
+    const actor = event.attribution.effectiveActorId;
+    let problem: string | undefined;
+    if (event.type === "trade.offered" || event.type === "trade.withdrawn") {
+      const type = event.type === "trade.offered" ? "trade.offer" : "trade.withdraw";
+      const command = { schemaVersion: 1, ...event.payload };
+      problem = tradeRefusal(state, policy, type, command, actor)?.path;
+    } else if (event.type === "trade.settled") {
+      const start = states[index - 2];
+      const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
+      const { offererActorId, ...accepted } = event.payload;
+      problem =
+        start === undefined || open === undefined || open.actorId !== offererActorId
+          ? "payload.tradeId"
+          : tradeRefusal(start, policy, "trade.accept", { schemaVersion: 1, ...accepted }, actor)
+              ?.path;
+      const expected = open === undefined ? [] : tradeTransfers(open, accepted.receiveObjectId);
+      for (const [offset, transfer] of expected.entries()) {
+        const journaled = events[index - 2 + offset]!;
+        if (
+          journaled.type !== "resource.transferred" ||
+          canonicalSerialize(journaled.attribution) !== canonicalSerialize(event.attribution) ||
+          canonicalSerialize(journaled.payload) !== canonicalSerialize(withoutVersion(transfer))
+        )
+          problem ??= "type";
+      }
+    }
+    if (problem !== undefined) return `events[${index}].${problem}`;
+    try {
+      state = reduceWorldEvent(state, event);
+    } catch {
+      return `events[${index}].payload`;
+    }
+  }
+  return canonicalSerialize(state.trades ?? null) === canonicalSerialize(final.trades ?? null)
+    ? undefined
+    : "state.trades";
+}
+
 function boundaryExchangeRefusal(
   state: WorldState,
   policy: WorldBehaviorPolicy,
@@ -7240,7 +7699,44 @@ function boundaryExchangeRefusal(
     )
       return "payload.objectId";
   }
-  return undefined;
+  const payment = payload.direction === "export" ? source.payment : undefined;
+  if ((payload.paymentObjectId !== undefined) !== (payment !== undefined))
+    return "payload.paymentObjectId";
+  if (payment === undefined) return undefined;
+  const purse = heldBy(state, payload.paymentObjectId!, actor.objectId);
+  if (
+    purse === undefined ||
+    purse === holder ||
+    purse.resource?.kind !== payment.kind ||
+    (purse.resource.quantity > 0 &&
+      state.ecology?.perishables.some((entry) => entry.objectId === purse.objectId))
+  )
+    return "payload.paymentObjectId";
+  const amount = payload.quantity * payment.perUnit;
+  return Number.isSafeInteger(amount) &&
+    Number.isSafeInteger(purse.resource.quantity + amount) &&
+    (cursor?.purseRemaining ?? 0) >= amount
+    ? undefined
+    : "payload.quantity";
+}
+/** The `resource.boundary-paid@1` payload of an export to a paying boundary. */
+function boundaryPayment(
+  state: WorldState,
+  source: BoundaryExchange,
+  payload: BoundaryExchangePayload,
+  paymentObjectId: string,
+) {
+  const quantity = payload.quantity * source.payment!.perUnit;
+  const cursor = state.boundaryExchanges?.find((entry) => entry.boundaryId === source.id);
+  return {
+    boundaryId: source.id,
+    boundaryName: source.name,
+    actorId: payload.actorId as ObjectId,
+    objectId: paymentObjectId as ObjectId,
+    kind: source.payment!.kind,
+    quantity,
+    purseRemaining: (cursor?.purseRemaining ?? 0) - quantity,
+  };
 }
 
 function boundaryJournalDisagreement(
@@ -7252,7 +7748,8 @@ function boundaryJournalDisagreement(
   const crossing = (event: WorldSemanticEvent) =>
     event.type === "boundary.departed" ||
     event.type === "boundary.returned" ||
-    event.type === "resource.boundary-exchanged";
+    event.type === "resource.boundary-exchanged" ||
+    event.type === "resource.boundary-paid";
   if (
     initial.boundaryExchanges === undefined &&
     final.boundaryExchanges === undefined &&
@@ -7268,9 +7765,10 @@ function boundaryJournalDisagreement(
   }
   const mismatch = boundaryExchangeDisagreement(activePolicy, final);
   if (mismatch !== undefined) return mismatch;
+  const command = commandPayload as { boundaryId?: string; paymentObjectId?: string } | null;
   if (
-    (commandPayload as { boundaryId?: string } | null)?.boundaryId !== undefined &&
-    events.length !== 3
+    command?.boundaryId !== undefined &&
+    events.length !== (command.paymentObjectId === undefined ? 3 : 4)
   )
     return "events";
   let state = initial;
@@ -7279,7 +7777,8 @@ function boundaryJournalDisagreement(
     if (event.type === "boundary.departed") {
       if (event.simulationTime !== state.simulationTime) return `events[${index}].simulationTime`;
       const exchange = events[index + 1];
-      const returned = events[index + 2];
+      const paid = events[index + 2]?.type === "resource.boundary-paid" ? events[index + 2]! : null;
+      const returned = events[index + (paid === null ? 2 : 3)];
       if (
         exchange?.type !== "resource.boundary-exchanged" ||
         returned?.type !== "boundary.returned"
@@ -7291,7 +7790,11 @@ function boundaryJournalDisagreement(
       );
       if (source === undefined || source.name !== payload.boundaryName)
         return `events[${index + 1}].payload.boundaryId`;
-      const { boundaryName: _boundaryName, ...ordinaryPayload } = payload;
+      const { boundaryName: _boundaryName, ...exchanged } = payload;
+      const ordinaryPayload =
+        paid?.type === "resource.boundary-paid"
+          ? { ...exchanged, paymentObjectId: paid.payload.objectId }
+          : exchanged;
       const problem = boundaryExchangeRefusal(
         state,
         activePolicy,
@@ -7299,6 +7802,16 @@ function boundaryJournalDisagreement(
         exchange.attribution.effectiveActorId,
       );
       if (problem !== undefined) return `events[${index + 1}].${problem}`;
+      if (
+        paid?.type === "resource.boundary-paid" &&
+        (canonicalSerialize(paid.payload) !==
+          canonicalSerialize(
+            boundaryPayment(state, source, ordinaryPayload, paid.payload.objectId),
+          ) ||
+          paid.simulationTime !== exchange.simulationTime ||
+          canonicalSerialize(paid.attribution) !== canonicalSerialize(exchange.attribution))
+      )
+        return `events[${index + 2}].payload`;
       for (const companion of [event, returned]) {
         if (
           canonicalSerialize(companion.payload) !==
@@ -7308,16 +7821,19 @@ function boundaryJournalDisagreement(
         )
           return `events[${index}].payload`;
       }
-      const { boundaryName: _name, ...ordinary } = payload;
       if (
-        (commandPayload as { boundaryId?: string } | null)?.boundaryId !== undefined &&
-        canonicalSerialize(commandPayload) !== canonicalSerialize(ordinary)
+        command?.boundaryId !== undefined &&
+        canonicalSerialize(commandPayload) !== canonicalSerialize(ordinaryPayload)
       )
         return `events[${index + 1}].payload`;
     } else if (event.type === "resource.boundary-exchanged") {
       if (events[index - 1]?.type !== "boundary.departed") return `events[${index}].type`;
-    } else if (event.type === "boundary.returned") {
+    } else if (event.type === "resource.boundary-paid") {
       if (events[index - 1]?.type !== "resource.boundary-exchanged") return `events[${index}].type`;
+    } else if (event.type === "boundary.returned") {
+      const previous = events[index - 1]?.type;
+      if (previous !== "resource.boundary-exchanged" && previous !== "resource.boundary-paid")
+        return `events[${index}].type`;
     }
     try {
       state = reduceWorldEvent(state, event);
@@ -7346,7 +7862,12 @@ function registerContainmentChecks(
       check,
     });
   const authority: Record<ContainmentCommandType, readonly string[]> = {
-    "boundary.exchange": ["boundary.departed", "resource.boundary-exchanged", "boundary.returned"],
+    "boundary.exchange": [
+      "boundary.departed",
+      "resource.boundary-exchanged",
+      "resource.boundary-paid",
+      "boundary.returned",
+    ],
     "surface.interact": ["surface.interacted"],
     "surface.repair": ["surface.repaired"],
     "object.move_within_space": [
@@ -7380,6 +7901,12 @@ function registerContainmentChecks(
     "resource.consume": ["resource.consumed"],
     "object.give": ["resource.transferred"],
     "resource.transfer": ["resource.transferred"],
+    "plot.grant": ["plot.granted"],
+    "plot.water": ["growth.integrated", "plot.watered"],
+    "plot.harvest": ["resource.transferred"],
+    "trade.offer": ["trade.offered"],
+    "trade.accept": ["resource.transferred", "trade.settled"],
+    "trade.withdraw": ["trade.withdrawn"],
   };
   const authorityChecks = [
     ...CONTAINMENT_COMMAND_TYPES,
@@ -7441,6 +7968,67 @@ function registerContainmentChecks(
         return "payload.objectId";
       const plan = planSettlement(state, move, input.attribution);
       return plan.ok ? undefined : plan.path;
+    }),
+    preconditions.register({
+      name: "plots.state-matches-policy",
+      version: 1,
+      check: ({ state, input }) => plotDisagreement(input.pack.pack.policy, state),
+    }),
+    ...[
+      "plot.actor",
+      "plot.holder",
+      "plot.owner",
+      "plot.permission",
+      "plot.plot",
+      "plot.quantity",
+      "plot.reach",
+    ].map((name) =>
+      registerPre(name, ({ state, payload, input, command }) => {
+        const refused = plotRefusal(
+          state,
+          input.pack.pack.policy,
+          command.type,
+          payload,
+          // A declared process's transfer is re-checked without an attribution: never an owner.
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+        );
+        return refused?.check === `${name}@1` ? refused.path : undefined;
+      }),
+    ),
+    invariants.register({
+      name: "plots.journaled",
+      version: 1,
+      check: ({ initial, state, events }) => plotJournalDisagreement(initial, state, events),
+    }),
+    preconditions.register({
+      name: "trades.state-matches-policy",
+      version: 1,
+      check: ({ state, input }) => tradeDisagreement(input.pack.pack.policy, state),
+    }),
+    ...[
+      "trade.actor",
+      "trade.holder",
+      "trade.offer",
+      "trade.quantity",
+      "trade.reach",
+      "trade.trading",
+    ].map((name) =>
+      registerPre(name, ({ state, payload, input, command }) => {
+        const refused = tradeRefusal(
+          state,
+          input.pack.pack.policy,
+          command.type,
+          payload,
+          // A declared process's transfer is re-checked without an attribution.
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+        );
+        return refused?.check === `${name}@1` ? refused.path : undefined;
+      }),
+    ),
+    invariants.register({
+      name: "trades.journaled",
+      version: 1,
+      check: ({ initial, state, events }) => tradeJournalDisagreement(initial, state, events),
     }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
       command.type === "boundary.exchange"

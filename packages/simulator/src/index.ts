@@ -1,4 +1,10 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
+export {
+  type AwayReportEvent,
+  type PlotAwayReport,
+  type PlotAwayReportInput,
+  plotAwayReport,
+} from "./away-report.js";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";
 export type { SharedMember } from "./cave-game.js";
@@ -37,7 +43,13 @@ export {
   type GameAnswer,
   type GameEvent,
   type GameIssuer,
+  type GameStanding,
+  type GameVisitor,
+  type JoinResult,
+  type PlayableGameSession,
   type PrivateGameDefinition,
+  type PrivateGameFeedEntry,
+  type PrivateGameFeedPerception,
   type PrivateGameLight,
   type PrivateGamePerception,
   type PrivateGamePerson,

@@ -88,6 +88,7 @@ export function production(world) {
     retention: { queueSeconds: 86400, databaseSeconds: 21600, artifactDays: 30 },
     budgets: { modelMonthlyUsd: 50, requestsPerMinute: 60, databaseMinCu: 0.25, databaseMaxCu: 1 },
     compatibilityDate: "2026-10-01",
+    personalDetails: "opt-out",
     modelAliases: { default: "interactive-standard", background: "background-standard" },
   };
 }

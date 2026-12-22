@@ -102,6 +102,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 
 A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
 
+A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
+
 ## Planning and cloud tests
 
 `pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects undeclared resources and deletions except of a world's old `cloudflare_ruleset` in routing.

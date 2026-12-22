@@ -1,0 +1,122 @@
+import { nameReading, type VisitorSenseFact } from "@clockgrove/kernel";
+import type { GameFact } from "@clockgrove/world-pack-sdk";
+import type { GameEvent, PrivateGameDefinition } from "./private-game.js";
+
+/** Whose an entry is: the starter's, unless it names another visitor or follows one's request. */
+function ownerOf(entry: GameEvent, owners: readonly string[], starter: string) {
+  switch (entry.kind) {
+    case "joined":
+      return entry.guestId;
+    case "action":
+    case "hint-request":
+    case "point":
+      return entry.by ?? starter;
+    case "hint":
+      return owners[entry.cause - 1] ?? starter;
+    case "hearing":
+      return entry.hearing.personaId as string;
+    case "won":
+      return entry.for;
+    default:
+      return starter;
+  }
+}
+
+/** An entry's causes, in its owner's own positions; a cause that is not theirs is the entry itself. */
+function remap(
+  entry: GameEvent,
+  own: number,
+  at: (shared: number) => number | undefined,
+): GameEvent {
+  switch (entry.kind) {
+    case "hearing": {
+      const cause = at(entry.cause) ?? own;
+      return {
+        ...entry,
+        cause,
+        hearing: { ...entry.hearing, commandId: String(cause) as typeof entry.hearing.commandId },
+      };
+    }
+    case "point":
+    case "hint":
+    case "won":
+      return { ...entry, cause: at(entry.cause) ?? own };
+    case "undo":
+      return entry.action === null ? entry : { ...entry, action: at(entry.action) ?? entry.action };
+    default:
+      return entry;
+  }
+}
+
+/**
+ * One visitor's journal: the entries that are theirs, numbered from 1 in their own order, each
+ * cause given in those positions. Before anyone joins it is the whole journal.
+ */
+export function ownJournal(journal: readonly GameEvent[], guestId: string) {
+  const first = journal[0];
+  const starter = first?.kind === "started" ? first.guestId : guestId;
+  const owners: string[] = [];
+  const positions = new Map<number, number>();
+  const mine: { shared: number; entry: GameEvent }[] = [];
+  journal.forEach((entry, index) => {
+    const owner = ownerOf(entry, owners, starter);
+    owners.push(owner);
+    if (owner !== guestId) return;
+    positions.set(index + 1, mine.length + 1);
+    mine.push({ shared: index + 1, entry });
+  });
+  const at = (shared: number) => positions.get(shared);
+  return {
+    starter,
+    at,
+    entries: mine.map(({ shared, entry }, index) => ({
+      shared,
+      position: index + 1,
+      entry: remap(entry, index + 1, at),
+    })),
+  };
+}
+
+type Item = PrivateGameDefinition["policy"]["entities"][number];
+
+/** The pack ids of the things an action's event and facts touch. */
+export function touched(
+  event: {
+    readonly kind: string;
+    readonly objectId?: string;
+    readonly containerId?: string;
+    readonly targetId?: string;
+  },
+  facts: readonly VisitorSenseFact[] = [],
+) {
+  const ids = new Set<string>();
+  for (const id of [event.objectId, event.containerId, event.targetId])
+    if (id !== undefined) ids.add(id);
+  for (const fact of facts) if (fact.kind === "light-changed") ids.add(fact.objectId);
+  return ids;
+}
+
+/** What another visitor's action did to `item`, in a few words. */
+export function didTo(
+  item: Item | undefined,
+  event: GameFact | { kind: string },
+  facts: readonly VisitorSenseFact[] = [],
+) {
+  if (!item) return "changed something here";
+  const { proper, article } = nameReading(item);
+  const thing = proper ? item.name : `${article ?? "the"} ${item.name}`;
+  const lit = facts.find((fact) => fact.kind === "light-changed" && fact.objectId === item.id);
+  if (lit?.kind === "light-changed") return `${lit.burning ? "lit" : "put out"} ${thing}`;
+  switch (event.kind) {
+    case "pickup":
+      return `took ${thing}`;
+    case "drop":
+      return `dropped ${thing}`;
+    case "put":
+      return `moved ${thing}`;
+    case "use":
+      return `used ${thing}`;
+    default:
+      return "changed something here";
+  }
+}

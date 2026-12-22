@@ -167,13 +167,21 @@ const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   event_why:
     "Explain a recorded event, command or schedule. An authorized author can select a preview to read its recorded private comparison.",
 };
-const commandSchema = envelope({
+const commandProperties = {
   schemaVersion: version,
   ...scope,
   routingEpoch: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
   authorityEpoch: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
   command: { type: "array" },
-});
+} satisfies Record<string, JsonSchemaType>;
+const commandSchema = envelope(
+  {
+    ...commandProperties,
+    // Only to send the same command again after a `personal-details` answer.
+    personalDetailsTicket: { type: "string", minLength: 1 },
+  },
+  Object.keys(commandProperties),
+);
 const operationScope = { schemaVersion: version, ...scope };
 const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   runtime_state: envelope(operationScope),

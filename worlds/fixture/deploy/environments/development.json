@@ -62,6 +62,7 @@
     "databaseMaxCu": 1
   },
   "compatibilityDate": "2026-10-01",
+  "personalDetails": "opt-out",
   "modelAliases": {
     "default": "interactive-standard",
     "background": "background-standard"

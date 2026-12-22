@@ -21,11 +21,21 @@ const declaration = z.strictObject({
     .min(1)
     .max(64)
     .refine((ids) => new Set(ids).size === ids.length),
+  /** What the outside pays per exported unit, from a finite lifetime `purse`. */
+  payment: z
+    .strictObject({
+      kind: z.enum(["food", "water"]),
+      perUnit: materialQuantitySchema.refine((value) => value > 0),
+      purse: materialQuantitySchema,
+    })
+    .optional(),
 });
 const balance = z.strictObject({
   boundaryId: name,
   supplyRemaining: materialQuantitySchema,
   absorbRemaining: materialQuantitySchema,
+  /** Present exactly when the declaration has `payment`. */
+  purseRemaining: materialQuantitySchema.optional(),
 });
 export type BoundaryExchange = z.infer<typeof declaration>;
 export type BoundaryExchangeState = z.infer<typeof balance>;
@@ -37,6 +47,8 @@ export interface BoundaryExchangePayload {
   readonly direction: "import" | "export";
   readonly kind: "food" | "water";
   readonly quantity: number;
+  /** Required exactly on an export to a paying boundary: where the payment lands. */
+  readonly paymentObjectId?: string;
 }
 export type BoundaryExchangeEventData =
   | Readonly<{
@@ -53,6 +65,19 @@ export type BoundaryExchangeEventData =
         kind: "food" | "water";
         direction: "import" | "export";
         quantity: number;
+      }>;
+    }>
+  | Readonly<{
+      type: "resource.boundary-paid";
+      /** `quantity` is the exported quantity times `perUnit`; `purseRemaining` is after payment. */
+      payload: Readonly<{
+        boundaryId: string;
+        boundaryName: string;
+        actorId: ObjectId;
+        objectId: ObjectId;
+        kind: "food" | "water";
+        quantity: number;
+        purseRemaining: number;
       }>;
     }>;
 function validate(schema: z.ZodType, value: unknown, path: string): void {
@@ -87,6 +112,7 @@ export function initialBoundaryExchanges(
     boundaryId: entry.id,
     supplyRemaining: entry.supply,
     absorbRemaining: entry.absorb,
+    ...(entry.payment === undefined ? {} : { purseRemaining: entry.payment.purse }),
   }));
 }
 export function boundaryExchangeDisagreement(
@@ -102,7 +128,10 @@ export function boundaryExchangeDisagreement(
     if (
       cursor.boundaryId !== entry.id ||
       cursor.supplyRemaining > entry.supply ||
-      cursor.absorbRemaining > entry.absorb
+      cursor.absorbRemaining > entry.absorb ||
+      (entry.payment === undefined
+        ? cursor.purseRemaining !== undefined
+        : cursor.purseRemaining === undefined || cursor.purseRemaining > entry.payment.purse)
     )
       return `state.boundaryExchanges[${index}]`;
     if (

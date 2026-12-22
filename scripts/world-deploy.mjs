@@ -121,20 +121,18 @@ export async function planWorldDeploy({ world: directory, environment }) {
 }
 
 /**
- * The manifest's refusal of its `modelGateway`, kept through the deploy's error boundary: its
- * message names only the manifest's value and the gateways there are, never a secret.
+ * A refusal of the world's environment file, kept through the deploy's error boundary: it names each
+ * refused field and what is expected there. Only that file's schema may be reported this way.
  * @param {unknown} error
  */
-export function modelGatewayRefusal(error) {
+export function environmentRefusal(error) {
   const issues = /** @type {{ name?: unknown, issues?: unknown }} */ (error ?? {}).issues;
   if (/** @type {{ name?: unknown }} */ (error ?? {}).name !== "ZodError" || !Array.isArray(issues))
     return undefined;
-  const issue = issues.find(
-    (candidate) => candidate?.path?.length === 1 && candidate.path[0] === "modelGateway",
+  const fields = issues.map(
+    ({ path, message }) => `${path.join(".") || "environment"}: ${message}`,
   );
-  return issue === undefined
-    ? undefined
-    : new assert.AssertionError({ message: `deployment refused: ${issue.message}` });
+  return new assert.AssertionError({ message: `deployment refused: ${fields.join("; ")}` });
 }
 
 export async function deployWorld({ world: directory, environment }) {
@@ -147,12 +145,14 @@ export async function deployWorld({ world: directory, environment }) {
     DEPLOY_ENVIRONMENT: environment,
     DEPLOY_CANDIDATE: candidate,
   });
+  await readWorldEnvironment(world, environment).catch((error) => {
+    throw environmentRefusal(error) ?? error;
+  });
   // As the deploy's own entry: only its assertions are known to hold no secret.
   const { result, config } = await runDeployment().catch((error) => {
     throw error instanceof assert.AssertionError
       ? error
-      : (modelGatewayRefusal(error) ??
-          new Error("deployment held or failed: operation failed; sensitive details withheld"));
+      : new Error("deployment held or failed: operation failed; sensitive details withheld");
   });
   return {
     world: { id: world.id, packVersion: world.packVersion },

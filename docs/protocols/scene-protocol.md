@@ -548,6 +548,9 @@ optional `channel`, `threadId`, `ingress` (for channel adapters).
 
 Nothing is stored and no other observer receives the speech. Other values are `invalid_answer`.
 
+Say, Talk and visitor speech await the [personal-details check](personal-details.md#the-doors);
+tickets resend as `personalDetailsTicket`.
+
 ### Conversations and Talk (summary)
 
 Specified in [private conversations](conversations.md). Bodies are

@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.barrel-kind","version":1},"capabilities":[],"id":"wick.barrel-lane","overrides":[],"placement":{"coordinates":[{"$bigint":"38000"},{"$bigint":"9000"}],"space":{"id":"wick.village","version":1}},"traits":[]}
