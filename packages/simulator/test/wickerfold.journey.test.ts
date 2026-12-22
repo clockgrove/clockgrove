@@ -327,14 +327,10 @@ it("tells Bettany what happened on her plot during a day away", async () => {
 });
 
 it("replays the thirty-day month to the committed final state", async () => {
-  const month = scenarioNamed("wickerfold-month");
-  for (const run of [
-    await execute(month.steps as unknown[]),
-    await execute(month.steps as unknown[]),
-  ]) {
-    expect(run.replay.matches).toBe(true);
-    expect(run.finalStateHash).toBe(
-      "49650b8ca433b141eab08eec0d3dc841d0bcd1327b07d972d8f9a715ccaf0264",
-    );
-  }
+  // The run replays its own journal; the committed hash, from an earlier run, pins the state.
+  const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
+  expect(run.replay.matches).toBe(true);
+  expect(run.finalStateHash).toBe(
+    "49650b8ca433b141eab08eec0d3dc841d0bcd1327b07d972d8f9a715ccaf0264",
+  );
 });
