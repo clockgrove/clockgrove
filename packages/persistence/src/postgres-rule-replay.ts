@@ -9,8 +9,10 @@ import {
   type RuntimeAuthorizationContext,
   type SequenceRange,
   VISITOR_COMMONS,
+  VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SPEECH,
   VISITOR_USE,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
@@ -25,12 +27,22 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 const physicalTypes = new Set([
   ...WORLD_KERNEL_EVENT_TYPES,
   VISITOR_COMMONS,
+  VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SPEECH,
   VISITOR_USE,
 ]);
 
-/** The database redacts nonphysical entries before they cross the rule owner's boundary. */
+function personaWhisper(payload: unknown): boolean {
+  return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
+}
+
+/**
+ * The database redacts nonphysical entries before they cross the world system principal's boundary.
+ * Visitor media and room speech are public_scene content it may read; a whisper to a persona stays a
+ * position, so its words never cross.
+ */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -84,7 +96,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           type: p.type,
         };
         if (p.physical === undefined) {
-          if (physicalTypes.has(p.type))
+          if (physicalTypes.has(p.type) && p.type !== VISITOR_SPEECH)
             throw new JournalReadIntegrityError(
               "malformed-event",
               "physical event without payload",
@@ -92,7 +104,10 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           events.push(position);
           continue;
         }
-        if (!physicalTypes.has(p.type))
+        if (
+          !physicalTypes.has(p.type) ||
+          (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
+        )
           throw new JournalReadIntegrityError(
             "malformed-event",
             "nonphysical payload in rule replay",
@@ -133,7 +148,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           ...position,
           commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
           payload: event.payload,
+          payloadHash: event.payloadHash,
           privacyClass: event.privacyClass,
+          simulationTime: event.simulationTime,
           ...(event.ruleFiringId === undefined
             ? {}
             : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),

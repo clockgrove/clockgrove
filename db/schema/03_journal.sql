@@ -1910,7 +1910,9 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.admit_preview_activity(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.admit_preview_activity(text,text,text) TO clockgrove_runtime;
 
--- Rule replay crosses private positions, never private content (issue 965 owner decision).
+-- Rule replay crosses private positions, never private content (issue 965 owner decision). Visitor media and
+-- room speech (say, emote, a whisper to a character) are public_scene content the world system principal
+-- perceives on recovery (#1894); a whisper to a persona stays a position.
 CREATE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -1931,6 +1933,7 @@ BEGIN
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
         'visitor.commons',
+        'visitor.media',
         'visitor.mobility',
         'visitor.referee',
         'visitor.use',
@@ -2013,7 +2016,8 @@ BEGIN
         'weather.changed',
         'weather.transitioned',
         'wellbeing.integrated'
-      ]) THEN jsonb_build_object('physical',jsonb_build_object(
+      ]) OR e.privacy_class = 'public_scene' AND e.event_type = 'VisitorSpeech'
+        AND e.payload->>'recipientPersonaId' IS NULL THEN jsonb_build_object('physical',jsonb_build_object(
         'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
         'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
           THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
