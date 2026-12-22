@@ -358,6 +358,7 @@ import { VISITOR_DENIED } from "./visitors.js";
 import {
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
+  generatedId,
   isBranchPhysicalCommand,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
@@ -366,6 +367,7 @@ import {
   runtimeFailureClass,
   runtimeFailureDetail,
   unplacedDenial,
+  visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
@@ -684,15 +686,11 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
  */
 function loggableIds(ids: RuntimeLogIds, callerIds = false): RuntimeLogIds {
   return Object.fromEntries(
-    Object.entries(ids).filter(
-      ([key, value]) =>
-        typeof value !== "string" ||
-        (findSensitiveText(value).length === 0 &&
-          !(callerIds && CALLER_ID_KEYS.has(key) && !generatedId(value))),
+    Object.entries(callerIds ? visitorLogIds(ids) : ids).filter(
+      ([, value]) => typeof value !== "string" || findSensitiveText(value).length === 0,
     ),
   ) as RuntimeLogIds;
 }
-const CALLER_ID_KEYS: ReadonlySet<string> = new Set(["commandId", "correlationId", "requestId"]);
 
 interface RequestNote {
   ids: RuntimeLogIds;
@@ -1707,10 +1705,14 @@ export class RuntimeWorker {
           visitor = input.command;
           // The caller's own metadata is screened too: it reaches the request log and receipts,
           // and the command ID names the events others are delivered.
+          // The attribution's causal IDs are the caller's own too, and the journal keeps them.
+          const { causalRootActionId, immediateCauseId } = input.command.attribution;
+          const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
           const texts = [
             ...stringLeaves(input.command.payload),
             ...stringLeaves(input.command.context),
             input.command.commandId,
+            ...causes,
           ];
           // The caller's IDs are kept out of the request log unless they are generated ones.
           note.callerIds = true;
@@ -1721,6 +1723,7 @@ export class RuntimeWorker {
           const metadata = [
             ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
             input.command.commandId,
+            ...causes,
           ].filter((id) => !generatedId(id));
           if (senderOnlyVisitorCommand(input.command.type)) {
             seen = payload;
@@ -3966,21 +3969,8 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   return [text, title].filter((value): value is string => typeof value === "string");
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-/**
- * The fixed prefixes our own clients write before a command's UUID (`@clockgrove/client`'s
- * `visitorRequest` and world client, and shared play): `correlation-` on the correlation ID and
- * `action-` on the causal root action. Any other prefix is the caller's own text.
- */
-const CLIENT_ID_PREFIXES = ["correlation-", "action-"] as const;
 /** A command context's own field names, which its string leaves include. */
 const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
-
-/** A caller-made ID in the form our clients generate: a bare UUID, or one after a fixed prefix. */
-function generatedId(id: string): boolean {
-  const prefix = CLIENT_ID_PREFIXES.find((candidate) => id.startsWith(candidate));
-  return UUID.test(prefix === undefined ? id : id.slice(prefix.length));
-}
 
 /** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
 function senderOnlyVisitorCommand(type: string): boolean {

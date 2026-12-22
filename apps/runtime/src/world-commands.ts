@@ -2392,20 +2392,58 @@ export function runtimeFailureClass(error: unknown): RuntimeFailureClass | undef
   return databaseFailureClass(error);
 }
 
-/** The log IDs of an owner call: its scope, the trusted correlation and the command, where known. */
+/**
+ * The log IDs of an owner call: its scope, the trusted correlation and the command, where known.
+ * A visitor's command (`visitor`) keeps its caller-made IDs only in the generated form.
+ */
 export function ownerLogIds(
   scope: RuntimeScope,
   context?: TrustedExecutionContext,
   commandId?: string,
+  visitor = false,
 ): RuntimeLogIds {
-  return {
+  const ids: RuntimeLogIds = {
     ...scope,
     ...(context === undefined
       ? {}
       : { correlationId: context.correlationId, requestId: context.requestId }),
     ...(commandId === undefined ? {} : { commandId }),
   };
+  return visitor ? visitorLogIds(ids) : ids;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/**
+ * The fixed prefixes our own clients write before a command's UUID (`@clockgrove/client`'s
+ * `visitorRequest` and world client, and shared play): `correlation-` on the correlation ID and
+ * `action-` on the causal root action. Any other prefix is the caller's own text.
+ */
+const CLIENT_ID_PREFIXES = ["correlation-", "action-"] as const;
+
+/** A caller-made ID in the form our clients generate: a bare UUID, or one after a fixed prefix. */
+export function generatedId(id: string): boolean {
+  const prefix = CLIENT_ID_PREFIXES.find((candidate) => id.startsWith(candidate));
+  return UUID.test(prefix === undefined ? id : id.slice(prefix.length));
+}
+
+/**
+ * A visitor command's log IDs less its caller-made command, correlation and request IDs not in
+ * the generated form (issue 1889): every record is kept whether the command went ahead or not.
+ */
+export function visitorLogIds<
+  T extends {
+    commandId?: string | undefined;
+    correlationId?: string | undefined;
+    requestId?: string | undefined;
+  },
+>(ids: T): T {
+  return Object.fromEntries(
+    Object.entries(ids).filter(
+      ([key, value]) => !CALLER_ID_KEYS.has(key) || typeof value !== "string" || generatedId(value),
+    ),
+  ) as T;
+}
+const CALLER_ID_KEYS: ReadonlySet<string> = new Set(["commandId", "correlationId", "requestId"]);
 
 /**
  * RPC transports copy standard Error fields but not application exception types or their fences.

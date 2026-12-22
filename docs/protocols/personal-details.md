@@ -59,9 +59,11 @@ a wrong-refusal rate per kind, results per cohort, and cases without an observat
 The runtime holds text others will hear until the judge answers, after the
 [sensitive-text](sensitive-text.md) check and, for a world command, after the world mode's refusal.
 That text is Say, Talk and the string values of a visitor's world command `payload`, with its
-`commandId`, `correlationId` and `requestId` unless each is a generated UUID: bare, or after one
-of the fixed prefixes our clients write (`correlation-`, `action-`). Any other prefix is judged as
-text. A command's IDs reach the request log only in that generated form, whatever the verdict. One
+`commandId`, `correlationId`, `requestId` and attribution's `causalRootActionId` and
+`immediateCauseId` unless each is a generated UUID: bare, or after one of the fixed prefixes our
+clients write (`correlation-`, `action-`). Any other prefix is judged as text. A command's IDs reach
+the request log, and the owner's and its mailbox's failure records, only in that generated form,
+whatever the verdict. One
 request's texts are joined into one message and judged in one call. The
 wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused
 authorization records no denial while its text would be judged, heard or not: the caller gets the

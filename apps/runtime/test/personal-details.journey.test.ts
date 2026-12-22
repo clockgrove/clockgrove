@@ -12,6 +12,7 @@ import "../src/guest-tools/shared-say.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
+import { ownerLogIds, worldCommandRpc } from "../src/world-commands.js";
 import { authenticationFixture } from "./auth-fixture.js";
 import { trustedTestContext } from "./trusted-context.js";
 
@@ -585,6 +586,8 @@ describe("personal details at the runtime's doors", () => {
       (json: string, id: string) => json.replaceAll(id, "Jane_Quarrie-12-Wren-Row"),
       (json: string, id: string) =>
         json.replace(`correlation-${id}`, `Jane_Quarrie-${crypto.randomUUID()}`),
+      // The causal root action ID reaches the journal's events: a name there waits too.
+      (json: string, id: string) => json.replace(`action-${id}`, "Jane_Quarrie-12-Wren-Row"),
     ])
       expect(
         await door.send("/v1/runtime/commands", visitorCommand(referee, edit), undefined, true),
@@ -609,6 +612,19 @@ describe("personal details at the runtime's doors", () => {
     );
     expect(JSON.stringify(logged)).not.toContain(email);
     expect(JSON.stringify(logged)).toContain(generated);
+    // The owner's failure record of a visitor's command, whatever the judge said, keeps the
+    // caller-made IDs only in generated form; an operator's command keeps its own.
+    const owner: unknown[] = [];
+    const logger = { log: (record: unknown) => owner.push(record) } as never;
+    const context = { ...trustedTestContext(), correlationId: email } as never;
+    const fail = async () => {
+      throw new Error("owner failed");
+    };
+    await worldCommandRpc(logger, ownerLogIds(SCOPE as never, context, generated, true), fail);
+    expect(JSON.stringify(owner)).not.toContain(email);
+    expect(JSON.stringify(owner)).toContain(generated);
+    await worldCommandRpc(logger, ownerLogIds(SCOPE as never, context, "operator-command"), fail);
+    expect(JSON.stringify(owner)).toContain(email);
   });
 
   it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {
