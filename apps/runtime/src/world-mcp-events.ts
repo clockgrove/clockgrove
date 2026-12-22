@@ -37,15 +37,25 @@ export function worldMcpEvents(
   ownerStream: boolean,
   subscriber?: Subscriber,
 ): EventsExtension {
+  const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
   // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
   const extension = new EventsExtension({
     checkIntervalMs: ownerStream ? 15_000 : 1000,
     defaultNextPollMs: 1000,
-    ...(subscriber && visitorWebhooks(application, credential, subscriber)),
+    ...webhooks?.options,
   });
-  registerVisitorEvents(extension, (name, args, cursor, max) =>
-    readVisitorEvents((request) => application.fetch(request), credential, args, name, cursor, max),
-  );
+  registerVisitorEvents(extension, async (name, args, cursor, max) => {
+    const page = await readVisitorEvents(
+      (request) => application.fetch(request),
+      credential,
+      args,
+      name,
+      cursor,
+      max,
+    );
+    webhooks?.checked(page.cursor);
+    return page;
+  });
   extension.registerEvent("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",

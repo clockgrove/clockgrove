@@ -1,8 +1,10 @@
 import {
+  EventsError,
   type EventsOptions,
   InMemoryWebhookSubscriptionStore,
   type WebhookSubscriptionRecord,
 } from "@modelcontextprotocol/server/ext/events";
+import { decodeJwt } from "jose";
 import { now } from "./clock.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
@@ -10,6 +12,7 @@ import type { WorldMcpApplication } from "./world-mcp-commands.js";
 // Keep one lease within Workers' 30s waitUntil window, leaving 5s to finish delivery.
 const leaseMs = 25_000;
 const leases = new InMemoryWebhookSubscriptionStore();
+const bindings = new WeakMap<WebhookSubscriptionRecord, string>();
 
 export interface Subscriber {
   principalId: string;
@@ -22,10 +25,17 @@ export function visitorWebhooks(
   application: WorldMcpApplication,
   credential: string,
   subscriber: Subscriber,
-): EventsOptions {
+) {
   let current: WebhookSubscriptionRecord | undefined;
-  let visitorCursor: string | null = null;
-  const authorize = (record: WebhookSubscriptionRecord, cursor: string | null) =>
+  let visitorCursor: string | undefined;
+  // Only compare cursors minted by the runtime after it verified the client's cursor.
+  // A renewal can start its next check from null, even though the lease is already bound.
+  function checked(cursor: string) {
+    visitorCursor ??= cursor;
+    if (current && decodeJwt(cursor).sub !== decodeJwt(visitorCursor).sub)
+      throw new EventsError("forbidden", "Visitor changed");
+  }
+  const authorize = (record: WebhookSubscriptionRecord, cursor: string) =>
     readVisitorEvents(
       (request) => application.fetch(request),
       credential,
@@ -38,7 +48,7 @@ export function visitorWebhooks(
     const record = await leases.get(id);
     return !current || current === record ? record : undefined;
   };
-  return {
+  const options: EventsOptions = {
     getPrincipal: () => subscriber.principalId,
     webhookTtlMs: leaseMs,
     // A later check or a client resuming from its cursor can replay a missed notification.
@@ -47,9 +57,15 @@ export function visitorWebhooks(
       get: active,
       listByName: (name) => leases.listByName(name),
       async put(record) {
-        // Bind deliveries to the authorized membership and persona, including on renewal
-        // where the SDK skips the initial check.
-        const { cursor } = await authorize(record, null);
+        // The SDK checks replay before creating a lease, but skips that check on renewal.
+        const prior = await leases.get(record.id);
+        if (prior && visitorCursor) throw new EventsError("forbidden", "Lease changed");
+        const cursor = prior ? bindings.get(prior) : visitorCursor;
+        if (!cursor) throw new EventsError("forbidden", "Missing visitor binding");
+        await authorize(record, cursor);
+        if ((await leases.get(record.id)) !== prior)
+          throw new EventsError("forbidden", "Lease changed");
+        bindings.set(record, cursor);
         await leases.put(record);
         current = record;
         visitorCursor = cursor;
@@ -78,6 +94,7 @@ export function visitorWebhooks(
       // SDK verification precedes put. Queued deliveries may outlive the original check.
       if (current) {
         try {
+          if (!visitorCursor) return { status: 410, body: "" };
           await authorize(current, visitorCursor);
         } catch {
           return { status: 410, body: "" };
@@ -100,4 +117,5 @@ export function visitorWebhooks(
       }
     },
   };
+  return { options, checked };
 }
