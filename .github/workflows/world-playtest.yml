@@ -1,0 +1,96 @@
+name: World playtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      pack:
+        description: Repository path of the world pack
+        type: string
+        default: worlds/fixture
+      goals:
+        description: JSON array of goals, one per player in turn
+        type: string
+        default: '[{"goal":"Climb to the Lantern room at the top of the lighthouse.","reach":{"place":"beacon.tower"}},{"goal":"Find the Chart gallery and wait there for the other players.","reach":{"place":"beacon.upper"}},{"goal":"Find the Chart gallery and talk with whoever is there.","reach":{"place":"beacon.upper"}}]'
+      players:
+        description: Number of players
+        type: string
+        default: '6'
+      shared:
+        description: Play in one shared world (the pack must set sharedGuests to true)
+        type: boolean
+        default: false
+      steps:
+        description: Steps per player
+        type: string
+        default: '40'
+      time-limit:
+        description: Time limit in seconds
+        type: string
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: world-playtest
+  cancel-in-progress: false
+
+jobs:
+  play:
+    runs-on: ubuntu-26.04
+    # Allow the ten-minute default time limit, up to ten minutes for the world to start,
+    # and ten more for setup and upload.
+    timeout-minutes: 30
+    steps:
+      - name: Check out the dispatched toolchain
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the local world prerequisites and pack this revision
+        run: |
+          scripts/ci/toolchain.sh postgresql pgvector
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+          node packages/world-toolchain/release/pack.mjs "$RUNNER_TEMP/dist"
+          mkdir "$RUNNER_TEMP/player"
+          npm install --prefix "$RUNNER_TEMP/player" --ignore-scripts \
+            "$RUNNER_TEMP"/dist/*.tgz "wrangler@$(node -p 'require("./package.json").devDependencies.wrangler')" \
+            @anthropic-ai/claude-code@2.1.353
+          # Install scripts are off above, and this one places Claude Code's native binary.
+          node "$RUNNER_TEMP/player/node_modules/@anthropic-ai/claude-code/install.cjs"
+          "$RUNNER_TEMP/player/node_modules/.bin/claude" --version
+          echo "$RUNNER_TEMP/player/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Play the group playtest
+        working-directory: ${{ runner.temp }}/player
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          PACK: ${{ inputs.pack }}
+          GOALS: ${{ inputs.goals }}
+          PLAYERS: ${{ inputs.players }}
+          SHARED: ${{ inputs.shared }}
+          STEPS: ${{ inputs.steps }}
+          TIME_LIMIT: ${{ inputs.time-limit }}
+        run: |
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          printf '%s' "$GOALS" > "$RUNNER_TEMP/goals.json"
+          extra=()
+          if [ "$SHARED" = 'true' ]; then extra+=(--shared); fi
+          clockgrove world playtest --pack "$GITHUB_WORKSPACE/$PACK" --app claude-code \
+            --goals "$RUNNER_TEMP/goals.json" --players "$PLAYERS" --steps "$STEPS" \
+            --time-limit "$TIME_LIMIT" "${extra[@]}"
+
+      - name: Save the playtest record even on a failure
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: world-playtest
+          path: ${{ runner.temp }}/player/playtests/
+          if-no-files-found: error

@@ -73,8 +73,15 @@ async function install(work: string, script: string) {
 async function serve<T>(pack: string, work: string, use: (world: LocalWorldReady) => Promise<T>) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
+  const workerScript = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
   const running = runLocalWorld(
-    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
+    {
+      ...(workerScript && { workerScript }),
+      pack,
+      port: 0,
+      privateGameDirectory: join(work, "state"),
+      sessionMs: 5 * 60_000,
+    },
     ready.resolve,
     stop.promise,
     "",

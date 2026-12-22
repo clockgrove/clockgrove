@@ -168,8 +168,8 @@ export async function cognitionNorthStarFaults(
         const [row] = (await client.query("SELECT pg_backend_pid() AS pid")).rows;
         const pid = (row as { pid: number }).pid;
         expect(Number.isSafeInteger(pid)).toBe(true);
-        const contextRead =
-          /SELECT item\.source_kind,item\.source_id,item\.revision,item\.content,item\.chunk_ordinal[\s\S]+JOIN clockgrove\.cognitive_search item/u;
+        // Recall ranks candidates from the index before it reads their text, so it waits there first.
+        const contextRead = /SELECT clockgrove\.turn_\w+_candidates\(/u;
         talk = post("talk", { ...request, messageId: "north-star-context-lag" });
         await expect
           .poll(async () => {

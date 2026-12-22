@@ -19,6 +19,11 @@
     "seconds": 10,
     "claim": "Installed playtest compare judges saved scripted-player sets: itself within noise, a removed exit worse with the failing run and call named"
   },
+  "test/group-playtest.journey.test.ts": {
+    "tier": 0,
+    "seconds": 25,
+    "claim": "Installed group playtest runs six scripted Claude Code players at once in a shared lighthouse and three privately, ends each session at the call that reaches its goal, reports each goal, reach, calls, errors, tokens, time, cost and who saw whom with speech kinds, and names a broken world's out-of-sight Lamp in its opening and hall as violations with run and call"
+  },
   "test/package.journey.test.ts": {
     "tier": 0,
     "seconds": 10,
