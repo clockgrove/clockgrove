@@ -59,7 +59,7 @@ import {
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { SimTimeMs } from "@clockgrove/contracts";
+import type { MediaKind, SimTimeMs } from "@clockgrove/contracts";
 import {
   type CommandEnvelope,
   type CommandId,
@@ -139,6 +139,7 @@ import {
 } from "./types.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
+  allowedMediaOf,
   installedVisitors,
   usesVisitorSenses,
   VISITOR_DENIED,
@@ -480,6 +481,23 @@ export class PostgreSqlCommandOwner {
       resources,
       visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
     };
+  }
+
+  async allowedMedia(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<readonly MediaKind[]> {
+    // Every installed pack has spaces (provisioning refuses NO_SPACES), so a pack without policies
+    // reads as declaring nothing while a world that is not installed is still refused.
+    const installed = await this.reader.installedResources(worldAuthorization(context), scope, [
+      "policies",
+      "spaces",
+    ]);
+    return allowedMediaOf(
+      installed.resources
+        .filter(({ kind }) => kind === "policies")
+        .map(({ content, path }) => decodeResource(content, path)),
+    );
   }
 
   async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext) {

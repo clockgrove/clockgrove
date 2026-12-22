@@ -628,6 +628,11 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/media-entitlements.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "A visitor's Settings read reports each media kind as allowed only when the installed pack allows it and their trusted token grants it, with the reason when not"
+  },
   "test/memory-answers.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.6,
@@ -1811,6 +1816,16 @@
     "tier": 0,
     "seconds": 20,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
+  },
+  "test/branch-media-settings.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "A branch member's Settings read reports media entitlements under its own branch membership without routing, materializing or recording anything on the untouched branch"
+  },
+  "test/media-entitlements.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Through dev:world, the Settings read allows a media kind only when the installed pack allows it and the game's token grants it, the same on replay, and a malformed or wider grant changes nothing"
   },
   "test/wave8-live.journey.postgres.test.ts": {
     "tier": 1,

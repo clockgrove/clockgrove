@@ -3104,6 +3104,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       safetyRules: rules,
+      // A read under the Settings authorization: the installed pack is the world's, whatever the
+      // timeline, so a branch read routes and materializes nothing.
+      allowedMedia: (scope, context) =>
+        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.allowedMedia(scope, context),
+        ),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
