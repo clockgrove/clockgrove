@@ -195,8 +195,11 @@ export function stopHookSource(parts) {
   return [
     'import { appendFileSync, readFileSync } from "node:fs";',
     `const parts = ${JSON.stringify(parts)};`,
-    reachedIn.toString(),
-    goalProgress.toString(),
+    // The packed CLI is minified: bind each function to a fixed name, and goalProgress's
+    // reference to reachedIn to whatever name the minifier gave it.
+    `const reachedIn = ${reachedIn.toString()};`,
+    ...(reachedIn.name === "reachedIn" ? [] : [`const ${reachedIn.name} = reachedIn;`]),
+    `const goalProgress = ${goalProgress.toString()};`,
     'let input = "";',
     "for await (const chunk of process.stdin) input += chunk;",
     "let event = null;",
