@@ -178,6 +178,26 @@ amount in USD is followed by its input plus output token count. The total
 combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
+Run `clockgrove world playtest compare <before> <after>` to compare two sets.
+Each argument is a directory of run files or a `setId` in `playtests/`. A case
+is one pack ID and app. For each case and overall, a table gives win rate,
+`act` calls up to the first win, score reached, share of all `act` calls
+refused, refusals per code and repeated calls whose answers changed only the
+turn. In a case, a measure is improved or worse only when the means differ by
+more than twice the combined standard error of both sets. Otherwise it is
+within noise. Fewer than three values on either side reads `too few repeats`.
+The overall judgement combines the case judgements, so a change in how many
+runs each case has is not read as a change, and reads `mixed` when cases
+disagree. Runs with no answer showing a started game are named as never
+played and kept out of every measure. Each case also lists how many runs
+reached each score, with equal counts merged into ranges. A worse case names
+the first losing after-run and its first refused attempt that no before-run
+had: the same place (from the answer before the call), action and refusal
+code, or action and code alone when a record has no place. When every refusal
+was refused before too, it says no new refusal explains the change and names
+the run's last call. Last comes each
+set's cost row as in `playtest cost`. Worse results still exit 0.
+
 Each file records a `games` array with one `{gameId, world}` entry per distinct
 game started. The top-level `gameId` and `costs.world` describe the first game.
 For files without `games`, the report also reads game IDs from recorded starts.
