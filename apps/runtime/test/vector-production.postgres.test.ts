@@ -738,14 +738,18 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
                 ])
               ).rows[0],
           );
-        expect(
-          await operation("reserve_memory_selection($1,$2,$3,$4,NULL,NULL,1,0,$5)", callId),
-        ).toEqual({ result: true });
-        expect(
-          (await replacement.admitUsage(participant, fiber, "model_call", "memory.selection"))
-            .decision,
-        ).toBe("admitted");
-        expect(await operation("dispatch_memory_selection($1,$2,$3,$4)")).toEqual({ result: true });
+        const reserve = (id: string) =>
+          operation("reserve_memory_selection($1,$2,$3,$4,NULL,NULL,1,0,$5)", id);
+        const dispatch = async () => {
+          expect(await reserve(callId)).toEqual({ result: true });
+          expect(
+            (await replacement.admitUsage(participant, fiber, "model_call", "memory.selection"))
+              .decision,
+          ).toBe("admitted");
+          expect(await operation("dispatch_memory_selection($1,$2,$3,$4)")).toEqual({
+            result: true,
+          });
+        };
         const settle = () =>
           operation(
             "settle_memory_selection($1,$2,$3,$4,$5::jsonb)",
@@ -757,7 +761,48 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
               selected,
             }),
           );
-        if (messageId === "settled") await settle();
+        if (messageId === "settled") {
+          const rival = connect(fixture.environment);
+          try {
+            let reservation: unknown;
+            const documents = new PostgreSqlActorDocuments(rival, async () => ({
+              ...route,
+              vector,
+            }));
+            const recalled = await withClientTransaction(
+              rival,
+              { authorization: participant },
+              () =>
+                documents.retrieve(
+                  "tenant-a",
+                  request.sessionId,
+                  request.text,
+                  (items) => items.slice(0, 1),
+                  undefined,
+                  undefined,
+                  participant.principalId,
+                  {
+                    request: fiber,
+                    participant,
+                    async select(_, rivalId) {
+                      // The other owner finishes between this read and reservation.
+                      await dispatch();
+                      await settle();
+                      reservation = await reserve(rivalId);
+                      return undefined;
+                    },
+                  },
+                ),
+            );
+            expect(reservation).toEqual({ result: false });
+            expect(recalled).toMatchObject({
+              selectionCallId: callId,
+              candidates: [{ sourceId: "episode-x" }],
+            });
+          } finally {
+            await rival.close();
+          }
+        } else await dispatch();
         if (messageId !== "cancel") {
           const claimed = (await replacement.claimTurn(participant, fiber, "new-owner", 1))!;
           const entries = JSON.parse(
