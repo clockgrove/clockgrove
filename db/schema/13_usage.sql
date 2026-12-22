@@ -133,6 +133,7 @@ CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, re
     AS $$
 #variable_conflict use_column
 DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
   sp text;
   why text := NULL;
   hook clockgrove.usage_admission_hooks%ROWTYPE;
@@ -295,7 +296,6 @@ CREATE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, s
 DECLARE
   caller text := clockgrove.runtime_principal_id();
   pers text;
-  f clockgrove.conversation_turn_fibers%ROWTYPE;
   why text := NULL;
   hook clockgrove.usage_admission_hooks%ROWTYPE;
   qualified boolean;
