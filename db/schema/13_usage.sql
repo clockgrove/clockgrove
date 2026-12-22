@@ -133,7 +133,6 @@ CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, re
     AS $$
 #variable_conflict use_column
 DECLARE
-  f clockgrove.conversation_turn_fibers%ROWTYPE;
   sp text;
   why text := NULL;
   hook clockgrove.usage_admission_hooks%ROWTYPE;
@@ -318,12 +317,10 @@ BEGIN
    WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
   IF why IS NULL THEN
-    f.tenant_id := t;
-    f.world_id := w;
-    f.timeline_id := tl;
-    f.principal_id := caller;
-    f.session_id := '';
-    why := clockgrove.usage_budget_refusal(f, sp, 'model_call', src);
+    -- No session: session-scope budgets find no tally or hold for ''.
+    why := clockgrove.usage_budget_refusal(jsonb_populate_record(
+      NULL::clockgrove.conversation_turn_fibers, jsonb_build_object('tenant_id', t, 'world_id', w,
+        'timeline_id', tl, 'principal_id', caller, 'session_id', '')), sp, 'model_call', src);
   END IF;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = w AND h.timeline_id = tl AND h.space_id = sp
