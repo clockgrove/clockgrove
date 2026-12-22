@@ -103,7 +103,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     ...(await write("policies/perception.json", {
       type: "clockgrove.perception-policy",
       schemaVersion: 1,
-      actors: ["beacon.master", "beacon.pilot"],
+      // With a recording the lamp perceives too, from the gallery's far corner, out of earshot of both events.
+      actors: recording ? ["beacon.lamp", "beacon.master", "beacon.pilot"] : ["beacon.master", "beacon.pilot"],
       modality: "sight",
       modalities: {},
       policy: {
@@ -128,6 +129,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     const resource = read(path);
     resource.placement.space.id = destination;
     if (actor === "master" && recording) resource.placement.coordinates = far;
+    // Over 500 from both the visitor's room origin and the chest: it hears neither the say nor the recording.
+    if (actor === "lamp" && recording) resource.placement.coordinates = [1900n, 100n];
     const entry = manifest.actors.find((item: Json) => item.path === path);
     entry.sha256 = (await write(path, resource)).sha256;
   }
@@ -150,7 +153,7 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     })),
   });
   if (recording) {
-    // The lamp can talk, but perceives nothing: it is not in the perception policy.
+    // The lamp, across the gallery, can talk and perceives what reaches it there.
     const lampPath = "archetypes/lamp.json";
     const lamp = read(lampPath);
     lamp.components["clockgrove.conversation-mode"] = { type: "clockgrove.conversation-mode", version: 1, state: { mode: "cognitive" } };
@@ -228,7 +231,7 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   manifest.expectedSeedProjectionHash = perceptions
     ? "2db3cac43d18a29f726825dfcba389c530aaf366a6cd85fd808d4e4b68681012"
     : "a365efe60078d2922b3d487a55f0f3c0f03e2bd251d80b6c826e8915355cc244";
-  if (recording) manifest.expectedSeedProjectionHash = "14ecf318c893cb6e984954d79c3a559742900cce8f80a0dcabd9655e08217b7d";
+  if (recording) manifest.expectedSeedProjectionHash = "43f99dc5eec554c6e7b6fcda956da1e9c2b2ac886245771fa5a8d10e43af6c67";
   if (irreversible) manifest.expectedSeedProjectionHash = "6079c346d9948d0b6ed72b48c25b560c0891752006b4695f712da914a4d0deb0";
   return source;
 }

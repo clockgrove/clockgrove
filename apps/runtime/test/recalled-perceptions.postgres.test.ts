@@ -133,6 +133,12 @@ it("recalls what each character itself perceived of a recording, a visitor's act
           ["episode-beacon.master-use", tokens(saw)],
         ]);
         expect(JSON.stringify([...a.texts])).not.toContain(withdrawn);
+        // Named directly, the inaccessible episode still gives no words to a live recall.
+        const direct = await client.query(
+          "SELECT source_id FROM clockgrove.actor_memory_recall($1,'session-a',$2::text[])",
+          [tenantId, ["episode-beacon.master-old", "episode-beacon.master-media"]],
+        );
+        expect(direct.rows).toEqual([{ source_id: "episode-beacon.master-media" }]);
         // B caught no words; C, which perceived nothing, recalls nothing.
         const b = await recall("session-b");
         expect([...b.texts.values()]).toEqual([unclear]);
@@ -185,6 +191,7 @@ it("recalls what each character itself perceived of a recording, a visitor's act
       }`;
     const said = "Meet me at the pier.";
     const hushed = "Only you know the code.";
+    const unheard = "Not for your ears.";
     await seed("say", "VisitorSpeech", speech("say", said, "'beacon.master'"), [
       ["beacon.master", 8, "full", "sound"],
       ["beacon.pilot", 3, "full", "sound"],
@@ -197,6 +204,21 @@ it("recalls what each character itself perceived of a recording, a visitor's act
       ["beacon.pilot", 7, "full", "sound"],
       ["beacon.master", 10, "full", "sight"],
     ]);
+    // A whisper to a pilot the policy kept from hearing it: recorded unheard, the pilot only saw it.
+    await seed(
+      "unheard",
+      "VisitorSpeech",
+      `${speech("whisper", unheard, "'beacon.pilot'", "beacon.pilot")},'recipientUnheard',true`,
+      [["beacon.pilot", 9, "full", "sight"]],
+    );
+    // A visitor's act perceived by ear is recalled as heard, not seen.
+    await seed(
+      "heard-use",
+      "visitor.use",
+      `'actorId','beacon.pilot','objectId','beacon.chest','spaceId',space_id`,
+      [["beacon.pilot", 11, "full", "sound"]],
+      `,'actorId','beacon.pilot','targetId','beacon.chest'`,
+    );
     const indexed = "episode VisitorSpeech  in beacon.gallery";
     const spoken = `${indexed}. `;
     const quote = (words: string) =>
@@ -218,9 +240,15 @@ it("recalls what each character itself perceived of a recording, a visitor's act
         expect(await recall("session-b")).toEqual([
           indexed,
           `${spoken}I saw visitor persona-guest emote; ${quote("waves")}`,
+          `${spoken}I saw visitor persona-guest whisper to someone and caught no words`,
           `${spoken}Visitor persona-guest whispered to me; ${quote(hushed)}`,
         ]);
         expect(await recall("session-c")).toEqual([]);
+        const used = await documents.retrieve(tenantId, "session-b", "visitor.use", (all) => all);
+        if (used === "unavailable") throw new Error("retrieval unavailable");
+        expect([...used.texts.values()]).toContain(
+          "episode visitor.use beacon.pilot beacon.chest in beacon.gallery. I heard: visitor.use: Pilot, Chest.",
+        );
       }),
     );
     // Once the character is dead, an evidence reader recalls only what a readable manifest cites.

@@ -51,7 +51,11 @@ The feed checks all three on live delivery and replay. A whisper to a character 
 `recipientActorId` instead, and its `witnesses` are the onlookers an emote there would
 have, without the recipient. With a perception policy, the recipient perceives the words
 by sound with reason `direct-target`, and each onlooker sees the whisper happen by sight
-without its words; both get episodes as above. The feed delivers it to no visitor.
+without its words; both get episodes as above. A recipient the installed policy keeps
+from hearing the whisper in full (sound occluded, access denied or reduced) hears no words:
+the journal records `recipientUnheard: true`, and the recipient among the `witnesses` when it
+can see the whisper, so live and on replay it only sees it, as an onlooker would, or perceives
+nothing. The feed delivers it to no visitor.
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 

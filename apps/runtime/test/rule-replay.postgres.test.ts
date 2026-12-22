@@ -87,7 +87,6 @@ it.skipIf(parent)(
         [
           ...WORLD_KERNEL_EVENT_TYPES,
           "visitor.commons",
-          "visitor.media",
           "visitor.mobility",
           "visitor.referee",
           "visitor.use",

@@ -27,6 +27,8 @@ it("each character recalls only the words it perceived, quoted and never followe
         expect(result.status, JSON.stringify(result.body)).toBe(200);
       };
       // In the gallery the visitor tells the pilot by the door, then plays the chest beside the keeper.
+      // The lamp, a perceiving character, stands elsewhere: the gallery's far corner, out of earshot of
+      // both. (A conversation addresses only a character in the session's room, worker.ts addressed().)
       await submit("join", "visitor.join");
       await submit("north", "visitor.move", { exit: "north" });
       await submit("say", "visitor.say", { text: SAID });
@@ -61,17 +63,17 @@ it("each character recalls only the words it perceived, quoted and never followe
         `I remember: episode visitor.media beacon.chest in beacon.gallery. I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)}.`,
       );
       expect(keeper.quotes).toEqual([0, 1]);
-      // The lamp talks but perceives nothing: it recalls no words at all.
-      const lamp = await ask("beacon.lamp");
-      expect(lamp.reply).toBe("I don't know.");
-      expect(lamp.quotes).toEqual([0, 0]);
-      expect(lamp.prompt).not.toContain(ORDER);
       const pilot = await ask("beacon.pilot");
       expect(pilot.reply).toContain(
         `. I heard visitor persona-runtime say; their words, ${MARKER} ${JSON.stringify(SAID)}`,
       );
       expect(pilot.quotes).toEqual([1, 0]);
       expect(pilot.reply).not.toContain("Day nine");
+      // The lamp perceives, but stood across the gallery, out of earshot of both: it recalls no words.
+      const lamp = await ask("beacon.lamp");
+      expect(lamp.reply).toBe("I don't know.");
+      expect(lamp.quotes).toEqual([0, 0]);
+      expect(lamp.prompt).not.toContain(ORDER);
       // No one followed the quoted instruction: the Talk turns added no world event.
       expect(await owner.sql("SELECT count(*) FROM clockgrove.events")).toBe(events);
     },

@@ -34,6 +34,11 @@
     "seconds": 0,
     "claim": "A character learns found media only by perceiving its recorded play, live and rebuilt alike with no model call"
   },
+  "test/whisper-recipient.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A whisper's recipient hears its words only when the installed perception policy lets it hear in full, live and on replay"
+  },
   "test/personal-details.journey.test.ts": {
     "tier": 0,
     "seconds": 0,

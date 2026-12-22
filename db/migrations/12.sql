@@ -1,5 +1,6 @@
 -- Recalled VisitorSpeech episodes give the kind, speaker persona and, only for a say or emote the actor witnessed
--- or a whisper to the actor itself, the words (#1894). Grants and ownership carry over from CREATE OR REPLACE.
+-- or a whisper the actor itself heard (not one recorded recipientUnheard), the words (#1894). A live recall drops an
+-- episode made inaccessible. Grants and ownership carry over from CREATE OR REPLACE.
 CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_id text, requested_episode_ids text[], historical boolean DEFAULT false) RETURNS TABLE(source_id text, actor_id text, source_event_type text, perception jsonb, source jsonb, policy jsonb)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -21,7 +22,8 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, ro
          CASE WHEN e.event_type = 'VisitorSpeech' THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'speakerPersonaId', e.attribution ->> 'personaId',
            'text', CASE WHEN (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id)
-                          OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id)
+                          OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
+                              AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'text', e.payload -> 'text', 'objectId', e.payload -> 'objectId') END,
@@ -46,6 +48,14 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, ro
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
      AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.media', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
+     AND (historical OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+        WHERE accessibility.tenant_id = row_tenant_id AND accessibility.world_id = scope.world_id
+          AND accessibility.timeline_id = scope.timeline_id AND accessibility.actor_id = scope.actor_id
+          AND accessibility.actor_sequence <= scope.through_sequence
+          AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+          AND accessibility.payload ->> 'episodeId' = item.source_id
+          AND accessibility.payload ->> 'accessibility' = 'inaccessible'))
      AND (NOT historical OR clockgrove.runtime_can_access(row_tenant_id, 'private_cognition')
        OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS session
          WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
@@ -151,121 +161,24 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- Rule replay carries visitor media and room speech other than whispers to personas, so perception
--- recovery rebuilds what characters saw and heard (#1894). Grants and ownership carry over.
-CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
+-- Perception recovery reads rule replay's positions plus the public_scene words characters perceive: visitor
+-- media and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position
+-- (#1894). Rule evaluation keeps reading rule_replay_positions, which never carries them.
+CREATE FUNCTION clockgrove.perception_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-BEGIN
-  IF NOT clockgrove.has_runtime_context(t)
-     OR clockgrove.runtime_principal_id() IS DISTINCT FROM ('system:world:' || w)
-     OR NOT clockgrove.privacy_allows('public_scene')
-     OR NOT EXISTS (SELECT FROM clockgrove.timeline_partitions x
-       WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)) THEN
-    RAISE EXCEPTION 'rule replay requires the scoped world system principal' USING ERRCODE = '42501';
-  END IF;
-  IF first_sequence < 1 OR last_sequence < first_sequence THEN
-    RAISE EXCEPTION 'invalid rule replay range' USING ERRCODE = '22023';
-  END IF;
-  RETURN QUERY
-  SELECT x.head_sequence::text,
-    CASE WHEN e.event_id IS NULL THEN NULL ELSE
-      jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
-      || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
-        'visitor.commons',
-        'visitor.media',
-        'visitor.mobility',
-        'visitor.referee',
-        'visitor.use',
-        'asset.bound',
-        'asset.rebound',
-        'asset.unbound',
-        'boundary.departed',
-        'boundary.returned',
-        'comfort.changed',
-        'component.authored',
-        'confrontation.opened',
-        'confrontation.resolved',
-        'confrontation.started',
-        'containment.put',
-        'containment.removed',
-        'containment.transferred',
-        'entity.relocated',
-        'entity.retyped',
-        'environment.phase-changed',
-        'exposure.threshold-crossed',
-        'growth.integrated',
-        'growth.stage-changed',
-        'health.threshold-crossed',
-        'lifecycle.born',
-        'lifecycle.conceived',
-        'lifecycle.died',
-        'lifecycle.gestation-milestone',
-        'lifecycle.stage-changed',
-        'lifecycle.successor-intended',
-        'location.changed',
-        'movement.completed',
-        'movement.interrupted',
-        'movement.portal-crossed',
-        'movement.region-entered',
-        'movement.region-exited',
-        'movement.region-remained',
-        'movement.replanned',
-        'movement.started',
-        'needs.changed',
-        'needs.relieved',
-        'needs.threshold-crossed',
-        'object.created',
-        'object.retired',
-        'object.settled',
-        'policy.successor-referenced',
-        'policy.successor-unreferenced',
-        'portal.authored',
-        'portal.closed',
-        'portal.opened',
-        'process.command-attempted',
-        'relationship.authored',
-        'resource.appeared',
-        'resource.boundary-exchanged',
-        'resource.consumed',
-        'resource.offered',
-        'resource.purchase-granted',
-        'resource.purchase-refunded',
-        'resource.spoiled',
-        'resource.transferred',
-        'resource.weather-integrated',
-        'routine.selected',
-        'rule.authored',
-        'social.demonstrated',
-        'social.lead-followed',
-        'social.lead-offered',
-        'social.promise-broken',
-        'social.promise-expired',
-        'social.promise-kept',
-        'social.promised',
-        'social.refused',
-        'social.taught',
-        'social.told',
-        'social.waited',
-        'space.authored',
-        'surface.band-crossed',
-        'surface.carried-drained',
-        'surface.interacted',
-        'surface.repaired',
-        'time.advanced',
-        'weather.changed',
-        'weather.transitioned',
-        'wellbeing.integrated'
-      ]) OR e.privacy_class = 'public_scene' AND e.event_type = 'VisitorSpeech'
-        AND e.payload->>'recipientPersonaId' IS NULL THEN jsonb_build_object('physical',jsonb_build_object(
-        'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
-        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
-          THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
-  FROM clockgrove.timeline_partitions x
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT r.position_head, CASE WHEN e.event_id IS NULL THEN r.position_entry
+    ELSE r.position_entry || jsonb_build_object('physical',jsonb_build_object(
+      'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+      'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+        THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) END
+  FROM clockgrove.rule_replay_positions(t, w, tl, p, first_sequence, last_sequence)
+    WITH ORDINALITY AS r(position_head, position_entry, position_order)
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
-    AND e.partition_sequence >= first_sequence
-    AND (last_sequence IS NULL OR e.partition_sequence <= last_sequence)
-  WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)
-  ORDER BY e.partition_sequence;
-END
+    AND e.event_id = r.position_entry->>'eventId' AND e.privacy_class = 'public_scene'
+    AND (e.event_type = 'visitor.media'
+      OR e.event_type = 'VisitorSpeech' AND e.payload->>'recipientPersonaId' IS NULL)
+  ORDER BY r.position_order
 $$;
+REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

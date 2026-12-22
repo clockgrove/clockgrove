@@ -62,7 +62,8 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 /**
  * An episode's memory text with what the actor itself perceived: the words of found media it
  * perceived in full, the words of visitor speech it heard (only when the database returned them), or
- * the description of a visitor's visible act. Any other episode, or any missing field, keeps the
+ * the description of a visitor's act by the sense it was perceived with. Any other episode, or any
+ * missing field, keeps the
  * indexed text.
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow): string {
@@ -91,7 +92,8 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow): string 
   } as const;
   if (detailLevel === "reduced")
     return `${indexed}. I perceived it only unclearly and caught no words: ${describePerception(policy, event)}`;
-  if (type === "visitor.use") return `${indexed}. I saw: ${describePerception(policy, event)}`;
+  if (type === "visitor.use")
+    return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
   const source = object(recall.source);
   if (type === "VisitorSpeech") return speechText(indexed, source);
   const kind = text(source?.kind);

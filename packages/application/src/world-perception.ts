@@ -635,13 +635,18 @@ type PhysicalSource =
     }
   | { readonly speech: SpeechSource; readonly simulationTime: bigint };
 
-/** Who perceives a visitor's say or emote: each recorded witness, by ear or by eye. A whisper has none. */
+/**
+ * Who perceives a visitor's say, emote or whisper to a character: each recorded witness, by ear for a say
+ * and by eye otherwise, and a character whisper's recipient by ear unless it is recorded unheard. A
+ * whisper to a persona has none.
+ */
 export function visitorSpeechSource(
   speech: {
     readonly kind: string;
     readonly spaceId: string;
     readonly witnesses: readonly string[];
     readonly recipientActorId?: string;
+    readonly recipientUnheard?: true;
   },
   eventId: string,
   commandId: string,
@@ -654,7 +659,8 @@ export function visitorSpeechSource(
     modality,
     reasonCode: "space-contents",
   }));
-  if (recipient !== undefined)
+  // An unheard recipient caught no words; it is among the witnesses when it saw the whisper.
+  if (recipient !== undefined && speech.recipientUnheard !== true)
     observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });
   return { eventId, commandId, spaceId: speech.spaceId, observers };
 }

@@ -27,12 +27,11 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 const physicalTypes = new Set([
   ...WORLD_KERNEL_EVENT_TYPES,
   VISITOR_COMMONS,
-  VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
-  VISITOR_SPEECH,
   VISITOR_USE,
 ]);
+const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
 
 function personaWhisper(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
@@ -40,14 +39,16 @@ function personaWhisper(payload: unknown): boolean {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Visitor media and room speech are public_scene content it may read; a whisper to a persona stays a
- * position, so its words never cross.
+ * Rule evaluation reads `rule_replay_positions`, where visitor media and room speech stay positions.
+ * Perception recovery (`words`) reads `perception_replay_positions`, which also carries them as the
+ * public_scene content characters perceive; a whisper to a persona stays a position there too.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly worldId: string,
+    private readonly words = false,
   ) {}
 
   async readPartition(
@@ -59,7 +60,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
       throw new RangeError("invalid physical replay range");
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
       const result = await this.client.query(
-        "SELECT * FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$6)",
+        this.words
+          ? "SELECT * FROM clockgrove.perception_replay_positions($1,$2,$3,$4,$5,$6)"
+          : "SELECT * FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$6)",
         [
           scope.tenantId,
           this.worldId,
@@ -96,7 +99,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           type: p.type,
         };
         if (p.physical === undefined) {
-          if (physicalTypes.has(p.type) && p.type !== VISITOR_SPEECH)
+          if (physicalTypes.has(p.type))
             throw new JournalReadIntegrityError(
               "malformed-event",
               "physical event without payload",
@@ -105,7 +108,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           continue;
         }
         if (
-          !physicalTypes.has(p.type) ||
+          !(this.words ? perceivedTypes : physicalTypes).has(p.type) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
         )
           throw new JournalReadIntegrityError(
