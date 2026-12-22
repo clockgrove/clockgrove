@@ -1480,7 +1480,8 @@ function runKernel(
         { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
         result.commons,
       );
-      if (!decision.ok) return visitorRefusal(decision);
+      // The journal records a commons refusal as a policy denial; the caller gets its own code.
+      if (!decision.ok) return { ...visitorRefusal(decision), visitorDenial: "policy-denied" };
       const next = createWorldState({
         ...state,
         commons: decision.commons,
