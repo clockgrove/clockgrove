@@ -1261,10 +1261,9 @@
     "claim": "MCP commands carry trusted provenance, retry exactly and need current inspector authority"
   },
   "test/world-mcp-events.postgres.test.ts": {
-    "tier": 1,
-    "seconds": 37,
-    "claim": "An SDK webhook renews and receives audited journal identifiers only while the grant holds",
-    "reason": "Delivery and revocation require two real 15-second SDK check intervals."
+    "tier": 0,
+    "seconds": 10,
+    "claim": "An SDK webhook renews and receives audited journal identifiers only while the grant holds"
   },
   "test/world-mcp-model-events.postgres.test.ts": {
     "tier": 0,

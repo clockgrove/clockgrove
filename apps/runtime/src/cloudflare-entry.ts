@@ -2355,6 +2355,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
 
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */
 class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
+  protected readonly webhookCheckIntervalMs: number = 15_000;
   private operator: Promise<ReturnType<typeof composeOwnedMcpOperator>> | undefined;
 
   // The SDK owns the timers and volatile leases. Eviction discards the credential with them.
@@ -2392,6 +2393,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
       };
       this.events = worldMcpEvents(application, webhookCredential, {
         principal: principalId,
+        checkIntervalMs: this.webhookCheckIntervalMs,
         send: worldWebhookSender(endpoint),
       });
     }

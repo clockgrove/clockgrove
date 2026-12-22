@@ -87,6 +87,7 @@ class Leases extends InMemoryWebhookSubscriptionStore {
 }
 
 export interface WebhookDelivery {
+  checkIntervalMs?: number;
   principal: string;
   send: WebhookSender;
 }
@@ -98,7 +99,7 @@ export class WorldEvents extends EventsExtension {
     const leases = new Leases();
     super({
       // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
-      checkIntervalMs: 15_000,
+      checkIntervalMs: delivery?.checkIntervalMs ?? 15_000,
       defaultNextPollMs: 15_000,
       ...(delivery && {
         getPrincipal: () => delivery.principal,
