@@ -1,0 +1,529 @@
+{
+  "setId": "ed4f4cb3-f2ab-4de8-ba13-ce65c57b4202",
+  "runId": "1d1ea16b-c3c5-4012-b698-b021a93b6969",
+  "app": "claude-code",
+  "toolchainVersion": "0.0.0",
+  "model": "scripted-player",
+  "calls": [
+    {
+      "name": "start_game",
+      "input": {},
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "narrator": null,
+        "token": "[redacted]",
+        "answer": {
+          "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+          "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+          "turn": 0,
+          "score": 0,
+          "maximumScore": 1,
+          "outcome": "playing",
+          "inventory": [],
+          "people": [
+            {
+              "id": "cave.hermit",
+              "name": "hermit",
+              "kind": "inhabitant"
+            }
+          ],
+          "look": {
+            "ok": true,
+            "name": "hut",
+            "description": "A dry hut shelters the trailhead.",
+            "exits": [
+              {
+                "name": "mouth"
+              }
+            ],
+            "entities": [
+              {
+                "id": "cave.lantern",
+                "name": "lantern",
+                "description": "lantern"
+              },
+              {
+                "id": "cave.key",
+                "name": "key",
+                "description": "key"
+              }
+            ]
+          },
+          "light": "daylight"
+        },
+        "howTo": "Choose a suggestion to check your surroundings or yourself without spending a turn. Look lists exits, things, people and actions. To play, send one action at a time using the listed IDs. Look again after each turn to see what changed.",
+        "suggestions": [
+          {
+            "kind": "status",
+            "characterId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555"
+          },
+          {
+            "kind": "inventory",
+            "characterId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555"
+          },
+          {
+            "kind": "examine",
+            "objectId": "cave.lantern"
+          }
+        ]
+      }
+    },
+    {
+      "name": "look",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]"
+      },
+      "answer": {
+        "answer": {
+          "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+          "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+          "turn": 0,
+          "score": 0,
+          "maximumScore": 1,
+          "outcome": "playing",
+          "inventory": [],
+          "people": [
+            {
+              "id": "cave.hermit",
+              "name": "hermit",
+              "kind": "inhabitant"
+            }
+          ],
+          "look": {
+            "ok": true,
+            "name": "hut",
+            "description": "A dry hut shelters the trailhead.",
+            "exits": [
+              {
+                "name": "mouth"
+              }
+            ],
+            "entities": [
+              {
+                "id": "cave.lantern",
+                "name": "lantern",
+                "description": "lantern"
+              },
+              {
+                "id": "cave.key",
+                "name": "key",
+                "description": "key"
+              }
+            ]
+          },
+          "light": "daylight"
+        },
+        "place": {
+          "id": "visitor-place-0",
+          "name": "hut",
+          "description": "A dry hut shelters the trailhead."
+        },
+        "exits": [
+          {
+            "id": "mouth",
+            "name": "mouth",
+            "description": "The way mouth."
+          }
+        ],
+        "things": [
+          {
+            "id": "cave.lantern",
+            "name": "lantern",
+            "description": "lantern",
+            "carried": false
+          },
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key",
+            "carried": false
+          }
+        ],
+        "people": [
+          {
+            "id": "cave.hermit",
+            "name": "hermit"
+          },
+          {
+            "id": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+            "name": "you"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "listen"
+          },
+          {
+            "kind": "wait"
+          },
+          {
+            "kind": "talk",
+            "characterId": "cave.hermit"
+          },
+          {
+            "kind": "pickup",
+            "objectId": "cave.lantern"
+          },
+          {
+            "kind": "pickup",
+            "objectId": "cave.key"
+          },
+          {
+            "kind": "status",
+            "characterId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555"
+          },
+          {
+            "kind": "inventory",
+            "characterId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555"
+          },
+          {
+            "kind": "examine",
+            "objectId": "cave.lantern"
+          }
+        ]
+      }
+    },
+    {
+      "name": "act",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]",
+        "action": {
+          "kind": "pickup",
+          "objectId": "cave.key"
+        }
+      },
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+        "turn": 1,
+        "score": 0,
+        "maximumScore": 1,
+        "outcome": "playing",
+        "inventory": [
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key"
+          }
+        ],
+        "sounds": [
+          "You take the key."
+        ],
+        "explanations": [
+          "cave.tinker walked to cave.seep, the next stop on his patrol."
+        ],
+        "people": [
+          {
+            "id": "cave.hermit",
+            "name": "hermit",
+            "kind": "inhabitant"
+          }
+        ],
+        "look": {
+          "ok": true,
+          "name": "hut",
+          "description": "A dry hut shelters the trailhead.",
+          "exits": [
+            {
+              "name": "mouth"
+            }
+          ],
+          "entities": [
+            {
+              "id": "cave.lantern",
+              "name": "lantern",
+              "description": "lantern"
+            }
+          ]
+        },
+        "light": "daylight"
+      }
+    },
+    {
+      "name": "act",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]",
+        "action": {
+          "kind": "move",
+          "exit": "mouth"
+        }
+      },
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+        "turn": 2,
+        "score": 0,
+        "maximumScore": 1,
+        "outcome": "playing",
+        "inventory": [
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key"
+          }
+        ],
+        "sounds": [
+          "A cool draft slips through the cave mouth."
+        ],
+        "explanations": [
+          "cave.tinker walked to cave.stairs, the next stop on his patrol."
+        ],
+        "people": [],
+        "look": {
+          "ok": true,
+          "name": "mouth",
+          "description": "A cool draft slips through the cave mouth.",
+          "exits": [
+            {
+              "name": "hut"
+            },
+            {
+              "name": "seep"
+            }
+          ],
+          "entities": [
+            {
+              "id": "cave.stone",
+              "name": "singing stone",
+              "description": "stone"
+            },
+            {
+              "id": "cave.slate",
+              "name": "grey stone",
+              "description": "slate"
+            }
+          ]
+        },
+        "light": "daylight"
+      }
+    },
+    {
+      "name": "act",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]",
+        "action": {
+          "kind": "pickup",
+          "objectId": "cave.stone"
+        }
+      },
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+        "turn": 3,
+        "score": 0,
+        "maximumScore": 1,
+        "outcome": "playing",
+        "inventory": [
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key"
+          },
+          {
+            "id": "cave.stone",
+            "name": "singing stone",
+            "description": "stone"
+          }
+        ],
+        "sounds": [
+          "You take the singing stone."
+        ],
+        "explanations": [
+          "cave.tinker walked to cave.seep, the next stop on his patrol."
+        ],
+        "people": [],
+        "look": {
+          "ok": true,
+          "name": "mouth",
+          "description": "A cool draft slips through the cave mouth.",
+          "exits": [
+            {
+              "name": "hut"
+            },
+            {
+              "name": "seep"
+            }
+          ],
+          "entities": [
+            {
+              "id": "cave.slate",
+              "name": "grey stone",
+              "description": "slate"
+            }
+          ]
+        },
+        "light": "daylight"
+      }
+    },
+    {
+      "name": "act",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]",
+        "action": {
+          "kind": "move",
+          "exit": "hut"
+        }
+      },
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+        "turn": 4,
+        "score": 0,
+        "maximumScore": 1,
+        "outcome": "playing",
+        "inventory": [
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key"
+          },
+          {
+            "id": "cave.stone",
+            "name": "singing stone",
+            "description": "stone"
+          }
+        ],
+        "sounds": [
+          "A dry hut shelters the trailhead."
+        ],
+        "explanations": [
+          "cave.tinker walked to cave.mouth, the next stop on his patrol."
+        ],
+        "people": [
+          {
+            "id": "cave.hermit",
+            "name": "hermit",
+            "kind": "inhabitant"
+          }
+        ],
+        "look": {
+          "ok": true,
+          "name": "hut",
+          "description": "A dry hut shelters the trailhead.",
+          "exits": [
+            {
+              "name": "mouth"
+            }
+          ],
+          "entities": [
+            {
+              "id": "cave.lantern",
+              "name": "lantern",
+              "description": "lantern"
+            }
+          ]
+        },
+        "light": "daylight"
+      }
+    },
+    {
+      "name": "act",
+      "input": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "token": "[redacted]",
+        "action": {
+          "kind": "deposit",
+          "objectId": "cave.stone"
+        }
+      },
+      "answer": {
+        "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+        "guestId": "ffd43172537a4a0fafb801d2c5a6381f3cffd6111c4ecc71ba88da732f093555",
+        "turn": 5,
+        "score": 1,
+        "maximumScore": 1,
+        "outcome": "won",
+        "inventory": [
+          {
+            "id": "cave.key",
+            "name": "key",
+            "description": "key"
+          }
+        ],
+        "sounds": [
+          "You deposit the singing stone."
+        ],
+        "explanations": [
+          "cave.tinker walked to cave.seep, the next stop on his patrol."
+        ],
+        "people": [
+          {
+            "id": "cave.hermit",
+            "name": "hermit",
+            "kind": "inhabitant"
+          }
+        ],
+        "look": {
+          "ok": true,
+          "name": "hut",
+          "description": "A dry hut shelters the trailhead.",
+          "exits": [
+            {
+              "name": "mouth"
+            }
+          ],
+          "entities": [
+            {
+              "id": "cave.lantern",
+              "name": "lantern",
+              "description": "lantern"
+            }
+          ]
+        },
+        "light": "daylight"
+      }
+    }
+  ],
+  "harnessCompleted": true,
+  "actions": 5,
+  "won": true,
+  "score": 1,
+  "maximumScore": 1,
+  "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+  "games": [
+    {
+      "gameId": "8a7b8f08-30e2-46f4-8b1d-c3d62ea2a6f9",
+      "world": {
+        "knownCostMicrousd": 0,
+        "calls": 0,
+        "unknownCalls": 0,
+        "lowerBound": false,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "reasoningTokens": 0
+      }
+    }
+  ],
+  "costs": {
+    "agent": {
+      "calls": 1,
+      "knownCostMicrousd": 123457,
+      "unknownCalls": 0,
+      "inputTokens": 15,
+      "outputTokens": 4
+    },
+    "world": {
+      "knownCostMicrousd": 0,
+      "calls": 0,
+      "unknownCalls": 0,
+      "lowerBound": false,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 0,
+      "reasoningTokens": 0
+    },
+    "judges": []
+  },
+  "pack": {
+    "id": "fixture.expedition",
+    "version": "1.0.0"
+  }
+}
