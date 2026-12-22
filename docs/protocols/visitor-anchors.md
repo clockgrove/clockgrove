@@ -23,10 +23,12 @@ It checks payload hashes and continuity without consulting today's exit map.
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
-For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}`.
+For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}` or
+`recipient: {kind: "character", characterId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
 Under the gift lock, the journal checks the latest transition per principal and
 membership for the recipient persona. Exactly one authorized match must be in the
+speaker's room. A character recipient must be an active conversation character in the
 speaker's room. Missing, ambiguous or self-addressed targets return `absent` without an event.
 
 Each accepted command records one `VisitorSpeech` at the locked anchor without changing
@@ -36,10 +38,25 @@ of active local conversation characters in `witnesses`. With a perception policy
 declared actors who perceive the sound of a say or the sight of an emote at full detail
 qualify. Without one, all active local conversation characters qualify.
 
-Whispers have no witnesses. The journal binds `recipientPrincipalId`,
+With a perception policy, each declared witness of a say or emote gets a
+`PerceptionRecorded` citing the event: a say by sound, an emote by sight, reason
+`space-contents`, at full detail of the room with no actor or target. Each also gets an
+`EpisodeRecorded` under `clockgrove-visitor-speech-salience@1`. The drafts are computed
+live with the command and rebuilt from the journal identically, with no model call, each
+perceived at the event's recorded simulation time.
+
+A whisper to a persona has no witnesses. The journal binds `recipientPrincipalId`,
 `recipientWorldMembershipId` and `recipientPersonaId` to the authorized transition.
-The feed checks all three on live delivery and replay. The command response and causal
-inspector expose only `kind` in the event payload. Public replay bundle v1 requires
+The feed checks all three on live delivery and replay. A whisper to a character records
+`recipientActorId` instead, and its `witnesses` are the onlookers an emote there would
+have, without the recipient. With a perception policy, the recipient perceives the words
+by sound with reason `direct-target`, and each onlooker sees the whisper happen by sight
+without its words; both get episodes as above. A recipient the installed policy keeps
+from hearing the whisper in full (sound occluded, access denied or reduced) hears no words:
+the journal records `recipientUnheard: true`, and the recipient among the `witnesses` when it
+can see the whisper, so live and on replay it only sees it, as an onlooker would, or perceives
+nothing. The feed delivers it to no visitor.
+The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
 ## Found media

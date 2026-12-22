@@ -85,7 +85,9 @@ BEGIN
   IF opts.terms IS NULL THEN
     targets := NULL;
   ELSIF NEW.payload->>'kind'='whisper' THEN
-    targets := ARRAY[NEW.payload->>'recipientPrincipalId'];
+    -- A whisper to a character has no recipient principal.
+    targets := CASE WHEN NEW.payload ? 'recipientPrincipalId'
+      THEN ARRAY[NEW.payload->>'recipientPrincipalId'] ELSE '{}' END;
   ELSE
     -- Match the locked visitor anchor, including inherited branch presence.
     WITH cut AS (

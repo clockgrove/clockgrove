@@ -253,7 +253,10 @@ CREATE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, 
 $$;
 
 -- Recalled episodes' owner, source type, own perception, public visitor.media fields and visitor policy (#1894).
--- Gated by actor_memory_scope like the other memory reads; callers pass candidates already filtered for accessibility.
+-- VisitorSpeech gives its kind and speaker persona, with the words only for a say or emote the actor witnessed
+-- or a whisper the actor itself heard: a recipient that could not hear it is recorded recipientUnheard.
+-- Gated by actor_memory_scope like the other memory reads; a live recall also drops an episode made inaccessible,
+-- as actor_memory_accessible_episodes does, even when a caller names it directly.
 -- A historical evidence reader of a dead actor without private_cognition gets only episodes cited as included
 -- in a manifest it can read,
 -- as cognitive_search_manifest_reader admits them.
@@ -275,7 +278,13 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
   )
   SELECT DISTINCT ON (item.source_id)
          item.source_id, c.actor_id, c.payload ->> 'sourceEventType', p.payload,
-         CASE WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
+         CASE WHEN e.event_type = 'VisitorSpeech' THEN jsonb_build_object(
+           'kind', e.payload -> 'kind', 'speakerPersonaId', e.attribution ->> 'personaId',
+           'text', CASE WHEN (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id)
+                          OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
+                              AND NOT e.payload ? 'recipientUnheard')
+                        THEN e.payload -> 'text' END)
+              WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'text', e.payload -> 'text', 'objectId', e.payload -> 'objectId') END,
          world_policy.policy
     FROM scope
@@ -296,8 +305,16 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type = 'visitor.media'
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.media', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
+     AND (historical OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+        WHERE accessibility.tenant_id = row_tenant_id AND accessibility.world_id = scope.world_id
+          AND accessibility.timeline_id = scope.timeline_id AND accessibility.actor_id = scope.actor_id
+          AND accessibility.actor_sequence <= scope.through_sequence
+          AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+          AND accessibility.payload ->> 'episodeId' = item.source_id
+          AND accessibility.payload ->> 'accessibility' = 'inaccessible'))
      AND (NOT historical OR clockgrove.runtime_can_access(row_tenant_id, 'private_cognition')
        OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS session
          WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id

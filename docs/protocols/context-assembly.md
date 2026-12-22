@@ -180,7 +180,8 @@ Each attempt assembles authorized context before opening its run.
    - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
      `{ trust: "untrusted", source: "belief" | "episode", version, text }`. Episodes use
-     [recalled text](cognitive-events.md#the-search-projection), setting `tokens`.
+     [recalled text](cognitive-events.md#the-search-projection) (quoting only heard speech), setting
+     `tokens`.
 
    Protected policy never enters an untrusted section. Grants and the tool catalog are not manifest
    sources.
@@ -191,12 +192,12 @@ Disclosure policies' `withheld` counts omit memory identities.
 
 Prompts with documents, memories or a positive withholding count use the `private_cognition`
 artifact class. The runtime extends the participant's ceiling for that write alone. The
-[run inspector](runs.md#inspector-api) requires both `conversation` and `private_cognition` to read
+[run inspector](runs.md#inspector-api) requires `conversation` and `private_cognition` to read
 the prompt. Other prompts use `conversation`.
 
 ### The budget
 
-Each turn uses the [world budget](#world-context-settings) (default 4,096 estimated tokens),
+Each turn uses the [world budget](#world-context-settings),
 capped by the model route’s room (`contextTokenBudget`).
 
 | Quantity | Value |
