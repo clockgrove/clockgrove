@@ -92,22 +92,34 @@ export function fileBudgetSeconds(file, tier, budgets) {
  */
 export const OFF_RUNNER_TIMEOUT_FACTOR = 4;
 
+/**
+ * On a runner, a run this share over its time limit is reported, not failed: GitHub's processors
+ * differ in speed (owner decision, 2026-12-21). The seconds the lists record get no grace.
+ */
+export const TIME_LIMIT_GRACE = 0.1;
+
 /** Whether a time limit fails the run. `CI` is no signal: local validation sets it too. */
 export function timeLimitsFail(environment = process.env) {
   return environment.GITHUB_ACTIONS === "true";
 }
 
-/** A timeout in milliseconds: as written on a GitHub runner, times the factor elsewhere. */
+/** Whether a file's measured seconds fail it: over its budget and the grace, on a GitHub runner. */
+export function overrunFails(seconds, budget, environment = process.env) {
+  return timeLimitsFail(environment) && seconds > budget * (1 + TIME_LIMIT_GRACE);
+}
+
+/** A timeout in milliseconds: with the grace on a GitHub runner, times the factor elsewhere. */
 export function timeLimit(milliseconds, environment = process.env) {
-  return timeLimitsFail(environment) ? milliseconds : milliseconds * OFF_RUNNER_TIMEOUT_FACTOR;
+  return Math.round(
+    milliseconds * (timeLimitsFail(environment) ? 1 + TIME_LIMIT_GRACE : OFF_RUNNER_TIMEOUT_FACTOR),
+  );
 }
 
 /**
  * The `vi.setConfig` options that replace the timeouts a Vitest config set (`testTimeout`,
- * `hookTimeout`, `expect.poll.timeout`) off a GitHub runner; undefined on one, where they stand.
+ * `hookTimeout`, `expect.poll.timeout`) with this machine's.
  */
-export function offRunnerTimeouts(config, environment = process.env) {
-  if (timeLimitsFail(environment)) return undefined;
+export function configTimeouts(config, environment = process.env) {
   const options = {};
   for (const name of ["testTimeout", "hookTimeout"])
     if (typeof config[name] === "number") options[name] = timeLimit(config[name], environment);

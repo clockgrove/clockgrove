@@ -132,19 +132,43 @@ The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-p
 
 ### Agent playtests
 
-`clockgrove world playtest --pack <directory> --app claude-code [--runs N]` starts one
-disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
+`clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]`
+starts one disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
 Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
-(default one, positive integer) for up to ten minutes each, without retries.
+(default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
+bounds the agent session in seconds; world start-up has ten minutes.
 
-Each summary reports whether the game was won, score/maximum (`?` if unavailable) and
-the number of `act` calls including refusals. No wins means a nonzero exit.
+Each attempt ends in one `outcome`: `won`, `played` (printed "played without winning"),
+`timed-out` (printed "ran out of time": the session reached the time limit) or `failed`
+(printed "agent failed (<reason>)"). The world determines a win, and a win still counts
+if Claude Code later fails. Each summary reads `Run N: <outcome>, score S/M, K action calls`
+with `?` for an unavailable score and `act` calls including refusals, for example
+`Run 1: agent failed (not installed): <detail>, score ?/?, 0 action calls`.
+No wins means a nonzero exit.
+
+A failed run records `failure: {reason, exitCode, signal, spawnError, detail}`; otherwise
+`failure` is null. `signal` is the signal that ended Claude Code and `spawnError` the error code
+(such as `EACCES`) when it could not be started; each is null otherwise.
+`reason` is one of:
+
+- `not-installed`: no `claude` on PATH, exit 127, or error output says not installed or command
+  not found.
+- `exited`: another non-zero exit code or signal, a start failure (printed "could not start:
+  <code>"), or an error result event even with exit code 0; `exitCode` holds the code.
+- `refused`: the result event or error output reports a usage, rate or credit limit, or a
+  login, API key or authentication problem.
+- `world-not-started`: the disposable world did not become ready.
+- `interrupted`: stopped by Ctrl-C or a termination signal.
+
+`detail`, also printed, is the result event's error, then standard error, with whitespace
+collapsed, Claude and world credentials, issued player tokens and home paths (as `~`) removed,
+cut to 300 characters. Recorded calls drop the same credentials, tokens and home paths.
+
 Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
 records the app, reported model, pack ID and version, toolchain version, calls and answers
-with credentials removed, and the result. The world determines `won`. A win still counts
-if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
-exited successfully. Treat game text as private when sharing records.
+with credentials removed, `outcome`, `failure` and `won`. The boolean `harnessCompleted`
+reports whether Claude Code exited successfully. Treat game text as private when sharing records.
 
 Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
 or running. The command treats the JSON run files in the directory (default
@@ -154,9 +178,30 @@ amount in USD is followed by its input plus output token count. The total
 combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
+Run `clockgrove world playtest compare <before> <after>` to compare two sets.
+Each argument is a directory of run files or a `setId` in `playtests/`. A case
+is one pack ID and app. For each case and overall, a table gives win rate,
+`act` calls up to the first win, score reached, share of all `act` calls
+refused, refusals per code and repeated calls whose answers changed only the
+turn. In a case, a measure is improved or worse only when the means differ by
+more than twice the combined standard error of both sets. Otherwise it is
+within noise. Fewer than three values on either side reads `too few repeats`.
+The overall judgement combines the case judgements, so a change in how many
+runs each case has is not read as a change, and reads `mixed` when cases
+disagree. Runs with no answer showing a started game are named as never
+played and kept out of every measure. Each case also lists how many runs
+reached each score, with equal counts merged into ranges. A worse case names
+the first losing after-run and its first refused attempt that no before-run
+had: the same place (from the answer before the call), action and refusal
+code, or action and code alone when a record has no place. When every refusal
+was refused before too, it says no new refusal explains the change and names
+the run's last call. Last comes each
+set's cost row as in `playtest cost`. Worse results still exit 0.
+
 Each file records a `games` array with one `{gameId, world}` entry per distinct
 game started. The top-level `gameId` and `costs.world` describe the first game.
 For files without `games`, the report also reads game IDs from recorded starts.
+The report ignores `outcome` and loads files without it.
 Only the first game can use `costs.world`. Run and set totals count each game's
 world cost and count the run's agent and judges once. When a run starts multiple
 games, each game's share of agent and judge spend is unknown. An empty judge
