@@ -194,8 +194,8 @@ answered `compiled_routine`.
 ## Moderation and prompt injection
 
 Moderation is a shadow decision point for inbound actor messages (`ShadowDecider`,
-`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral),
-it changes no message or reply. The judge sees only the current authorized message, never the actor
+`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral)
+and its [personal-detail questions](personal-details.md), which block, it changes no message or reply. The judge sees only the current authorized message, never the actor
 prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool
 results are not screened.
 
@@ -214,10 +214,6 @@ without an answered call); they change no route.
 
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
 removes and locks nothing; disabling the point, credential or model changes nothing.
-
-The same call can also answer six [personal-detail](personal-details.md) questions. For those
-questions the judge blocks: a hit is confirmed or refused by a fixed rule. The moderation
-disposition and harm codes stay shadow.
 
 `message.moderationShadow` may attach the judgement; full records stay session-scoped and [go with it](#retention). The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment, granting no session participation. Retries and replay reuse stored evidence (no
