@@ -182,6 +182,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
         trust: "untrusted",
         rank: { score: expect.any(Number), relationship: 0, position },
       });
+      const vectorUnavailable = {
+        source: "retrieval",
+        sourceId: "vector",
+        version: 0,
+        label: "retrieval",
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "vector_unavailable",
+        section: null,
+        trust: "untrusted",
+        promptOrder: null,
+      };
       const retrieved = (manifest: { entries: readonly ContextManifestEntry[] }) =>
         manifest.entries.filter(
           (entry) =>
@@ -207,6 +224,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["neighbourhood", "neighbourhood", "excluded", 0],
       ]);
       expect(retrieved(first)).toEqual([
+        vectorUnavailable,
         {
           ...memory("belief", BELIEF, 1),
           decision: "included",
@@ -222,7 +240,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           promptOrder: 5,
         },
       ]);
-      for (const entry of retrieved(first)) expect(entry.rank?.score).toBeGreaterThan(0);
+      for (const entry of retrieved(first)) {
+        if (entry.source !== "retrieval") expect(entry.rank?.score).toBeGreaterThan(0);
+      }
       expect(first.tokensUsed).toBe(tokens(FOOD) + 2_048 + tokens(IDENTITY) + 49);
       // The prompt holds the actor's cognition, so it is stored as private cognition.
       const walk = (await post("/v1/runtime/runs/inspect", { runId: first.runId })).body as RunWalk;
@@ -233,6 +253,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await talk(session, "s2", FOOD);
       const second = await inspect(session, 2);
       expect(retrieved(second)).toEqual([
+        vectorUnavailable,
         {
           ...memory("belief", BELIEF, 1),
           decision: "included",
@@ -252,6 +273,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["personality", "personality/communication-style:warm", "included", null],
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
+        ["retrieval", "retrieval", "excluded", "vector_unavailable"],
         ["belief", "belief", "included", null],
         ["episode", "episode", "excluded", "token_budget"],
         ["message", "actor", "included", null],
@@ -259,13 +281,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["input", "caretaker", "included", null],
       ]);
 
-      // Nothing matches: no retrieved entry at all, so the turn assembles as before retrieval.
+      // A lexical miss leaves only the vector outage marker in retrieval.
       const quiet = await open();
       await talk(quiet, "q1", "How many acorns?");
       expect(sources(await inspect(quiet, 1))).toEqual([
         ["personality", "personality/communication-style:warm", "included", null],
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
+        ["retrieval", "retrieval", "excluded", "vector_unavailable"],
         ["input", "caretaker", "included", null],
       ]);
 
@@ -385,23 +408,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       }
       const failed = await inspect(session, 3);
       expect(retrieved(failed)).toEqual([
-        {
-          source: "retrieval",
-          sourceId: "actor_memory",
-          version: 0,
-          label: "retrieval",
-          scope: "actor",
-          writeClass: null,
-          sessionId: null,
-          state: "active",
-          sourceHash: null,
-          tokens: 0,
-          decision: "excluded",
-          rule: "retrieval_unavailable",
-          section: null,
-          trust: "untrusted",
-          promptOrder: null,
-        },
+        { ...vectorUnavailable, sourceId: "actor_memory", rule: "retrieval_unavailable" },
       ]);
       const failedWalk = (await post("/v1/runtime/runs/inspect", { runId: failed.runId }))
         .body as RunWalk;
