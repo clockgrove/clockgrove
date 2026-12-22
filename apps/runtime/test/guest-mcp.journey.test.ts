@@ -729,7 +729,12 @@ const SCOPE = { tenantId: "tenant-1", worldId: "world-1", timelineId: "timeline-
  * `observations`. A command applies on its first submission, whatever the answer, and its act is
  * reported by the next perceptions read only: the guest's feed checkpoint moves past it once.
  */
-function sharedWorld(commands: number[], observations: number[], speech: string[] = []) {
+function sharedWorld(
+  commands: number[],
+  observations: number[],
+  speech: string[] = [],
+  arrival?: string,
+) {
   const submitted: string[] = [];
   const reads: string[] = [];
   let unread: string[] = [];
@@ -756,7 +761,9 @@ function sharedWorld(commands: number[], observations: number[], speech: string[
         const status = commands.shift() ?? 200;
         if (status >= 500) return Response.json({ error: "owner_mailbox_timeout" }, { status });
         return Response.json(
-          encodeCanonicalNode({ value: { status: "committed", visitorSpaceId: "beacon.hall" } }),
+          encodeCanonicalNode({
+            value: { status: "committed", visitorSpaceId: arrival ?? "beacon.hall" },
+          }),
         );
       }
       reads.push(path);
@@ -766,7 +773,9 @@ function sharedWorld(commands: number[], observations: number[], speech: string[
         return Response.json({
           spaceId: "beacon.hall",
           name: "Lighthouse hall",
-          exits: [],
+          exits: arrival
+            ? [{ name: "south", destination: "Chart gallery", to: "beacon.gallery" }]
+            : [],
           enterable: ["south"],
           people: [{ id: "persona-guest-abcdef", name: "Guest Robin" }],
         });
@@ -828,6 +837,20 @@ it("keeps an unanswered command's identity so asking again never applies it twic
   expect((await call("shared_wait", { token: "guest-token" })).outcome).toEqual({
     status: "waited",
   });
+});
+
+it("names where a retried move arrived as the reply's exits name it, and never by id", async () => {
+  // The move commits unanswered; by the retry the guest stands in the hall again (#1869).
+  for (const [arrival, text] of [
+    ["beacon.gallery", "You arrive in Chart gallery."],
+    ["beacon.tower", "You arrive."],
+  ] as const) {
+    const { call } = sharedWorld([503, 503, 503, 200], [], [], arrival);
+    const gone = await call("shared_go", { token: "guest-token", exit: "south" });
+    expect(gone.outcome).toMatchObject({ status: "pending" });
+    const again = await call("shared_retry", { token: "guest-token", retry: gone.outcome.retry });
+    expect(again.outcome).toEqual({ status: "committed", placeId: arrival, text });
+  }
 });
 
 it("resubmits only the guest's own visitor command in its own space, within the argument limit", async () => {

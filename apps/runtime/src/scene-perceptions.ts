@@ -265,11 +265,19 @@ export interface TransitionSubject {
 
 type SceneVisitor = VisitorObserver & { readonly policy: VisitorPolicy };
 
-// The resolver returns public handles. Phrase those against the same labels as look.
-function publicLabels(visitor: SceneVisitor, lit: boolean): VisitorPolicy {
+// The resolver returns public handles. Phrase those against the same labels as look, which in
+// the dark names its place only "Darkness" and shows no way out.
+export function publicLabels(visitor: SceneVisitor, lit: boolean): VisitorPolicy {
   const { policy } = visitor;
   return {
     ...policy,
+    spaces: lit
+      ? policy.spaces
+      : policy.spaces.map((space) => ({
+          ...space,
+          name: "Darkness",
+          description: "It is too dark to see.",
+        })),
     entities: policy.entities.flatMap((item) => visitorItem(policy, visitor, item, lit) ?? []),
   };
 }
