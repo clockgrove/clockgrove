@@ -173,6 +173,34 @@ trusted issuer and the owner's stored journal. This validates the same facts as 
 and returns a playable session with the original identities. Authorize the owner before
 restoring. A self-consistent journal does not authenticate its sender.
 
+## Play together
+
+An ordinary game holds up to `game.visitors.maximum` visitors (default 1, at most 8).
+`world.start(issuer, { name })` and `world.join(issuer, game, { name })` take an optional
+name, kept trimmed. Check it first with `world.nameRefusal(name, game?)`: `name-invalid` for
+a blank, over-64-unit, malformed or NUL-containing name, and `name-taken` when it matches a
+place, a thing or another visitor of the game, ignoring case. Starting with a refused name throws.
+
+`join` returns `{ ok: true, session }` for a new guest id from the issuer, or
+`{ ok: false, refusal }` with `single-visitor` (maximum 1, caves and expeditions),
+`game-full`, `game-finished` (won) or a name refusal. The joiner starts at the entry with
+nothing carried or found, and the journal records `{ kind: "joined", guestId, name? }`.
+`session.visitors()` lists `{ guestId, name? }` in join order and `session.visitor(guestId)`
+gives a member's own session. Each session plays as its visitor.
+
+The visitors share the world, its things where they lie, burning lights, the score, hint
+costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
+discoveries, remembered passages, seen names, hints and assists. Once someone has joined,
+each `action` and `hint-request` entry carries `by: guestId`. A point pays once for the game.
+Its entry and `why()` carry `by`: the visitor who acted or, for a sound point, the first
+visitor to hear it. Every visitor in range of a sound change gets a `hearing` entry in the
+pack's words; `changes` and `whySounds()` list only the reader's own.
+
+From the first join, `undo()` and `startOver()` return the current answer with
+`refusal: { code: "shared-game" }` and record nothing. After a win, actions are refused `won`
+with "The game is over: it was won." `resume` and `replay` rebuild every visitor from the
+journal. Resuming returns the starter's session; reach the others with `visitor(guestId)`.
+
 ## Find a way back or list actions
 
 The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
