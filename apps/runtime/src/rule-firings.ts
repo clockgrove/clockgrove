@@ -6,11 +6,13 @@ import {
   type PhysicalReplayEvent,
   plainValue,
   type RuleFiringCommand,
+  replayCommons,
   replayMobility,
   replayRecordedReferee,
   replayRecordedUse,
   replayToSequence,
   ruleCommandId,
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
@@ -265,6 +267,7 @@ export async function recordCommittedRuleFirings(
   // A lethal referee strike precedes kernel lifecycle events in the same command.
   const visitor = command.find(
     (event) =>
+      event.type === VISITOR_COMMONS ||
       event.type === VISITOR_MOBILITY ||
       event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE,
@@ -278,7 +281,9 @@ export async function recordCommittedRuleFirings(
         ? replayRecordedReferee(kept.state, (visitor.payload as VisitorRefereePayload).effect)
         : visitor.type === VISITOR_USE
           ? replayRecordedUse(kept.state, visitor.payload)
-          : replayMobility(kept.state, visitor.payload));
+          : visitor.type === VISITOR_COMMONS
+            ? replayCommons(kept.state, visitor.payload)
+            : replayMobility(kept.state, visitor.payload));
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };

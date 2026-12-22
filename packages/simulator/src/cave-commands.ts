@@ -1,4 +1,4 @@
-import type { LiveDecisionPoint, VisitorMap } from "@clockgrove/kernel";
+import { type LiveDecisionPoint, nameReading, type VisitorMap } from "@clockgrove/kernel";
 import type { Rules } from "./cave-choices.js";
 
 type Room = VisitorMap["spaces"][number];
@@ -7,6 +7,23 @@ type Entity = VisitorMap["entities"][number];
 export function normalize(text: string) {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
 }
+
+type Named = { readonly name: string; readonly proper?: true; readonly article?: string };
+
+/** A pack name as a sentence reads it: bare if proper, with its article, or "the". */
+export function called(named: Named) {
+  const { proper, article } = nameReading(named);
+  if (proper) return named.name;
+  const word = article ?? "the";
+  return word ? `${word} ${named.name}` : named.name;
+}
+
+/** A carried thing as its holder's own: "your lantern", or a proper name bare. */
+export function yours(named: Named) {
+  return named.proper ? named.name : `your ${named.name}`;
+}
+
+export const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Resolve a group against the objects within reach, before spending a turn. */
 export function* parseCommand(
@@ -40,14 +57,15 @@ export function* parseCommand(
 
 /** Follow the sound back along directed passages, preferring the first shortest path. */
 export function choirHints(rooms: readonly Room[], choir: string) {
-  const hints = new Map([[choir, "The choir rings here. Take what you need."]]);
+  const sounds = `Sounds from ${called(rooms.find((room) => room.id === choir)!)}`;
+  const hints = new Map([[choir, "Sounds ring all around you here. Take what you need."]]);
   const queue = [choir];
   for (const destination of queue) {
     for (const room of rooms) {
       if (hints.has(room.id)) continue;
       const exit = room.exits.find((e) => e.to === destination);
       if (!exit) continue;
-      hints.set(room.id, `The choir sounds louder toward ${exit.name}.`);
+      hints.set(room.id, `${sounds} grow louder toward ${exit.name}.`);
       queue.push(room.id);
     }
   }

@@ -3104,6 +3104,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       safetyRules: rules,
+      // A read under the Settings authorization: the installed pack is the world's, whatever the
+      // timeline, so a branch read routes and materializes nothing.
+      allowedMedia: (scope, context) =>
+        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.allowedMedia(scope, context),
+        ),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
@@ -3571,6 +3577,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        authoredSensitiveValues: (scope, context) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.authoredSensitiveValues(worldAuthorization(context), scope),
+          ),
       },
       getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
         const stub = durableObject(env, env.SPACE_DO, routeName);

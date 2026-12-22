@@ -1,5 +1,6 @@
 import { encodeProvisioningSource } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
+import { withPersonalDetailsRule } from "@clockgrove/model-gateway";
 import { expect, it, vi } from "vitest";
 import {
   isNativeWorldOwnerChild,
@@ -232,7 +233,7 @@ it("previews five private decisions and an alternate Talk alias without changing
     ).toBe("2");
     expect(await dispatches()).toEqual([
       ...Array(5).fill({ state, model: "perplexity/pplx-decider-v1.3" }),
-      talk.system,
+      withPersonalDetailsRule(talk.system),
       { state, model: "perplexity/pplx-decider-v1.2" },
       { state, model: "perplexity/pplx-decider-v1.2" },
     ]);

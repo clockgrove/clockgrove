@@ -32,13 +32,21 @@ export function observation(
   things: readonly Thing[],
 ) {
   if (action.kind === "examine")
-    return things.find(({ id }) => id === action.objectId)?.description;
+    return [things, answer.look.ok ? answer.look.entities : [], answer.inventory].flatMap(
+      (listed) => listed.find(({ id }) => id === action.objectId) ?? [],
+    )[0]?.description;
   if (action.characterId !== answer.guestId) return undefined;
   if (action.kind === "status")
-    return `Turn ${answer.turn}. Score ${answer.score}. Light: ${answer.light}.`;
+    return `Turn ${answer.turn}. Score ${answer.score}. Light: ${lightWords(answer)}.`;
   if (action.kind === "inventory")
     return answer.inventory.length
       ? `You carry ${answer.inventory.map(({ name }) => name).join(", ")}.`
       : "You carry nothing.";
   return undefined;
+}
+
+/** The light enum stays a machine value; status names the carried light by the pack's name. */
+function lightWords({ light, inventory }: Pick<View, "light" | "inventory">) {
+  if (light !== "lantern") return light;
+  return inventory.find(({ lit }) => lit === true)?.name ?? "your light";
 }

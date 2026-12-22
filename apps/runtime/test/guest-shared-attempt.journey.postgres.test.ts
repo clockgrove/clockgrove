@@ -13,7 +13,7 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
     outcome: {
       status: "refused",
       code: "referee-budget",
-      reason: "The referee has no budget left for this action.",
+      reason: "That can't be tried right now. Try one of the actions look lists.",
     },
   });
   const missing = await call("shared_attempt", { token: a.token, text: "Make it disappear." });
@@ -21,7 +21,8 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
     outcome: {
       status: "refused",
       code: "unavailable",
-      reason: "The referee is unavailable for this action.",
+      reason:
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
     },
   });
   const invalid = await call("shared_attempt", { token: a.token, text: "Mark the moon." });
@@ -29,7 +30,8 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
     outcome: {
       status: "refused",
       code: "invalid_output",
-      reason: "The referee could not decide this action.",
+      reason:
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
     },
   });
   expect(invalid.structured).not.toHaveProperty("outcome.ruling");

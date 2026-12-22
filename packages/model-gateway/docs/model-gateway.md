@@ -135,7 +135,7 @@ only that turn's transitions.
 
 ## Budget
 
-The gateway first measures the input (`inputTokenBound`, exported): UTF-8 bytes of system text,
+The gateway first measures the input (`inputTokenBound`, exported): UTF-8 bytes of system text as sent,
 messages and JSON schema, plus 8 tokens per message and 16 for framing, never below the real input (a
 token is at least one byte). A measure above `maxInputTokens` ends the call `input_too_large`, decision
 `input_refused`, before any reservation or provider call. Context assembly sizes prompts, memories
@@ -179,6 +179,13 @@ Vercel AI Gateway and OpenRouter. The key never enters a prompt, request body, o
 The adapter replaces the SDK's error logger with a no-op, and a provider fault keeps only its class and
 HTTP status. A route with a missing credential records `credential_missing`, skipped without a network
 call.
+
+## Personal details
+
+`stream` and `generateObject` append `PERSONAL_DETAILS_RULE` to the system text they send
+(`withPersonalDetailsRule`, idempotent): no real person's personal details. `decide` (labels) gets
+none. `inputTokenBound` counts the rule; `requestSha256` covers the caller's request.
+See [personal details](../../../docs/protocols/personal-details.md).
 
 ## Safety identifier
 

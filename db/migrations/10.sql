@@ -1,4 +1,4 @@
--- Rule replay crosses the plot, trade and boundary-payment events of the farming neighbourhood (#1476).
+-- Rule replay folds visitor.commons payloads like the other visitor physical events.
 CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -18,6 +18,7 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.commons',
         'visitor.mobility',
         'visitor.referee',
         'visitor.use',
@@ -62,8 +63,6 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
-        'plot.granted',
-        'plot.watered',
         'policy.successor-referenced',
         'policy.successor-unreferenced',
         'portal.authored',
@@ -73,7 +72,6 @@ BEGIN
         'relationship.authored',
         'resource.appeared',
         'resource.boundary-exchanged',
-        'resource.boundary-paid',
         'resource.consumed',
         'resource.offered',
         'resource.purchase-granted',
@@ -100,9 +98,6 @@ BEGIN
         'surface.interacted',
         'surface.repaired',
         'time.advanced',
-        'trade.offered',
-        'trade.settled',
-        'trade.withdrawn',
         'weather.changed',
         'weather.transitioned',
         'wellbeing.integrated'
@@ -118,3 +113,5 @@ BEGIN
   ORDER BY e.partition_sequence;
 END
 $$;
+REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

@@ -16,10 +16,13 @@ import {
 import { loadPack } from "./conformance/pack-source.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
-/** A sealed six-room pack, optionally with no return passage from the gallery. */
+/**
+ * A sealed six-room pack, optionally with no return passage from the gallery. `renamed` calls
+ * the collector a magpie and the light a glow jar, in ids and names alike.
+ */
 export async function caveFixture(
   trap = false,
-  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "renewal" | "two-gates",
+  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "renewal" | "two-gates" | "renamed",
 ) {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
@@ -27,18 +30,22 @@ export async function caveFixture(
   const base = parseVisitorPolicy(decodeResource(resources[path]!, path));
   const spentPin = variant === "spent-pin";
   const recallTrap = variant === "recall-trap" || spentPin;
+  const renamed = variant === "renamed";
+  const lamp = renamed ? "glim" : "lantern";
+  const collector = renamed ? "magpie" : "tinker";
   const actors = [
-    ["lantern", "hut"],
+    [lamp, "hut"],
     ["key", spentPin ? "stairs" : "hut"],
     ["stone", recallTrap ? "ledge" : variant === "stairs" ? "stairs" : "mouth"],
     ["slate", recallTrap ? "stairs" : "mouth"],
     ["fork", "seep"],
     ["pin", spentPin ? "ledge" : "mouth"],
-    ["tinker", spentPin ? "ledge" : "mouth"],
+    [collector, spentPin ? "ledge" : "mouth"],
     ["hermit", "hut"],
     ["gate", "stairs"],
   ] as const;
   const template = decodeResource(resources["actors/lantern.json"]!, "actors/lantern.json") as Json;
+  if (renamed) delete resources["actors/lantern.json"];
   manifest.actors = [];
   for (const [name, room] of actors) {
     const id = `cave.${name}`;
@@ -56,15 +63,16 @@ export async function caveFixture(
     id: `cave.${name}`,
     name: name === "stone" ? stone : name === "slate" ? "grey stone" : name,
     description: name,
-    ...(name === "lantern" && { light: true }),
+    ...(name === "glim" && { name: "glow jar", description: "glow jar" }),
+    ...(name === lamp && { light: true }),
     ...((name === "stone" || name === "slate") && { group: "stone" }),
   }));
   const cave = {
     ...(variant === "renewal" && { renewal: "per-visitor" }),
     goal: `Bring the ${stone} home.`,
-    lightId: "cave.lantern",
+    lightId: `cave.${lamp}`,
     items: [
-      { id: "cave.lantern", weight: 1 },
+      { id: `cave.${lamp}`, weight: 1 },
       { id: "cave.key", weight: 1, ...(spentPin && { sound: "ring" }) },
       { id: "cave.stone", weight: 1, ...((!recallTrap || spentPin) && { sound: "hum" }) },
       { id: "cave.slate", weight: 4 },
@@ -76,7 +84,7 @@ export async function caveFixture(
       {
         from: "cave.hut",
         exit: "mouth",
-        keyId: spentPin ? "cave.lantern" : "cave.key",
+        keyId: spentPin ? `cave.${lamp}` : "cave.key",
         refusal: spentPin ? "Bring the lantern." : "Bring the key.",
       },
       {
@@ -102,7 +110,7 @@ export async function caveFixture(
             {
               from: "cave.stairs",
               exit: "seep",
-              toolId: "cave.lantern",
+              toolId: `cave.${lamp}`,
               targetId: "cave.gate",
               refusal: "Lift the lantern to the gate.",
             },
@@ -121,7 +129,7 @@ export async function caveFixture(
     ],
     decisions: {
       tinker: {
-        actorId: "cave.tinker",
+        actorId: `cave.${collector}`,
         fixed: "collect",
         route: spentPin
           ? ["cave.ledge", "cave.seep", "cave.stairs"]

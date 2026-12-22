@@ -1,5 +1,6 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
+import { findSensitiveText } from "../sensitive-text.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import { appOnly, game, kind, message, object, text } from "./schema.js";
@@ -18,6 +19,7 @@ const action = {
       use: { type: "string", enum: ["strike", "pry", "open", "consume"] },
     }),
     object({ kind: kind("light", "extinguish"), target: text }),
+    object({ kind: kind("refill"), target: text, from: text }),
     object({ kind: kind("listen") }),
     object({ kind: kind("touch") }),
     object({ kind: kind("wait") }),
@@ -63,10 +65,24 @@ function unlistedOperand(
   if (action.kind === "talk" || action.kind === "give" || action.kind === "say") return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
-    if (field === "kind" || field === "use" || field === "exit" || field === "text") continue;
+    if (
+      field === "kind" ||
+      field === "use" ||
+      field === "exit" ||
+      field === "from" ||
+      field === "text"
+    )
+      continue;
     if (!things.has(value)) return value;
   }
   return undefined;
+}
+
+/** The private-game door's body for a typed action; an attempt is the referee's. */
+function actBody(action: Record<string, string>) {
+  return action.kind === "attempt"
+    ? { kind: "referee", action: action.text, toolId: action.toolId, targetId: action.targetId }
+    : action;
 }
 
 defineGuestTool({
@@ -96,6 +112,15 @@ defineGuestTool({
             action: Record<string, string>;
           };
 
+          // Text with a sensitive-looking detail goes straight to the door, which screens it before
+          // anything is kept; the look first would record a call for an action it then refuses.
+          if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
+            const response = await call(`/${gameId}/act`, token, {
+              method: "POST",
+              body: JSON.stringify(actBody(action)),
+            });
+            return answer(response, (body) => body);
+          }
           const seen = await call(`/${gameId}/look`, token);
           if (!seen.ok) return answer(seen, (body) => body);
           const look = (await seen.json()) as Record<string, unknown>;
@@ -119,23 +144,15 @@ defineGuestTool({
               ok: false,
               status: 422,
               error: "unknown-id",
-              reason: `${unknown} is not an id the current look lists.`,
+              reason:
+                "That is not something the current look lists. Look again and use one of its ids.",
             });
             fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }
           const response = await call(`/${gameId}/act`, token, {
             method: "POST",
-            body: JSON.stringify(
-              action.kind === "attempt"
-                ? {
-                    kind: "referee",
-                    action: action.text,
-                    toolId: action.toolId,
-                    targetId: action.targetId,
-                  }
-                : action,
-            ),
+            body: JSON.stringify(actBody(action)),
           });
           return answer(response, (body) => body);
         },

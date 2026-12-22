@@ -12,9 +12,16 @@ export interface Exchange {
   readonly trinketId: string;
 }
 
+/** How the cave's sentences read a thing or a room by id, from the pack's names. */
+export interface Reading {
+  readonly thing: (id: string) => string;
+  readonly room: (id: string) => string;
+}
+
 /** The collector sees only loose local objects and remembers previous exchanges. */
 export function* collect(
   decision: Decisions["tinker"],
+  reading: Reading,
   room: string,
   home: string,
   loose: readonly Rules["items"][number][],
@@ -30,7 +37,7 @@ export function* collect(
   if (!pairs.length) return;
   const options = pairs.map(({ itemId, sound, trinketId }, i) => ({
     key: `exchange_${i}`,
-    description: `Take ${itemId} (${sound}) to ${decision.choir} and leave ${trinketId} in ${room}.`,
+    description: `Take ${reading.thing(itemId)} (${sound}) to ${reading.room(decision.choir)} and leave ${reading.thing(trinketId)} in ${reading.room(room)}.`,
   }));
   options.push({ key: "pass", description: "Leave everything in place." });
   const choice: string = yield {
@@ -102,15 +109,18 @@ export type Corner = {
   message: string;
 };
 
+/** `collector` and `choir` are the pack's readings, the collector's capitalized. */
 export function* corner(
   actorId: string,
   place: string,
+  collector: string,
+  choir: string,
 ): Generator<LiveDecisionPoint, Corner, string> {
   const options = [
-    { key: "flee", description: "The tinker slips past you and runs." },
-    { key: "hide", description: "The tinker ducks into a crack until you turn away." },
-    { key: "bargain", description: "The tinker offers a trinket for something that sings." },
-    { key: "bluff", description: "The tinker claims the choir is guarding him." },
+    { key: "flee", description: `${collector} slips past you and runs.` },
+    { key: "hide", description: `${collector} ducks into a crack until you turn away.` },
+    { key: "bargain", description: `${collector} offers a trinket for something that sings.` },
+    { key: "bluff", description: `${collector} claims to be under the protection of ${choir}.` },
   ];
   const response = yield { pointId: "tinker.corner", actorId, options, fallback: "flee" };
   return {

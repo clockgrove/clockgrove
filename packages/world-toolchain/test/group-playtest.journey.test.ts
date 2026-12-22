@@ -260,7 +260,8 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       text,
       status: "refused",
       code: "unavailable",
-      reply: "The referee is unavailable for this action.",
+      reply:
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
       ruled: false,
     })),
   );
@@ -353,7 +354,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       text,
       status: "refused",
       code: "referee-off",
-      reply: "The referee is off for this game.",
+      reply: "That isn't something this world can work out. Try one of the actions look lists.",
       ruled: false,
     })),
   );

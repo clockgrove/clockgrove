@@ -123,13 +123,12 @@ a queued tool completion acts as `system` for the same principal.
   "kind": "oidc",
   "issuer": "https://login.example-game.com",
   "audience": "my-world",
-  "claims": { "ageVerified": "age_verified", "region": "country", "role": "game_role" }
+  "claims": { "ageVerified": "age_verified", "region": "country", "media": "game_media" }
 }
 ```
 
-The facts are `ageVerified` (boolean), `region` and `role` (non-empty strings). A fact is verified
-only when its claim is present with that type. Engine rules read only facts, so a provider change
-changes only the mapping.
+The facts are `ageVerified` (boolean), `region`, `role` (non-empty strings) and `media` ([media
+kinds](../protocols/settings.md)). A fact is verified only when its claim is present with that type. Engine rules read only facts, so a provider change changes only the mapping.
 
 **Safety rules require claims.** `SAFETY_RULES` is a JSON list of rule names. Hosted environments
 declare it as `authentication.safetyRules`; `pnpm dev:world` takes `--safety-rule <name>` per rule.

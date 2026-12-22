@@ -104,9 +104,9 @@ it("brings both Bellwater treasures home without models and replays the journey"
   act("take lantern");
   walk("mouth");
   refused("go stairs", "The stair gate is locked. Bring the key from the hut.");
-  expect(act("listen").message).toBe("The choir sounds louder toward seep.");
+  expect(act("listen").message).toBe("Sounds from the Choir of cups grow louder toward seep.");
   walk("seep");
-  expect(act("listen").message).toBe("The choir sounds louder toward choir.");
+  expect(act("listen").message).toBe("Sounds from the Choir of cups grow louder toward choir.");
   walk("choir");
   expect(game.view().visible).toEqual(["tuning fork", "tide bell"]);
   act("take tuning fork");
@@ -271,7 +271,9 @@ it("plays Bellwater's structured session with guidance, guarded uses, points and
   ok({ kind: "talk", characterId: "bellwater.hermit" });
   take("bellwater.lantern");
   go("mouth");
-  expect(ok({ kind: "listen" }).sounds).toEqual(["The choir sounds louder toward seep."]);
+  expect(ok({ kind: "listen" }).sounds).toEqual([
+    "Sounds from the Choir of cups grow louder toward seep.",
+  ]);
   go("seep", "choir");
   take("bellwater.fork");
   take("bellwater.bell");
@@ -315,11 +317,13 @@ it("plays Bellwater's structured session with guidance, guarded uses, points and
   );
   const talked = live.act(talk, decisions);
   expect(talked.speech?.[0]?.text).toMatch(/^I trust you[.]/u);
-  expect(talked.explanations?.[2]).toBe(
-    "bellwater.tinker (Model choice): Leave everything in place.",
-  );
+  // The tinker passes in the gallery, out of the player's sight.
+  expect(talked.explanations).toEqual(["The hermit trusts you."]);
   const resumed = world.resume(issuer, live.snapshot().journal);
   expect(resumed.explanations!(2)).toEqual(talked.explanations);
+  expect(resumed.explanations!(2, "operator")?.[2]).toBe(
+    "bellwater.tinker (Model choice): Leave everything in place.",
+  );
   expect(resumed.snapshot()).toEqual(live.snapshot());
 });
 

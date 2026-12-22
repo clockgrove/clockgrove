@@ -33,5 +33,10 @@
     "tier": 0,
     "seconds": 0.1,
     "claim": "Spend caps, call records, reported cost and offline replay hold for recorded OpenRouter answers without network"
+  },
+  "test/personal-details-rule.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Every streamed and structured generation reaches the model with the personal details rule after the caller's system text, counted once in its input measure"
   }
 }
