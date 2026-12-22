@@ -109,6 +109,23 @@ it("accepts a speech hint and refuses ambiguous, oversized or factual narrator f
   }
 });
 
+it("accepts a named gazette and refuses blank, oversized or extra gazette fields", async () => {
+  const gazette = { name: "The Beacon Bell", masthead: "All the news the lamp can light." };
+  expect(parseVisitorPolicy({ ...policy, gazette }).gazette).toEqual(gazette);
+  for (const [change, field, code] of [
+    [{ name: " " }, "name", "INVALID_POLICY"],
+    [{ name: "x".repeat(81) }, "name", "INVALID_POLICY"],
+    [{ masthead: "x".repeat(201) }, "masthead", "INVALID_POLICY"],
+    [{ editor: "Ada" }, "editor", "UNKNOWN_FIELD"],
+  ] as const) {
+    const pack = await source({ ...policy, gazette: { ...gazette, ...change } });
+    expect(await validateWorldPack(pack, ports)).toMatchObject({
+      ok: false,
+      error: { code, path: `manifest.policies[0].gazette.${field}` },
+    });
+  }
+});
+
 it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
   expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
   const opening = "x".repeat(512);

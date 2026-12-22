@@ -6,6 +6,7 @@ import "./act.js";
 import "./why.js";
 import "./recap.js";
 import "./hint.js";
+import "./gazette.js";
 import "./shared-join.js";
 import "./shared-look.js";
 import "./shared-go.js";
