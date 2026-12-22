@@ -8007,7 +8007,8 @@ function registerContainmentChecks(
           input.pack.pack.policy,
           command.type,
           payload,
-          input.attribution.effectiveActorId,
+          // A declared process's transfer is re-checked without an attribution.
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
         );
         return refused?.check === `${name}@1` ? refused.path : undefined;
       }),
