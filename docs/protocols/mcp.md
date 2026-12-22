@@ -118,11 +118,12 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?}` accepts one-based `event` (perceived `chain`, selected first) or `topic`
-  (`refusal` by default, latest only, or `score` with causes).
+  (default `refusal`, latest only, or `score` with causes).
 - `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Answers include positions.
-  Goals name required senses/uses (with point conditions), not target ids.
+  Goals name required senses/uses (point conditions), not target ids.
 - `hint {level?}` previews `{hint:{level,text}}` or `{refusal}`. After committed hints, escalate `level`:
-  `nudge` (default), `pointer`, `answer`. Previews ignore assists but respect disabled hints.
+  `nudge` (default), `pointer`, `answer`. Previews ignore assists, respect disabled hints.
+- `gazette {day}`: a finished day's [paper](gazette.md).
 
 `game.perception {gameId,token}` delivers authenticated `{position,cause,perception}` (push-only, one-second checks).
 Null cursors start live. Decimal journal positions resume.
@@ -138,7 +139,7 @@ Errors return `{ok:false,status,error}`. Winning `look`/`act` append `You have w
 
 Add custom connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
-or `null`. Follow the instructed default voice. Add no facts. Quote speech exactly.
+or `null`. Follow instructed default voice. Add no facts. Quote speech exactly.
 Never invent/paraphrase player speech or mock terse input. Only player input supplies fields.
 JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
