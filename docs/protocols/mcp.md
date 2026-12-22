@@ -4,46 +4,51 @@
 
 `RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
 [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
-[guest play](#guest-play) for private games. Clockgrove offers no MCP credentials, OAuth authorization or consent screens.
+[guest play](#guest-play) for private games. No MCP credentials, OAuth authorization or consent screens.
 
 `apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
-and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler` server
-(`world-mcp-server.ts`). Sessions, credentials, subscriptions and actor memory never persist.
+and dispatches to `RuntimeWorker`. Per-request `createMcpHandler` servers (`world-mcp-server.ts`)
+persist no sessions, credentials, subscriptions or actor memory.
 
-Stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
-except Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
-refusing server-to-client requests and GET streaming.
+Stateless versions share tools, grants, envelopes and finite JSON responses except
+`2026-07-28` Events push. Legacy `2025-11-25` excludes `mcp-session-id`, server-to-client requests and GET streaming.
 
 - `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
-- `world_status`, `entity_inspect` provide authorized observation and inspection within tenant/world/timeline/space.
-- `command_receipt` requires `runtime:world-inspect` and respects the causal inspector's privacy ceiling.
+- `world_status`, `entity_inspect` observe and inspect authorized tenant/world/timeline/space scopes.
+- `command_receipt` requires `runtime:world-inspect` under causal inspector privacy limits.
 - `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
 - `world_journal` and `runtime_state` require `runtime:world-inspect` and `operator_evidence`.
-  Journal reads are audited and rate-limited. State applies privacy redaction and RLS.
-- `event_why` explains recorded events, commands or schedules using only public decision evidence.
-- `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or the clock grant for clock controls.
+  Journal enforces audit and rate limits, state redaction and RLS.
+- `event_why` explains events/commands/schedules via public decision evidence.
+- `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
 - `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
 - `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
-Successful single-world reads include owner-only same-origin `debugger` paths under
-`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
+Only successful single-world reads include owner-only same-origin `debugger` paths under
+`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
-- `world_status` uses `?debugger`.
-- `world_journal`, `command_receipt`, `event_why` use `?debugger=journal` plus `&event=<eventId>` for events.
-- `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
-- `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
+- `world_status` `?debugger`.
+- `world_journal`, `command_receipt`, `event_why` `?debugger=journal` plus `&event=<eventId>` for events.
+- `entity_inspect` `?debugger=actors&actor=<objectId>`.
+- `run_search`, `run_receipt`, `model_call_search` `?debugger=runs` plus `&run=<runId>`.
 
-Talk stays session-only. Adapters neither query SQL nor grant access. Exchanges reauthenticate.
+Talk stays session-only. Adapters cannot query SQL or grant access. Exchanges reauthenticate.
 Dispatch rechecks identity, membership, grants and privacy against untrusted scope IDs.
 
 ### Owner events
 
-Authenticated `2026-07-28` clients discover SDK push streams (`io.modelcontextprotocol/events`,
-SEP-3415) via `events/list`. Open `events/stream` with `tenantId`, `worldId`, `timelineId`,
-`spaceId`. Resume the same event, scope and parameters by cursor or start at head. Until disconnect or
-revocation, opening and 15-second checks repeat audited, rate-limited tool reads using
-the original credential (`runtime:world-inspect`, `operator_evidence`).
+Authenticated `2026-07-28` SDK push (`io.modelcontextprotocol/events`, SEP-3415): discover via
+`events/list`. Open `events/stream` at head or resume identical inputs by cursor.
+Opening and 15-second checks repeat audited reads with original credentials
+(`runtime:world-inspect`, `operator_evidence`) until disconnect/refusal.
+
+[Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
+(positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
+and entry scope (`runtime_state`): `tenantId`, `worldId`, `timelineId`, `spaceId`.
+Each check spends principal quota, reading 100 transitions across retained games.
+
+Other streams require scope and enforce tool limits.
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
@@ -60,9 +65,9 @@ the original credential (`runtime:world-inspect`, `operator_evidence`).
   to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
   Reservations substitute for unknown costs.
 
-Both model events read one `model_call_search` page per check, returning only scope, `callId`,
-`traceId` (trace search), nullable `runId` (`run_receipt`) and nullable `commandId`
-(`command_receipt`). Both follow settlement order via `eventAfter` (`head` or previous decimal `deliveryPosition`).
+Model events read one `model_call_search` page/check in settlement order via `eventAfter`
+(`head` or previous decimal `deliveryPosition`). Results contain scope, `callId`, `traceId`
+(trace search), nullable `runId` (`run_receipt`) and nullable `commandId` (`command_receipt`).
 
 ### Command attribution and receipts
 

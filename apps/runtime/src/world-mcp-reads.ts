@@ -10,6 +10,7 @@ import {
 import { decodeCausalChainInput } from "./inspector.js";
 import { decodeJournalInput } from "./journal-inspector.js";
 import { decodeModelCallSearch } from "./model-calls.js";
+import type { GameEventQuery } from "./private-game-events.js";
 
 // Engineering decision for metadata reads: bound serialized arguments at 64 KiB in addition to
 // each application's strict decoder. This is not an MCP protocol limit.
@@ -144,6 +145,15 @@ export async function readWorldMcpTool(
     return { ok: false, status: 400, code: "invalid_tool_input" };
   }
   return dispatchRead(application, path, credential, body);
+}
+
+export function readGameEvents(
+  games: WorldMcpReadApplication,
+  credential: string,
+  query: GameEventQuery,
+) {
+  const params = new URLSearchParams({ events: JSON.stringify(query) });
+  return dispatchRead(games, `/v1/private-games?${params}`, credential);
 }
 
 /** Dispatch only to the bound private game service, which authorizes and audits each page. */
