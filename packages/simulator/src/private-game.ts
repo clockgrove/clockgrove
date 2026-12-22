@@ -1011,8 +1011,14 @@ export function createPrivateGameWorld(
             ? "The game is over: it was won."
             : "Undo or start over to play again.",
         };
-      if (turns.length > SCENARIO_LIMITS.steps)
-        return { code: "turn-limit", reason: "Undo or start over to continue." };
+      // The turns as they stood at the turn being viewed: a refusal's cause is decided at each.
+      if ((viewing === undefined ? turns.length : viewing + 1) > SCENARIO_LIMITS.steps)
+        return {
+          code: "turn-limit",
+          reason: together()
+            ? "The game is over: it reached its turn limit."
+            : "Undo or start over to continue.",
+        };
       return undefined;
     }
     const handles = new WeakMap<

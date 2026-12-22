@@ -364,3 +364,30 @@ function joined(
   if (!result.ok) throw new Error(result.refusal.reason);
   return result.session;
 }
+
+it("decides each earlier turn with the turns that stood then, so the last turn's change is named", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    game: { visitors: { maximum: 2 } },
+  }));
+  const strike = {
+    kind: "use",
+    toolId: hammer,
+    targetId: decodeOpaqueId("beacon.desk", "ObjectId"),
+    use: "strike",
+  } as const;
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = joined(world.join(issuer, ada, { name: "Bo" }));
+  // Both wait beside the hammer until one turn is left, Ada's the last of them.
+  for (let turn = 1; turn < 255; turn++) (turn % 2 ? bo : ada).act({ kind: "listen" });
+  ada.act({ kind: "listen" });
+  expect(ada.standing()).toEqual({ turns: 255, finished: false });
+  // Bo takes it on the game's last turn: Ada is told the game is over and what Bo did.
+  bo.act({ kind: "pickup", objectId: hammer });
+  expect(ada.standing()).toEqual({ turns: 256, finished: true });
+  const refusal = ada.act(strike).refusal;
+  expect(refusal?.code).toBe("turn-limit");
+  expect(refusal?.reason).toBe(
+    "The game is over: it reached its turn limit. Since you last looked, Bo took the Hammer.",
+  );
+});
