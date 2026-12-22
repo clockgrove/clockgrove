@@ -8,7 +8,7 @@ import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
 
 const usage =
-  "Usage: clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]";
+  "Usage: clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS] [--spend-cap DOLLARS]";
 const privateTools = ["start_game", "look", "act"];
 const sharedTools = [
   "shared_join",
@@ -30,6 +30,17 @@ function positive(value) {
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
+/**
+ * Microdollars in a dollar amount, as world dev reads its --spend-cap; undefined unless positive.
+ * @param {string} value
+ */
+function microdollars(value) {
+  if (!/^(?:[0-9]+|[0-9]*\.[0-9]{1,6})$/u.test(value)) return undefined;
+  const [whole = "", fraction = ""] = value.split(".");
+  const amount = Number(`${whole || "0"}${fraction.padEnd(6, "0")}`);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : undefined;
+}
+
 /** @param {string[]} args */
 function options(args) {
   try {
@@ -44,10 +55,14 @@ function options(args) {
         steps: { type: "string" },
         runs: { type: "string" },
         "time-limit": { type: "string" },
+        "spend-cap": { type: "string" },
       },
     });
     const { app, pack, goals, players, steps = "40", "time-limit": timeLimit = "600" } = values;
+    const spendCap = values["spend-cap"];
+    const capMicrousd = spendCap === undefined ? undefined : microdollars(spendCap);
     if (
+      (spendCap === undefined || capMicrousd !== undefined) &&
       values.runs === undefined &&
       app === "claude-code" &&
       pack &&
@@ -65,6 +80,7 @@ function options(args) {
         shared: values.shared === true,
         steps: Number(steps),
         timeLimit: Number(timeLimit),
+        spendCap: spendCap === undefined ? undefined : { dollars: spendCap, capMicrousd },
       };
     }
     return undefined;
@@ -238,8 +254,33 @@ export function oddActions(calls) {
     ].find((value) => typeof value === "string");
     tried.push({ call: index + 1, text, status: "accepted", code: null, reply: reply ?? null });
   });
-  return tried;
+  // As goalProgress counts them: the world ruled unless the action is still pending or its
+  // referee was unavailable, out of budget or off.
+  return tried.map((entry) => ({
+    ...entry,
+    ruled:
+      entry.status !== "pending" &&
+      !refereeFailures.codes.includes(entry.code ?? "") &&
+      !refereeFailures.reasons.includes(entry.reply ?? ""),
+  }));
 }
+
+const refereeFailures = {
+  codes: [
+    "unavailable",
+    "referee-off",
+    "referee-budget",
+    "referee-unavailable",
+    "spend-cap-reached",
+    "budget_exceeded",
+  ],
+  reasons: [
+    "The referee is unavailable for this action.",
+    "The referee could not decide this action.",
+    "The referee has no budget left for this action.",
+    "The referee is off for this game.",
+  ],
+};
 
 /**
  * @param {any} session
@@ -281,7 +322,8 @@ function partWords(part) {
           : part.part === "stay"
             ? `stay ${part.stayed}/${part.turns} turns`
             : `odd actions ${part.tried}/${part.actions}`;
-  return `${name}${part.met ? ` (call ${part.call})` : " (not met)"}`;
+  const unruled = part.part === "odd" && part.unruled ? `, ${part.unruled} not ruled` : "";
+  return `${name}${part.met ? ` (call ${part.call})` : " (not met)"}${unruled}`;
 }
 
 /** @param {number} n @param {string} noun */
@@ -291,11 +333,23 @@ function plural(n, noun) {
 
 /** @param {string[]} args */
 export async function groupPlaytest(args) {
+  // The key goes to the world alone: no player or hook this process starts inherits it.
+  const key = process.env.VERCEL_AI_GATEWAY_API_KEY?.trim();
+  delete process.env.VERCEL_AI_GATEWAY_API_KEY;
   const config = options(args);
   if (!config) {
     console.error(usage);
     return 2;
   }
+  if (key && !config.spendCap) {
+    console.error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
+    return 2;
+  }
+  if (!key && config.spendCap) {
+    console.error("--spend-cap needs VERCEL_AI_GATEWAY_API_KEY for the referee");
+    return 2;
+  }
+  const { spendCap } = config;
   let policy;
   try {
     policy = await readVisitorPolicy(config.pack);
@@ -333,7 +387,13 @@ export async function groupPlaytest(args) {
     }
     let world;
     try {
-      world = await startWorld(config.pack, interrupt.signal);
+      world = await startWorld(
+        config.pack,
+        interrupt.signal,
+        key && spendCap
+          ? { args: ["--spend-cap", spendCap.dollars], env: { VERCEL_AI_GATEWAY_API_KEY: key } }
+          : undefined,
+      );
     } catch (error) {
       console.error(
         error instanceof WorldStartError && !interrupt.signal.aborted
@@ -346,6 +406,8 @@ export async function groupPlaytest(args) {
     const directory = join("playtests", setId);
     const mode = config.shared ? "shared" : "private";
     let sessions;
+    /** @type {{capMicrousd:number, spentMicrousd:number|null, refusedCalls:number|null, code:string|null}|null} */
+    let referee = null;
     try {
       await mkdir(directory, { recursive: true });
       sessions = await Promise.all(
@@ -367,7 +429,7 @@ export async function groupPlaytest(args) {
             session = await playClaude({
               url: world.ready.mcpUrl,
               signal: AbortSignal.any([interrupt.signal, timeout]),
-              secrets: world.secrets,
+              secrets: key ? [...world.secrets, key] : world.secrets,
               tools: config.shared ? sharedTools : privateTools,
               prompt: promptFor(goal, parts, config.shared, odd),
               maxTurns: config.steps,
@@ -401,6 +463,8 @@ export async function groupPlaytest(args) {
           };
         }),
       );
+      if (spendCap)
+        referee = await refereeSpend(world.ready, spendCap.capMicrousd, interrupt.signal);
     } finally {
       await world.close();
     }
@@ -467,6 +531,12 @@ export async function groupPlaytest(args) {
           .filter((other) => other.player !== player.player && other.personaId)
           .map((other) => seen(other, calls)),
       })),
+      oddActionsNotRuled: players.reduce(
+        (sum, player) =>
+          sum + player.parts.reduce((n, part) => n + (part.part === "odd" ? part.unruled : 0), 0),
+        0,
+      ),
+      referee,
       violations: checkPerception({ vocabulary, players }),
     };
     const reportPath = join(directory, "report.json");
@@ -495,6 +565,16 @@ export async function groupPlaytest(args) {
         );
       }
     }
+    if (report.players.some((player) => player.parts.some((part) => part.part === "odd")))
+      lines.push(`Odd actions not ruled on: ${report.oddActionsNotRuled}`);
+    if (referee) {
+      const cap = `$${(referee.capMicrousd / 1_000_000).toFixed(6)} cap`;
+      lines.push(
+        referee.spentMicrousd === null
+          ? `Referee: unknown spend of ${cap}`
+          : `Referee: $${(referee.spentMicrousd / 1_000_000).toFixed(6)} spent of ${cap}, ${plural(referee.refusedCalls ?? 0, "refused call")}`,
+      );
+    }
     for (const v of report.violations) {
       lines.push(
         `Violation: player ${v.player} run ${v.runId} call ${v.call} (${v.tool}) named ${v.id}${v.name === null ? "" : ` ${JSON.stringify(v.name)}`} in ${v.field}`,
@@ -509,6 +589,38 @@ export async function groupPlaytest(args) {
     return 1;
   } finally {
     for (const signal of signals) process.off(signal, stop);
+  }
+}
+
+/**
+ * What the world's referee spent, by the provider's own figures; nulls when the world did not say.
+ * @param {{origin:string, owner:{credential:string}}} ready
+ * @param {number} capMicrousd
+ * @param {AbortSignal} interrupt
+ */
+async function refereeSpend(ready, capMicrousd, interrupt) {
+  const unknown = { capMicrousd, spentMicrousd: null, refusedCalls: null, code: null };
+  try {
+    const response = await fetch(new URL("/v1/runtime/spend", ready.origin), {
+      headers: { authorization: `Bearer ${ready.owner.credential}` },
+      redirect: "error",
+      // Decision: 30 s, the spend host answers from memory.
+      signal: AbortSignal.any([interrupt, AbortSignal.timeout(30_000)]),
+    });
+    if (!response.ok) return unknown;
+    const body = await response.json();
+    const count = (/** @type {unknown} */ value) =>
+      Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
+        ? /** @type {number} */ (value)
+        : null;
+    return {
+      capMicrousd,
+      spentMicrousd: count(body?.spentMicrousd),
+      refusedCalls: count(body?.refusedCalls),
+      code: typeof body?.code === "string" ? body.code : null,
+    };
+  } catch {
+    return unknown;
   }
 }
 
