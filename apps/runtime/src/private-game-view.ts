@@ -48,13 +48,21 @@ export function playerScore({ score, maximumScore, rank }: GameAnswer) {
   return { score, maximumScore, rank };
 }
 
-type Named = { id: string; name: string; proper?: true; article?: string; description: string };
+type Named = {
+  id: string;
+  name: string;
+  proper?: true;
+  article?: string;
+  description: string;
+  lit?: boolean;
+};
 
-const named = <T extends Named>(entry: T): Named & Pick<T, "id"> => ({
+const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> => ({
   id: entry.id,
   name: entry.name,
   ...nameReading(entry),
   description: entry.description,
+  ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
 });
 
 export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {

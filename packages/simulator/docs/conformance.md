@@ -98,7 +98,7 @@ long run, copies its `summary.eventBlocks` ([Scenarios](scenarios.md)) with `sum
 names the first differing event or block by index, in `golden-match` and in `qualify:wave1:long-runs`.
 
 `parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
-run with, so it needs no kernel run of its own:
+run with, needing no kernel run:
 
 - `events`: `<count>:<sha256>` of the run's kernel events in order, each without the record's `call`,
   `reducer`, `ruleFiringId` and `attribution.authorityDecisionId`;
@@ -113,6 +113,7 @@ run with, so it needs no kernel run of its own:
 | `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
 | `mirror-room` | `clockgrove.mirror-room@1.0.0` |
 | `playground` | `clockgrove.playground@1.1.0` |
+| `tallowmere` | `clockgrove.tallowmere@1.0.0` |
 
 ### Personality-free controls
 

@@ -1,4 +1,5 @@
 import { ContractDecodeError, decodeNarrator, type Narrator } from "@clockgrove/contracts";
+import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
 import { type PrivateGameRules, parseGame, uses } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
@@ -134,6 +135,7 @@ export interface VisitorPolicy {
   readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
+  readonly commons?: CommonsPolicy;
   readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
@@ -376,6 +378,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "opening",
       "sharedGuests",
       "mobility",
+      "commons",
       "eventPhrasing",
       "standingSounds",
       "stateConditions",
@@ -581,6 +584,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       : {}),
     ...(Object.hasOwn(policy, "mobility")
       ? { mobility: parseVisitorMobility(policy.mobility, `${path}.mobility`, spaceIds, entityIds) }
+      : {}),
+    ...(Object.hasOwn(policy, "commons")
+      ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces, entrySpaceId) }
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   });

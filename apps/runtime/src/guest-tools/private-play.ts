@@ -3,12 +3,17 @@ import { type Fields, message } from "./schema.js";
 
 export function guestActions(body: Record<string, unknown>) {
   const view = body.answer as Parameters<typeof firstMoves>[0];
-  return [...(body.actions as unknown[]), ...firstMoves(view).suggestions];
+  return [...(body.actions as unknown[]), ...firstMoves(view, lookThings(body)).suggestions];
+}
+
+/** The things a look body lists, the ids its actions may name. */
+export function lookThings(body: Record<string, unknown>) {
+  return Array.isArray(body.things) ? (body.things as { id: string; description: string }[]) : [];
 }
 
 /** How a private-game tool answers: the picked result, or the game's refusal as the tool's error. */
 export function privateAnswers(fail: (text: string) => void) {
-  async function answer(response: Response, pick: (body: Fields) => Fields) {
+  async function answer(response: Response, pick: (body: Fields) => Fields | Promise<Fields>) {
     const raw = await response.text();
     let body: unknown = raw;
     try {

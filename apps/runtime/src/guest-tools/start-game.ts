@@ -1,5 +1,6 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { firstMoves } from "../first-moves.js";
+import { lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import { message, object } from "./schema.js";
 
@@ -15,13 +16,22 @@ defineGuestTool({
         annotations: { readOnlyHint: false },
       },
       async () =>
-        answer(await call("", undefined, { method: "POST", body: "{}" }), (body) => ({
-          gameId: message(body.answer)?.gameId,
-          narrator: message(body.answer)?.narrator ?? null,
-          token: body.token,
-          ...(body.opening !== undefined && { opening: body.opening }),
-          answer: body.answer,
-          ...firstMoves(body.answer as Parameters<typeof firstMoves>[0]),
-        })),
+        answer(await call("", undefined, { method: "POST", body: "{}" }), async (body) => {
+          const gameId = message(body.answer)?.gameId;
+          // Examine suggests only a thing look lists, the ids act answers it for.
+          const seen =
+            typeof gameId === "string" && typeof body.token === "string"
+              ? await call(`/${gameId}/look`, body.token)
+              : undefined;
+          const look = seen?.ok ? message(await seen.json()) : undefined;
+          return {
+            gameId,
+            narrator: message(body.answer)?.narrator ?? null,
+            token: body.token,
+            ...(body.opening !== undefined && { opening: body.opening }),
+            answer: body.answer,
+            ...firstMoves(body.answer as Parameters<typeof firstMoves>[0], lookThings(look ?? {})),
+          };
+        }),
     ),
 });

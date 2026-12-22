@@ -7,6 +7,7 @@ export type {
   CapabilityGrant,
 } from "./capabilities.js";
 export { checkCapabilityCommand } from "./capabilities.js";
+export { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 export type {
   EcologyEnvelopeBounds,
   EcologyEnvelopeEvaluation,

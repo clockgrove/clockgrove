@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { CommonsPolicy, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { Possession, VisitorMobility } from "./mobility.js";
 import type { StandingSound } from "./standing-sounds.js";
 import {
@@ -31,6 +31,7 @@ export interface VisitorMap {
   }[];
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
+  readonly commons?: CommonsPolicy;
   readonly entrySpaceId: string;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {

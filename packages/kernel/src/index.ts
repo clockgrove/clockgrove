@@ -22,6 +22,7 @@ export {
 export * from "./cognition/policy-counterfactual.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
+export * from "./commons.js";
 export * from "./deterministic-id.js";
 export * from "./execute/executor.js";
 export * from "./execute/refusal.js";

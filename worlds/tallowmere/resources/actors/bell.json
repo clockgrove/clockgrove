@@ -1,0 +1,1 @@
+{"archetype":{"id":"tallowmere.bell-kind","version":1},"capabilities":[{"id":"tallowmere.bell-voice","version":1}],"id":"tallowmere.bell","overrides":[],"placement":{"coordinates":[{"$bigint":"300"},{"$bigint":"100"}],"space":{"id":"tallowmere.square","version":1}},"traits":[]}
