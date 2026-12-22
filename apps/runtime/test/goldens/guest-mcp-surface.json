@@ -253,7 +253,6 @@
                       "kind": {
                         "type": "string",
                         "enum": [
-                          "take",
                           "pickup",
                           "drop",
                           "deposit",
@@ -334,7 +333,6 @@
                         "type": "string",
                         "enum": [
                           "light",
-                          "put-out",
                           "extinguish"
                         ]
                       },
@@ -571,7 +569,6 @@
                       "kind": {
                         "type": "string",
                         "enum": [
-                          "take",
                           "pickup",
                           "drop",
                           "deposit",
@@ -652,7 +649,6 @@
                         "type": "string",
                         "enum": [
                           "light",
-                          "put-out",
                           "extinguish"
                         ]
                       },
@@ -1659,7 +1655,6 @@
                       "kind": {
                         "type": "string",
                         "enum": [
-                          "take",
                           "pickup",
                           "drop",
                           "deposit",
@@ -1740,7 +1735,6 @@
                         "type": "string",
                         "enum": [
                           "light",
-                          "put-out",
                           "extinguish"
                         ]
                       },
@@ -1977,7 +1971,6 @@
                       "kind": {
                         "type": "string",
                         "enum": [
-                          "take",
                           "pickup",
                           "drop",
                           "deposit",
@@ -2058,7 +2051,6 @@
                         "type": "string",
                         "enum": [
                           "light",
-                          "put-out",
                           "extinguish"
                         ]
                       },

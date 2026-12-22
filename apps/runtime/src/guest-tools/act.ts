@@ -1,6 +1,6 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
-import { guestActions } from "./private-play.js";
+import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import { appOnly, game, kind, message, object, text } from "./schema.js";
 
@@ -9,7 +9,7 @@ const action = {
     object({ kind: kind("status", "inventory"), characterId: text }),
     object({ kind: kind("examine"), objectId: text }),
     object({ kind: kind("move"), exit: text }),
-    object({ kind: kind("take", "pickup", "drop", "deposit", "recall"), objectId: text }),
+    object({ kind: kind("pickup", "drop", "deposit", "recall"), objectId: text }),
     object({ kind: kind("put"), objectId: text, containerId: text }),
     object({
       kind: kind("use"),
@@ -17,7 +17,7 @@ const action = {
       targetId: text,
       use: { type: "string", enum: ["strike", "pry", "open", "consume"] },
     }),
-    object({ kind: kind("light", "put-out", "extinguish"), target: text }),
+    object({ kind: kind("light", "extinguish"), target: text }),
     object({ kind: kind("listen") }),
     object({ kind: kind("touch") }),
     object({ kind: kind("wait") }),
@@ -108,7 +108,7 @@ defineGuestTool({
             action.kind === "status" || action.kind === "inventory" || action.kind === "examine";
           if (read) {
             const view = look.answer as Parameters<typeof observation>[0];
-            const detail = observation(view, action);
+            const detail = observation(view, action, lookThings(look));
             if (detail !== undefined) return success(look, { ...view, observation: detail });
           }
           const unknown = read
