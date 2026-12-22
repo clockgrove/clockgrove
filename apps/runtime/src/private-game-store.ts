@@ -34,7 +34,8 @@ function status({ outcome, turn }: GameAnswer) {
 export interface RecordState {
   assists: boolean;
   journal: GameEvent[];
-  endings: { position: number; status: "won" | "ended" }[];
+  /** Absent until a subscription can cross a terminal journal position. */
+  endings?: { position: number; status: "won" | "ended" }[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
 }
@@ -284,7 +285,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       const lifetime = (guest ? 14 : 365) * DAY_MS;
       const state = JSON.stringify({
         journal,
-        endings: [],
         refusal: null,
         refusals: [],
         assists: false,
@@ -334,7 +334,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       const { journal, endings }: RecordState = JSON.parse(row.state);
       // Undo and restart restore play under the same id. A listener can see only
       // the first ending after its cursor and the journal up to that point.
-      const end = after === null ? undefined : endings.find(({ position }) => position > after);
+      const end = after === null ? undefined : endings?.find(({ position }) => position > after);
       return {
         status: end?.status ?? String(row.status),
         journal: end ? journal.slice(0, end.position) : journal,
@@ -374,9 +374,9 @@ export function openGameStore(db: GameSql, now: () => number) {
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
           const outcome = status(answer);
-          const { endings } = state;
+          let { endings } = state;
           if (player.status === "playing" && outcome !== "playing")
-            endings.push({ position: journal.length, status: outcome });
+            (endings ??= []).push({ position: journal.length, status: outcome });
           const updated = JSON.stringify({ journal, endings, refusal, refusals, assists });
           if (change(updated, answer.turn, outcome, id, owner, prior).length !== 1)
             return Response.json(
