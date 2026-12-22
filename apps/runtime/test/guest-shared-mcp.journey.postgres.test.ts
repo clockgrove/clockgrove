@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
+import { EVENTS_POLL_METHOD, EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -684,9 +684,18 @@ async function checkSharedPlay(open: World) {
   const { tenantId, worldId, timelineId } = scope;
   const signed = eventClient("signed");
   const credential = world.owner.credential;
+  let pollResponse: unknown;
   await signed.client.connect(
     new StreamableHTTPClientTransport(new URL(world.mcpUrl), {
       authProvider: { token: async () => credential },
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        const response = await fetch(request);
+        if (request.headers.get("mcp-method") === EVENTS_POLL_METHOD) {
+          pollResponse = await response.clone().json();
+        }
+        return response;
+      },
     }),
   );
   try {
@@ -727,6 +736,7 @@ async function checkSharedPlay(open: World) {
       signed.listen("visitor.speech", scope, "poll"),
       signed.listen("visitor.speech", scope, "push"),
     ]);
+    expect(pollResponse).toMatchObject({ result: { nextPollMs: 1000 } });
     await call("shared_say", { token: b.token, text: "Welcome." });
     const greeting = { kind: "say", speakerId: b.personaId, text: "Welcome." };
     await Promise.all([memberPoll(greeting), memberStream(greeting)]);

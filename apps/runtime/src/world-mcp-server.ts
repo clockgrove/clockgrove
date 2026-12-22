@@ -369,10 +369,8 @@ export async function answerStatelessMcp(
       return refusal(400, "invalid_request_body");
 
     const eventName = (input as { params?: { name?: unknown } }).params?.name;
-    const guestVisitor =
-      info.name === "clockgrove-world-guest" &&
-      typeof eventName === "string" &&
-      eventName.startsWith("visitor.");
+    const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
+    const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
     const eventMethods = info.events
       ? [
           EVENTS_LIST_METHOD,
@@ -396,11 +394,7 @@ export async function answerStatelessMcp(
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
-    const streamName = stream || input.method === EVENTS_POLL_METHOD ? eventName : undefined;
-    const ownerStream =
-      streamName === "world.journal" ||
-      streamName === "model.failed" ||
-      streamName === "spend.crossed";
+    const ownerStream = (stream || input.method === EVENTS_POLL_METHOD) && !visitorEvent;
     const events =
       eventMethods.some((method) => input.method === method) || input.method === "server/discover"
         ? info.events

@@ -41,9 +41,8 @@ Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
 Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415) support
 `events/list`, `events/stream` (push) and `events/poll`. Start at head or resume identical inputs
-with the returned cursor. Each poll and stream check repeats audited authorization
-(`runtime:world-inspect`, `operator_evidence`). Streams check every 15 seconds, polls recommend
-the same interval.
+with the cursor. Polls and stream checks repeat audited authorization
+(`runtime:world-inspect`, `operator_evidence`). Stream checks and recommended polls use 15-second intervals.
 
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
@@ -188,11 +187,11 @@ Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer 
 - `visitor.place` — `{placeId}`. Look for changed conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
 
-Private events require player credentials. Inspection alone fails.
+Private events require player credentials.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
 within [budgets](#input-and-principal-limits) until game/visitor end without refreshing inactivity.
-Start now or resume independently of `perceived`. Shared cursors are signed.
-128-position shared scene windows expire older events. Snapshots can coalesce. Look after gaps.
+Start live or resume independently of `perceived`. Signed shared cursors cover 128 scene positions.
+Snapshots can coalesce. Look after gaps.
 
 Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
 (five-second timeout, no redirects/retries). Renew via `events/subscribe` within
