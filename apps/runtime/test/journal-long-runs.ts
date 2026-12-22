@@ -19,6 +19,7 @@ export const SCENARIOS = [
   ["fixture/routines", "family-rain"],
   ["routine-household", "routine-day"],
   ["routine-household", "routine-week"],
+  ["tallowmere", "tallowmere-hub"],
   ["fixture/reference", "birth-and-parentage"],
   ["fixture/reference", "boundary-walk"],
   ["fixture/reference", "cedar-growth"],
