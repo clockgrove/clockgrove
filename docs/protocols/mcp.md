@@ -38,17 +38,16 @@ Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
 ### Owner events
 
-Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415) support
-`events/list`, `events/stream` (push), `events/poll`. Start live or resume identical inputs
-with the returned cursor. Polls, stream checks, subscriptions, renewals and deliveries repeat audited reads
-(`runtime:world-inspect`, `operator_evidence`). Streams/webhooks check every 15 seconds,
-also recommended for polling.
+Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415)
+support `events/list`, `events/stream` (push), `events/poll`. Start live or resume
+with identical inputs and cursor. Polls, stream checks, subscriptions, renewals and
+deliveries repeat audited reads (`runtime:world-inspect`, `operator_evidence`).
+Streams/webhooks check every 15s (recommended polling interval).
 
-Webhooks require `MCP_OPERATOR_DO` and `MCP_EVENT_WEBHOOK_URL` pointing exactly to the
-approved public HTTPS SDK receiver. No credentials/query/fragment, redirects or retries.
-The SDK verifies destinations, signs POSTs and renews via `events/subscribe` before
-`refreshBefore` (≤1 hour). Cancel via `events/unsubscribe` with the same credential.
-Per-credential objects retain timers, leases and secrets in memory only.
+Webhooks require `MCP_OPERATOR_DO` and `MCP_EVENT_WEBHOOK_URL` (exact approved public HTTPS SDK receiver). No credentials/query/fragment, redirects or retries.
+The SDK verifies destinations and signs POSTs. Renew via `events/subscribe` before
+`refreshBefore` (≤1h). Cancel via `events/unsubscribe` (same credential).
+Per-credential objects keep timers/leases/secrets memory-only.
 Resubscribe after expiry, restart or credential rotation.
 
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
@@ -56,26 +55,25 @@ Resubscribe after expiry, restart or credential rotation.
 and entry scope `{tenantId,worldId,timelineId,spaceId}` (`runtime_state`).
 Checks spend principal quota scanning 100 retained-game transitions.
 
-Other events enforce scope and tool limits.
+Other events enforce scope/tool limits.
 
-- `world.journal` scans 100 consecutive `world_journal` positions per check for exact
-  `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `world.journal` scans 100 consecutive `world_journal` positions/check for exact
+  `kind`, returning only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
 - `runtime.intervention` tracks `runtime_state`’s 20 oldest unresolved reactions
-  with `public_scene` visibility. After opening, new/returning interventions and changed actions,
+  (`public_scene`). After opening, new/returning interventions or changed actions,
   attempts, overdue deadlines or dead-letter times emit scope, `messageId`, `action`.
   Failed publications suggest `repair-publication`, dead-lettered deliveries
-  `replay-message`, pending/leased publications ≥5 minutes past due/lease expiry
-  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`, which
-  requires `runtime:world-operate`.
-- `model.failed` reports failures and refusals once per invocation, including failed
-  attempts recovered by fallback.
-- `spend.crossed` reports the first call bringing visible spend since subscription
-  to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
+  `replay-message`, pending/leased publications ≥5min past due/lease expiry
+  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`
+  (requires `runtime:world-operate`).
+- `model.failed` reports failures/refusals once per invocation, even when fallback succeeds.
+- `spend.crossed` reports the first call bringing visible post-subscription spend
+  to ≥`capMicrousd` (positive safe integer) × `fraction` (`0<fraction≤1`).
   Reservations substitute for unknown costs.
 
 Model events read one `model_call_search` page/check in settlement order via `eventAfter`
-(`head` or previous decimal `deliveryPosition`). Results contain scope, `callId`, `traceId`
-(trace search), nullable `runId` (`run_receipt`) and nullable `commandId` (`command_receipt`).
+(`head` or previous decimal `deliveryPosition`). Payloads include scope, `callId`, `traceId`
+(trace search), nullable `runId` (`run_receipt`), nullable `commandId` (`command_receipt`).
 
 ### Command attribution and receipts
 

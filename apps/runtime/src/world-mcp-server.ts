@@ -420,7 +420,6 @@ export async function answerStatelessMcp(
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
-    const ownerStream = (stream || input.method === EVENTS_POLL_METHOD) && !visitorEvent;
     const events =
       eventMethods.some((method) => input.method === method) || input.method === "server/discover"
         ? info.events
@@ -433,7 +432,7 @@ export async function answerStatelessMcp(
           {
             instructions: info.instructions,
             ...(events && {
-              extensions: [events(ownerStream)],
+              extensions: [events(visitorEvent)],
             }),
           },
         );
