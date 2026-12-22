@@ -14,7 +14,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { installToolchain } from "./installed-runtime.js";
 
 const setId = "3c9e2f4a-6b1d-4e8a-9f27-5d0c8b7a1e63";
-const [A, B, C] = ["openai/gpt-5.5", "google/gemini-3-pro", "xai/grok-5"];
+const [A, B, C] = ["openai/gpt-5.5", "google/gemini-3-pro", "xai/grok-5"] as const;
 const ALL = "consistent,responsive,reachable,encounters,interesting";
 const uncalibrated = (id: string) =>
   `Refused: ${id} has no seeded-set report for rubric v1. Run clockgrove world playtest judge --seeded --judge ${id} first.`;
