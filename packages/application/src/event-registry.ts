@@ -16,6 +16,8 @@ export const VISITOR_SENSE = "visitor.sense";
 export const VISITOR_HEARING = "visitor.hearing";
 export const VISITOR_REFEREE = "visitor.referee";
 export const VISITOR_USE = "visitor.use";
+export const VISITOR_PLAY = "visitor.play";
+export const VISITOR_MEDIA = "visitor.media";
 export const VISITOR_MOBILITY = "visitor.mobility";
 export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_SPEECH = "VisitorSpeech";
@@ -59,6 +61,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     VISITOR_MOBILITY,
     VISITOR_REFEREE,
     VISITOR_USE,
+    VISITOR_MEDIA,
     VISITOR_SPEECH,
     VISITOR_TRANSITION,
     ...WORLD_KERNEL_EVENT_TYPES,

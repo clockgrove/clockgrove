@@ -5,7 +5,7 @@ import {
   decodePerceptionRecorded,
   RELATIONSHIP_TYPES,
 } from "@clockgrove/contracts";
-import type { WorldEvent, WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
@@ -14,6 +14,7 @@ import {
   cognitionTime,
   episodeEvidence,
   learningOn,
+  mediaModality,
   type PerceivedCognition,
   type PerceptionSourceEvent,
   perceiveVisitorUse,
@@ -38,6 +39,7 @@ import {
 import { decodeCanonicalNode } from "./canonical-node.js";
 import {
   VISITOR_COMMONS,
+  VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
@@ -45,7 +47,7 @@ import {
 } from "./event-registry.js";
 import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
-import { plainValue } from "./partition-state.js";
+import { PartitionStateIntegrityError, plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
   placeScoredEpisodes,
@@ -54,7 +56,11 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { replayCommons } from "./visitor-command.js";
+import {
+  decodeVisitorMedia,
+  replayCommons,
+  type VisitorMediaPayload,
+} from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
@@ -615,7 +621,14 @@ type PhysicalSource =
       readonly eventId: string;
       readonly commandId: string;
     }
-  | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string };
+  | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string }
+  | {
+      readonly media: VisitorMediaPayload;
+      readonly eventId: string;
+      readonly commandId: string;
+      /** The recorded event's time: live perception was evaluated there. */
+      readonly simulationTime: bigint;
+    };
 
 export function physicalSources(
   page: readonly {
@@ -624,6 +637,7 @@ export function physicalSources(
     readonly type: string;
     readonly privacyClass?: string;
     readonly payload?: unknown;
+    readonly simulationTime?: bigint | string;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
@@ -643,7 +657,16 @@ export function physicalSources(
         eventId: event.eventId,
         commandId: event.commandId,
       });
-    else if (KERNEL_EVENT_TYPES.has(event.type))
+    else if (event.type === VISITOR_MEDIA) {
+      if (event.simulationTime === undefined)
+        throw new PartitionStateIntegrityError("malformed-document");
+      sources.push({
+        media: decodeVisitorMedia(event),
+        eventId: event.eventId,
+        commandId: event.commandId,
+        simulationTime: BigInt(event.simulationTime),
+      });
+    } else if (KERNEL_EVENT_TYPES.has(event.type))
       sources.push({
         eventId: event.eventId,
         commandId: event.commandId,
@@ -697,6 +720,32 @@ export function perceivePage(
             eventId: source.eventId,
             targetId: use.targetId,
             spaceId: use.spaceId,
+          },
+          policy,
+          options,
+        ),
+      );
+      last = source;
+    } else if ("media" in source) {
+      flush();
+      const { objectId, spaceId, kind } = source.media;
+      // Perceive at the recorded event's time, as live did, without advancing physical state.
+      if (source.simulationTime < state.simulationTime)
+        throw new PartitionStateIntegrityError("revision-mismatch");
+      const at = createWorldState({
+        ...state,
+        simulationTime: source.simulationTime as WorldState["simulationTime"],
+      });
+      perceptions.push(
+        ...perceiveVisitorUse(
+          at,
+          {
+            commandId: source.commandId,
+            eventId: source.eventId,
+            targetId: objectId,
+            spaceId,
+            type: VISITOR_MEDIA,
+            modality: mediaModality(kind),
           },
           policy,
           options,

@@ -1195,6 +1195,11 @@
     "claim": "The Wave 5 MCP qualifier records a successful read and completed research without certifying local egress.",
     "reason": "A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL."
   },
+  "test/found-media.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2.3,
+    "claim": "A found recording that needs light refuses in the dark and out of reach, then plays without changing the world, and both visitors in its room perceive its transcript and asset id while a visitor in another room does not"
+  },
   "test/guest-perceptions-window.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.5,

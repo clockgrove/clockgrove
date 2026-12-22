@@ -80,7 +80,8 @@ BEGIN
       v_visitor_decision IS NULL OR v_outcome <> 'rejected' OR v_denial NOT IN ('entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
       'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
       'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
-      'missing-physics','unusable','already-opened','too-dark','not-light','state-condition')
+      'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
+      'not-media','unplayable','no-player')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;

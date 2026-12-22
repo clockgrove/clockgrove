@@ -45,10 +45,12 @@ import {
   cognitionTime,
   createDeterministicIdSource,
   decideCommons,
+  decideVisitorMedia,
   decideVisitorUse,
   emptyVisitorSenses,
   executeWorldKernel,
   learningOn,
+  mediaModality,
   PERCEPTION_POLICY_TYPE,
   perceiveVisitorUse,
   perceptionIdOf,
@@ -81,7 +83,9 @@ import {
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
   VISITOR_COMMONS,
+  VISITOR_MEDIA,
   VISITOR_MOBILITY,
+  VISITOR_PLAY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_SPEECH,
@@ -730,7 +734,10 @@ async function runWorldCommand(
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
       : undefined;
   const perception =
-    (visit === undefined || command.type === VISITOR_USE || command.type === VISITOR_REFEREE) &&
+    (visit === undefined ||
+      command.type === VISITOR_USE ||
+      command.type === VISITOR_REFEREE ||
+      command.type === VISITOR_PLAY) &&
     behavior !== undefined &&
     ports.perception !== undefined
       ? await ports.perception.policyFor(worldScope)
@@ -1042,6 +1049,7 @@ function appendControl(
     | typeof VISITOR_TRANSITION
     | typeof VISITOR_REFEREE
     | typeof VISITOR_USE
+    | typeof VISITOR_MEDIA
     | typeof VISITOR_SPEECH
     | typeof VISITOR_COMMONS,
   payload: object | null,
@@ -1382,7 +1390,8 @@ function runKernel(
         command.type === VISITOR_COMMONS ||
         command.type === VISITOR_MOBILITY ||
         command.type === VISITOR_USE ||
-        command.type === VISITOR_REFEREE
+        command.type === VISITOR_REFEREE ||
+        command.type === VISITOR_PLAY
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1437,6 +1446,54 @@ function runKernel(
     const { spaceId } = result;
     const principalId = request.authorization.principalId;
     const personaId = authorityDecision.inputs.personaId!;
+    if (result.play) {
+      const played = decideVisitorMedia(
+        policy,
+        { state, possessions: holdings?.possessions ?? [] },
+        { personaId, spaceId, senses },
+        result.play.target,
+      );
+      if (!played.ok) return visitorRefusal(played);
+      const { objectId, kind, text, assetId } = played.media;
+      const append = appendControl(
+        request,
+        locked,
+        VISITOR_MEDIA,
+        { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+        undefined,
+        spaceId,
+        state.simulationTime,
+      );
+      if (!perception) return append;
+      try {
+        return {
+          ...append,
+          perceptions: {
+            ...perception,
+            perceptions: perceiveVisitorUse(
+              state,
+              {
+                eventId: append.events[0]!.eventId,
+                commandId: command.commandId,
+                targetId: objectId,
+                spaceId,
+                type: VISITOR_MEDIA,
+                modality: mediaModality(kind),
+              },
+              perception.policy,
+              { seekingFood: perception.relationships?.relationships === true },
+            ),
+            end: {
+              commandId: command.commandId,
+              simulationTime: cognitionTime(state.simulationTime),
+            },
+          },
+        };
+      } catch {
+        // Leave drafts absent for recovery, as for kernel commands.
+        return { ...append, perceptions: perception };
+      }
+    }
     const worldMembershipId = authorityDecision.inputs.worldMembershipId!;
     const current = { state, possessions: holdings?.possessions ?? [] };
     const listenerAnchors = locked.visitorListeners ?? [];

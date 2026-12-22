@@ -29,6 +29,11 @@
     "seconds": 0,
     "claim": "Round-trips a stored partition document and keeps the simulator's state hash"
   },
+  "test/found-media.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A character learns found media only by perceiving its recorded play, live and rebuilt alike with no model call"
+  },
   "test/referee.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,

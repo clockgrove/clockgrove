@@ -2,13 +2,19 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection } from "../../src/index.js";
-import { type Json, sha256Hex } from "./lamp-hall.js";
+import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { buildVisitorWorldSource } from "./visitor-world.js";
 
 export async function lighthouseSource(
   edit: (policy: ReturnType<typeof parseVisitorPolicy>) => unknown,
 ) {
-  const source = await buildVisitorWorldSource();
+  return editVisitorPolicy(await buildVisitorWorldSource(), edit);
+}
+
+export async function editVisitorPolicy(
+  source: FixtureSource,
+  edit: (policy: ReturnType<typeof parseVisitorPolicy>) => unknown,
+) {
   const { manifest, resources } = source;
   const policyPath = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(resources[policyPath]!, policyPath));
