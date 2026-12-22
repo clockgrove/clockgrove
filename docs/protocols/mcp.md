@@ -154,17 +154,17 @@ Otherwise "This world does not let guests join its shared space."
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
 - `shared_go {exit}` moves.
-- `shared_say {text}` (aloud).
 - `shared_attempt {text}` (referee, verbatim input).
-- `shared_emote {text}` (attributed).
+- `shared_say`/`shared_emote {text}` (aloud/attributed).
 - `shared_whisper {personId,text}` (confirms listener name).
 - `shared_wait {placeId?}` waits.
+- `shared_commons {kind,...}` [builds/makes/votes](../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-`shared_go`–`shared_wait` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)

@@ -142,6 +142,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
       ],
       things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+      ...(Array.isArray(seen.made) && {
+        made: list(seen.made).map(({ id, name, description }) => ({ id, name, description })),
+      }),
+      ...(Array.isArray(seen.proposals) && {
+        proposals: list(seen.proposals).map(({ id, settingId, optionId, yes, no }) => ({
+          id,
+          settingId,
+          optionId,
+          yes,
+          no,
+        })),
+      }),
       people,
       actions: [
         ...[...enterable].map((exit) => ({ kind: "go", exit })),

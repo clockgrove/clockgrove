@@ -14,6 +14,8 @@ import {
   ENGINE_FACT_NAMES,
   type EngineFacts,
   type ExternalIdentityId,
+  MEDIA_KINDS,
+  type MediaKind,
 } from "@clockgrove/contracts";
 import {
   base64url,
@@ -471,11 +473,22 @@ function engineFacts(
   const ageVerified = read("ageVerified");
   const role = read("role");
   const region = read("region");
+  const media = read("media");
   return Object.freeze({
     ...(typeof role === "string" && role !== "" ? { role } : {}),
     ...(typeof ageVerified === "boolean" ? { ageVerified } : {}),
     ...(typeof region === "string" && region !== "" ? { region } : {}),
+    ...(isMediaKinds(media) ? { media: Object.freeze([...media]) } : {}),
   });
+}
+
+/** A media claim is distinct media kinds; anything else grants nothing. */
+function isMediaKinds(value: unknown): value is readonly MediaKind[] {
+  return (
+    Array.isArray(value) &&
+    new Set(value).size === value.length &&
+    value.every((kind) => (MEDIA_KINDS as readonly unknown[]).includes(kind))
+  );
 }
 
 /**

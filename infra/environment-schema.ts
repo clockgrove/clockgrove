@@ -109,7 +109,12 @@ const manifestShape = z.strictObject({
           audience: safe,
           /** Engine fact → the claim's name in this issuer's tokens. */
           claims: z
-            .strictObject({ role: safe.optional(), ageVerified: safe.optional(), region: safe.optional() })
+            .strictObject({
+              role: safe.optional(),
+              ageVerified: safe.optional(),
+              region: safe.optional(),
+              media: safe.optional(),
+            })
             .optional(),
           /** `service` when the issuer mints a game backend's own credential; a person's by default. */
           callerKind: z.enum(["person", "service"]).optional(),
