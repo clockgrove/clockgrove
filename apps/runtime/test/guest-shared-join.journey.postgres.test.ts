@@ -7,7 +7,9 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
   const start = await guestWorlds(onTestFinished);
   const open = await start("open", true);
   const { call } = open;
-  expect(open.instructions).toContain("For either start_game or shared_join, relay the guidance.");
+  expect(open.instructions).toContain(
+    "For start_game, join_game or shared_join, relay the guidance.",
+  );
   expect(open.instructions).toContain("shared_attempt");
   expect(open.instructions).toContain("shared_emote");
   expect(open.instructions).toContain(
