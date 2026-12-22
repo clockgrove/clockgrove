@@ -222,18 +222,24 @@ their runs and recorded games with unknown costs.
 `clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
 runs N players (positive integer) at the same time against one disposable world; `--goals`
 selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
-`{"goal": text, "reach"?: {"place": space id} | {"won": true}}`; player k gets goal
+`{"goal": text, "reach": {"place": space id} | {"won": true}}`, every `reach` required and every
+place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
 ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
 (the pack must set `sharedGuests: true`). Player 1 is also told to try odd actions the
 world does not model. `--steps` (default 40) is Claude Code's `--max-turns`; `--time-limit`
 (default 600) bounds each session in seconds. Usage errors and an invalid goals file exit 2.
+A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
+reads each world answer and ends the session with `{"continue": false}` at the call that
+reaches the goal, so a player changes nothing in the world after it; the session's result
+event still carries its tokens and cost.
 
-Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id,
-or a `won` outcome), `stopped` (ended without reaching, or the goal has no `reach`),
-`step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the `failure`
-reasons of agent playtests. `reached` is true, false or null without `reach`.
+Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id or
+its private handle `visitor-place-<index in the policy's spaces>`, a `look` with the place's
+name, as a private move's answer gives it, or a `won` outcome), `stopped` (ended without
+reaching), `step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the
+`failure` reasons of agent playtests. `reached` is true or false.
 
 The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>.jsonl`, every
 stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
@@ -243,7 +249,9 @@ only the top-level JSON files of its directory, so it skips these. The report re
 `shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
-whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it.
+whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
+said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
+speech kind.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
 T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
@@ -251,14 +259,18 @@ Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 
 failed player, no violation and no interruption; otherwise 1.
 
 The perception check is deterministic and uses no model. Its vocabulary is the visitor
-policy's entities and spaces, every `{id, name}` in a `people` array of any answer and every
-`personaId`. Perceivable on a call: every string `id` in that answer, strings under `to` or
-`placeId`, the player's own `personaId`, the actor (first token) of each `perceived` line and,
-by name, the destination an exit's description names ("It leads to <name>.").
-It scans strings under `description`, `text`, `reason` or `observation`, each `perceived` line
+policy's entities and spaces (the policy is the manifest policy whose resource has type
+`clockgrove.visitor-policy`, at any path), every `{id, name}` in a `people` array of any answer
+(a private look's own "you" entry gives no name) and each player's own ids: its `personaId` and
+every string under `guestId` or `personaId` in its answers. Perceivable on a call: every string
+`id` in that answer, strings under `to` or `placeId`, the player's own ids, the actor (first
+token) of each `perceived` line and, by name, the destination an exit's description names
+("It leads to <name>."). It scans strings under `description`, `text`, `reason`,
+`observation`, `opening`, `message` or `summary`, each `perceived` line
 without its actor, and a plain-string answer as field `(text)`; speech ("X said: …",
 whispered, emoted) is scanned only before its first colon. An entry is named by its id as a
-whole token or its name as whole words, case-insensitively; a name shared by several entries
+whole token (a dot that ends a sentence ends the id; `beacon.master.kind` does not name
+`beacon.master`) or its name as whole words, case-insensitively; a name shared by several entries
 counts when any is perceivable. Each unperceivable named entry is reported once per call as
 `{player, runId, call, tool, id, name, field}` with the first field naming it.
 

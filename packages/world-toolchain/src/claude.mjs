@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,7 +14,9 @@ const defaultPrompt =
 
 /**
  * @param {{url:string, signal:AbortSignal, secrets:string[], tools?:string[], prompt?:string,
- *   maxTurns?:number}} options tools are MCP tool names without the server prefix
+ *   maxTurns?:number, stopHook?:string}} options tools are MCP tool names without the server
+ *   prefix; stopHook is the source of a Node script Claude Code runs after each world call, whose
+ *   `{"continue": false}` ends the session (its result event still carries tokens and cost)
  */
 export async function playClaude({
   url,
@@ -23,11 +25,23 @@ export async function playClaude({
   tools: names = ["start_game", "look", "act"],
   prompt = defaultPrompt,
   maxTurns,
+  stopHook,
 }) {
   const tools = names.map((name) => `${prefix}${name}`);
   const home = await mkdtemp(join(tmpdir(), "clockgrove-claude-"));
   const { PATH, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY } = process.env;
   try {
+    /** @type {Record<string, unknown>} */
+    const settings = { disableAllHooks: true, disableClaudeAiConnectors: true };
+    if (stopHook !== undefined) {
+      const script = join(home, "stop-hook.mjs");
+      await writeFile(script, stopHook, { mode: 0o600 });
+      const command = `${quote(process.execPath)} ${quote(script)}`;
+      Object.assign(settings, {
+        disableAllHooks: false,
+        hooks: { PostToolUse: [{ matcher: `${prefix}.*`, hooks: [{ type: "command", command }] }] },
+      });
+    }
     const child = spawn(
       "claude",
       [
@@ -40,7 +54,7 @@ export async function playClaude({
         "",
         "--disable-slash-commands",
         "--settings",
-        JSON.stringify({ disableAllHooks: true, disableClaudeAiConnectors: true }),
+        JSON.stringify(settings),
         "--strict-mcp-config",
         "--mcp-config",
         JSON.stringify({ mcpServers: { world: { type: "http", url } } }),
@@ -195,6 +209,11 @@ export async function playClaude({
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+/** @param {string} text a POSIX shell word */
+function quote(text) {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /** @param {number} value */

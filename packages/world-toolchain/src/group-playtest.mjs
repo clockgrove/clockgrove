@@ -3,7 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { playClaude } from "./claude.mjs";
-import { checkPerception, packVocabulary } from "./perception-check.mjs";
+import { reachedIn, stopHookSource } from "./goal-reach.mjs";
+import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
 
 const usage =
@@ -22,7 +23,7 @@ const sharedTools = [
   "shared_open",
 ];
 
-/** @typedef {{goal:string, reach:{place:string}|{won:true}|null}} Goal */
+/** @typedef {{goal:string, reach:import("./goal-reach.mjs").Reach}} Goal */
 
 /** @param {string} value */
 function positive(value) {
@@ -73,10 +74,13 @@ function options(args) {
 }
 
 /**
+ * Reads the goals file. Each goal needs a criterion the harness can evaluate: a place in the
+ * pack's visitor policy, or a win.
  * @param {string} file
+ * @param {any} policy the pack's visitor policy
  * @returns {Promise<Goal[]|undefined>}
  */
-async function readGoals(file) {
+async function readGoals(file, policy) {
   let list;
   try {
     list = JSON.parse(await readFile(file, "utf8"));
@@ -84,6 +88,7 @@ async function readGoals(file) {
     return undefined;
   }
   if (!Array.isArray(list) || list.length === 0) return undefined;
+  const spaces = Array.isArray(policy?.spaces) ? policy.spaces : [];
   /** @type {Goal[]} */
   const goals = [];
   for (const item of list) {
@@ -91,12 +96,22 @@ async function readGoals(file) {
     if (typeof item.goal !== "string" || !item.goal.trim()) return undefined;
     const { reach } = item;
     const keys = reach && typeof reach === "object" ? Object.keys(reach) : [];
-    if (reach === undefined) goals.push({ goal: item.goal, reach: null });
-    else if (keys.length === 1 && typeof reach.place === "string" && reach.place)
-      goals.push({ goal: item.goal, reach: { place: reach.place } });
-    else if (keys.length === 1 && reach.won === true)
+    if (keys.length === 1 && reach.won === true) {
       goals.push({ goal: item.goal, reach: { won: true } });
-    else return undefined;
+      continue;
+    }
+    const index = spaces.findIndex((/** @type {any} */ space) => space?.id === reach?.place);
+    if (keys.length !== 1 || typeof reach.place !== "string" || index < 0) return undefined;
+    const { name } = spaces[index];
+    goals.push({
+      goal: item.goal,
+      reach: {
+        place: reach.place,
+        // A private game shows a place by its position in the pack, never its id.
+        ids: [reach.place, `visitor-place-${index}`],
+        name: typeof name === "string" ? name : null,
+      },
+    });
   }
   return goals;
 }
@@ -135,24 +150,15 @@ function walk(value, visit) {
 
 /**
  * @param {Goal["reach"]} reach
- * @param {{answer:any}[]} calls
+ * @param {{answer:unknown}[]} calls
  */
 function reachedGoal(reach, calls) {
-  if (!reach) return null;
-  if ("won" in reach)
-    return calls.some(({ answer }) => (answer?.answer ?? answer)?.outcome === "won");
-  let found = false;
-  for (const { answer } of calls) {
-    walk(answer, (key, value) => {
-      if (key === "place" && /** @type {any} */ (value)?.id === reach.place) found = true;
-    });
-  }
-  return found;
+  return calls.some(({ answer }) => reachedIn(reach, answer));
 }
 
 /**
  * @param {any} session
- * @param {boolean|null} reached
+ * @param {boolean} reached
  * @param {{interrupted:boolean, timedOut:boolean}} ending
  * @returns {{outcome:string, failure:any}}
  */
@@ -190,10 +196,17 @@ export async function groupPlaytest(args) {
     console.error(usage);
     return 2;
   }
-  const goals = await readGoals(config.goals);
+  let policy;
+  try {
+    policy = await readVisitorPolicy(config.pack);
+  } catch {
+    console.error("Could not read the pack manifest or its visitor policy.");
+    return 1;
+  }
+  const goals = await readGoals(config.goals, policy);
   if (!goals) {
     console.error(
-      'The goals file must be a JSON array of {"goal": text, "reach"?: {"place": space id} or {"won": true}}.',
+      'The goals file must be a JSON array of {"goal": text, "reach": {"place": id of a space in the visitor policy} or {"won": true}}.',
     );
     return 2;
   }
@@ -213,7 +226,7 @@ export async function groupPlaytest(args) {
         await readFile(join(config.pack, "manifest.json"), "utf8"),
       );
       pack = { id, version };
-      vocabulary = await packVocabulary(config.pack);
+      vocabulary = packVocabulary(policy);
     } catch {
       console.error("Could not read the pack manifest or its visitor policy.");
       return 1;
@@ -253,6 +266,9 @@ export async function groupPlaytest(args) {
               tools: config.shared ? sharedTools : privateTools,
               prompt: promptFor(goal, config.shared, odd),
               maxTurns: config.steps,
+              // The session ends at the call that reaches the goal, so the player changes
+              // nothing in the world after it.
+              stopHook: stopHookSource(reach),
             });
           } catch {
             session = null;
@@ -308,7 +324,7 @@ export async function groupPlaytest(args) {
         player: entry.player,
         runId: entry.runId,
         goal: entry.goal,
-        reach: entry.reach,
+        reach: "won" in entry.reach ? entry.reach : { place: entry.reach.place },
         odd: entry.odd,
         personaId: joined ? joined.answer.personaId : null,
         outcome: verdict.outcome,
@@ -402,13 +418,22 @@ function seen(other, calls) {
       if (key === "perceived" && Array.isArray(value))
         for (const line of value)
           if (typeof line === "string" && line.includes(personaId)) perceived.push(line);
-      // The world quotes what others said apart from its descriptions, under its speaker.
+      // The world quotes what others said apart from its descriptions, under its speaker, with
+      // its kind: said aloud, whispered or emoted.
       if (key === "speech" && Array.isArray(value))
         for (const said of value)
           if (said?.speaker?.id === personaId && typeof said.text === "string")
-            perceived.push(`${personaId} said: ${said.text}`);
+            perceived.push(`${personaId} ${spokenVerb(said.kind)}: ${said.text}`);
     });
     if (listed) seenInCalls.push(index + 1);
   });
   return { player: other.player, personaId, seenInCalls, perceived };
+}
+
+/** @param {unknown} kind the world's speech kind */
+function spokenVerb(kind) {
+  if (kind === "say") return "said";
+  if (kind === "whisper") return "whispered";
+  if (kind === "emote") return "emoted";
+  return typeof kind === "string" && kind ? kind : "said";
 }

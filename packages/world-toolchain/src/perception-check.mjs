@@ -1,18 +1,22 @@
 /*
  * Deterministic check that players were only told about what they could perceive. No model.
  *
- * Vocabulary: the pack's visitor policy entities and spaces ({id, name}), every {id, name}
- * object in any `people` array of any player's answers, and every player's personaId.
+ * Vocabulary: the pack's visitor policy entities and spaces ({id, name}; the policy is the one
+ * whose resource has the visitor policy type), every {id, name} object in any `people` array of
+ * any player's answers (a private look's own "you" entry gives no name), and every player's own
+ * ids: its personaId and every string under a `guestId` or `personaId` key in its answers.
  * Perceivable on a call: the id of every object with a string `id` anywhere in that answer,
- * every string under a `to` or `placeId` key, the player's own personaId, the actor (first
+ * every string under a `to` or `placeId` key, the player's own ids, the actor (first
  * whitespace-delimited token) of each `perceived` string in that answer, and the destination an
  * exit's description names ("It leads to <name>.", as a private look gives it) by name.
- * Narrative scanned: strings under `description`, `text`, `reason` or `observation` keys and
+ * Narrative scanned: strings under `description`, `text`, `reason`, `observation`, `opening`,
+ * `message` or `summary` keys and
  * each string of a `perceived` array, anywhere in the answer (an answer that is a plain string
  * is scanned whole, field "(text)"). In a `perceived` string the actor token is skipped. Speech
  * ("You said: …", "X said: …", "X whispered…: …", "X emoted: …") is scanned only before its
  * first colon, since the words after it are a player's, not the world's.
- * An entry is named when its id occurs as a whole token (not bounded by [\w.-]) or its name as
+ * An entry is named when its id occurs as a whole token (not bounded by [\w.-], except that a
+ * dot followed by no [\w-], as at a sentence's end, ends it) or its name as
  * whole words, case-insensitively. A name shared by several entries counts as perceived when
  * any of them is perceivable. Each (call, id) is reported once, with the first field naming it.
  */
@@ -22,23 +26,44 @@ import { join } from "node:path";
 /** @typedef {{id:string, name?:string}} Entry */
 /** @typedef {{player:number, runId:string, call:number, tool:string, id:string, name:string|null, field:string}} Violation */
 
-const narrativeKeys = new Set(["description", "text", "reason", "observation"]);
+// VISITOR_POLICY_TYPE in packages/world-pack-sdk/src/visitor-policy.ts.
+const visitorPolicyType = "clockgrove.visitor-policy";
+const narrativeKeys = new Set([
+  "description",
+  "text",
+  "reason",
+  "observation",
+  "opening",
+  "message",
+  "summary",
+]);
+// Keys under which an answer names the player itself.
+const selfKeys = new Set(["guestId", "personaId"]);
 const speech =
   /^(You said|You whispered to [^:]*|You emoted|\S+ said|\S+ whispered[^:]*|\S+ emoted):/u;
 
 /**
- * Lists the {id, name} of every entity and space in the pack's visitor policy.
+ * Reads the pack's visitor policy: the manifest policy whose resource has the visitor policy
+ * type, as the pack validator identifies it, whatever its path. Undefined when there is none.
  * @param {string} packDir
- * @returns {Promise<Entry[]>}
+ * @returns {Promise<any>}
  */
-export async function packVocabulary(packDir) {
+export async function readVisitorPolicy(packDir) {
   const manifest = JSON.parse(await readFile(join(packDir, "manifest.json"), "utf8"));
-  const policy = (Array.isArray(manifest?.policies) ? manifest.policies : []).find(
-    (/** @type {any} */ entry) =>
-      typeof entry?.path === "string" && entry.path.endsWith("visitors.json"),
-  );
-  if (!policy) return [];
-  const visitors = JSON.parse(await readFile(join(packDir, "resources", policy.path), "utf8"));
+  for (const entry of Array.isArray(manifest?.policies) ? manifest.policies : []) {
+    if (typeof entry?.path !== "string") continue;
+    const policy = JSON.parse(await readFile(join(packDir, "resources", entry.path), "utf8"));
+    if (policy?.type === visitorPolicyType) return policy;
+  }
+  return undefined;
+}
+
+/**
+ * Lists the {id, name} of every entity and space in a visitor policy.
+ * @param {any} visitors
+ * @returns {Entry[]}
+ */
+export function packVocabulary(visitors) {
   /** @type {Entry[]} */
   const entries = [];
   for (const entry of [visitors?.entities ?? [], visitors?.spaces ?? []].flat()) {
@@ -62,28 +87,36 @@ export function checkPerception({ vocabulary, players }) {
     else if (!names.has(id)) names.set(id, undefined);
   };
   for (const { id, name } of vocabulary) add(id, name);
-  for (const { personaId, calls } of players) {
-    if (personaId) add(personaId, undefined);
+  /** @type {Map<number, Set<string>>} the ids each player's answers give the player itself */
+  const selves = new Map();
+  for (const { player, personaId, calls } of players) {
+    const self = new Set(personaId ? [personaId] : []);
     for (const { answer } of calls) {
       walk(answer, "", (key, value) => {
+        if (selfKeys.has(key) && typeof value === "string" && value) self.add(value);
         if (key === "people" && Array.isArray(value))
           for (const person of value)
-            if (typeof person?.id === "string") add(person.id, person.name);
+            if (typeof person?.id === "string")
+              // A private look lists the guest itself as "you": that is no name of the world's.
+              add(person.id, person.name === "you" ? undefined : person.name);
       });
     }
+    for (const id of self) add(id, undefined);
+    selves.set(player, self);
   }
   const entries = [...names].map(([id, name]) => ({
     id,
     name: name ?? null,
-    idPattern: new RegExp(`(?<![\\w.-])${literal(id)}(?![\\w.-])`, "iu"),
+    // A dot ends the id when no id character follows it: "You see beacon.master." names it.
+    idPattern: new RegExp(`(?<![\\w.-])${literal(id)}(?![\\w-]|\\.[\\w-])`, "iu"),
     namePattern: name ? new RegExp(`(?<!\\w)${literal(name)}(?!\\w)`, "iu") : null,
   }));
   /** @type {Violation[]} */
   const violations = [];
-  for (const { player, runId, personaId, calls } of players) {
+  for (const { player, runId, calls } of players) {
     calls.forEach(({ name: tool, answer }, index) => {
       const { perceivable, narrative, destinations } = read(answer);
-      if (personaId) perceivable.add(personaId);
+      for (const id of selves.get(player) ?? []) perceivable.add(id);
       const perceivedNames = new Set([
         ...entries.filter((e) => e.name && perceivable.has(e.id)).map((e) => e.name?.toLowerCase()),
         ...destinations,
