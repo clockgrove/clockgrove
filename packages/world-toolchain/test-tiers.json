@@ -43,5 +43,15 @@
     "tier": 0,
     "seconds": 25,
     "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner, re-runs a recorded decision under two variants through the installed SDK with typed budget and grant refusals, ships the byte-identical fixture pack as examples/fixture whose world dev run streams the beacon hall, and shuts down cleanly"
+  },
+  "test/playtest-golden.journey.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "Installed playtest saves a won cave run as a token-free golden, replays it over local MCP and names the step a pack with a removed exit fails at; a golden keeps only the winning game's actions without the agent's words, refers to the player and same-named things so a replay finds them, and a replay fails on an unreadable golden"
+  },
+  "test/playtest-live-golden.journey.test.ts": {
+    "tier": 0,
+    "seconds": 17,
+    "claim": "Installed replay skips an AI-ruled golden unless live and reports per ruled step how many scripted repeats matched"
   }
 }

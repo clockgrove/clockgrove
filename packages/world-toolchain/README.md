@@ -65,6 +65,9 @@ and tokens offline. Use `--set ID` with a saved [setId](https://github.com/clock
 to select one invocation.
 Run `npx clockgrove world playtest compare <before> <after>` with two set IDs or
 folders to see which measures improved, got worse or stayed within noise.
+Run `npx clockgrove world playtest save --pack pack --record playtests/<runId>.json` to keep
+a win as a [playtest golden](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#playtest-goldens),
+then `npx clockgrove world playtest replay --pack pack` to replay every golden without a model key.
 
 To watch several players at once, give a goals file and a player count, for example
 `npx clockgrove world playtest --pack pack --app claude-code --goals goals.json --players 6 --shared`.

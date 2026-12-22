@@ -11,13 +11,23 @@ import {
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
 import type { localSpend } from "./spend.js";
 
-export type RefereeScript = Readonly<Record<string, RefereeRuling>>;
+export type RefereeScript = Readonly<Record<string, RefereeRuling | readonly RefereeRuling[]>>;
 
-/** Play only recorded decisions. The simulator still checks each choice against the current menu. */
+/**
+ * Play only recorded decisions. The simulator still checks each choice against the current menu.
+ * A list answers successive requests for its text in order and then repeats its last entry.
+ */
 export function scriptedReferee(script: RefereeScript) {
   const rulings = new Map(Object.entries(script));
-  return async ({ action }: RefereeMenu): Promise<RefereeRuling> =>
-    rulings.get(action) ?? { refused: "referee-unavailable" };
+  const asked = new Map<string, number>();
+  return async ({ action }: RefereeMenu): Promise<RefereeRuling> => {
+    const entry = rulings.get(action);
+    if (!Array.isArray(entry))
+      return (entry as RefereeRuling | undefined) ?? { refused: "referee-unavailable" };
+    const index = asked.get(action) ?? 0;
+    asked.set(action, index + 1);
+    return entry[Math.min(index, entry.length - 1)] ?? { refused: "referee-unavailable" };
+  };
 }
 
 export function refereeDecisions(
