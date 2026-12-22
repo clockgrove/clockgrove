@@ -279,7 +279,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   ];
   const [first, second] = [3, 6].sort(
     (a, b) => players[a - 1].toolCalls - players[b - 1].toolCalls,
-  );
+  ) as [number, number];
   expect(players[first - 1]).toMatchObject({ outcome: "reached", reached: true, toolCalls: 3 });
   expect(players[first - 1].parts).toEqual(talked(3, 3));
   expect(players[second - 1]).toMatchObject({ outcome: "reached", reached: true, toolCalls: 4 });
