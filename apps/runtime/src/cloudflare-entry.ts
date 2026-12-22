@@ -378,14 +378,22 @@ export function physicalCommandRoute(
 /** The personal-details door: the moderation judge's policy, through the world's model gateway. */
 function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
   const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
-  // The accounting row is written beside the call, so a slow insert never holds a player's text.
+  // The accounting row is written beside the call, so a slow insert never holds a player's text;
+  // the Worker keeps the write past the response, and a write that fails after its retry is logged.
   const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
-    write.catch(() => undefined);
+    waitUntil(
+      write.catch(() => {
+        console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
+      }),
+    );
   });
   return {
     policy,
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
+    retain: waitUntil,
+    // A branch timeline's live provider bindings are withheld, as the actor owner's are.
+    judges: (scope) => !scope.timelineId.startsWith("branch:") && !!worldModelGateway(env).key,
     decider: (scope, context) =>
       policy === undefined
         ? undefined

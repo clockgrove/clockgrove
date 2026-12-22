@@ -1051,6 +1051,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -1076,6 +1081,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -1105,6 +1115,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -2616,6 +2631,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -2641,6 +2661,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -2670,6 +2695,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [

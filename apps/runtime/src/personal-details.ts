@@ -40,16 +40,24 @@ export interface PersonalDetailsSpace {
   readonly open: boolean;
 }
 
-/** The personal-details door (issue 1889); absent, or with no policy or decider, nothing is judged. */
+/** The personal-details door (issue 1889); absent, nothing is judged. */
 export interface PersonalDetailsPort {
   /** Read as the caller. */
   world(scope: RuntimeScope, context: TrustedContext): Promise<PersonalDetailsSpace>;
+  /**
+   * Whether text in this timeline is judged: false with models off, that is without the world
+   * gateway's key or on a branch timeline, whose live provider bindings are withheld.
+   */
+  judges(scope: RuntimeScope): boolean;
+  /** The judge for this caller; undefined when models are on but no judge is configured. */
   decider(scope: RuntimeScope, context: TrustedContext): ShadowDecider | undefined;
   readonly policy: PersonalDetailsPolicy | undefined;
   /** The world lets the confirmable kinds through (`PERSONAL_DETAILS=opt-out`). */
   readonly optOut: boolean;
   /** Signs confirmation and correction tickets. */
   readonly secret: string;
+  /** Keeps background work alive after the response (the Worker's `waitUntil`). */
+  readonly retain?: (work: Promise<unknown>) => void;
 }
 
 const CONFIRM_REASON =
@@ -86,27 +94,35 @@ interface Door {
   readonly ticket: string | null;
 }
 
-/** The decider for this request, or undefined when nothing is judged (no door, models off). */
-function judge(door: Door) {
-  const { port } = door;
-  if (port?.policy === undefined || !door.texts.some((text) => text.trim() !== "")) return;
+/** Whether this request's text is judged at all: a bound door, models on, some text. */
+export function personalDetailsJudged(
+  port: PersonalDetailsPort | undefined,
+  scope: RuntimeScope,
+  texts: readonly string[],
+): port is PersonalDetailsPort {
+  return port !== undefined && texts.some((text) => text.trim() !== "") && port.judges(scope);
+}
+
+/** The judge and its policy, or undefined when models are on but no judge can be reached. */
+function bound(port: PersonalDetailsPort, door: Pick<Door, "scope" | "context">) {
+  if (port.policy === undefined) return undefined;
   const decider = port.decider(door.scope, door.context);
   return decider === undefined ? undefined : { port, policy: port.policy, decider };
 }
 
 async function judged(
-  door: Door,
-  bound: NonNullable<ReturnType<typeof judge>>,
+  door: Pick<Door, "scope" | "context">,
+  judge: NonNullable<ReturnType<typeof bound>>,
   message: string,
 ): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const judgement = async () => {
-    const world = await bound.port.world(door.scope, door.context);
+    const world = await judge.port.world(door.scope, door.context);
     const answer = await judgePersonalDetails({
       text: message,
       world: { names: world.names, places: world.places },
-      policy: bound.policy,
-      decider: bound.decider,
+      policy: judge.policy,
+      decider: judge.decider,
       callId: `personal-details:${crypto.randomUUID()}`,
     });
     return { ...answer, open: world.open };
@@ -124,13 +140,19 @@ async function judged(
   }
 }
 
+const UNAVAILABLE: PersonalDetailsAnswer = {
+  status: 503,
+  body: { error: "personal-details-unavailable", reason: UNAVAILABLE_REASON },
+};
+
 /**
  * The door for text others will hear: undefined lets it go ahead, otherwise the refusal, the
- * confirmation request or the unavailable answer. No answer echoes the text or the detail.
+ * confirmation request or the unavailable answer. No answer echoes the text or the detail. With
+ * models on, a judge that is not configured, fails or is late holds the text.
  */
 export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAnswer | undefined> {
-  const bound = judge(door);
-  if (bound === undefined) return undefined;
+  const { port } = door;
+  if (!personalDetailsJudged(port, door.scope, door.texts)) return undefined;
   const message = door.texts.join("\n");
   const subject = {
     tenantId: door.scope.tenantId,
@@ -138,36 +160,38 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
     principalId: door.context.principalId,
     text: await sha256(message),
   };
-  const ticket = await readTicket(bound.port.secret, door.ticket, subject);
-  if (ticket?.action === "correct") {
+  const ticket = await readTicket(port.secret, door.ticket, subject);
+  if (ticket?.action === "confirm") return undefined;
+  // A correction reverses the kinds it names; any other hit in the same text still counts.
+  const corrected = ticket?.action === "correct" ? ticket.kinds : [];
+  if (ticket?.action === "correct")
     console.info(
       JSON.stringify({
         event: "personal-details-corrected",
         tenantId: subject.tenantId,
         worldId: subject.worldId,
         principalId: subject.principalId,
-        kinds: ticket.kinds,
+        kinds: corrected,
       }),
     );
-    return undefined;
-  }
-  if (ticket?.action === "confirm") return undefined;
-  const judgement = await judged(door, bound, message);
+  const judge = bound(port, door);
+  if (judge === undefined) return UNAVAILABLE;
+  const judgement = await judged(door, judge, message);
   const verdict = personalDetailsVerdict({
     status: judgement?.status ?? "unjudged",
-    kinds: judgement?.kinds ?? [],
+    kinds: (judgement?.kinds ?? []).filter((kind) => !corrected.includes(kind)),
     space: judgement?.open === true ? "open" : "invited",
-    optOut: bound.port.optOut,
+    optOut: port.optOut,
     confirmed: false,
   });
   if (verdict.outcome === "allow") return undefined;
-  if (verdict.outcome === "unjudged")
-    return {
-      status: 503,
-      body: { error: "personal-details-unavailable", reason: UNAVAILABLE_REASON },
-    };
+  if (verdict.outcome === "unjudged") return UNAVAILABLE;
   const { kinds } = verdict;
-  const correction = await signTicket(bound.port.secret, { ...subject, action: "correct", kinds });
+  const correction = await signTicket(port.secret, {
+    ...subject,
+    action: "correct",
+    kinds: [...corrected, ...kinds],
+  });
   if (verdict.outcome === "confirm")
     return {
       status: 422,
@@ -176,7 +200,7 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
         outcome: "confirm",
         kinds,
         reason: CONFIRM_REASON,
-        confirmation: await signTicket(bound.port.secret, { ...subject, action: "confirm", kinds }),
+        confirmation: await signTicket(port.secret, { ...subject, action: "confirm", kinds }),
         correction,
       },
     };
@@ -195,13 +219,15 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
 
 /**
  * Text only its sender sees is judged in the background and never held: a hit logs one
- * contentless line. Every fault is swallowed.
+ * contentless line. The work is kept alive past the response; every fault is swallowed.
  */
 export function personalDetailsSeen(door: Omit<Door, "ticket">): void {
-  const bound = judge({ ...door, ticket: null });
-  if (bound === undefined) return;
-  void (async () => {
-    const judgement = await judged({ ...door, ticket: null }, bound, door.texts.join("\n"));
+  const { port } = door;
+  if (!personalDetailsJudged(port, door.scope, door.texts)) return;
+  const judge = bound(port, door);
+  if (judge === undefined) return;
+  const work = (async () => {
+    const judgement = await judged(door, judge, door.texts.join("\n"));
     if (judgement === undefined || judgement.kinds.length === 0) return;
     console.info(
       JSON.stringify({
@@ -213,6 +239,7 @@ export function personalDetailsSeen(door: Omit<Door, "ticket">): void {
       }),
     );
   })().catch(() => undefined);
+  port.retain?.(work);
 }
 
 interface TicketSubject {

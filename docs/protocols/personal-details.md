@@ -57,23 +57,29 @@ a wrong-refusal rate per kind, results per cohort, and cases without an observat
 ## The doors
 
 The runtime holds text others will hear until the judge answers, after the
-[sensitive-text](sensitive-text.md) check. That text is Say, Talk and the string values of a
-visitor's world command `payload`. One request's texts are joined into one message and judged in
-one call. The wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`).
+[sensitive-text](sensitive-text.md) check and, for a world command, after the world mode's refusal.
+That text is Say, Talk and the string values of a visitor's world command `payload`. One request's
+texts are joined into one message and judged in one call. The wait is at most 3 seconds
+(`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused authorization records no denial while
+its text would be judged: the caller gets the plain refusal, so unjudged text is never kept.
 
-Text only its sender sees does not wait: a conversation title is judged in the background. A hit
-logs one line, `personal-details-seen`, with the world, the principal and the kinds, never the text.
+Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
+`visitor.sense` are judged in the background, kept alive past the response. A hit logs one line,
+`personal-details-seen`, with the world, the principal and the kinds, never the text.
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
 players are invited. The policy's entity and space names are the world's own names and places.
-`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off nothing is judged.
+`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off (no gateway key, or
+a branch timeline, whose live provider bindings are withheld) nothing is judged. With models on and
+no judge configured (`MODERATION_SHADOW_CONFIG`), heard text is held as unjudged.
 
 A hit answers `422` and never repeats the text or the detail:
 
 - `{ error: "personal-details", outcome: "confirm", kinds, reason, confirmation, correction }`
 - `{ error: "personal-details", outcome: "refused", kinds, reason, correction }`
 
-A judge that fails, throws or is late answers `503 { error: "personal-details-unavailable", reason }`.
+A judge that is missing, fails, throws or is late answers
+`503 { error: "personal-details-unavailable", reason }`.
 Nothing is kept; the sender may try again.
 
 To confirm, the sender sends the same text again with the `confirmation` ticket in the
@@ -82,12 +88,19 @@ the runtime's signing secret and names the principal, the world, a hash of the e
 kinds. It lasts 10 minutes. A ticket for another principal, world or text, or an expired one, is
 ignored and the text is judged as usual.
 
+The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
+`say` and `talk` options, whose refusal carries `personalDetails`; `ticket` on the guest tools
+`shared_say`, `shared_emote` and `shared_whisper`; and `personalDetailsTicket` beside the command
+in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
+`code: "personal-details"`.
+
 ## Correcting a wrong refusal
 
 Every `confirm` and `refused` answer carries a `correction` ticket. A sender who believes the
-refusal is wrong sends the same text again with it in the same header. The text goes ahead
-unjudged and the runtime logs one line, `personal-details-corrected`, with the world, the
-principal and the kinds. No text or hash is logged. Only the principal the ticket names can use
+refusal is wrong sends the same text again with it in the same header. The runtime logs one line,
+`personal-details-corrected`, with the world, the principal and the kinds; no text or hash. The
+text is judged again and the corrected kinds are set aside: it goes ahead unless another kind
+still holds it, whose answer carries a correction naming every kind so far. Only the principal the ticket names can use
 it.
 
 ## Code paths

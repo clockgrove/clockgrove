@@ -128,7 +128,7 @@
   },
 
   "sceneSpecification": {
-    "document": "0ced412088e7d649be1b71f8d28d4a7f226fea045d8a426866aa19bcf32ed239",
+    "document": "3fe4b0547a0be4b533596545472dea35fd79eb4c032a323f787e4bcbeb137f18",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "3245579fc650dc4d89b7788cb3f9ec1079addc7f7c6e8c5f50aeff57389bfc9f",
@@ -161,7 +161,7 @@
 
       "packages/client/src/scene-stream.ts": "098092c995203b229660685f5510de039003dbbb9451b935b2944553bc7c505d",
 
-      "packages/client/src/world-client.ts": "76230e1c2088f88aa0c5c4d385336da63477e5989b64c1fcd6c723084d62ff72"
+      "packages/client/src/world-client.ts": "f21a98d3edb3cd91a39d5a81f511c61880863ab2df209a84d69f22eb66bcdc41"
     }
   },
 

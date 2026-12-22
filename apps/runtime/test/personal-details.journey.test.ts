@@ -60,6 +60,7 @@ function runtime(
     },
     personalDetails: {
       world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
+      judges: () => true,
       decider: () => ({ pick }),
       policy: moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" })),
       optOut: false,
@@ -262,5 +263,64 @@ describe("personal details at the runtime's doors", () => {
       },
     ]);
     expect(corrected[0]).not.toContain("hunter2");
+  });
+
+  it("holds heard text when models are on but no judge is configured, and judges nothing with models off", async () => {
+    // Entry 2: passwords are always refused, so a world with models on and no judge holds the text.
+    for (const port of [{ policy: undefined }, { decider: () => undefined }])
+      expect(await runtime("observer", port).say(PASSWORD_LINE)).toEqual({
+        status: 503,
+        body: UNAVAILABLE,
+      });
+    // Models off (no gateway key, or a branch timeline's withheld bindings): nothing is judged.
+    const off = runtime("observer", { judges: () => false, pick: () => Promise.reject() });
+    expect((await off.say(PASSWORD_LINE)).status).toBe(200);
+  });
+
+  it("a correction reverses only the kinds it names: another hit in the same text still counts", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const both = `${PASSWORD_LINE} ${PHONE}`;
+    const invited = runtime("observer", {});
+    const refused = await invited.say(both);
+    expect([refused.body.outcome, refused.body.kinds]).toEqual(["refused", ["password"]]);
+    // Among invited players the phone number still asks once; confirmed, the text goes ahead.
+    const confirm = await invited.say(both, refused.body.correction as string);
+    expect([confirm.status, confirm.body.outcome, confirm.body.kinds]).toEqual([
+      422,
+      "confirm",
+      ["phone_number"],
+    ]);
+    expect((await invited.say(both, confirm.body.confirmation as string)).status).toBe(200);
+    // Open to strangers, the phone number is refused after the password's correction.
+    const open = runtime("observer", {
+      world: async () => ({ names: [], places: [], open: true }),
+    });
+    const first = await open.say(both);
+    const second = await open.say(both, first.body.correction as string);
+    expect([second.status, second.body.outcome, second.body.kinds]).toEqual([
+      422,
+      "refused",
+      ["phone_number"],
+    ]);
+    // Correcting that refusal too names both kinds, and the text goes ahead.
+    expect((await open.say(both, second.body.correction as string)).status).toBe(200);
+  });
+
+  it("keeps the judging of a sender-only title alive past the response", async () => {
+    const retained: Promise<unknown>[] = [];
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const door = runtime("observer", { retain: (work) => retained.push(work) });
+    await door.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: PHONE });
+    expect(retained).toHaveLength(1);
+    await Promise.all(retained);
+    expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      {
+        event: "personal-details-seen",
+        tenantId: "tenant-runtime",
+        worldId: "world-runtime",
+        principalId: "principal-observer",
+        kinds: ["phone_number"],
+      },
+    ]);
   });
 });

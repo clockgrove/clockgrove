@@ -3,6 +3,7 @@ import { type CallTrace, type Traced, type TraceOptions, traceCall } from "./tra
 import {
   CLIENT_RESULT_CODES,
   type Refused,
+  type SendTextOptions,
   type WorldAccess,
   type WorldClient,
 } from "./world-client.js";
@@ -105,10 +106,16 @@ export class ConversationTurns {
     sessionId: string,
     text: string,
     hooks: TurnHooks = {},
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ): Traced<TalkReceipt | TurnSettled | Refused> {
     return traceCall<TalkReceipt | TurnSettled | Refused>(options, (trace) => {
-      return this.runTurn({ sessionId, messageId: crypto.randomUUID(), text }, hooks, false, trace);
+      return this.runTurn(
+        { sessionId, messageId: crypto.randomUUID(), text },
+        hooks,
+        false,
+        trace,
+        options?.personalDetailsTicket,
+      );
     });
   }
   /** Settles the turn this client remembers for a session, if any (a reload mid-turn). */
@@ -164,10 +171,11 @@ export class ConversationTurns {
     hooks: TurnHooks,
     recovered: boolean,
     trace: CallTrace,
+    personalDetailsTicket?: string,
   ): Promise<TalkReceipt | TurnSettled | Refused> {
     this.runningTurns.add(turn.messageId);
     try {
-      return await this.settleTurn(turn, hooks, recovered, trace);
+      return await this.settleTurn(turn, hooks, recovered, trace, personalDetailsTicket);
     } finally {
       this.runningTurns.delete(turn.messageId);
     }
@@ -177,6 +185,7 @@ export class ConversationTurns {
     hooks: TurnHooks,
     recovered: boolean,
     trace: CallTrace,
+    personalDetailsTicket?: string,
   ): Promise<TalkReceipt | TurnSettled | Refused> {
     this.rememberPendingTurn(turn.sessionId, turn);
     hooks.onTurn?.(turn.messageId);
@@ -201,15 +210,20 @@ export class ConversationTurns {
           hooks.onPhase?.(phase);
         },
         trace,
+        personalDetailsTicket,
       );
       hooks.onProvisional?.("");
       if (outcome.kind !== "interrupted") {
         this.forgetPendingTurn(turn.sessionId, turn.messageId);
         this.world.measureOutcome(outcome.status, outcome.kind === "receipt");
         if (outcome.kind === "refused")
-          return outcome.safety === undefined
-            ? { refused: outcome.error }
-            : { refused: outcome.error, safety: outcome.safety };
+          return {
+            refused: outcome.error,
+            ...(outcome.safety === undefined ? {} : { safety: outcome.safety }),
+            ...(outcome.personalDetails === undefined
+              ? {}
+              : { personalDetails: outcome.personalDetails }),
+          };
         return resumed ? { reloaded: true } : outcome.receipt;
       }
       resumed = true;

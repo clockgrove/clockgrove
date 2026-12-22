@@ -6,6 +6,7 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
@@ -87,9 +88,16 @@ export interface SharedGuest {
  * call is charged to the guest's own MCP budgets (`charge`, `bodyBytes` of this exchange).
  */
 export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number) {
-  async function call(serve: "games" | "runtime", path: string, token?: string, body?: unknown) {
+  async function call(
+    serve: "games" | "runtime",
+    path: string,
+    token?: string,
+    body?: unknown,
+    ticket?: string,
+  ) {
     const headers = new Headers({ "content-type": "application/json" });
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
     const response = await handler(
@@ -183,14 +191,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
    * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
    */
-  async function submit(token: string, bytes: string, listener?: string) {
+  async function submit(token: string, bytes: string, listener?: string, ticket?: string) {
     if (!guest.retrySecret)
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
       try {
-        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes));
+        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
       } catch (error) {
         if (error instanceof SharedRefusal) throw error;
         status = 503;
@@ -225,6 +233,20 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason: plain(value.reasonCode, value.reason),
       };
     const error = message(body);
+    // Held for personal details: nothing was kept. The same text sent again with the confirmation
+    // or correction ticket as `ticket` goes ahead (docs/protocols/personal-details.md).
+    if (error?.error === "personal-details")
+      return {
+        status: "refused",
+        code: "personal-details",
+        outcome: error.outcome,
+        kinds: error.kinds,
+        reason: error.reason,
+        ...(typeof error.confirmation === "string" && { confirmation: error.confirmation }),
+        correction: error.correction,
+      };
+    if (error?.error === "personal-details-unavailable")
+      return { status: "refused", code: "personal-details-unavailable", reason: error.reason };
     // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
     if (status >= 500 && holdsSensitiveText(bytes))
       return {
@@ -260,6 +282,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    ticket?: string,
   ) {
     const context = await observe("/v1/runtime/visitors/context", token, scope);
     const commandId = crypto.randomUUID();
@@ -291,7 +314,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    return submit(token, bytes, listener);
+    return submit(token, bytes, listener, ticket);
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -360,6 +383,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    ticket?: string,
   ) {
     // The runtime's own speech rule, answered as its refusal rather than an owner failure.
     const outcome: Fields =
@@ -369,7 +393,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             code: "invalid-speech",
             reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
           }
-        : await command(token, scope, kind, payload, listener);
+        : await command(token, scope, kind, payload, listener, ticket);
     return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
   }
 
@@ -402,8 +426,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         throw error;
       }
     },
-    async act(token: string, kind: string, payload: Fields = {}) {
-      return perform(token, await scopeOf(token), kind, payload);
+    async act(token: string, kind: string, payload: Fields = {}, ticket?: string) {
+      return perform(token, await scopeOf(token), kind, payload, undefined, ticket);
     },
   };
 }

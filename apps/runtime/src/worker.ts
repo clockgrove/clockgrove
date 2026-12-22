@@ -305,6 +305,7 @@ import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
   personalDetailsDoor,
+  personalDetailsJudged,
   personalDetailsSeen,
 } from "./personal-details.js";
 import {
@@ -1691,9 +1692,13 @@ export class RuntimeWorker {
         const input = decodeWorldCommandInput(await request.json());
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
+        let seen: readonly string[] | undefined;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
-          heard = stringLeaves(input.command.payload);
+          // A referee attempt and a sense are answered to their sender alone; other text is heard.
+          if (senderOnlyVisitorCommand(input.command.type))
+            seen = stringLeaves(input.command.payload);
+          else heard = stringLeaves(input.command.payload);
           // The caller's own metadata is screened too: it reaches the request log and receipts.
           const texts = [
             ...stringLeaves(input.command.payload),
@@ -1706,6 +1711,7 @@ export class RuntimeWorker {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
           ...(heard === undefined ? {} : { heard }),
+          ...(seen === undefined ? {} : { seen }),
         };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
@@ -1862,6 +1868,8 @@ export class RuntimeWorker {
           readonly sensitive?: readonly string[];
           /** A visitor's texts others will hear; judged for personal details once authorized. */
           readonly heard?: readonly string[];
+          /** A visitor's texts only its sender sees; judged in the background, never held. */
+          readonly seen?: readonly string[];
         }
       | {
           readonly resourceError:
@@ -1960,8 +1968,10 @@ export class RuntimeWorker {
           error.denial !== undefined &&
           !privateRetry &&
           options.recordDenial !== false &&
-          // A denied receipt would keep the sensitive text; such a caller gets the plain refusal.
-          decoded.sensitive === undefined
+          // A denied receipt would keep the sensitive text, or heard text the personal-details
+          // judge has not seen; such a caller gets the plain refusal.
+          decoded.sensitive === undefined &&
+          !personalDetailsJudged(this.bindings.personalDetails, input.scope, decoded.heard ?? [])
         ) {
           note.authorization = "denied";
           let result: WorldCommandResult;
@@ -2003,11 +2013,6 @@ export class RuntimeWorker {
         authorizeVisitorReceipt(prepared.stored, context);
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       }
-      // A stored command was judged when it was first sent; its replay answers without a new call.
-      if (decoded.heard !== undefined) {
-        const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
-        if (held !== undefined) return held;
-      }
       // Operators can control the clock and rule execution in any world mode.
       if (
         prepared.mode !== undefined &&
@@ -2019,6 +2024,18 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
       }
+      // A stored command was judged when it was first sent; its replay answers without a new call.
+      if (decoded.heard !== undefined) {
+        const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
+        if (held !== undefined) return held;
+      }
+      if (decoded.seen !== undefined)
+        personalDetailsSeen({
+          port: this.bindings.personalDetails,
+          texts: decoded.seen,
+          scope: input.scope,
+          context,
+        });
       const submission = input;
       const result = await withTrace(
         {
@@ -3894,6 +3911,11 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   if (typeof body !== "object" || body === null) return [];
   const { text, title } = body as { text?: unknown; title?: unknown };
   return [text, title].filter((value): value is string => typeof value === "string");
+}
+
+/** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
+function senderOnlyVisitorCommand(type: string): boolean {
+  return type === VISITOR_REFEREE || type === VISITOR_SENSE;
 }
 
 /** The conversation text the actor will hear: Talk's message, or the one a new chat opens with. */
