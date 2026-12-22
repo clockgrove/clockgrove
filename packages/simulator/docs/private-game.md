@@ -97,6 +97,17 @@ allow a win within the [turn limit](#turns-and-history) when reached by its shor
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
 the player. Undo and restart are outside the check.
 
+The check treats two positions as the same when nothing that can still affect winning differs.
+The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
+take an unlit exit of a dark room they crossed before. The check keeps only those passages. It
+ignores every other passage walked and the order of all of them. Reported routes are still the
+shortest real routes.
+
+`--max-positions <n>` limits how many positions each search checks. This covers the ordinary,
+expedition and cave searches. The default is 2,000,000. The largest world known to finish is a
+23-place cave at 1,682,497 positions. A value that is not a positive integer exits 2 with a
+usage refusal.
+
 On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
 only available actions are to go north to the gallery and then up to the tower, the
 command returns this shortest solution.
@@ -113,6 +124,9 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
   combined, the list contains the whole required set.
 - `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
   `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
+- `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
+  `result.positions` gives the number of positions checked. Such a world is never reported as
+  winnable. Raise `--max-positions` or make the world smaller.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
 
@@ -299,7 +313,8 @@ position, including every return to the hut after death, has a route to victory.
 On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
 `deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
 after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
-winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
+winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it). It also
+exits 1 with `TOO_LARGE` when the search reaches `--max-positions`.
 
 ## Cave turns
 
