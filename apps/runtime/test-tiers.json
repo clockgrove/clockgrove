@@ -1193,7 +1193,7 @@
   "test/guest-perceptions-window.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.5,
-    "claim": "A shared guest's perception read reports speech from before the partition moved a scene feed's replay window and more, where a cursor read reports a gap"
+    "claim": "A shared guest's perception read reports speech from before the partition moved a scene feed's replay window and more, where a cursor read reports a gap, and a guest in the dark hears a phrased event's place as look shows it, never by name"
   },
   "test/guest-shared-join.journey.postgres.test.ts": {
     "tier": 0,

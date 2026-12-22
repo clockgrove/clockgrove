@@ -38,6 +38,35 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     },
     look: { place: { id: "beacon.gallery", name: "Chart gallery" }, people: [] },
   });
+  // Descriptions name people and places as look does; the ids travel only as structured fields.
+  const guest = (personaId: string) =>
+    `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
+  const named = (category: string, personId: string, text: string) => ({
+    category,
+    text,
+    personId,
+    placeId: "beacon.hall",
+  });
+  // The Lantern room is reached only from the gallery: no look in the hall shows it, so what the
+  // hall's guests are told never names it, by name or by id.
+  const hidden = ["Lantern room", "beacon.tower"];
+  const withoutIds = (reply: { perceived: string[]; items: { text?: string }[] }) => {
+    const texts = [...reply.perceived, ...reply.items.flatMap(({ text }) => text ?? [])];
+    for (const id of [a.personaId, b.personaId, c.personaId, "beacon.", ...hidden])
+      expect(texts.filter((text) => text.includes(id))).toEqual([]);
+  };
+  const joins = [
+    `${guest(b.personaId)} joined Lighthouse hall.`,
+    `${guest(c.personaId)} joined Lighthouse hall.`,
+  ];
+  expect(gone.value.perceived).toEqual(expect.arrayContaining(joins));
+  expect(gone.value.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining(named("join", b.personaId, joins[0]!)),
+      expect.objectContaining(named("join", c.personaId, joins[1]!)),
+    ]),
+  );
+  withoutIds(gone.value);
   const checkStaleSuggestions = async () => {
     for (const { kind, placeId } of a.suggestions) {
       expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
@@ -51,7 +80,14 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     checkStaleSuggestions(),
   ]);
   expect(afterDeparture.value.people).toEqual([visitor(c.personaId)]);
-
+  for (const word of hidden) expect(JSON.stringify(afterDeparture.value)).not.toContain(word);
+  // Up to the room the hall cannot see, and back down, before returning to the hall.
+  expect((await call("shared_go", { token: a.token, exit: "up" })).value.outcome).toMatchObject({
+    status: "committed",
+    placeId: "beacon.tower",
+    text: "You arrive in Lantern room.",
+  });
+  await call("shared_go", { token: a.token, exit: "down" });
   await call("shared_go", { token: a.token, exit: "south" });
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
@@ -97,10 +133,15 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     checkSpoof(),
     ...resume.map((check) => check()),
   ]);
-  expect(caughtUp.value.perceived).toEqual(
-    expect.arrayContaining([
-      `${a.personaId} left beacon.hall.`,
-      `${a.personaId} moved into beacon.hall.`,
-    ]),
+  const roundTrip = [
+    `${guest(a.personaId)} left Lighthouse hall.`,
+    `${guest(a.personaId)} moved into Lighthouse hall.`,
+  ];
+  expect(caughtUp.value.perceived).toEqual(expect.arrayContaining(roundTrip));
+  expect(caughtUp.value.items).toEqual(
+    expect.arrayContaining(
+      roundTrip.map((text) => expect.objectContaining(named("movement", a.personaId, text))),
+    ),
   );
+  withoutIds(caughtUp.value);
 });

@@ -38,8 +38,10 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     (await speakerContext.json()) as Record<string, string>,
   );
   let firstMove: string | undefined;
+  const guest = (personaId: string) =>
+    `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
   const expected: (
-    | { category: string; text: string }
+    | { category: string; text: string; personId: string; placeId: string }
     | { category: string; speech: ReturnType<typeof line> }
   )[] = [];
   for (let step = 0; step < 40; step++) {
@@ -48,7 +50,9 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     firstMove ??= id;
     expected.push({
       category: "movement",
-      text: `${mover.personaId} ${north ? "left" : "moved into"} beacon.hall.`,
+      text: `${guest(mover.personaId)} ${north ? "left" : "moved into"} Lighthouse hall.`,
+      personId: mover.personaId,
+      placeId: "beacon.hall",
     });
   }
   const whisperText = "Meet me at the jetty at dusk";
@@ -132,7 +136,12 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     expected.push({ category: "say", speech: line(speaker.personaId, text!) });
   }
   for (const personaId of newcomers)
-    expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });
+    expected.push({
+      category: "join",
+      text: `${guest(personaId)} joined Lighthouse hall.`,
+      personId: personaId,
+      placeId: "beacon.hall",
+    });
   expect(returned.items).toEqual(
     expected.map((item, index) => ({ ...item, eventIds: [sources[index]!.eventId] })),
   );

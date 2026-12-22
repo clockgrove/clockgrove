@@ -313,6 +313,12 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   expect(other(second, first).perceived).toContain(`${one} said: Anyone staying?`);
   expect(together.transcripts[first - 1]).toContain("I am staying.");
   expect(together.transcripts[second - 1]).toContain("Anyone staying?");
+  // The hall players were there when 2 and 5 went north, and perceived them going.
+  for (const p of [first, second])
+    for (const k of [2, 5])
+      expect(other(p, k).perceived).toEqual(
+        expect.arrayContaining([expect.stringMatching(/\b(joined|moved into|left)\b/u)]),
+      );
   for (const p of [first, second])
     for (const words of ["Anyone staying?", "I am staying."])
       expect(together.transcripts[p - 1]).toContain(words);
@@ -408,6 +414,26 @@ it("checks names at a sentence's end and knows a private guest as itself", async
       name: "Keeper",
       field: "observation",
     },
+  ]);
+  // A guest no look listed is still caught by its public name, as by its id (#1869).
+  const unseen = "persona-guest-4bdb351cd0b3e1e7";
+  const shared = (personaId: string, calls: unknown[]) => ({
+    player: personaId === unseen ? 3 : 2,
+    runId: `run-${personaId}`,
+    personaId,
+    calls,
+  });
+  const told = [
+    { name: "shared_wait", answer: { perceived: ["You hear Guest 4bdb35 nearby."] } },
+    { name: "shared_wait", answer: { perceived: [`You hear ${unseen} nearby.`] } },
+  ];
+  const named = checkPerception({
+    vocabulary,
+    players: [shared("persona-guest-0a0a0a0a0a0a0a0a", told), shared(unseen, [])],
+  });
+  expect(named).toEqual([
+    expect.objectContaining({ call: 1, id: unseen, name: "Guest 4bdb35" }),
+    expect.objectContaining({ call: 2, id: unseen }),
   ]);
 });
 

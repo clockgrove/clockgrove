@@ -1,12 +1,13 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import { describePerception, VISITOR_POLICY_TYPE } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { readGuestPerceptions } from "../src/guest-perceptions.js";
 import { SCENE_FEED_WINDOW } from "../src/scene-feed.js";
-import { readScenePerceptions } from "../src/scene-perceptions.js";
+import { publicLabels, readScenePerceptions } from "../src/scene-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
@@ -140,4 +141,38 @@ it("consumes a listener-only hearing even when no public event follows it", asyn
     expect((await read()).perceived).toEqual(["The hum stops. Why? light (ignite)."]);
     expect((await read()).perceived).toEqual([]);
   });
+});
+
+// A guest in the dark hears a place as look shows it: "Darkness", never its name or id (#1869).
+it("phrases a heard event's place in the dark as look does", () => {
+  const policy = {
+    type: VISITOR_POLICY_TYPE,
+    schemaVersion: 1,
+    entrySpaceId: "beacon.vault",
+    spaces: [
+      {
+        id: "beacon.vault",
+        name: "Secret vault",
+        description: "Gold everywhere.",
+        dark: true,
+        exits: [],
+      },
+    ],
+    entities: [],
+    eventPhrasing: [{ type: "clatter", text: "A clatter in {space}. {spaceDescription}" }],
+  } as const;
+  const visitor = {
+    personaId: "persona-guest",
+    senses: { burning: [], discoveries: [], crossings: [] },
+    policy,
+  } as unknown as Parameters<typeof publicLabels>[0];
+  const heard = (lit: boolean) =>
+    describePerception(publicLabels(visitor, lit), {
+      type: "clatter",
+      modality: "sound",
+      detailLevel: "full",
+      spaceId: "beacon.vault",
+    });
+  expect(heard(true)).toBe("A clatter in Secret vault. Gold everywhere.");
+  expect(heard(false)).toBe("A clatter in Darkness. It is too dark to see.");
 });

@@ -286,10 +286,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         if (type === "visitor.emote")
           outcome = { ...outcome, text: `You emoted: ${payload?.text}` };
         if (type === "visitor.move" || type === "visitor.join") {
+          // Named as the reply names it: the place it shows, else an exit's destination.
+          const exits: readonly { id: unknown; name?: unknown; to?: unknown }[] = look.exits;
           const place =
             outcome.placeId === look.place.id
-              ? (look.place.name ?? outcome.placeId)
-              : outcome.placeId;
+              ? look.place.name
+              : exits.find(({ to }) => to !== undefined && to === outcome.placeId)?.name;
           outcome = { ...outcome, text: place ? `You arrive in ${place}.` : "You arrive." };
         }
       }
