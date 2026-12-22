@@ -668,6 +668,7 @@ export class PostgreSqlActorDocuments {
         readonly texts: ReadonlyMap<string, string>;
         readonly vectorUnavailable?: boolean;
         readonly selectionCallId?: string;
+        readonly selectionSucceeded?: boolean;
       }
     | "unavailable"
   > {
@@ -687,17 +688,15 @@ export class PostgreSqlActorDocuments {
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
       // A selector can settle before the run and its manifest have been committed.
-      const state = turn
-        ? (
-            (
-              await this.client.query(
-                "SELECT clockgrove.memory_recall_state($1,$2,$3,$4) AS state",
-                [tenantId, sessionId, turn.request.messageId, turn.request.leaseEpoch],
-              )
-            ).rows[0] as { state: MemoryRecallState }
-          ).state
-        : undefined;
-      const selection = state?.selection;
+      const recallState = async (request: TurnFiber) => {
+        const result = await this.client.query(
+          "SELECT clockgrove.memory_recall_state($1,$2,$3,$4) AS state",
+          [tenantId, sessionId, request.messageId, request.leaseEpoch],
+        );
+        return (result.rows[0] as { state: MemoryRecallState }).state;
+      };
+      const state = turn ? await recallState(turn.request) : undefined;
+      let selection = state?.selection;
       const exact =
         turn && !selection
           ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
@@ -731,7 +730,11 @@ export class PostgreSqlActorDocuments {
         for (const scope of scopes) {
           await bound();
           const rules =
-            scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
+            scope === "actor" && disclosure?.withhold.length
+              ? disclosure.withhold
+              : turn && embedding
+                ? []
+                : undefined;
           const lexical = embedding === undefined && !rules;
           const cached = await this.client.query(
             lexical
@@ -753,7 +756,8 @@ export class PostgreSqlActorDocuments {
                 ],
           );
           // SQL ranks the entire authorized scope before applying the candidate limit.
-          const scoped = (cached.rows[0] as Row).candidates as Row[];
+          const scoped = (cached.rows[0] as Row).candidates as Row[] | null;
+          if (scoped === null) throw new Error("Memory embedding route unavailable");
           rows.push(...scoped);
         }
         return rows;
@@ -798,8 +802,8 @@ export class PostgreSqlActorDocuments {
       };
       // Recheck current authorization, disclosure, revision and hash. The old menu
       // position may now belong to a different memory.
-      if (selection?.selected) {
-        const saved: MemoryCandidate = JSON.parse(selection.selected);
+      const restore = async (selected: string): Promise<Row[] | undefined> => {
+        const saved: MemoryCandidate = JSON.parse(selected);
         if (saved.scope && scopes.includes(saved.scope)) {
           await bound();
           const result = await this.client.query(
@@ -810,20 +814,25 @@ export class PostgreSqlActorDocuments {
               saved.scope,
               query,
               JSON.stringify(disclosure?.withhold ?? []),
-              selection.selected,
+              selected,
             ],
           );
           const [current] = (result.rows[0] as Row).candidates as Row[];
           const item = current && candidate(current);
           if (current && item && item.withheldBy === undefined && admit([item]).length) {
-            rows = [{ ...current, semantic: saved.semantic }];
-            vectorUnavailable = false;
+            return [{ ...current, semantic: saved.semantic }];
           }
         }
+        return undefined;
+      };
+      if (selection?.selected) {
+        rows = await restore(selection.selected);
+        vectorUnavailable = !rows;
       }
       let manifestEntries = (rows ?? (await ranked())).map(candidate);
       const disclosed = () => manifestEntries.filter((item) => item.withheldBy === undefined);
       let selectionCallId = selection?.callId;
+      let selectionSucceeded = !!selection?.selected;
       if (
         turn &&
         embedding &&
@@ -856,14 +865,23 @@ export class PostgreSqlActorDocuments {
           }
         }
         if (picked) {
+          selectionSucceeded = true;
           manifestEntries = manifestEntries.map((item) =>
             item === picked || item.withheldBy !== undefined
               ? item
               : { ...item, notSelected: true },
           );
         } else {
-          vectorUnavailable = true;
-          manifestEntries = (await ranked()).map(candidate);
+          // Another claimant may have reserved and settled since our initial read.
+          if (selectionCallId) {
+            await bound();
+            selection = (await recallState(turn.request)).selection;
+            selectionCallId = selection?.callId ?? selectionCallId;
+          }
+          selectionSucceeded = !!selection?.selected;
+          const restored = selection?.selected ? await restore(selection.selected) : undefined;
+          vectorUnavailable = !restored;
+          manifestEntries = (restored ?? (await ranked())).map(candidate);
         }
       }
       await bound();
@@ -874,7 +892,7 @@ export class PostgreSqlActorDocuments {
         candidates,
         ...(manifestEntries.length > candidates.length ? { manifestEntries } : {}),
         texts,
-        ...(selectionCallId ? { selectionCallId } : {}),
+        ...(selectionCallId ? { selectionCallId, selectionSucceeded } : {}),
         ...(vectorUnavailable && (turn || candidates.length > 0)
           ? { vectorUnavailable: true }
           : {}),
