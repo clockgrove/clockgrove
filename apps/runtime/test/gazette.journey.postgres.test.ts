@@ -31,7 +31,7 @@ async function refused(play: World, day: number, now: number) {
  */
 async function intoDayTwo({ world }: World) {
   const post = poster(world.origin);
-  for (;;) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     const response = await post(
       "/v1/runtime/clock/advance",
       { ...world.scope, throughMs: DAY_MS + 1 },
@@ -42,6 +42,7 @@ async function intoDayTwo({ world }: World) {
     expect(response.status).toBe(200);
     if (body.complete) return;
   }
+  throw new Error("the clock advance did not complete");
 }
 
 it("prints a finished day's paper from its public feed to private and shared guests, the same twice, refusing an unfinished day", {
@@ -55,7 +56,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
     start("shared", true, undefined, { policy: { gazette }, ...short }),
     start("alone", false, undefined, short),
     lighthouseSource((value) => {
-      policy = value as typeof policy;
+      policy = value as unknown as typeof policy;
       return value;
     }),
   ]);
@@ -123,8 +124,10 @@ it("prints a finished day's paper from its public feed to private and shared gue
       [cited],
     );
   });
-  expect(new Set(rows.rows.map((row) => row.event_id))).toEqual(new Set(cited));
-  for (const row of rows.rows) {
+  expect(new Set(rows.rows.map((row) => (row as { event_id: string }).event_id))).toEqual(
+    new Set(cited),
+  );
+  for (const row of rows.rows as { privacy_class: string; at: string }[]) {
     expect(row.privacy_class).toBe("public_scene");
     expect(BigInt(row.at as string)).toBeGreaterThanOrEqual(0n);
     expect(BigInt(row.at as string)).toBeLessThan(BigInt(DAY_MS));
