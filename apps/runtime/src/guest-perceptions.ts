@@ -200,13 +200,14 @@ export async function readVisitorPage(
       throw new AuthorizationRefusedError("visitor cursor refused");
     }
   }
-  const look = await new PostgreSqlCommandOwner(client, undefined, undefined, reader).look(
-    scope,
-    context,
-  );
+  const { look, stored } = await new PostgreSqlCommandOwner(
+    client,
+    undefined,
+    undefined,
+    reader,
+  ).lookWithState(scope, context);
   if (!look.ok) throw new AuthorizationRefusedError("visitor unavailable");
   const authorization = worldAuthorization(context);
-  const stored = await reader.hydrate(authorization, scope);
   const attachment = {
     principalId,
     acknowledgedRevision: null,
@@ -214,7 +215,13 @@ export async function readVisitorPage(
     audience: { ...scope, privacyClass: "public_scene" as const, interest: NO_SCENE_INTEREST },
   };
   const request = { stored, describe: false, cues: [], ...(artifacts && { artifacts }) };
+  const transitions: { scene: string; personId: string; arrived: boolean }[] = [];
   const feed = await readScenePerceptions(client, reader, context, attachment, {
+    ...((name === "visitor.arrived" || name === "visitor.left") && {
+      onVisibleTransition(scene: string, personId: string, arrived: boolean) {
+        transitions.push({ scene, personId, arrived });
+      },
+    }),
     ...request,
     ...(previous && { cursor: previous.scene }),
   });
@@ -276,16 +283,35 @@ export async function readVisitorPage(
     if (previous) {
       const arriving = name === "visitor.arrived";
       const before = new Set(previous.people);
-      const current = new Set(people);
-      const changes = arriving
-        ? people.filter((id) => !before.has(id))
-        : previous.people.filter((id) => !current.has(id));
-      for (const personId of changes.slice(0, maxEvents)) {
-        emit(feed.cursor, { personId });
-        if (arriving) before.add(personId);
+      // Consume both directions, even for a one-direction subscription. The final roster
+      // then accounts only for other changes in sight (inhabitants, light or our own move).
+      let through = previous.scene;
+      for (const { scene, personId, arrived } of transitions) {
+        if (arriving === arrived) {
+          if (events.length === maxEvents) {
+            hasMore = true;
+            position.scene = through;
+            break;
+          }
+          emit(scene, { personId });
+        }
+        if (arrived) before.add(personId);
         else before.delete(personId);
+        through = scene;
       }
-      hasMore = changes.length > maxEvents;
+      if (!hasMore) {
+        const current = new Set(people);
+        for (const personId of arriving ? people : before) {
+          if (arriving ? before.has(personId) : current.has(personId)) continue;
+          if (events.length === maxEvents) {
+            hasMore = true;
+            break;
+          }
+          emit(feed.cursor, { personId });
+          if (arriving) before.add(personId);
+          else before.delete(personId);
+        }
+      }
       if (hasMore) position.people = [...before];
     }
   }

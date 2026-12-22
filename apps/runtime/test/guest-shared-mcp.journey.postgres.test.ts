@@ -454,6 +454,23 @@ async function checkSharedPlay(open: World) {
   ]);
   expect(fromB.value.speech).toEqual([line(b.personaId, "From B.")]);
 
+  // Neither subscription may observe the intermediate roster until the round trip is over.
+  const resume = await Promise.all(
+    ["visitor.left", "visitor.arrived"].map(async (name) => {
+      const query = { name, arguments: { token: c.token }, delivery: "poll" } as const;
+      const paused = await open.feed.subscribe(query);
+      const cursor = paused.cursor;
+      expect(cursor).not.toBeNull();
+      await paused.cancel();
+      return async () => {
+        const poll = await open.feed.subscribe({ ...query, cursor });
+        expect((await poll[Symbol.asyncIterator]().next()).value.data).toEqual({
+          personId: a.personaId,
+        });
+        await poll.cancel();
+      };
+    }),
+  );
   const gone = await call("shared_go", { token: a.token, exit: "north" });
   expect(gone.value).toMatchObject({
     outcome: {
@@ -525,6 +542,7 @@ async function checkSharedPlay(open: World) {
   const [caughtUp, { scope, context }] = await Promise.all([
     call("shared_wait", { token: c.token }),
     checkSpoof(),
+    ...resume.map((check) => check()),
   ]);
   expect(caughtUp.value.perceived).toEqual(
     expect.arrayContaining([
