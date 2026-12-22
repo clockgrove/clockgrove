@@ -16,7 +16,7 @@ import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 /**
  * @typedef {{
  *   name: string, higher: boolean, value: (run: Played) => number | null,
- *   pooled?: (runs: Played[]) => [number, number]
+ *   pair?: (run: Played) => [number, number]
  * }} Measure
  */
 
@@ -53,11 +53,24 @@ function refusal(answer) {
   return null;
 }
 
+/** JSON with object keys sorted, so equal values written in another field order match.
+ * @param {unknown} value @returns {string} */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .filter((key) => /** @type {any} */ (value)[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonical(/** @type {any} */ (value)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
 /** @param {any} answer */
 function withoutTurn(answer) {
-  if (!answer || typeof answer !== "object") return JSON.stringify(answer);
+  if (!answer || typeof answer !== "object") return canonical(answer);
   const { turn: _turn, ...rest } = answer;
-  return JSON.stringify(rest);
+  return canonical(rest);
 }
 
 /** @param {any} call */
@@ -74,7 +87,7 @@ const hasPlayed = (run) =>
 /** The action an act call tried, without its game and token. @param {Call} call */
 function actionKey(call) {
   const { gameId: _gameId, token: _token, ...rest } = /** @type {any} */ (call.input ?? {});
-  return `${call.name} ${JSON.stringify(rest)}`;
+  return `${call.name} ${canonical(rest)}`;
 }
 
 /** @param {Run} run @returns {Played} */
@@ -99,14 +112,14 @@ function played(run) {
     const before = place;
     const name = answers[index]?.look?.name;
     if (typeof name === "string") place = name;
-    const key = `${call.name} ${JSON.stringify(call.input)}`;
+    const key = `${call.name} ${canonical(call.input)}`;
     const answer = withoutTurn(answers[index]);
     if (
       calls
         .slice(0, index)
         .some(
           (earlier, before) =>
-            `${earlier.name} ${JSON.stringify(earlier.input)}` === key &&
+            `${earlier.name} ${canonical(earlier.input)}` === key &&
             withoutTurn(answers[before]) === answer,
         )
     )
@@ -142,20 +155,46 @@ function spread(values) {
   return { mean, variance };
 }
 
-/** @param {Measure} measure @param {number[]} before @param {number[]} after */
-function judge(measure, before, after) {
-  if (before.length < 3 || after.length < 3) return "too few repeats";
-  const b = spread(before);
-  const a = spread(after);
-  const noise = 2 * Math.sqrt(b.variance / before.length + a.variance / after.length);
+/**
+ * A pooled share across runs, part over whole, and the variance of that estimate from how far
+ * each run's part strays from the share its whole would give (the ratio estimator's variance),
+ * so the judged change is the displayed one and its noise still comes from the repeats.
+ * @param {[number, number][]} runs
+ */
+function pooledSpread(runs) {
+  const used = runs.filter(([, whole]) => whole > 0);
+  const k = used.length;
+  const total = used.reduce((sum, [, whole]) => sum + whole, 0);
+  const mean = used.reduce((sum, [part]) => sum + part, 0) / total;
+  const average = total / k;
+  const residuals = used.reduce((sum, [part, whole]) => sum + (part - mean * whole) ** 2, 0);
+  return { n: k, mean, error: residuals / (k - 1) / k / average ** 2 };
+}
+
+/** @param {number[]} values */
+function meanSpread(values) {
+  const { mean, variance } = spread(values);
+  return { n: values.length, mean, error: variance / values.length };
+}
+
+/**
+ * @param {Measure} measure @param {number[]} before @param {number[]} after
+ * @param {[[number, number][], [number, number][]]} [pairs] each side's per-run part and whole
+ */
+function judge(measure, before, after, pairs) {
+  const [b, a] = pairs ? pairs.map(pooledSpread) : [before, after].map(meanSpread);
+  if (b.n < 3 || a.n < 3) return "too few repeats";
+  const noise = 2 * Math.sqrt(b.error + a.error);
   if (Math.abs(a.mean - b.mean) <= noise) return "within noise";
   return a.mean > b.mean === measure.higher ? "improved" : "worse";
 }
 
 /** @param {Measure} measure @param {Played[]} runs @param {number[]} values */
 function show(measure, runs, values) {
-  if (measure.pooled) {
-    const [part, whole] = measure.pooled(runs);
+  if (measure.pair) {
+    const pairs = runs.map(measure.pair);
+    const part = pairs.reduce((sum, [p]) => sum + p, 0);
+    const whole = pairs.reduce((sum, [, w]) => sum + w, 0);
     return whole ? `${(part / whole).toFixed(2)} (${part}/${whole})` : "-";
   }
   if (!values.length) return "-";
@@ -246,21 +285,20 @@ function overall(judgements) {
  */
 function block(key, before, after, codes, cases) {
   const sides = [before, after].map((runs) => runs.filter(hasPlayed).map(played));
-  /** @param {Played[]} runs @param {(run: Played) => number} count @returns {[number, number]} */
-  const pooled = (runs, count) => [
-    runs.reduce((sum, run) => sum + count(run), 0),
-    runs.reduce((sum, run) => sum + run.acts, 0),
-  ];
   /** @type {Measure[]} */
   const measures = [
     { name: "win rate", higher: true, value: (run) => (run.won ? 1 : 0) },
-    { name: "action calls to a win", higher: false, value: (run) => run.actions },
+    {
+      name: "action calls to a win",
+      higher: false,
+      value: (run) => run.actions,
+    },
     { name: "score reached", higher: true, value: (run) => run.score },
     {
       name: "refused share",
       higher: false,
       value: (run) => run.refusedShare,
-      pooled: (runs) => pooled(runs, (run) => run.refusals.length),
+      pair: (run) => [run.refusals.length, run.acts],
     },
     ...codes.map((code) => ({
       name: `refused ${code}`,
@@ -268,7 +306,11 @@ function block(key, before, after, codes, cases) {
       /** @param {Played} run */
       value: (run) => run.refused.get(code) ?? 0,
     })),
-    { name: "repeated calls that changed nothing", higher: false, value: (run) => run.repeats },
+    {
+      name: "repeated calls that changed nothing",
+      higher: false,
+      value: (run) => run.repeats,
+    },
   ];
   let worse = false;
   /** @type {string[]} */
@@ -277,7 +319,17 @@ function block(key, before, after, codes, cases) {
     const [b, a] = sides.map(
       (runs) => /** @type {number[]} */ (runs.map(measure.value).filter((v) => v !== null)),
     );
-    const judgement = cases ? overall(cases.map((judged) => judged[index])) : judge(measure, b, a);
+    const judgement = cases
+      ? overall(cases.map((judged) => judged[index]))
+      : judge(
+          measure,
+          b,
+          a,
+          measure.pair &&
+            /** @type {[[number, number][], [number, number][]]} */ (
+              sides.map((runs) => runs.map(/** @type {any} */ (measure.pair)))
+            ),
+        );
     judgements.push(judgement);
     worse ||= judgement === "worse";
     return [measure.name, show(measure, sides[0], b), show(measure, sides[1], a), judgement].join(
@@ -305,7 +357,11 @@ const caseKey = (run) => `${run.pack?.id ?? "unknown"} ${run.app ?? "unknown"}`;
 export async function playtestCompare(args) {
   let positionals;
   try {
-    ({ positionals } = parseArgs({ args, allowPositionals: true, options: {} }));
+    ({ positionals } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {},
+    }));
     if (positionals.length !== 2) throw new Error("Expected two sets");
   } catch {
     console.error("Usage: clockgrove world playtest compare <before> <after>");

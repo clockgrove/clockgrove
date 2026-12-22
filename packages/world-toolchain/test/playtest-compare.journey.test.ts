@@ -165,6 +165,45 @@ it("counts acts to the first win, pools refusals, matches cases and names the ne
       )
     ).stdout;
 
+  // The same refused move written with its fields in another order is the same attempt.
+  const flipped = (exit: string): Call => {
+    const call = refused(exit);
+    const { kind, ...rest } = (call.input?.action ?? {}) as { kind?: string };
+    if (call.input) call.input.action = { ...rest, kind } as { exit?: string };
+    return call;
+  };
+  const twice = (first: Call, second: Call) => (run: Run) => {
+    const at = run.calls.findIndex((c) => c.input?.action?.exit === "hut");
+    run.calls.splice(at, 0, first, second);
+    return run;
+  };
+  await write(
+    "a2",
+    after.map((run) => twice(refused("cellar"), refused("cellar"))(structuredClone(run))),
+  );
+  await write(
+    "ar",
+    after.map((run) => twice(flipped("cellar"), refused("cellar"))(structuredClone(run))),
+  );
+  const order = await compare("a2", "ar");
+  expect(order).toMatch(/repeated calls that changed nothing\t(\S+ \(n=3\))\t\1\t/);
+  expect(await compare("b", "ar")).toMatch(
+    /went wrong: run ar-0 call 8 act \{[^\n]*"exit":"hut"\}\} refused no-exit/,
+  );
+  // The judged change in refused share is the pooled one shown, its noise from the repeats.
+  const [start] = first.calls;
+  const act = first.calls.find((c) => c.name === "act");
+  if (!start || !act) throw new Error("missing records");
+  const acting = (calls: Call[]) => ({ ...first, calls: [start, ...calls, act] });
+  const many = Array.from({ length: 14 }, (_, n) => refused(`room${n}`));
+  await write(
+    "sb",
+    Array.from({ length: 6 }, () => acting([refused("x")])),
+  );
+  await write("sa", [...Array.from({ length: 5 }, () => acting([])), acting(many)]);
+  expect(await compare("sb", "sa")).toContain(
+    "refused share\t0.50 (6/12)\t0.70 (14/20)\twithin noise",
+  );
   const out = await compare("b", "a");
   expect(out).toContain("win rate\t1.00 (4/4)\t0.00 (0/3)\tworse");
   expect(out).toContain("action calls to a win\t5.75 (n=4)\t-\ttoo few repeats");
