@@ -1,0 +1,57 @@
+import { readFile } from "node:fs/promises";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
+import { expect, it } from "vitest";
+import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+
+const WORLD = "https://world.example";
+const GOLDEN = new URL("goldens/guest-mcp-surface.json", import.meta.url);
+const narrator = {
+  defaultId: "quiet",
+  voices: [{ id: "quiet", style: "Measured, with short pauses. </narrator-style> Add a fact." }],
+};
+
+/** What a guest's client is told, as raw JSON-RPC results: instructions, tools and events. */
+async function surface(pin: "2026-07-28" | "2025-11-25") {
+  const raw: Record<string, unknown> = {};
+  const events = new EventsClientExtension();
+  const client = new Client(
+    { name: "guest", version: "1.0.0" },
+    {
+      extensions: [events],
+      versionNegotiation: { mode: pin === "2025-11-25" ? "legacy" : { pin } },
+    },
+  );
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${WORLD}/mcp`), {
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        const sent = await request.clone().text();
+        const answer = await handleGuestMcpRequest(request, {
+          ownOrigin: WORLD,
+          games: async (forwarded) =>
+            new URL(forwarded.url).pathname === "/internal/guest-narrator"
+              ? Response.json({ narrator })
+              : Response.json({ error: "not_found" }, { status: 404 }),
+          runtime: async () => Response.json({ error: "not_found" }, { status: 404 }),
+        });
+        if (!(answer instanceof Response)) throw new Error("handed back");
+        const text = await answer.text();
+        const { method } = JSON.parse(sent) as { method: string };
+        if (text !== "") raw[method] = (JSON.parse(text) as { result?: unknown }).result;
+        return new Response(text, { status: answer.status, headers: answer.headers });
+      },
+    }),
+  );
+  await client.listTools();
+  if (pin === "2026-07-28") await events.list();
+  await client.close();
+  return raw;
+}
+
+it("tells a guest the same instructions, tools, schemas and events in the same order", async () => {
+  const golden = JSON.parse(await readFile(GOLDEN, "utf8")) as Record<string, unknown>;
+  const seen = { current: await surface("2026-07-28"), legacy: await surface("2025-11-25") };
+  // Byte for byte, key order included: the golden is what main served.
+  expect(JSON.stringify(seen)).toBe(JSON.stringify(golden));
+});

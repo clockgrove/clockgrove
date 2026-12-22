@@ -1200,6 +1200,11 @@
     "seconds": 9.1,
     "claim": "Guests with no token join an opted-in world's shared space through its /mcp, see and hear each other, whisper privately, move only where a move is accepted, resume by token and are refused by the runtime's own limits and as another actor, while a world without the opt-in or a visitor policy refuses every shared tool"
   },
+  "test/guest-mcp-surface.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "A guest's MCP client is told the instructions, tools, schemas, descriptions and events main told it, byte for byte and in the same order, on both protocol versions"
+  },
   "test/guest-mcp.journey.test.ts": {
     "tier": 0,
     "seconds": 3.3,
