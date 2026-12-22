@@ -1,22 +1,47 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const tools = ["mcp__world__start_game", "mcp__world__look", "mcp__world__act"];
+const prefix = "mcp__world__";
 // 300 characters fit a few terminal lines and hold a CLI's first error message; 8 KiB of
 // stderr bounds memory while still covering that message.
 const detailLength = 300;
 const stderrBytes = 8192;
-const prompt =
+const defaultPrompt =
   "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look. Explore, solve the game and maximize the score. Stop when you win.";
 
-/** @param {{url:string, signal:AbortSignal, secrets:string[]}} options */
-export async function playClaude({ url, signal, secrets }) {
+/**
+ * @param {{url:string, signal:AbortSignal, secrets:string[], tools?:string[], prompt?:string,
+ *   maxTurns?:number, stopHook?:string}} options tools are MCP tool names without the server
+ *   prefix; stopHook is the source of a Node script Claude Code runs after each world call, whose
+ *   `{"continue": false}` ends the session (its result event still carries tokens and cost)
+ */
+export async function playClaude({
+  url,
+  signal,
+  secrets,
+  tools: names = ["start_game", "look", "act"],
+  prompt = defaultPrompt,
+  maxTurns,
+  stopHook,
+}) {
+  const tools = names.map((name) => `${prefix}${name}`);
   const home = await mkdtemp(join(tmpdir(), "clockgrove-claude-"));
   const { PATH, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY } = process.env;
   try {
+    /** @type {Record<string, unknown>} */
+    const settings = { disableAllHooks: true, disableClaudeAiConnectors: true };
+    if (stopHook !== undefined) {
+      const script = join(home, "stop-hook.mjs");
+      await writeFile(script, stopHook, { mode: 0o600 });
+      const command = `${quote(process.execPath)} ${quote(script)}`;
+      Object.assign(settings, {
+        disableAllHooks: false,
+        hooks: { PostToolUse: [{ matcher: `${prefix}.*`, hooks: [{ type: "command", command }] }] },
+      });
+    }
     const child = spawn(
       "claude",
       [
@@ -29,7 +54,7 @@ export async function playClaude({ url, signal, secrets }) {
         "",
         "--disable-slash-commands",
         "--settings",
-        JSON.stringify({ disableAllHooks: true, disableClaudeAiConnectors: true }),
+        JSON.stringify(settings),
         "--strict-mcp-config",
         "--mcp-config",
         JSON.stringify({ mcpServers: { world: { type: "http", url } } }),
@@ -37,6 +62,7 @@ export async function playClaude({ url, signal, secrets }) {
         "",
         "--permission-mode",
         "dontAsk",
+        ...(maxTurns === undefined ? [] : ["--max-turns", String(maxTurns)]),
         "--allowedTools",
         ...tools,
         "--",
@@ -86,11 +112,17 @@ export async function playClaude({ url, signal, secrets }) {
     let model = null;
     let agent = null;
     let resultError = false;
+    /** @type {string|null} */
+    let resultSubtype = null;
+    /** @type {unknown[]} */
+    const events = [];
     for await (const line of createInterface({ input: child.stdout })) {
       const event = parse(line);
+      if (event !== null) events.push(event);
       if (event?.type === "result") {
         agent = agentTotal(event);
         resultError = event.is_error === true;
+        resultSubtype = typeof event.subtype === "string" ? event.subtype : null;
         if (event.is_error === true || event.subtype !== "success")
           reported.push(...errorTexts(event));
       }
@@ -106,20 +138,25 @@ export async function playClaude({ url, signal, secrets }) {
           tools.includes(block.name)
         ) {
           calls.set(block.id, {
-            name: block.name.slice("mcp__world__".length),
+            name: block.name.slice(prefix.length),
             input: block.input,
             answer: null,
+            error: false,
           });
         }
         if (event.type === "user" && block?.type === "tool_result") {
           const call = calls.get(block.tool_use_id);
-          if (call) call.answer = readAnswer(block.content);
+          if (call) {
+            call.answer = readAnswer(block.content);
+            call.error = block.is_error === true || call.answer?.ok === false;
+          }
         }
       }
     }
     const ending = await finished;
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
+    let toolErrors = 0;
     let last;
     const gameIds = new Set();
     for (const call of calls.values()) {
@@ -127,6 +164,9 @@ export async function playClaude({ url, signal, secrets }) {
         credentials.add(call.answer.token);
         if (typeof call.answer.gameId === "string") gameIds.add(call.answer.gameId);
       }
+      if (call.name === "shared_join" && typeof call.answer?.token === "string")
+        credentials.add(call.answer.token);
+      if (call.error) toolErrors++;
       if (call.name === "act") actions++;
       const answer = call.answer?.answer ?? call.answer;
       if (answer?.outcome === "playing" || answer?.outcome === "won") last = answer;
@@ -153,7 +193,13 @@ export async function playClaude({ url, signal, secrets }) {
       ...ending,
       diagnostics: { reported: reportedText, stderr: stderrText, resultError },
       detail: combined.length > detailLength ? `${combined.slice(0, detailLength)}…` : combined,
-      ...redact({ model, gameIds: [...gameIds], calls: [...calls.values()] }, credentials, scrub),
+      ...redact(
+        { model, gameIds: [...gameIds], calls: [...calls.values()], events },
+        credentials,
+        scrub,
+      ),
+      toolErrors,
+      resultSubtype,
       harnessCompleted: ending.exitCode === 0,
       actions,
       won: last?.outcome === "won",
@@ -163,6 +209,11 @@ export async function playClaude({ url, signal, secrets }) {
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+/** @param {string} text a POSIX shell word */
+function quote(text) {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /** @param {number} value */
