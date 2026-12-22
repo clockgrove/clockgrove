@@ -148,6 +148,14 @@ import {
   validateSurfaceState,
 } from "./surface.js";
 import {
+  type TradeEventData,
+  type TradeOffer,
+  type TradingPolicy,
+  validateTradeState,
+  validateTradingPolicy,
+  withTrade,
+} from "./trades.js";
+import {
   type ScriptedCognitionState,
   type UtilityEventData,
   type UtilityPolicy,
@@ -199,6 +207,8 @@ export interface WorldBehaviorPolicy {
   readonly boundaryExchanges?: readonly BoundaryExchange[];
   /** Optional owned plots over ecology plants ([plots](../docs/plots.md)). */
   readonly plots?: PlotsPolicy;
+  /** Optional actor-to-actor trades ([trades](../docs/trades.md)). */
+  readonly trading?: TradingPolicy;
   readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
@@ -317,6 +327,8 @@ export interface WorldState {
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
   /** Present exactly when the policy declares `plots`, in policy order. */
   readonly plots?: readonly PlotState[];
+  /** Open trade offers in id order; present exactly when the policy declares `trading`. */
+  readonly trades?: readonly TradeOffer[];
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -467,6 +479,7 @@ export type WorldEvent = WorldEventScope &
             }>
           | BoundaryExchangeEventData
           | PlotEventData
+          | TradeEventData
           | PurchaseEventData
           | ProcessCommandEventData
           | SettlementEventData
@@ -504,6 +517,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "surfaces",
   "boundaryExchanges",
   "plots",
+  "trading",
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
@@ -649,6 +663,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   }
   if (Object.hasOwn(policy, "ecology")) validateEcologyPolicy(policy.ecology, policy.environment);
   if (Object.hasOwn(policy, "plots")) validatePlots(policy.plots, policy.ecology);
+  if (Object.hasOwn(policy, "trading")) validateTradingPolicy(policy.trading);
   if (Object.hasOwn(policy, "wellbeing"))
     validateWellbeingPolicy(policy.wellbeing, policy.environment);
   if (Object.hasOwn(policy, "utility")) {
@@ -761,6 +776,7 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
+  if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
@@ -1206,6 +1222,77 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ...withEcology(
           settleArrivals(state.ecology, state.entities, entities, event.simulationTime),
         ),
+      });
+    }
+    case "resource.boundary-paid": {
+      const payload = event.payload;
+      const entry = state.boundaryExchanges?.find(
+        (value) => value.boundaryId === payload.boundaryId,
+      );
+      const holder = requireEntity(state, payload.objectId);
+      if (
+        entry?.purseRemaining === undefined ||
+        holder.resource?.kind !== payload.kind ||
+        !Number.isSafeInteger(payload.quantity) ||
+        payload.quantity <= 0 ||
+        !Number.isSafeInteger(holder.resource.quantity + payload.quantity) ||
+        event.attribution.effectiveActorId !== payload.actorId
+      )
+        throw new DomainValidationError("event.boundaryId", "invalid boundary payment");
+      if (payload.purseRemaining !== entry.purseRemaining - payload.quantity)
+        throw new DomainValidationError("event.purseRemaining", "a payment debits the purse");
+      if (payload.purseRemaining < 0)
+        throw new DomainValidationError("event.quantity", "exhausted boundary purse");
+      const entities = state.entities.map((entity) =>
+        entity === holder
+          ? {
+              ...entity,
+              resource: {
+                ...holder.resource!,
+                quantity: holder.resource!.quantity + payload.quantity,
+              },
+            }
+          : entity,
+      );
+      return createWorldState({
+        ...advanced,
+        boundaryExchanges: state.boundaryExchanges!.map((value) =>
+          value === entry ? { ...value, purseRemaining: payload.purseRemaining } : value,
+        ),
+        entities,
+        ...withEcology(
+          settleArrivals(state.ecology, state.entities, entities, event.simulationTime),
+        ),
+      });
+    }
+    case "trade.offered": {
+      const payload = event.payload;
+      requireEntity(state, payload.actorId as ObjectId);
+      requireEntity(state, payload.toActorId as ObjectId);
+      if (
+        state.trades === undefined ||
+        state.trades.some((entry) => entry.tradeId === payload.tradeId) ||
+        payload.actorId === payload.toActorId ||
+        event.attribution.effectiveActorId !== payload.actorId
+      )
+        throw new DomainValidationError("event.tradeId", "invalid trade offer");
+      const trades = withTrade(state.trades, payload);
+      validateTradeState(trades);
+      return createWorldState({ ...advanced, trades });
+    }
+    case "trade.settled":
+    case "trade.withdrawn": {
+      const payload = event.payload;
+      const open = state.trades?.find((entry) => entry.tradeId === payload.tradeId);
+      const party =
+        event.type === "trade.settled"
+          ? open?.toActorId === payload.actorId && open.actorId === event.payload.offererActorId
+          : open?.actorId === payload.actorId;
+      if (open === undefined || !party || event.attribution.effectiveActorId !== payload.actorId)
+        throw new DomainValidationError("event.tradeId", "invalid trade settlement");
+      return createWorldState({
+        ...advanced,
+        trades: state.trades!.filter((entry) => entry !== open),
       });
     }
     case "plot.granted": {

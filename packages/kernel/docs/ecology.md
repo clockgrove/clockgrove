@@ -22,9 +22,11 @@ Genesis quantities are the declared initial inventory. A later increase needs on
 
 - `resource.weather-integrated@1` collection;
 - a declared `growth.stage-changed@1` yield;
-- `resource.transferred@1` debiting another holder;
+- `resource.transferred@1` debiting another holder, as in a
+  [trade](../../domain/docs/trades.md);
 - a declared finite `resource.boundary-exchanged@1` import
-  ([finite boundary trips](containment.md#finite-boundary-trips));
+  ([finite boundary trips](containment.md#finite-boundary-trips)) or its purse's
+  `resource.boundary-paid@1`;
 - `resource.purchase-granted@1` ([purchase grants](containment.md#purchase-grants)).
 
 `resource.purchase-refunded@1`, boundary exports, `plot.watered@1` water and spoiling-stage food

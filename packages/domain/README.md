@@ -9,6 +9,7 @@ search, persistence, rendering or process execution.
 - [Environment](docs/environment.md): environment policy and state.
 - [Ecology](docs/ecology.md): ecology policy and state.
 - [Plots](docs/plots.md): owned plots and grants.
+- [Trades](docs/trades.md): actors trading goods.
 - [Wellbeing](docs/wellbeing.md): wellbeing policy and state.
 - [Utility](docs/utility.md): utility policy and scripted cognition.
 - [Lifecycle](docs/lifecycle.md): lifecycle policy and state.

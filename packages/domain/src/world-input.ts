@@ -44,6 +44,7 @@ import {
   validateSurfacePolicy,
   validateSurfaceState,
 } from "./surface.js";
+import type { TradeOffer, TradingPolicy } from "./trades.js";
 import {
   AMBIGUITY_DECLARATION_VERSION,
   type AmbiguityCondition,
@@ -104,6 +105,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "plots",
+      "trading",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -133,6 +135,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       ? {}
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
     ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
+    ...(rawPolicy.trading === undefined ? {} : { trading: rawPolicy.trading as TradingPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined
@@ -224,6 +227,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "plots",
+      "trades",
       "surfaces",
     ],
   );
@@ -257,6 +261,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       : { confrontationMemories: raw.confrontationMemories }),
     ...(raw.boundaryExchanges === undefined ? {} : { boundaryExchanges: raw.boundaryExchanges }),
     ...(raw.plots === undefined ? {} : { plots: raw.plots as readonly PlotState[] }),
+    ...(raw.trades === undefined ? {} : { trades: raw.trades as readonly TradeOffer[] }),
     schemaVersion: 1,
     ...(raw.surfaces === undefined
       ? {}

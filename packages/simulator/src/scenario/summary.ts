@@ -159,6 +159,7 @@ const RESOURCE_TYPES = new Set([
   "growth.stage-changed",
   "plot.watered",
   "resource.boundary-exchanged",
+  "resource.boundary-paid",
   "resource.purchase-granted",
   "resource.purchase-refunded",
 ]);

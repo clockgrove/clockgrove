@@ -260,5 +260,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Executes pack repertoire with exact named draws, preferred dens and continuation replay"
+  },
+  "test/exchange-scaffold.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Scaffolding: trades settle as two transfers and paid boundary exports draw on a finite purse"
   }
 }

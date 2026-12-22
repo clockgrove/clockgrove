@@ -94,6 +94,10 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
         ? `${moved} moved ${route}.`
         : `${name(actor)} moved ${moved} ${route}.`;
     }
+    case "trade.settled":
+      return `${name(field(p, "actorId"))} traded with ${name(field(p, "offererActorId"))}.`;
+    case "resource.boundary-paid":
+      return `${name(field(p, "actorId"))} was paid ${count(field(p, "quantity")) ?? "some"} ${kind} at ${String(field(p, "boundaryName"))}.`;
     case "resource.weather-integrated":
       return `${name(field(p, "objectId") ?? match)} collected ${String(field(p, "collected"))} water from rain.`;
     default:

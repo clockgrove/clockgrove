@@ -8,6 +8,7 @@ import {
   spatialTransformSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { TRADE_PAYLOAD_SCHEMAS } from "../trades.js";
 
 const objectId = z
   .string()
@@ -73,6 +74,8 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       kind: z.enum(["food", "water"]),
       direction: z.enum(["import", "export"]),
       quantity: positive,
+      // Where a paying boundary's payment lands; required exactly on a paying boundary's export.
+      paymentObjectId: objectId.optional(),
     })
     .readonly(),
   "surface.interact": z
@@ -169,6 +172,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       quantity: positive,
     })
     .readonly(),
+  ...TRADE_PAYLOAD_SCHEMAS,
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
   "resource.transfer": transfer.readonly(),

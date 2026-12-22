@@ -75,6 +75,7 @@ export * from "./spatial/origin.js";
 export * from "./spatial/settlement.js";
 export * from "./spatial.js";
 export * from "./surface.js";
+export * from "./trades.js";
 export * from "./utility/index.js";
 export * from "./wellbeing/index.js";
 export * from "./world.js";

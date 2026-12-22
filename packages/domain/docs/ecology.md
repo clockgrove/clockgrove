@@ -81,8 +81,8 @@ a journaled cause:
 
 - rain collection;
 - a finite plant-stage yield;
-- an ordinary transfer from an existing holder;
-- a declared finite boundary exchange.
+- an ordinary transfer from an existing holder, or a settled [trade](trades.md);
+- a declared finite boundary exchange, or its purse payment.
 
 Spoilage, spoiling stages, evaporation, consumption, discard and [plot](plots.md) watering are
 journaled removals. Actors and processes use the
@@ -102,10 +102,11 @@ Optional `policy.boundaryExchanges` declares off-map sources and sinks, at most 
 | `kind` | `food` or `water` |
 | `supply`, `absorb` | nonnegative safe-integer lifetime quotas; exporting never replenishes supply |
 | `actorIds` | 1 to 64 unique actors |
+| `payment` | optional `{kind, perUnit, purse}`; positive `perUnit`, lifetime `purse` |
 
 `state.boundaryExchanges` holds `{boundaryId, supplyRemaining, absorbRemaining}` in declaration
-order. Genesis sets them from the quotas; each `resource.boundary-exchanged@1` debits one. An empty
-declaration has an empty state.
+order, plus `purseRemaining` exactly with `payment`. Genesis sets them from the quotas; each
+exchange or payment debits one. An empty declaration has an empty state.
 
 `boundary.exchange` is an actor command for one atomic trip. It journals `boundary.departed`,
 `resource.boundary-exchanged` and `boundary.returned` at one simulation instant; there is no travel
@@ -113,3 +114,7 @@ time or off-map actor. The exchange records source id and name, actor, holder, k
 quantity. Imports credit the holder and debit supply; exports debit the holder and absorption. The
 actor must be eligible, active and the command's effective actor. The holder must be its own
 resource or carried through containment. Headroom and perishable-batch rules still apply.
+
+A paying boundary's export names `paymentObjectId`, another holder of the actor's, and journals
+`resource.boundary-paid@1` crediting quantity times `perUnit` from the purse
+([finite boundary trips](../../kernel/docs/containment.md#finite-boundary-trips)).
