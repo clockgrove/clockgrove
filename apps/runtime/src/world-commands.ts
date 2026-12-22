@@ -487,11 +487,12 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<readonly MediaKind[]> {
-    const installed = await this.reader.installedResources(
-      worldAuthorization(context),
-      scope,
+    // Every installed pack has spaces (provisioning refuses NO_SPACES), so a pack without policies
+    // reads as declaring nothing while a world that is not installed is still refused.
+    const installed = await this.reader.installedResources(worldAuthorization(context), scope, [
       "policies",
-    );
+      "spaces",
+    ]);
     return allowedMediaOf(
       installed.resources
         .filter(({ kind }) => kind === "policies")
