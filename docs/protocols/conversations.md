@@ -84,17 +84,17 @@ create opens a new session. Session responses include optional `threadId`. Talk 
 
 `/v1/runtime/talk` (`sessionId`, `messageId`, `text`) runs a turn on the session's actor owner. It
 answers once both messages are appended, with a `private_caretaker_talk` receipt holding the
-session, both messages and the turn. Nothing reaches the scene, its stream or the journal.
+session, both messages and the turn. Nothing reaches the scene, its stream or journal.
 
 Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions remain openable and
 readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
 
 - The message ID is the turn key. The answer's ID is the message ID plus `:reply`, so a message ID
   ending in `:reply` is a bad request.
-- A retry of the same message joins, resumes or answers the same turn and adds no message. Other
+- A retry of the same message joins, resumes or answers its turn and adds no message. Other
   text under the same ID answers `409 message_id_reused`.
 - While another turn of the session runs, a new message answers `409 conversation_busy`. A turn
-  orphaned by a lost owner is resumed and awaited instead.
+  orphaned by a lost owner is resumed and awaited.
 - Streaming, reading and cancelling a turn are in [recoverable turn fibers](conversation-fibers.md).
 
 `/v1/runtime/say` (`actorId`, `messageId`, `text`) returns a `public_say` receipt. Its
@@ -114,7 +114,7 @@ for a synthetic, unrecorded `sound` event of the speaker, ranging over its space
 
 An entity in another frame does not hear. The receipt names only entities of the caller's
 authorized space, none for a speaker outside it or a refused resolution. No occlusion or access rule
-applies. The speech does not enter observers' perception or memory.
+applies. The speech enters no observer's perception or memory.
 
 ## Storage, limits and retention
 
@@ -139,6 +139,7 @@ refusals that start no turn:
 | `409 conversation_muted` | An operator muted the actor or conversation ([operator mute](context-assembly.md#operator-mute)). |
 | `409 world_mode_refused` | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); a proactive wake is held. |
 | `principal_*` | [Sanctions](conversation-fibers.md#sanctions) |
+| `422 sensitive-text` | [Sensitive text](sensitive-text.md) in a title or message |
 
 Proactive wakes run in a wake session of their configured session. Wake sessions count toward
 neither a person's messages nor the 100 sessions; the list shows only the newest wake session per

@@ -323,6 +323,10 @@ Use public handles for objects. All operands are strings.
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 
+Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
+every query value except `actionId` is screened for card numbers and secrets. A hit answers 422
+`sensitive-text` with no turn, refusal entry or call record ([sensitive text](sensitive-text.md)).
+
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
 or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not

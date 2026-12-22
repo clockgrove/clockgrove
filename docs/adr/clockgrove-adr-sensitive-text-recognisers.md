@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Version:** 1.0
 **Date:** December 22, 2026
-**Applies to:** every visitor free-text door of the world runtime  
+**Applies to:** implementation Wave 9 and later (every visitor free-text door of the world runtime)  
 **Scope:** Refusing payment card numbers, bank account numbers, private keys and API keys before they enter a world (issue #1888)
 
 ---
