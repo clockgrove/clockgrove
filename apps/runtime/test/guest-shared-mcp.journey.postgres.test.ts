@@ -480,7 +480,10 @@ it("lets guests with no account play beside each other in a shared world that al
     (await speakerContext.json()) as Record<string, string>,
   );
   let firstMove: string | undefined;
-  const expected: { category: string; text: string }[] = [];
+  const expected: (
+    | { category: string; text: string }
+    | { category: string; speech: ReturnType<typeof line> }
+  )[] = [];
   for (let step = 0; step < 40; step++) {
     const north = step % 2 === 0;
     const id = await move({ kind: "move", exit: north ? "north" : "south" });
@@ -558,16 +561,16 @@ it("lets guests with no account play beside each other in a shared world that al
   // Concurrent speech shares a revision. Match every submitted line to its command
   // in journal order, independently of response order and the guest feed.
   expect(lines.size).toBe(30);
-  for (let line = 0; line < 30; line++) {
-    if (line === 15)
+  for (let index = 0; index < 30; index++) {
+    if (index === 15)
       expected.push({
         category: "whisper",
-        text: `${speaker.personaId} whispered: ${whisperText}`,
+        speech: line(speaker.personaId, whisperText, "whisper"),
       });
     const id = sources[expected.length]!.commandId;
     const text = lines.get(id);
     expect(lines.delete(id)).toBe(true);
-    expected.push({ category: "say", text: `${speaker.personaId} said: ${text}` });
+    expected.push({ category: "say", speech: line(speaker.personaId, text!) });
   }
   for (const personaId of newcomers)
     expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });

@@ -934,7 +934,7 @@ export async function handleGuestMcpRequest(
         " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
       tool(
         "shared_join",
-        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, text and eventIds (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+        "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, eventIds and either text or quoted speech (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
         { token: text },
         ({ token }) => shared.join(token),
         ["token"],

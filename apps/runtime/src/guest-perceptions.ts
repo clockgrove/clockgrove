@@ -21,15 +21,11 @@ interface GuestSpeech {
   readonly text: string;
 }
 
-const itemVerbs = { say: "said", emote: "emoted", whisper: "whispered" } as const;
+type Perception = { category: string } & ({ text: string } | { speech: GuestSpeech });
+type PerceivedEvent = Perception & { eventId: string };
 
-interface PerceivedEvent {
-  eventId: string;
-  category: string;
-  text: string;
-}
-
-interface Evidence extends PerceivedEvent {
+interface Evidence {
+  visible: PerceivedEvent;
   reasonCode: string;
   modality: string;
   cause: string | undefined;
@@ -41,14 +37,13 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
   for (const id of new Set(ids)) {
     const event = evidence.get(id);
     if (!event) continue;
-    const { cause, reasonCode, modality, ...visible } = event;
+    const { cause, reasonCode, modality, visible } = event;
     const causes: PerceivedEvent[] = [];
     const seen = new Set([id]);
     let parent = cause && evidence.get(cause);
-    while (parent && !seen.has(parent.eventId)) {
-      seen.add(parent.eventId);
-      const { eventId, category, text } = parent;
-      causes.push({ eventId, category, text });
+    while (parent && !seen.has(parent.visible.eventId)) {
+      seen.add(parent.visible.eventId);
+      causes.push(parent.visible);
       parent = parent.cause && evidence.get(parent.cause);
     }
     events.push({ ...visible, why: { reasonCode, modality, causes } });
@@ -56,7 +51,7 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
   return events;
 }
 
-/** The world's text for each perception, oldest first. */
+/** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
@@ -74,7 +69,7 @@ export async function readGuestPerceptions(
   const head = stored.coveredHeadSequence;
   const consumed = await guestScenePosition(client, authorization, place);
   const after = eventIds ? 0n : consumed;
-  const items: { category: string; text: string; eventIds: string[] }[] = [];
+  const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
@@ -103,28 +98,28 @@ export async function readGuestPerceptions(
           perceived(frame, sequence, source, category) {
             if (!admitted || (eventIds && sequence > consumed)) return;
             const speech = "speech" in frame ? frame.speech : undefined;
-            const text = speech
-              ? `${speech.speakerPersonaId} ${itemVerbs[speech.kind]}: ${speech.text}`
-              : frame.description;
+            const item: Perception = speech
+              ? {
+                  category,
+                  speech: {
+                    speaker: publicVisitor(speech.speakerPersonaId),
+                    kind: speech.kind,
+                    text: speech.text,
+                  },
+                }
+              : { category, text: frame.description };
             const { eventId, causationId } = source;
             if (eventIds) {
               evidence.set(eventId, {
-                eventId,
-                category,
-                text,
+                visible: { ...item, eventId },
                 cause: causationId,
                 reasonCode: frame.reasonCode,
                 modality: frame.modality,
               });
             } else {
-              items.push({ category, text, eventIds: [eventId] });
-              if (speech === undefined) perceived.push(frame.description);
-              else
-                heard.push({
-                  speaker: publicVisitor(speech.speakerPersonaId),
-                  kind: speech.kind,
-                  text: speech.text,
-                });
+              items.push({ ...item, eventIds: [eventId] });
+              if ("speech" in item) heard.push(item.speech);
+              else perceived.push(item.text);
             }
           },
         },

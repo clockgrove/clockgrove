@@ -159,12 +159,12 @@ Pass `token` thereafter. Suggestions include `placeId` (optional for `shared_loo
   and `pending` (signed retry after three 5xx responses).
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds}` returns perceived `events` as
-  `{eventId,category,text,why:{reasonCode,modality,causes}}` without consuming perceptions.
-  Unknown/unperceived ids are skipped.
+  `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
+  Causes carry `{eventId,category,text|speech}`. Unknown/unperceived ids are skipped.
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
 and `speech` (`kind` is `say`, `emote` or `whisper`). Pending/refused commands consume neither.
-`items` preserves engine order (`{category,text,eventIds}`). Rejoining hosts prioritize player
+`items` preserves engine order (`{category,text|speech,eventIds}`). Rejoining hosts prioritize player
 interests and cite eventIds. No engine ranking or model calls.
 
 [Guest tokens](private-games.md#hosted) identify distinct journal/Why principals
