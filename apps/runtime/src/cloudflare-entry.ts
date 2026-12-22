@@ -1746,7 +1746,12 @@ export interface RuntimeEnvironment {
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
       WorldDO,
-      "initialize" | "validateRequestEpochs" | "submitWorldCommand" | "resumeWorldCommand"
+      | "initialize"
+      | "validateRequestEpochs"
+      | "submitWorldCommand"
+      | "resumeWorldCommand"
+      | "readVisitorLease"
+      | "replaceVisitorLease"
     >
   >;
   readonly SPACE_DO: DurableObjectNamespace<
@@ -3507,6 +3512,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           },
         }),
       application: (clientId) => ({
+        visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
         retainWebhookLease: waitUntil,
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),

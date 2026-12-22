@@ -298,6 +298,7 @@ import type {
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
 import { refereeModel } from "./visitor-referee.js";
+import type { VisitorLease } from "./visitor-webhooks.js";
 import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
@@ -494,6 +495,31 @@ async function tracedPass<T>(
 }
 
 export class WorldDO extends OwnerAdapter {
+  // A dedicated object per SDK subscription id serializes all isolates. Keep secrets
+  // only in memory: losing the object invalidates every outstanding sender.
+  #visitorLease: VisitorLease | undefined;
+  #leaseExpiry?: ReturnType<typeof setTimeout>;
+
+  async readVisitorLease() {
+    return this.#visitorLease;
+  }
+
+  async replaceVisitorLease(expected: string | undefined, next?: VisitorLease) {
+    if (this.#visitorLease?.generation !== expected) return false;
+    clearTimeout(this.#leaseExpiry);
+    this.#visitorLease = next;
+    if (next) {
+      // SDK expiry is platform time. Keep the record one second for SDK expiry callbacks.
+      this.#leaseExpiry = setTimeout(
+        () => {
+          if (this.#visitorLease === next) this.#visitorLease = undefined;
+        },
+        Math.max(0, next.record.expiresAt - toPlatform(clockNow())) + 1000,
+      );
+    }
+    return true;
+  }
+
   async submitWorldCommand(
     input: WorldCommandInput,
     context: TrustedExecutionContext,

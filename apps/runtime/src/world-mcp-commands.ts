@@ -1,5 +1,6 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import type { PrincipalId } from "@clockgrove/contracts";
+import type { VisitorLeaseOwner } from "./visitor-webhooks.js";
 import { decodeWorldCommandInput } from "./world-commands.js";
 import {
   WORLD_MCP_READ_MAX_ARGUMENT_BYTES,
@@ -8,6 +9,7 @@ import {
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly owner?: PrincipalId;
+  readonly visitorLeaseOwner?: (id: string) => VisitorLeaseOwner;
   readonly retainWebhookLease?: (work: Promise<unknown>) => void;
   readonly games?: WorldMcpReadApplication;
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */

@@ -1,18 +1,26 @@
 import {
   EventsError,
   type EventsOptions,
-  InMemoryWebhookSubscriptionStore,
   type WebhookSubscriptionRecord,
 } from "@modelcontextprotocol/server/ext/events";
 import { decodeJwt } from "jose";
-import { now } from "./clock.js";
+import { now, toPlatform } from "./clock.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 
 // Keep one lease within Workers' 30s waitUntil window, leaving 5s to finish delivery.
 const leaseMs = 25_000;
-const leases = new InMemoryWebhookSubscriptionStore();
-const bindings = new WeakMap<WebhookSubscriptionRecord, string>();
+
+export interface VisitorLease {
+  record: WebhookSubscriptionRecord;
+  cursor: string;
+  generation: string;
+}
+
+export interface VisitorLeaseOwner {
+  readVisitorLease(): Promise<VisitorLease | undefined>;
+  replaceVisitorLease(expected: string | undefined, next?: VisitorLease): Promise<boolean>;
+}
 
 export interface Subscriber {
   principalId: string;
@@ -26,7 +34,15 @@ export function visitorWebhooks(
   credential: string,
   subscriber: Subscriber,
 ) {
-  let current: WebhookSubscriptionRecord | undefined;
+  // The SDK reads before creating, renewing or deleting. Never let an old exchange
+  // adopt a replacement generation, even if a delayed check races a renewal.
+  let observed: VisitorLease | undefined;
+  let current: VisitorLease | undefined;
+  function owner(id: string) {
+    const leaseOwner = application.visitorLeaseOwner?.(id);
+    if (!leaseOwner) throw new EventsError("forbidden", "Webhook unavailable");
+    return leaseOwner;
+  }
   let visitorCursor: string | undefined;
   // Only compare cursors minted by the runtime after it verified the client's cursor.
   // A renewal can start its next check from null, even though the lease is already bound.
@@ -45,8 +61,10 @@ export function visitorWebhooks(
       1,
     );
   const active = async (id: string) => {
-    const record = await leases.get(id);
-    return !current || current === record ? record : undefined;
+    const lease = await owner(id).readVisitorLease();
+    if (current && current.generation !== lease?.generation) return undefined;
+    observed = lease;
+    return lease?.record;
   };
   const options: EventsOptions = {
     getPrincipal: () => subscriber.principalId,
@@ -55,30 +73,36 @@ export function visitorWebhooks(
     webhookRetryDelaysMs: [],
     webhookStore: {
       get: active,
-      listByName: (name) => leases.listByName(name),
+      // Check-based subscriptions have one watched record per SDK exchange.
+      async *listByName(name) {
+        if (current?.record.name === name && (await active(current.record.id)))
+          yield current.record;
+      },
       async put(record) {
-        // The SDK checks replay before creating a lease, but skips that check on renewal.
-        const prior = await leases.get(record.id);
-        if (prior && visitorCursor) throw new EventsError("forbidden", "Lease changed");
-        const cursor = prior ? bindings.get(prior) : visitorCursor;
+        // Creation binds the initial replay. Renewal skips replay and inherits its binding.
+        if (observed && visitorCursor) throw new EventsError("forbidden", "Lease changed");
+        const cursor = visitorCursor ?? observed?.cursor;
         if (!cursor) throw new EventsError("forbidden", "Missing visitor binding");
+        const expected = observed?.generation;
         await authorize(record, cursor);
-        if ((await leases.get(record.id)) !== prior)
+        const next = { record, cursor, generation: crypto.randomUUID() };
+        if (!(await owner(record.id).replaceVisitorLease(expected, next)))
           throw new EventsError("forbidden", "Lease changed");
-        bindings.set(record, cursor);
-        await leases.put(record);
-        current = record;
+        current = next;
+        observed = next;
         visitorCursor = cursor;
         application.retainWebhookLease?.(
           new Promise<void>((resolve) =>
-            setTimeout(resolve, Math.max(0, record.expiresAt - now()) + 1000),
-          ).then(async () => {
-            if (await active(record.id)) await leases.delete(record.id);
-          }),
+            setTimeout(resolve, Math.max(0, record.expiresAt - toPlatform(now())) + 1000),
+          ),
         );
       },
       async delete(id) {
-        return (await active(id)) !== undefined && leases.delete(id);
+        const expected = current ?? observed;
+        if (!expected || expected.record.id !== id) return false;
+        const deleted = await owner(id).replaceVisitorLease(expected.generation);
+        if (deleted) observed = undefined;
+        return deleted;
       },
     },
     async webhookSender({ url, headers, body, signal }) {
@@ -94,12 +118,11 @@ export function visitorWebhooks(
       // SDK verification precedes put. Queued deliveries may outlive the original check.
       if (current) {
         try {
-          if (!visitorCursor) return { status: 410, body: "" };
-          await authorize(current, visitorCursor);
+          await authorize(current.record, current.cursor);
         } catch {
           return { status: 410, body: "" };
         }
-        if (!(await active(current.id)) || current.expiresAt <= now())
+        if (!(await active(current.record.id)) || current.record.expiresAt <= toPlatform(now()))
           return { status: 410, body: "" };
       }
       const timeout = AbortSignal.timeout(5000);
