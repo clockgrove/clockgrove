@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
   accepted,
@@ -21,7 +22,16 @@ import { validId } from "./playtest-cost.mjs";
 /** @typedef {import("./judge-rubric.mjs").Dimension} Dimension */
 /** @typedef {import("./judge-rubric.mjs").Score} Score */
 /** @typedef {{calls: number, knownCostMicrousd: number, unknownCalls: number, inputTokens: number|null, outputTokens: number|null}} Total */
-/** @typedef {(id: string, transcript: string, items: readonly Dimension[]) => Promise<Record<string, Score>>} Assess */
+/** @typedef {{costMicrousd: number|null, inputTokens: number|null, outputTokens: number|null}} Spent */
+/** @typedef {Spent & ({ok: true, output: unknown} | {ok: false, error: unknown})} Try */
+/** @typedef {(id: string, transcript: string, items: readonly Dimension[]) => Promise<Try>} Ask */
+/** @typedef {{scores: Record<string, Score>} | {scores?: undefined, reason: string, tries: number}} Outcome */
+
+const TRIES = 3;
+// Before the 2nd and the 3rd try; a timed-out try has already waited its 30 seconds.
+const WAITS_MS = [1000, 2000];
+// Statuses a repeated request can still succeed on; any other 4xx is the request's own fault.
+const PASSING_4XX = [408, 409, 429];
 
 const usage = `Usage: clockgrove world playtest judge --seeded --judge <provider/model> [--judge <provider/model> ...]
        clockgrove world playtest judge <set> --judge <provider/model> --judge <provider/model> --tie-break <provider/model>`;
@@ -61,36 +71,225 @@ function costLine(total) {
   return `${cost}, ${total.calls} call${total.calls === 1 ? "" : "s"}, ${tokens(total.inputTokens)} input + ${tokens(total.outputTokens)} output tokens`;
 }
 
+/** @param {unknown} value */
+const count = (value) =>
+  Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
+    ? /** @type {number} */ (value)
+    : null;
+
 /**
- * Scores through the AI gateway, adding each call's tokens and reported cost to its judge's total.
- * @param {string} apiKey @param {Map<string, Total>} totals
- * @returns {Promise<Assess>}
+ * The tokens and reported cost of a gateway call's end event, all unknown when it never ended.
+ * @param {any} ended @returns {Spent}
  */
-async function gatewayJudge(apiKey, totals) {
+function spent(ended) {
+  const usage = ended?.totalUsage ?? ended?.usage;
+  const reported = ended?.providerMetadata?.gateway?.cost;
+  const usd = typeof reported === "string" || typeof reported === "number" ? Number(reported) : NaN;
+  return {
+    costMicrousd: Number.isFinite(usd) && usd >= 0 ? Math.round(usd * 1_000_000) : null,
+    inputTokens: count(usage?.inputTokens),
+    outputTokens: count(usage?.outputTokens),
+  };
+}
+
+/**
+ * Asks once through the AI gateway. Usage and cost come from `onEnd`, which fires before the
+ * answer is parsed, so an answer that fails to parse still reports what it cost.
+ * @param {string} apiKey @returns {Promise<Ask>}
+ */
+async function gatewayJudge(apiKey) {
   const { createGateway, generateText, Output, jsonSchema } = await import("ai");
   const gateway = createGateway({ apiKey });
   return async (id, transcript, items) => {
-    const result = await generateText({
-      model: gateway(id),
-      system: `${RUBRIC}\nReturn exactly these items: ${items.join(", ")}.`,
-      prompt: transcript,
-      output: Output.object({ schema: jsonSchema(/** @type {any} */ (answerSchema(items))) }),
-      maxRetries: 0,
-      // As in scripts/ci/judge-rubric-pilot.mjs (#1411): each assessment gets 30 seconds.
-      abortSignal: AbortSignal.timeout(30_000),
-    });
-    const total = totals.get(id) ?? emptyTotal();
-    totals.set(id, total);
-    total.calls++;
-    total.inputTokens = addTokens(total.inputTokens, result.usage?.inputTokens);
-    total.outputTokens = addTokens(total.outputTokens, result.usage?.outputTokens);
-    const reported = /** @type {any} */ (result.providerMetadata)?.gateway?.cost;
-    const usd =
-      typeof reported === "string" || typeof reported === "number" ? Number(reported) : NaN;
-    if (Number.isFinite(usd) && usd >= 0) total.knownCostMicrousd += Math.round(usd * 1_000_000);
-    else total.unknownCalls++;
-    return checkAnswer(result.output, items, transcript);
+    /** @type {unknown} */
+    let ended = null;
+    // As in scripts/ci/judge-rubric-pilot.mjs (#1411): each assessment gets 30 seconds.
+    const signal = AbortSignal.timeout(30_000);
+    try {
+      const result = await generateText({
+        model: gateway(id),
+        system: `${RUBRIC}\nReturn exactly these items: ${items.join(", ")}.`,
+        prompt: transcript,
+        output: Output.object({ schema: jsonSchema(/** @type {any} */ (answerSchema(items))) }),
+        maxRetries: 0,
+        abortSignal: signal,
+        onEnd: (event) => {
+          ended = event;
+        },
+      });
+      return { ...spent(ended), ok: true, output: result.output };
+    } catch (error) {
+      return { ...spent(ended), ok: false, error: signal.aborted ? signal.reason : error };
+    }
   };
+}
+
+/** @param {unknown} error */
+function retryable(error) {
+  const failure = /** @type {any} */ (error);
+  const status = failure?.statusCode ?? failure?.cause?.statusCode;
+  return !(
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    !PASSING_4XX.includes(status)
+  );
+}
+
+/** @param {unknown} error */
+function reasonOf(error) {
+  const failure = /** @type {any} */ (error);
+  if (failure?.name === "TimeoutError") return "timed out after 30 s";
+  return String(failure?.message ?? failure)
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/** @param {string} text */
+const hashOf = (text) => createHash("sha256").update(text).digest("hex");
+
+/** @param {number} tries */
+const triesText = (tries) => `${tries} ${tries === 1 ? "try" : "tries"}`;
+
+/** @param {number} reused */
+const reusedLine = (reused) => `Reused ${reused} saved answer${reused === 1 ? "" : "s"}.`;
+
+/** Raised when a try cannot be added to the call ledger. */
+class LedgerUnsaved extends Error {}
+
+/**
+ * The call ledger: one JSON line per gateway try, appended as each try ends. A try whose answer
+ * passed the answer check holds that answer, so a later run asks again only for what is missing.
+ */
+class Ledger {
+  /**
+   * @param {string} path @param {Record<string, any>[]} entries
+   * @param {boolean} unended whether the file's last line has no newline yet
+   */
+  constructor(path, entries, unended) {
+    this.path = path;
+    this.entries = entries;
+    this.reused = 0;
+    this.unended = unended;
+  }
+
+  /**
+   * A missing ledger is empty; one that exists but cannot be read is printed and gives null, so
+   * no call is asked again that a saved answer may already hold.
+   * @param {string} path @returns {Promise<Ledger|null>}
+   */
+  static async open(path) {
+    let text;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if (/** @type {any} */ (error)?.code !== "ENOENT") {
+        console.error(`Could not read the call ledger ${path}.`);
+        return null;
+      }
+      text = "";
+    }
+    /** @type {Record<string, any>[]} */
+    const entries = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) entries.push(entry);
+      } catch {
+        // An unreadable line is skipped.
+      }
+    }
+    return new Ledger(path, entries, text !== "" && !text.endsWith("\n"));
+  }
+
+  /**
+   * A saved answer that still passes the answer check, or else up to three tries, each saved.
+   * @param {Ask} ask @param {string} id @param {string} transcript @param {readonly Dimension[]} items
+   * @returns {Promise<Outcome>}
+   */
+  async answer(ask, id, transcript, items) {
+    const hash = hashOf(transcript);
+    const asked = JSON.stringify(items);
+    for (const entry of [...this.entries].reverse()) {
+      if (
+        entry.rubricVersion !== RUBRIC_VERSION ||
+        entry.judge !== id ||
+        entry.transcript !== hash ||
+        JSON.stringify(entry.items) !== asked ||
+        !("output" in entry)
+      )
+        continue;
+      try {
+        const scores = checkAnswer(entry.output, items, transcript);
+        this.reused++;
+        return { scores };
+      } catch {
+        // A saved answer the current transcript no longer supports is asked again.
+      }
+    }
+    let reason = "";
+    for (let tries = 1; tries <= TRIES; tries++) {
+      if (tries > 1) await sleep(WAITS_MS[tries - 2]);
+      const result = await ask(id, transcript, items);
+      /** @type {Record<string, Score>|undefined} */
+      let scores;
+      /** @type {unknown} */
+      let error;
+      if (result.ok)
+        try {
+          scores = checkAnswer(result.output, items, transcript);
+        } catch (failure) {
+          error = failure;
+        }
+      else error = result.error;
+      const entry = {
+        rubricVersion: RUBRIC_VERSION,
+        judge: id,
+        transcript: hash,
+        items: [...items],
+        costMicrousd: result.costMicrousd,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        ...(scores && result.ok ? { output: result.output } : { error: reasonOf(error) }),
+      };
+      // A last line without its newline (an answer cut short, or a hand-edited file) is ended
+      // first, so this try starts a line of its own.
+      try {
+        await appendFile(this.path, `${this.unended ? "\n" : ""}${JSON.stringify(entry)}\n`, {
+          mode: 0o600,
+        });
+        this.unended = false;
+      } catch {
+        this.unended = true;
+        throw new LedgerUnsaved();
+      }
+      this.entries.push(entry);
+      if (scores) return { scores };
+      reason = reasonOf(error);
+      if (!retryable(error)) return { reason, tries };
+    }
+    return { reason, tries: TRIES };
+  }
+
+  /**
+   * Every saved try of a judge on the current rubric and these transcripts, from any run.
+   * @param {string} id @param {Set<string>} hashes @returns {Total}
+   */
+  total(id, hashes) {
+    const total = emptyTotal();
+    for (const entry of this.entries) {
+      if (entry.rubricVersion !== RUBRIC_VERSION || entry.judge !== id) continue;
+      if (!hashes.has(entry.transcript)) continue;
+      total.calls++;
+      const cost = count(entry.costMicrousd);
+      if (cost === null) total.unknownCalls++;
+      else total.knownCostMicrousd += cost;
+      total.inputTokens = addTokens(total.inputTokens, entry.inputTokens);
+      total.outputTokens = addTokens(total.outputTokens, entry.outputTokens);
+    }
+    return total;
+  }
 }
 
 /**
@@ -144,9 +343,13 @@ async function replaceTogether(files) {
  * before any gateway request and removed when judge ends or the command is interrupted, so two
  * judge commands on one set never run at once. When the lock already exists, judge never runs.
  * An interruption during the paired save waits for it to complete or roll back, then exits 130.
- * @param {string} directory @param {() => Promise<number>} judge @returns {Promise<number>}
+ * Calibration holds `playtests/judges/.judgement.lock` the same way, so two `--seeded` commands
+ * never ask for, or count the cost of, the same judge's seeds at once.
+ * @param {string} directory @param {() => Promise<number>} judge
+ * @param {string} [what] what the lock guards, for the refusal
+ * @returns {Promise<number>}
  */
-async function locked(directory, judge) {
+async function locked(directory, judge, what = "this set") {
   const lock = join(directory, ".judgement.lock");
   try {
     await writeFile(lock, "", { flag: "wx", mode: 0o600 });
@@ -156,7 +359,7 @@ async function locked(directory, judge) {
       return 1;
     }
     console.error(
-      `Refused: ${lock} exists, so another judge command may be running on this set. Delete it if no other judge command is running on that set.`,
+      `Refused: ${lock} exists, so another judge command may be running on ${what}. Delete it if no other judge command is running on that ${what === "this set" ? "set" : "seeded set"}.`,
     );
     return 2;
   }
@@ -193,43 +396,67 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-/** @param {Assess} assess @param {string[]} judges @param {Map<string, Total>} totals */
-async function seeded(assess, judges, totals) {
+/** @param {Ask} ask @param {string[]} judges */
+async function seeded(ask, judges) {
   const lines = [];
+  /** @type {string[]} */
+  const errors = [];
+  let reused = 0;
+  const hashes = new Set(seeds.map((seed) => hashOf(seed.transcript)));
   for (const judge of judges) {
+    const path = reportPath(judge);
+    const ledgerPath = path.replace(/\.json$/u, ".calls.jsonl");
+    const ledger = await Ledger.open(ledgerPath);
+    if (!ledger) return 1;
     const scored = [];
-    for (const seed of seeds) {
-      let scores;
-      try {
-        scores = await assess(judge, seed.transcript, DIMENSIONS);
-      } catch (error) {
-        console.error(`Judge ${judge} failed on the ${seed.flaw} seed: ${error?.message ?? error}`);
-        return 1;
+    /** @type {{flaw: string, reason: string}[]} */
+    const failures = [];
+    try {
+      await mkdir(dirname(ledgerPath), { recursive: true }).catch(() => {
+        throw new LedgerUnsaved();
+      });
+      for (const seed of seeds) {
+        const outcome = await ledger.answer(ask, judge, seed.transcript, DIMENSIONS);
+        if (!outcome.scores) {
+          failures.push({ flaw: seed.flaw, reason: outcome.reason });
+          errors.push(
+            `Judge ${judge} failed on the ${seed.flaw} seed after ${triesText(outcome.tries)}: ${outcome.reason}`,
+          );
+          continue;
+        }
+        const caught = flawCaught(outcome.scores[seed.flaw]);
+        scored.push({ flaw: seed.flaw, name: seed.name, scores: outcome.scores, caught });
       }
-      const caught = flawCaught(scores[seed.flaw]);
-      scored.push({ flaw: seed.flaw, name: seed.name, scores, caught });
+    } catch (error) {
+      if (!(error instanceof LedgerUnsaved)) throw error;
+      console.error("Could not save the judgement.");
+      return 1;
     }
+    reused += ledger.reused;
     const caught = scored.filter((seed) => seed.caught).map((seed) => seed.flaw);
     const missed = scored.filter((seed) => !seed.caught).map((seed) => seed.flaw);
-    const cost = totals.get(judge) ?? emptyTotal();
-    const path = reportPath(judge);
+    const cost = ledger.total(judge, hashes);
     try {
-      await mkdir(dirname(path), { recursive: true });
       await writeFile(
         path,
-        `${JSON.stringify({ rubricVersion: RUBRIC_VERSION, judge, seeds: scored, caught, missed, cost }, null, 2)}\n`,
+        `${JSON.stringify({ rubricVersion: RUBRIC_VERSION, judge, seeds: scored, caught, missed, cost, failures }, null, 2)}\n`,
       );
     } catch {
       console.error(`Could not save ${path}.`);
       return 1;
     }
+    const missing = failures.length
+      ? `, missing ${failures.map((failure) => failure.flaw).join(", ")} (not admitted)`
+      : "";
     lines.push(
-      `Judge ${judge}: caught ${caught.length}/${scored.length} (${caught.join(", ") || "none"}), missed ${missed.join(", ") || "none"}`,
+      `Judge ${judge}: caught ${caught.length}/${seeds.length} (${caught.join(", ") || "none"}), missed ${missed.join(", ") || "none"}${missing}`,
       `Cost ${judge}: ${costLine(cost)}`,
     );
   }
+  if (reused) lines.push(reusedLine(reused));
   console.log(lines.join("\n"));
-  return 0;
+  if (errors.length) console.error(errors.join("\n"));
+  return errors.length ? 1 : 0;
 }
 
 /** @param {string} source */
@@ -315,7 +542,7 @@ function calibrated(saved, id) {
 
 /**
  * @param {string} directory @param {string[]} judges @param {string} tieBreak
- * @param {(key: Map<string, Total>) => Promise<Assess>} connect
+ * @param {() => Promise<Ask>} connect
  */
 async function judgeSet(directory, judges, tieBreak, connect) {
   let report;
@@ -395,13 +622,13 @@ async function judgeSet(directory, judges, tieBreak, connect) {
  * @param {string} directory @param {any} report @param {string[]} judges @param {string} tieBreak
  * @param {Map<string, {caught: string[], missed: string[]}>} calibration
  * @param {{player: number, transcript: string, text: string}[]} transcripts
- * @param {(key: Map<string, Total>) => Promise<Assess>} connect
+ * @param {() => Promise<Ask>} connect
  */
 async function judgeLocked(directory, report, judges, tieBreak, calibration, transcripts, connect) {
   const all = [...judges, tieBreak];
-  /** @type {Map<string, Total>} */
-  const totals = new Map(all.map((id) => [id, emptyTotal()]));
-  const assess = await connect(totals);
+  const ask = await connect();
+  const ledger = await Ledger.open(join(directory, "judge-calls.jsonl"));
+  if (!ledger) return 1;
   const [first, second] = judges;
   const lines = [
     `Rubric v${RUBRIC_VERSION}: ${DIMENSIONS.join(", ")}`,
@@ -412,48 +639,83 @@ async function judgeLocked(directory, report, judges, tieBreak, calibration, tra
   /** @type {number[]} */
   const pairedB = [];
   const players = [];
-  for (const { player, transcript, text } of transcripts) {
-    /** @type {string} */
-    let current = first;
-    try {
-      const a = await assess(first, text, DIMENSIONS);
-      current = second;
-      const b = await assess(second, text, DIMENSIONS);
-      const items = DIMENSIONS.filter((item) => disputed(a[item], b[item]));
-      current = tieBreak;
-      const c = items.length ? await assess(tieBreak, text, items) : {};
+  /** @type {{judge: string, player: number, transcript: string, reason: string}[]} */
+  const failures = [];
+  /** @type {string[]} */
+  const errors = [];
+  try {
+    for (const { player, transcript, text } of transcripts) {
+      /** @param {string} judge @param {Outcome} outcome */
+      const failed = (judge, outcome) => {
+        if (outcome.scores) return;
+        failures.push({ judge, player, transcript, reason: outcome.reason });
+        errors.push(
+          `Judge ${judge} failed on player ${player} (${transcript}) after ${triesText(outcome.tries)}: ${outcome.reason}`,
+        );
+      };
+      const a = await ledger.answer(ask, first, text, DIMENSIONS);
+      failed(first, a);
+      const b = await ledger.answer(ask, second, text, DIMENSIONS);
+      failed(second, b);
+      /** @type {Dimension[]} */
+      let items = [];
+      /** @type {Record<string, Score>} */
+      let c = {};
+      let tieBreakFailed = false;
+      if (a.scores && b.scores) {
+        const [scoresA, scoresB] = [a.scores, b.scores];
+        items = DIMENSIONS.filter((item) => disputed(scoresA[item], scoresB[item]));
+        if (items.length) {
+          const outcome = await ledger.answer(ask, tieBreak, text, items);
+          failed(tieBreak, outcome);
+          if (outcome.scores) c = outcome.scores;
+          else tieBreakFailed = true;
+        }
+      }
       /** @type {Record<string, unknown>} */
       const dimensions = {};
       for (const item of DIMENSIONS) {
         const isDisputed = items.includes(item);
-        const final = finalScore(a[item], b[item], isDisputed ? c[item] : undefined);
+        const scoreA = a.scores?.[item];
+        const scoreB = b.scores?.[item];
+        const missing = !scoreA || !scoreB || (isDisputed && tieBreakFailed);
+        const final = missing ? null : finalScore(scoreA, scoreB, isDisputed ? c[item] : undefined);
         dimensions[item] = {
-          A: a[item],
-          B: b[item],
+          A: scoreA ?? null,
+          B: scoreB ?? null,
           C: c[item] ?? null,
           disputed: isDisputed,
           final,
+          ...(missing ? { missing: true } : {}),
         };
-        const left = number(a[item]);
-        const right = number(b[item]);
+        const left = number(scoreA);
+        const right = number(scoreB);
         if (left !== undefined && right !== undefined) {
           pairedA.push(left);
           pairedB.push(right);
         }
-        const parts = [shown("A", a[item]), shown("B", b[item])];
-        if (isDisputed) parts.push(`disagreement, tie-break ${shown("C", c[item])}`);
+        const parts = [
+          a.scores ? shown("A", scoreA) : "A missing",
+          b.scores ? shown("B", scoreB) : "B missing",
+        ];
+        if (isDisputed)
+          parts.push(
+            `disagreement, tie-break ${tieBreakFailed ? "C missing" : shown("C", c[item])}`,
+          );
         lines.push(
-          `Player ${player} ${item}: ${parts.join(" | ")} → ${final === null ? "n/a" : final}`,
+          `Player ${player} ${item}: ${parts.join(" | ")} → ${missing ? "missing" : final === null ? "n/a" : final}`,
         );
       }
       players.push({ player, transcript, dimensions });
-    } catch (error) {
-      console.error(
-        `Judge ${current} failed on player ${player} (${transcript}): ${error?.message ?? error}`,
-      );
-      return 1;
     }
+  } catch (error) {
+    if (!(error instanceof LedgerUnsaved)) throw error;
+    console.error("Could not save the judgement.");
+    return 1;
   }
+  const hashes = new Set(transcripts.map(({ text }) => hashOf(text)));
+  /** @type {Map<string, Total>} */
+  const totals = new Map(all.map((id) => [id, ledger.total(id, hashes)]));
   const agreement = kappa(pairedA, pairedB);
   lines.push(`Agreement (Cohen's kappa): ${agreement === null ? "n/a" : agreement.toFixed(2)}`);
   for (const id of all)
@@ -462,6 +724,7 @@ async function judgeLocked(directory, report, judges, tieBreak, calibration, tra
     lines.push(
       flawLine(id, /** @type {{caught: string[], missed: string[]}} */ (calibration.get(id))),
     );
+  if (ledger.reused) lines.push(reusedLine(ledger.reused));
   const judgement = {
     rubricVersion: RUBRIC_VERSION,
     rubric: RUBRIC,
@@ -472,6 +735,7 @@ async function judgeLocked(directory, report, judges, tieBreak, calibration, tra
     kappa: agreement,
     costs: Object.fromEntries(totals),
     flawsCaught: Object.fromEntries(calibration),
+    failures,
   };
   report.judges = all.map((id) => totals.get(id));
   if (
@@ -484,7 +748,8 @@ async function judgeLocked(directory, report, judges, tieBreak, calibration, tra
     return 1;
   }
   console.log(lines.join("\n"));
-  return 0;
+  if (errors.length) console.error(errors.join("\n"));
+  return errors.length ? 1 : 0;
 }
 
 /** @param {string[]} args */
@@ -520,9 +785,14 @@ export async function playtestJudge(args) {
   }
   const { seeded: isSeeded, judge = [], "tie-break": tieBreak } = options.values;
   if (isSeeded) {
-    /** @type {Map<string, Total>} */
-    const totals = new Map();
-    return seeded(await gatewayJudge(apiKey, totals), judge, totals);
+    const judges = join("playtests", "judges");
+    try {
+      await mkdir(judges, { recursive: true });
+    } catch {
+      console.error("Could not save the judgement.");
+      return 1;
+    }
+    return locked(judges, async () => seeded(await gatewayJudge(apiKey), judge), "the seeded set");
   }
   let directory;
   try {
@@ -531,7 +801,5 @@ export async function playtestJudge(args) {
     console.error(usage);
     return 2;
   }
-  return judgeSet(directory, judge, /** @type {string} */ (tieBreak), (totals) =>
-    gatewayJudge(apiKey, totals),
-  );
+  return judgeSet(directory, judge, /** @type {string} */ (tieBreak), () => gatewayJudge(apiKey));
 }
