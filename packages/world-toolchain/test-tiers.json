@@ -24,6 +24,11 @@
     "seconds": 10,
     "claim": "Installed playtest judge replays recorded gateway answers: refuses judges without their own complete rubric v1 seeded-set report or from the players' family, names the seed flaws each judge caught, and scores a saved shared set on rubric v1 with a false quote rejected, disputes tie-broken, Cohen's kappa and each judge's cost, saving judgement and report together"
   },
+  "test/playtest-judge-retry.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Installed playtest judge retries a timed-out, invalid or unavailable gateway call, counts every try's cost, marks a judge that still fails as missing in calibration (not admitted) and in a set's partial judgement with exit 1, and reuses saved answers on a rerun"
+  },
   "test/group-playtest-referee.journey.test.ts": {
     "tier": 0,
     "seconds": 15,
