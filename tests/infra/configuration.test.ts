@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { moderationShadowPolicy } from "../../apps/runtime/src/moderation-shadow.ts";
 import {
   checkInfrastructure,
   declaredSecrets,
@@ -41,6 +42,7 @@ import {
   tofuLimits,
   trustedIssuerKeys,
   workerSecrets,
+  workerVariables,
   worldFailureReason,
 } from "../../scripts/ci/deploy.mjs";
 import {
@@ -204,6 +206,71 @@ it("keeps an unknown gateway's refusal through the world deploy's error boundary
     "deployment refused: modelGateway: modelGateway foo is no model gateway: choose vercel or openrouter",
   );
   expect(environmentRefusal(new Error("modelGateway foo"))).toBeUndefined();
+});
+
+const judge = { modelAlias: "personal-details-judge", model: "openai/gpt-5-mini" };
+const modelsOff =
+  'models are off for the personal-details check (no modelGateway or no moderationJudge): state "personalDetails": "opt-out"; without a judge, passwords and government ids are caught only by the exact checks';
+
+it("refuses a deployed world with models off for personal details unless it states the opt-out", async () => {
+  const { personalDetails, ...base } = await fixture();
+  expect(personalDetails).toBe("opt-out");
+  expect(fixtureSchema.parse({ ...base, personalDetails }).personalDetails).toBe("opt-out");
+  // A gateway key without a judge is models off too.
+  for (const gateway of [{}, { modelGateway: "openrouter" }])
+    for (const stated of [{}, { personalDetails: "on" }]) {
+      const result = fixtureSchema.safeParse({ ...base, ...gateway, ...stated });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues).toEqual([
+        expect.objectContaining({ path: ["personalDetails"], message: modelsOff }),
+      ]);
+    }
+  const on = fixtureSchema.parse({ ...base, modelGateway: "openrouter", moderationJudge: judge });
+  expect(on.personalDetails).toBeUndefined();
+  let refused: unknown;
+  try {
+    fixtureSchema.parse(base);
+  } catch (error) {
+    refused = error;
+  }
+  expect(environmentRefusal(refused)?.message).toBe(
+    `deployment refused: personalDetails: ${modelsOff}`,
+  );
+  const local = await readJson(root, "infra/environments/local.json");
+  expect(local.personalDetails).toBeUndefined();
+  expect(environmentSchema.parse(local).environment).toBe("local");
+});
+
+it("publishes the personal-details setting always and clears a removed judge", async () => {
+  const base = fixtureSchema.parse(await fixture());
+  const kept = { PERSONAL_DETAILS: "opt-out", MODERATION_SHADOW_CONFIG: "{}" };
+  // A Wrangler file with keep_vars keeps the earlier judge unless the deploy overwrites it.
+  const off = workerVariables(base, {
+    PERSONAL_DETAILS: "opt-out",
+    MODERATION_SHADOW_CONFIG: JSON.stringify(judge),
+  });
+  expect(off.PERSONAL_DETAILS).toBe("opt-out");
+  expect(off.MODERATION_SHADOW_CONFIG).toBe("");
+  expect(moderationShadowPolicy(off.MODERATION_SHADOW_CONFIG)).toBeUndefined();
+  const on = workerVariables(
+    fixtureSchema.parse({
+      ...base,
+      personalDetails: undefined,
+      modelGateway: "openrouter",
+      moderationJudge: { ...judge, confidenceThreshold: 7000 },
+    }),
+    kept,
+  );
+  expect(on.PERSONAL_DETAILS).toBe("on");
+  expect(on.MODERATION_SHADOW_CONFIG).toBe(
+    '{"modelAlias":"personal-details-judge","model":"openai/gpt-5-mini","confidenceThreshold":7000}',
+  );
+  expect(moderationShadowPolicy(on.MODERATION_SHADOW_CONFIG)).toEqual({
+    policyVersion: "moderation-shadow@3",
+    ...judge,
+    confidenceThreshold: 7000,
+    maxCostMicrousd: 1000,
+  });
 });
 
 it("always writes the private game definition, empty when the pack declares no visitor policy", () => {

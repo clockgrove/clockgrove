@@ -79,10 +79,15 @@ A space is open to strangers when the world's visitor policy sets `sharedGuests`
 players are invited. The policy's entity and space names are the world's own names and places.
 `PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
 passwords and government ids. With models off for this check (no gateway key, no judge configured
-in `MODERATION_SHADOW_CONFIG`, or a timeline whose stored kind is `branch`, whose live provider
-bindings are withheld) nothing is judged; the deploy check in the later part below asks
-such a world to state the opt-out. With models on, a judge that cannot be reached holds heard text
-as unjudged.
+in `MODERATION_SHADOW_CONFIG`, which a deploy publishes empty when the world names none so a kept
+earlier judge is cleared, or a timeline whose stored kind is `branch`, whose live provider
+bindings are withheld) nothing is judged. With models on, a judge that cannot be reached holds
+heard text as unjudged.
+
+A world sets these in its environment manifest: `personalDetails` (`"on"` or `"opt-out"`) and its
+judge as `moderationJudge`. The deploy refuses a world with models off (no `modelGateway` or no
+`moderationJudge`) that does not state `"opt-out"`. The opt-out waives only the confirmable kinds:
+without a judge, passwords and government ids are caught only by the exact checks (#1888).
 
 A hit answers `422` and never repeats the text or the detail:
 
@@ -135,6 +140,4 @@ The rule for the words the engine's own models write already ships; see
 [the model gateway](../../packages/model-gateway/docs/model-gateway.md). A later part of issue 1889
 adds:
 
-- The opt-out in the world's configuration, and a deploy check that fails when a deployed world
-  with models off for this check (no gateway key or no judge configured) does not state it.
 - Usage admission of the judge's call, as [usage](usage.md) asks of each shadow's model call.
