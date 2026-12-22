@@ -2,8 +2,10 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
+import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
-import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+import { registerGameEvents } from "./world-mcp-game-events.js";
+import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
@@ -28,7 +30,7 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
 );
 
 export function worldMcpEvents(
-  application: WorldMcpReadApplication,
+  application: WorldMcpApplication,
   credential: string,
 ): EventsExtension {
   // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
@@ -83,5 +85,6 @@ export function worldMcpEvents(
   });
   registerModelEvents(extension, application, credential);
   registerRuntimeEvents(extension, application, credential);
+  if (application.games) registerGameEvents(extension, application.games, credential);
   return extension;
 }

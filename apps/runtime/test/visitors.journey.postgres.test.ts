@@ -462,12 +462,11 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
         );
         return decodeCanonicalNode(result.body);
       };
-      const refusal = {
-        events: [],
-        value: { refusal: { reason: "The referee is off or has no budget for this action." } },
-      };
       const action = "Loosen the desk drawer with the hammer";
-      expect(await act("off", action)).toMatchObject(refusal);
+      expect(await act("off", action)).toMatchObject({
+        events: [],
+        value: { refusal: { code: "referee-off", reason: "The referee is off for this game." } },
+      });
       await owner.sql(
         `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',true,1000000)`,
       );
@@ -563,7 +562,15 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
         },
       });
       await owner.sql("UPDATE clockgrove.referee_budgets SET limit_microusd=spent_microusd");
-      expect(await act("spent", action, 1n)).toMatchObject(refusal);
+      expect(await act("spent", action, 1n)).toMatchObject({
+        events: [],
+        value: {
+          refusal: {
+            code: "referee-budget",
+            reason: "The referee has no budget left for this action.",
+          },
+        },
+      });
       await expectHistoryReplayInert(owner, async () => prompts.length);
       expect(prompts).toHaveLength(2);
       expect(prompts[1]).toContain(action);

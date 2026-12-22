@@ -438,9 +438,9 @@ export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
 }
 
 /** A visitor as others see them: no account name, only the persona's public id. */
-function publicVisitor(personaId: string) {
+export function publicVisitor(personaId: string) {
   const guest = GUEST_PERSONA.exec(personaId)?.[1];
-  return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor" };
+  return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
 export class PostgreSqlCommandOwner {
@@ -522,7 +522,7 @@ export class PostgreSqlCommandOwner {
       readonly sounds?: readonly string[];
       readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
       /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
-      readonly people?: readonly { readonly id: string; readonly name: string }[];
+      readonly people?: readonly ReturnType<typeof publicVisitor>[];
       /** For a guest looker: the exits a move through would be accepted now, in exit order. */
       readonly enterable?: readonly string[];
     }

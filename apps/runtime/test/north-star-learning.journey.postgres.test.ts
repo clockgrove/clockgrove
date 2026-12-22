@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { timeLimit } from "../../../scripts/test-tiers.mjs";
 import { recordScripted, traceLearning } from "../../../tests/e2e/north-star/manifest.js";
 import { triageAnswer } from "./policy-wake-fixture.js";
 import { withResearchFixture } from "./research-node-fixture.js";
@@ -31,7 +32,7 @@ it.skipIf(isNativeWorldOwnerChild())(
         delete process.env.NATIVE_POLICY_SHADOW_SCRIPT;
       });
     }),
-  60000,
+  timeLimit(60_000),
 );
 it.skipIf(!isNativeWorldOwnerChild())(
   "retains teaching testimony, revised skill and native consolidation from one captured storm",
@@ -69,5 +70,5 @@ it.skipIf(!isNativeWorldOwnerChild())(
     );
     await recordScripted(trace!, control!);
   },
-  60000,
+  timeLimit(60_000),
 );
