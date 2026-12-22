@@ -227,7 +227,7 @@ export async function playtest(args) {
     console.error(
       [
         "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
-        "       clockgrove world playtest save --pack <directory> --record <file> [--name <name>]",
+        "       clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]",
         "       clockgrove world playtest replay --pack <directory> [--live --repeats N]",
       ].join("\n"),
     );

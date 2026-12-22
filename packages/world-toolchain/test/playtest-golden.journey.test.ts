@@ -1,10 +1,10 @@
 import { execFile, execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { caveFixture } from "../../simulator/test/cave-fixture.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { installRuntime } from "./installed-runtime.js";
@@ -87,19 +87,22 @@ it("saves a won cave playtest as a golden, replays it and names the step a broke
     pack: { id: manifest.id, version: manifest.version },
     steps: [
       {
-        action: { kind: "pickup", objectId: { name: "key" } },
+        action: { kind: "pickup", objectId: { name: "key", description: "key" } },
         outcome: "playing",
         state: state("hut", ["key"]),
       },
       { action: route[1], outcome: "playing", state: state("mouth", ["key"]) },
       {
-        action: { kind: "pickup", objectId: { name: "singing stone" } },
+        action: { kind: "pickup", objectId: { name: "singing stone", description: "stone" } },
         outcome: "playing",
         state: state("mouth", ["key", "singing stone"]),
       },
       { action: route[3], outcome: "playing", state: state("hut", ["key", "singing stone"]) },
       {
-        action: { kind: "deposit", objectId: { name: "singing stone" } },
+        action: {
+          kind: "deposit",
+          objectId: { name: "singing stone", description: "stone", carried: true },
+        },
         outcome: "won",
         state: state("hut", ["key"], 1),
       },
@@ -129,4 +132,107 @@ it("saves a won cave playtest as a golden, replays it and names the step a broke
     stderr: "",
     stdout: "cave-win: failed at step 2 (move): outcome expected playing, got no-exit\n",
   });
+});
+
+type Action = Record<string, unknown>;
+// The toolchain's sources are untyped JavaScript, so the test names what it uses.
+const golden: {
+  goldenSteps: (record: unknown) => { action: Action }[];
+  resolve: (action: Action, look: unknown, player: string) => { action?: Action };
+  replayGoldens: (args: string[]) => Promise<number>;
+} = await import(new URL("../src/golden.mjs", import.meta.url).href);
+const { goldenSteps, replayGoldens, resolve } = golden;
+
+const state = { look: { name: "Hall" }, inventory: [], score: 0 };
+const act = (gameId: string, action: object, answer: object = {}) => ({
+  name: "act",
+  input: { gameId, token: "secret", action },
+  answer: { outcome: "playing", ...state, ...answer },
+});
+
+it("keeps only the winning game's actions, without the agent's words", () => {
+  const steps = goldenSteps({
+    won: true,
+    calls: [
+      {
+        name: "start_game",
+        answer: { gameId: "a", answer: { outcome: "playing", guestId: "p1" } },
+      },
+      act("a", { kind: "say", text: "my notes say north" }, { refusal: { code: "no-effect" } }),
+      {
+        name: "start_game",
+        answer: { gameId: "b", answer: { outcome: "playing", guestId: "p2" } },
+      },
+      act(
+        "b",
+        { kind: "attempt", text: "I will lever it as my notes say" },
+        {
+          refusal: { code: "referee-off" },
+        },
+      ),
+      act("b", { kind: "talk", characterId: "c9", topic: "my plan" }),
+      act("b", { kind: "wait" }, { outcome: "won" }),
+    ],
+  });
+  expect(steps.map((step) => step.action)).toEqual([
+    { kind: "attempt" },
+    { kind: "talk", characterId: "c9" },
+    { kind: "wait" },
+  ]);
+  expect(JSON.stringify(steps)).not.toMatch(/notes|plan|secret/u);
+});
+
+it("saves the player as itself and tells apart same-named things by description and carrying", () => {
+  const brass = { id: "o1", name: "key", description: "a brass key" };
+  const iron = { id: "o2", name: "key", description: "an iron key" };
+  const steps = goldenSteps({
+    won: true,
+    calls: [
+      {
+        name: "start_game",
+        answer: {
+          gameId: "g",
+          answer: { outcome: "playing", guestId: "me", look: { entities: [brass, iron] } },
+        },
+      },
+      act("g", { kind: "status", characterId: "me" }),
+      act("g", { kind: "pickup", objectId: "o2" }, { inventory: [iron] }),
+      act("g", { kind: "drop", objectId: "o2" }, { outcome: "won" }),
+    ],
+  });
+  expect(steps.map((step) => step.action)).toEqual([
+    { kind: "status", characterId: { self: true } },
+    { kind: "pickup", objectId: { name: "key", description: "an iron key" } },
+    { kind: "drop", objectId: { name: "key", description: "an iron key", carried: true } },
+  ]);
+  const look = {
+    answer: {
+      guestId: "you-2",
+      inventory: [{ id: "n2", name: "key", description: "an iron key" }],
+    },
+    things: [
+      { id: "n1", name: "key", description: "a brass key", carried: false },
+      { id: "n3", name: "key", description: "an iron key", carried: false },
+      { id: "n2", name: "key", description: "an iron key", carried: true },
+    ],
+    people: [{ id: "you-2", name: "you" }],
+  };
+  const [status, pickup, drop] = steps.map((step) => resolve(step.action, look, "you-2").action);
+  expect(status).toEqual({ kind: "status", characterId: "you-2" });
+  expect(pickup).toEqual({ kind: "pickup", objectId: "n3" });
+  expect(drop).toEqual({ kind: "drop", objectId: "n2" });
+});
+
+it("fails the replay when one golden cannot be read", async () => {
+  const pack = await mkdtemp(join(tmpdir(), "playtest-golden-record-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  await mkdir(join(pack, "playtest-goldens"));
+  await writeFile(join(pack, "playtest-goldens/a.json"), JSON.stringify({ steps: [] }));
+  await symlink(join(pack, "gone.json"), join(pack, "playtest-goldens/b.json"));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => error.mockRestore());
+  expect(await replayGoldens(["--pack", pack])).toBe(1);
+  expect(error).toHaveBeenCalledWith(
+    `Could not read the playtest golden ${join(pack, "playtest-goldens/b.json")}.`,
+  );
 });

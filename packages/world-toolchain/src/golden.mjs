@@ -8,14 +8,21 @@ import { openWorld, WorldStartError } from "./playtest.mjs";
  * @typedef {{place: string|null, carried: string[], score: number|null}} State
  * @typedef {{action: Record<string, any>, outcome: string, ruled?: true, state: State}} Step
  * @typedef {{index: number, kind: string, difference: string}} Failure
+ * @typedef {{name: string, description?: string, carried?: true, person?: true}} Reference
  */
 
 const SAVE_USAGE =
-  "Usage: clockgrove world playtest save --pack <directory> --record <file> [--name <name>]";
+  "Usage: clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]";
 const REPLAY_USAGE =
   "Usage: clockgrove world playtest replay --pack <directory> [--live --repeats N [--spend-cap DOLLARS] [--referee-script FILE]]";
 // Action fields that carry an object or character id, which differ from game to game.
 const OPERANDS = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
+// The agent's own words in an action, which a golden never keeps; the author may give wording.
+/** @type {Record<string, string>} */
+const WORDS = { attempt: "text", say: "text", talk: "topic" };
+// Wording sent on replay for a step the author gave none; `talk` needs no topic.
+/** @type {Record<string, string>} */
+const PLACEHOLDER = { attempt: "Try it.", say: "Hello." };
 
 /** @param {string} pack */
 const goldens = (pack) => join(pack, "playtest-goldens");
@@ -42,28 +49,85 @@ function observe(answer) {
   };
 }
 
-/** @param {unknown} value @param {Map<string, string>} names */
-function learn(value, names) {
-  if (Array.isArray(value)) for (const entry of value) learn(entry, names);
-  else if (value && typeof value === "object") {
-    const { id, name } = /** @type {any} */ (value);
-    if (typeof id === "string" && typeof name === "string") names.set(id, name);
-    for (const entry of Object.values(value)) learn(entry, names);
+/**
+ * Lists every `{id, name}` entry in an answer as the reference a replay can find it by: its
+ * name, description, whether it is carried and whether it is a person.
+ * @param {unknown} value @returns {Map<string, Reference>}
+ */
+function entities(value) {
+  /** @type {Set<string>} */
+  const carried = new Set();
+  /** @type {Set<string>} */
+  const people = new Set();
+  /** @type {{id: string, name: string, description?: unknown}[]} */
+  const found = [];
+  /** @param {unknown} node @param {string} [parent] */
+  const walk = (node, parent) => {
+    if (Array.isArray(node)) {
+      for (const entry of node) walk(entry, parent);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const { id, name, description, carried: held } = /** @type {any} */ (node);
+    if (typeof id === "string" && typeof name === "string") {
+      found.push({ id, name, description });
+      if (parent === "people" || parent === "speakers") people.add(id);
+      if (parent === "inventory" || held === true) carried.add(id);
+    }
+    for (const [key, entry] of Object.entries(node)) walk(entry, key);
+  };
+  walk(value);
+  /** @type {Map<string, Reference>} */
+  const references = new Map();
+  for (const { id, name, description } of found) {
+    references.set(id, {
+      name,
+      ...(typeof description === "string" && { description }),
+      ...(carried.has(id) && { carried: true }),
+      ...(people.has(id) && { person: true }),
+    });
   }
+  return references;
 }
 
-/** @param {any} record @returns {Step[]} */
+/** @param {any} answer @returns {string|undefined} the player's own id in a game answer */
+function self(answer) {
+  const value = answer?.answer ?? answer;
+  const id = value?.guestId ?? value?.look?.selfId;
+  return typeof id === "string" ? id : undefined;
+}
+
+/** @param {any} call @returns {string|undefined} */
+const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
+
+/**
+ * The steps of the record's winning game: each `act` with its operands as references and the
+ * agent's own words left out.
+ * @param {any} record @returns {Step[]}
+ */
 export function goldenSteps(record) {
-  const names = new Map();
+  const calls = Array.isArray(record.calls) ? record.calls : [];
+  const winning = calls.find(
+    (/** @type {any} */ call) => call?.name === "act" && played(call.answer)?.outcome === "won",
+  );
+  const game = gameOf(winning);
+  /** @type {Map<string, Reference>} */
+  const known = new Map();
+  /** @type {string|undefined} */
+  let player;
   /** @type {Step[]} */
   const steps = [];
-  for (const call of Array.isArray(record.calls) ? record.calls : []) {
+  for (const call of calls) {
+    if (game !== undefined && gameOf(call) !== game) continue;
     const answer = played(call?.answer);
     if (call?.name === "act" && answer && call.input?.action) {
       /** @type {Record<string, any>} */
       const action = { ...call.input.action };
+      if (WORDS[action.kind]) delete action[WORDS[action.kind]];
       for (const key of OPERANDS) {
-        if (names.has(action[key])) action[key] = { name: names.get(action[key]) };
+        if (typeof action[key] !== "string") continue;
+        if (action[key] === player) action[key] = { self: true };
+        else if (known.has(action[key])) action[key] = known.get(action[key]);
       }
       const { outcome, state } = observe(answer);
       steps.push({
@@ -73,19 +137,47 @@ export function goldenSteps(record) {
         state,
       });
     }
-    learn(call?.answer, names);
+    for (const [id, reference] of entities(call?.answer)) known.set(id, reference);
+    player = self(call?.answer) ?? player;
   }
   return steps;
 }
 
+/**
+ * Puts the author's wording, `STEP=TEXT`, into the steps whose action had the agent's words.
+ * @param {Step[]} steps @param {string[]} wordings @returns {string|undefined} what is wrong
+ */
+function word(steps, wordings) {
+  for (const wording of wordings) {
+    const match = /^([1-9]\d*)=([\s\S]+)$/u.exec(wording);
+    const step = match && steps[Number(match[1]) - 1];
+    const field = step && WORDS[step.action.kind];
+    if (!match || !field) return `--wording ${wording} names no attempt, say or talk step.`;
+    step.action[field] = match[2];
+  }
+  const unworded = steps.flatMap((step, index) =>
+    step.ruled && WORDS[step.action.kind] && step.action[WORDS[step.action.kind]] === undefined
+      ? [index + 1]
+      : [],
+  );
+  if (unworded.length > 0)
+    return `Step ${unworded.join(", ")} was ruled by the referee; give its wording with --wording STEP=TEXT.`;
+  return undefined;
+}
+
 /** @param {string[]} args */
 export async function saveGolden(args) {
-  /** @type {{pack?: string, record?: string, name?: string}} */
+  /** @type {{pack?: string, record?: string, name?: string, wording?: string[]}} */
   let values = {};
   try {
     ({ values } = parseArgs({
       args,
-      options: { pack: { type: "string" }, record: { type: "string" }, name: { type: "string" } },
+      options: {
+        pack: { type: "string" },
+        record: { type: "string" },
+        name: { type: "string" },
+        wording: { type: "string", multiple: true },
+      },
     }));
   } catch {}
   const { pack, record: file } = values;
@@ -105,10 +197,13 @@ export async function saveGolden(args) {
     console.error(`${file} is not a won playtest; only a win can be saved as a golden.`);
     return 1;
   }
-  const golden = {
-    pack: { id: record.pack?.id, version: record.pack?.version },
-    steps: goldenSteps(record),
-  };
+  const steps = goldenSteps(record);
+  const wrong = word(steps, values.wording ?? []);
+  if (wrong) {
+    console.error(wrong);
+    return 1;
+  }
+  const golden = { pack: { id: record.pack?.id, version: record.pack?.version }, steps };
   const path = join(goldens(pack), `${name}.json`);
   try {
     await mkdir(goldens(pack), { recursive: true });
@@ -157,18 +252,34 @@ async function tool(client, name, input) {
   }
 }
 
-/** @param {Record<string, any>} action @param {any} look */
-function resolve(action, look) {
-  const entries = [look?.things, look?.answer?.inventory, look?.people].flatMap((list) =>
-    Array.isArray(list) ? list : [],
-  );
+/**
+ * Finds each referenced operand in a fresh `look`: the player itself, or the one entity with
+ * the reference's name, description, carried state and kind.
+ * @param {Record<string, any>} action @param {any} look @param {string|undefined} player
+ */
+export function resolve(action, look, player) {
+  const here = [...entities({ things: look?.things, inventory: look?.answer?.inventory })];
+  const people = [...entities({ people: look?.people })];
   const resolved = { ...action };
+  const field = WORDS[action.kind];
+  if (field && resolved[field] === undefined && PLACEHOLDER[action.kind])
+    resolved[field] = PLACEHOLDER[action.kind];
   for (const key of OPERANDS) {
-    const name = action[key]?.name;
-    if (typeof name !== "string") continue;
-    const found = entries.find((entry) => entry?.name === name && typeof entry.id === "string");
-    if (!found) return { missing: name };
-    resolved[key] = found.id;
+    const reference = action[key];
+    if (!reference || typeof reference !== "object") continue;
+    if (reference.self) {
+      if (!player) return { missing: "you" };
+      resolved[key] = player;
+      continue;
+    }
+    const found = (reference.person ? people : here).filter(
+      ([, entity]) =>
+        entity.name === reference.name &&
+        (reference.description === undefined || entity.description === reference.description) &&
+        (reference.person || !entity.carried === !reference.carried),
+    );
+    if (found.length === 0) return { missing: reference.name };
+    resolved[key] = found[0]?.[0];
   }
   return { action: resolved };
 }
@@ -197,7 +308,11 @@ async function play(client, steps) {
   for (const [index, step] of steps.entries()) {
     const look = await tool(client, "look", { gameId, token });
     if (look.error) return fail(index, look.error);
-    const { action, missing } = resolve(step.action, look.value);
+    const { action, missing } = resolve(
+      step.action,
+      look.value,
+      self(look.value) ?? self(start.value),
+    );
     if (!action) return fail(index, `no "${missing}" to act on`);
     const acted = await tool(client, "act", { gameId, token, action });
     if (acted.error) return fail(index, acted.error);
@@ -244,18 +359,28 @@ export async function replayGoldens(args) {
   const repeats = live ? Number(values.repeats) : 1;
   /** @type {{name: string, steps: Step[], live: boolean}[]} */
   const all = [];
+  /** @type {string[]} */
+  let files = [];
   try {
-    const files = (await readdir(goldens(pack))).filter((file) => file.endsWith(".json")).sort();
-    for (const file of files) {
-      const { steps } = JSON.parse(await readFile(join(goldens(pack), file), "utf8"));
-      const name = file.slice(0, -".json".length);
-      all.push({ name, steps, live: steps.some((/** @type {Step} */ step) => step.ruled) });
-    }
+    files = (await readdir(goldens(pack))).filter((file) => file.endsWith(".json")).sort();
   } catch (error) {
     if (error?.code !== "ENOENT") {
       console.error(`Could not read the playtest goldens in ${goldens(pack)}.`);
       return 1;
     }
+  }
+  for (const file of files) {
+    const path = join(goldens(pack), file);
+    let steps;
+    try {
+      ({ steps } = JSON.parse(await readFile(path, "utf8")));
+    } catch {}
+    if (!Array.isArray(steps)) {
+      console.error(`Could not read the playtest golden ${path}.`);
+      return 1;
+    }
+    const name = file.slice(0, -".json".length);
+    all.push({ name, steps, live: steps.some((/** @type {Step} */ step) => step.ruled) });
   }
   if (all.length === 0) {
     console.error(`No playtest goldens in ${goldens(pack)}.`);
@@ -264,23 +389,48 @@ export async function replayGoldens(args) {
   for (const golden of all.filter((golden) => golden.live && !live)) {
     console.log(`Skipped live golden ${golden.name} (replay with --live --repeats N)`);
   }
-  const chosen = all.filter((golden) => live || !golden.live);
-  if (chosen.length === 0) return 0;
+  const ordinary = all.filter((golden) => !golden.live);
+  const ruled = live ? all.filter((golden) => golden.live) : [];
   const interrupt = new AbortController();
   const stop = () => interrupt.abort();
   const signals = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
   for (const signal of signals) process.on(signal, stop);
-  /** @type {{ready: any, close: () => Promise<void>} | undefined} */
-  let world;
   try {
-    world = await openWorld(pack, interrupt.signal, {
-      args: [
+    let passed = true;
+    // Ordinary goldens play in a world with the referee off; only live ones get the referee.
+    if (ordinary.length > 0)
+      passed = (await replayIn(pack, ordinary, 1, [], {}, interrupt)) && passed;
+    if (ruled.length > 0 && !interrupt.signal.aborted) {
+      const args = [
         ...(values["spend-cap"] ? ["--spend-cap", values["spend-cap"]] : []),
         ...(values["referee-script"] ? ["--referee-script", values["referee-script"]] : []),
-      ],
+      ];
       // Live replays let the engine rule with the author's own gateway key.
-      env: live ? { VERCEL_AI_GATEWAY_API_KEY: process.env.VERCEL_AI_GATEWAY_API_KEY } : {},
-    });
+      const env = { VERCEL_AI_GATEWAY_API_KEY: process.env.VERCEL_AI_GATEWAY_API_KEY };
+      passed = (await replayIn(pack, ruled, repeats, args, env, interrupt)) && passed;
+    }
+    return passed && !interrupt.signal.aborted ? 0 : 1;
+  } catch (error) {
+    console.error(
+      error instanceof WorldStartError
+        ? "The world did not start."
+        : "The replay stopped unexpectedly.",
+    );
+    return 1;
+  } finally {
+    for (const signal of signals) process.off(signal, stop);
+  }
+}
+
+/**
+ * Starts one local world and plays `chosen` in it, a live golden `repeats` times.
+ * @param {string} pack @param {{name: string, steps: Step[], live: boolean}[]} chosen
+ * @param {number} repeats @param {string[]} args @param {NodeJS.ProcessEnv} env
+ * @param {AbortController} interrupt @returns {Promise<boolean>} whether every golden passed
+ */
+async function replayIn(pack, chosen, repeats, args, env, interrupt) {
+  const world = await openWorld(pack, interrupt.signal, { args, env });
+  try {
     const client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
     let passed = true;
@@ -310,16 +460,8 @@ export async function replayGoldens(args) {
         console.log(`  repeat ${results.indexOf(failed) + 1} ${at(failed.failure)}`);
     }
     await client.close();
-    return passed && !interrupt.signal.aborted ? 0 : 1;
-  } catch (error) {
-    console.error(
-      error instanceof WorldStartError
-        ? "The world did not start."
-        : "The replay stopped unexpectedly.",
-    );
-    return 1;
+    return passed;
   } finally {
-    for (const signal of signals) process.off(signal, stop);
-    await world?.close();
+    await world.close();
   }
 }

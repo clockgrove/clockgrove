@@ -203,37 +203,45 @@ A won playtest can be kept as a regression check. These playtest goldens are dis
 from pack scenario goldens in `<pack>/goldens/`, which `clockgrove pack check` runs
 unchanged.
 
-`clockgrove world playtest save --pack <directory> --record <file> [--name <name>]` writes
-`<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
+`clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
+writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
 saved, and an existing golden is never overwritten. The command exits 0 when saved, 1 when the
-record is unreadable, not won or the golden exists, and 2 for a usage error.
+record is unreadable, not won, the golden exists or a wording is missing or misplaced, and 2 for a
+usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
-with one step per played `act` call. `outcome` is the refusal code, or `playing` or `won`.
+with one step per played `act` call of the game that won; the record's other games are left out.
+`outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
 score; each is null or empty when the answer lacks it. `ruled: true` marks a step the engine
 answered with an AI ruling (`ruling` in the answer). Ids found in play are generated, so the
 operands `objectId`, `containerId`, `toolId`, `targetId`, `characterId` and `target` are saved as
-`{"name": ...}` and resolved against a fresh `look` on replay. Only the actions as sent are
-kept: no token, `gameId`, model, agent text or costs.
+`{"self": true}` for the player, or as `{name, description?, carried?, person?}` from the answer
+before the step, and resolved against a fresh `look` on replay to the entity with that name,
+description, carrying and kind. The agent's own words, an `attempt` or `say` text and a `talk`
+topic, are never saved: no token, `gameId`, model, agent text or costs are kept.
+`--wording STEP=TEXT`, repeatable, gives the author's own wording for such a step, and a ruled
+step needs one, since the referee rules on the wording. A step without wording replays with
+fixed wording (`Try it.` for an attempt, `Hello.` for a say, no topic for a talk).
 
-`clockgrove world playtest replay --pack <directory>` starts one local world with no model key
-and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
+`clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
+so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
 calls `look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
 A golden with a ruled step is live. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
-`--live --repeats N` plays each live golden N times and the others once. It passes the author's
-`VERCEL_AI_GATEWAY_API_KEY` to the world with the required `--spend-cap DOLLARS`, or uses
+`--live --repeats N` plays the others first, still in a world with the referee off, then each
+live golden N times in a second world. Only that world gets the author's
+`VERCEL_AI_GATEWAY_API_KEY` with the required `--spend-cap DOLLARS`, or uses
 `--referee-script FILE`, whose entries may be lists answered in order. A live golden passes
 only when every repeat matches. Its report reads `<name>: passed, M of N repeats matched`
 (or `failed`), then `step I (<kind>): M of N matched` per ruled step and the first failing
 repeat. Live replays use the author's key and are not run in CI.
 
 Replay exits 0 when every played golden passes or all are skipped, 1 when a golden fails,
-none exist, the world does not start or the replay is interrupted, and 2 for a usage error.
+none exist, one cannot be read (named on stderr), the world does not start or the replay is interrupted, and 2 for a usage error.
 
 ## Generated worlds
 

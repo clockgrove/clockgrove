@@ -7,7 +7,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
+// The author's wording for the ruled attempt; the agent's own words are never saved.
 const text = "Pry at the desk drawer with the hammer claw, scratching the wood.";
+const agentText = "I'll jam the claw under the drawer lip and lever it, as my notes say.";
 const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
 // The action names its tool and target, so the referee only grades the mark.
 const mark = { kind: "mark", grade: 1 };
@@ -35,7 +37,7 @@ it("skips an AI-ruled golden unless live and counts the scripted repeats that ma
         },
         {
           name: "act",
-          input: { gameId: "g", token: "t", action: { kind: "attempt", text, ...pair } },
+          input: { gameId: "g", token: "t", action: { kind: "attempt", text: agentText, ...pair } },
           answer: { outcome: "playing", ruling: { changed: true, mark: 1 }, ...state },
         },
       ],
@@ -56,13 +58,17 @@ it("skips an AI-ruled golden unless live and counts the scripted repeats that ma
         },
       },
     );
-  expect(
-    (await clockgrove("save", "--pack", "lighthouse", "--record", "record.json", "--name", "mark"))
-      .stdout,
-  ).toBe("Saved lighthouse/playtest-goldens/mark.json\n");
-  const golden = JSON.parse(
-    await readFile(join(cwd, "lighthouse/playtest-goldens/mark.json"), "utf8"),
+  const save = ["save", "--pack", "lighthouse", "--record", "record.json", "--name", "mark"];
+  await expect(clockgrove(...save)).rejects.toMatchObject({
+    code: 1,
+    stderr: "Step 1 was ruled by the referee; give its wording with --wording STEP=TEXT.\n",
+  });
+  expect((await clockgrove(...save, "--wording", `1=${text}`)).stdout).toBe(
+    "Saved lighthouse/playtest-goldens/mark.json\n",
   );
+  const saved = await readFile(join(cwd, "lighthouse/playtest-goldens/mark.json"), "utf8");
+  expect(saved).not.toContain("my notes");
+  const golden = JSON.parse(saved);
   expect(golden.steps).toEqual([
     {
       action: { kind: "attempt", text, toolId: { name: "Hammer" }, targetId: { name: "Desk" } },
