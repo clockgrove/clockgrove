@@ -26,16 +26,17 @@ The state holds the message and the world's own names and places. Both are untru
 instructions. The world's names and places tell the judge what belongs to the story.
 
 Without a decider, or when the call fails or throws, the judgement is `unjudged` with the reason
-in `detail`. An unjudged message has no hits.
+in `detail`. The call withholds its evidence: the message never enters the decision history.
 
 These six answers block. The moderation disposition and harm codes from the same call stay
 shadow.
 
 ## The verdict
 
-`personalDetailsVerdict` takes the hit kinds, the space (`invited` or `open`), the world's
+`personalDetailsVerdict` takes the judgement's status, the hit kinds, the space (`invited` or `open`), the world's
 opt-out and whether the sender has confirmed.
 
+- An unjudged message is `unjudged`, never allowed: no password or id was ruled out.
 - A `password` or `government_id` hit is refused, in every space, with or without opt-out.
 - With no confirmable hit, or when the world opted out, the message is allowed.
 - In a space open to strangers, a confirmable hit is refused.

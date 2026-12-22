@@ -73,6 +73,7 @@ it("judges a message for real personal details in the moderation judge's one cal
     "government_id",
   ]);
   expect(request.options).toBe(MODERATION_DECISION_QUESTION.options);
+  expect(request.withholdEvidence).toBe(true);
 
   const failed: ShadowModelOutcome = { status: "failed", code: "timeout", usage, ...call };
   const timedOut = await judge(text, { pick: async () => failed });
@@ -87,27 +88,67 @@ it("judges a message for real personal details in the moderation judge's one cal
 
 it("asks invited players to confirm once, refuses open spaces and always refuses passwords and ids", () => {
   const rows: [Parameters<typeof personalDetailsVerdict>[0], unknown][] = [
-    [{ kinds: [], space: "open", optOut: false, confirmed: false }, { outcome: "allow" }],
     [
-      { kinds: ["phone_number"], space: "invited", optOut: false, confirmed: false },
-      { outcome: "confirm", kinds: ["phone_number"] },
-    ],
-    [
-      { kinds: ["phone_number"], space: "invited", optOut: false, confirmed: true },
+      { status: "judged", kinds: [], space: "open", optOut: false, confirmed: false },
       { outcome: "allow" },
     ],
     [
-      { kinds: ["home_address", "email"], space: "open", optOut: false, confirmed: true },
+      {
+        status: "judged",
+        kinds: ["phone_number"],
+        space: "invited",
+        optOut: false,
+        confirmed: false,
+      },
+      { outcome: "confirm", kinds: ["phone_number"] },
+    ],
+    [
+      {
+        status: "judged",
+        kinds: ["phone_number"],
+        space: "invited",
+        optOut: false,
+        confirmed: true,
+      },
+      { outcome: "allow" },
+    ],
+    [
+      {
+        status: "judged",
+        kinds: ["home_address", "email"],
+        space: "open",
+        optOut: false,
+        confirmed: true,
+      },
       { outcome: "refuse", kinds: ["home_address", "email"] },
     ],
-    [{ kinds: ["full_name"], space: "open", optOut: true, confirmed: false }, { outcome: "allow" }],
     [
-      { kinds: ["email", "password"], space: "invited", optOut: true, confirmed: true },
+      { status: "judged", kinds: ["full_name"], space: "open", optOut: true, confirmed: false },
+      { outcome: "allow" },
+    ],
+    [
+      {
+        status: "judged",
+        kinds: ["email", "password"],
+        space: "invited",
+        optOut: true,
+        confirmed: true,
+      },
       { outcome: "refuse", kinds: ["password"] },
     ],
     [
-      { kinds: ["government_id"], space: "invited", optOut: false, confirmed: true },
+      {
+        status: "judged",
+        kinds: ["government_id"],
+        space: "invited",
+        optOut: false,
+        confirmed: true,
+      },
       { outcome: "refuse", kinds: ["government_id"] },
+    ],
+    [
+      { status: "unjudged", kinds: [], space: "invited", optOut: true, confirmed: true },
+      { outcome: "unjudged" },
     ],
   ];
   for (const [input, expected] of rows) expect(personalDetailsVerdict(input)).toEqual(expected);

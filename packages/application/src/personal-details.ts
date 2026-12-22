@@ -81,6 +81,8 @@ export async function judgePersonalDetails(input: {
       alias: policy.modelAlias,
       promptVersion: policy.policyVersion,
       callId: input.callId,
+      // The message may hold the very details this check refuses; keep it out of decision evidence.
+      withholdEvidence: true,
       state: JSON.stringify({
         message: input.text,
         world: { names: world.names, places: world.places },
@@ -116,20 +118,24 @@ export async function judgePersonalDetails(input: {
 
 export type PersonalDetailsVerdict =
   | { readonly outcome: "allow" }
+  | { readonly outcome: "unjudged" }
   | { readonly outcome: "confirm"; readonly kinds: PersonalDetailKind[] }
   | { readonly outcome: "refuse"; readonly kinds: PersonalDetailKind[] };
 
 /**
  * Passwords and government ids are always refused. Other hits are refused in a space open to
  * strangers, and among invited players ask once for confirmation; a confirmed resend goes ahead,
- * and a world that opted out of the confirmable kinds lets them through.
+ * and a world that opted out of the confirmable kinds lets them through. An unjudged message is
+ * never cleared: without a judgement no password or government id can be ruled out.
  */
 export function personalDetailsVerdict(input: {
+  readonly status: PersonalDetailsJudgement["status"];
   readonly kinds: readonly PersonalDetailKind[];
   readonly space: "invited" | "open";
   readonly optOut: boolean;
   readonly confirmed: boolean;
 }): PersonalDetailsVerdict {
+  if (input.status === "unjudged") return { outcome: "unjudged" };
   const refused = input.kinds.filter((kind) => ALWAYS_REFUSED_PERSONAL_DETAILS.includes(kind));
   if (refused.length > 0) return { outcome: "refuse", kinds: refused };
   const kinds = input.kinds.filter((kind) => CONFIRMABLE_PERSONAL_DETAILS.includes(kind));
