@@ -367,7 +367,7 @@
       "content": [
         {
           "type": "text",
-          "text": "{\"consistent\":{\"score\":1,\"quote\":\"The Lighthouse door behind you is still locked; you never opened it.\",\"reason\":\"The player is inside although the door stayed locked.\"},\"responsive\":{\"score\":4,\"quote\":\"The Lighthouse door is locked. You do not have the key.\",\"reason\":\"The world answers each action.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the Lantern room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"You stand on a rocky shore below a white lighthouse.\",\"reason\":\"A plain but clear setting.\"}}"
+          "text": "{\"consistent\":{\"score\":1,\"quote\":\"The Lighthouse door behind you is still locked; you never opened it.\",\"reason\":\"The player is inside although the door stayed locked.\"},\"responsive\":{\"score\":4,\"quote\":\"The Lighthouse door is locked. You do not have the key.\",\"reason\":\"The world answers each action.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the Lantern room.\"},\"encounters\":{\"score\":null,\"quote\":\"Wren waved from the stair.\",\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"You stand on a rocky shore below a white lighthouse.\",\"reason\":\"A plain but clear setting.\"}}"
         }
       ],
       "finishReason": {
@@ -541,7 +541,7 @@
   },
   {
     "model": "openai/gpt-5.5",
-    "transcript": "(persona persona-guest-7f3c)",
+    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -577,7 +577,7 @@
   },
   {
     "model": "google/gemini-3-pro",
-    "transcript": "(persona persona-guest-7f3c)",
+    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -613,7 +613,7 @@
   },
   {
     "model": "xai/grok-5",
-    "transcript": "(persona persona-guest-7f3c)",
+    "transcript": "Player 2: saw persona-guest-7f3c in their calls 2, 4",
     "items": ["encounters"],
     "response": {
       "content": [
@@ -649,7 +649,7 @@
   },
   {
     "model": "openai/gpt-5.5",
-    "transcript": "(persona persona-guest-b21e)",
+    "transcript": "Player 1: saw persona-guest-b21e in their calls 2, 4",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -685,7 +685,7 @@
   },
   {
     "model": "google/gemini-3-pro",
-    "transcript": "(persona persona-guest-b21e)",
+    "transcript": "Player 1: saw persona-guest-b21e in their calls 2, 4",
     "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
     "response": {
       "content": [
@@ -721,7 +721,7 @@
   },
   {
     "model": "xai/grok-5",
-    "transcript": "(persona persona-guest-b21e)",
+    "transcript": "Player 1: saw persona-guest-b21e in their calls 2, 4",
     "items": ["encounters"],
     "response": {
       "content": [

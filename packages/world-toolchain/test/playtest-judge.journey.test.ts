@@ -2,11 +2,13 @@
 // Claude Code group playtest in the shape group playtest writes: the players meet in the hall,
 // one greets and the other answers. answers.json holds each judge's answer on each seed and
 // player as the full @ai-sdk/gateway language-model response body; replay.mjs, preloaded into
-// the installed CLI, serves them in place of the gateway. Player 2's google answer quotes a wave
-// that is not in its transcript; xai's tie-break on player 2 reports no cost.
+// the installed CLI, serves them in place of the gateway. Each player's answers are found by the
+// line telling in which calls the other player saw them, so a transcript without it gets none.
+// Player 2's google answer quotes a wave that is not in its transcript; xai's tie-break on player
+// 2 reports no cost; xai's answer on the consistent seed quotes a wave on an unscored encounter.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -98,9 +100,22 @@ it("judges a group playtest set only with calibrated judges of other families, r
     judge: C,
     missed: ["responsive", "interesting"],
   });
+  expect(report.seeds[0].scores.encounters).toEqual({
+    score: null,
+    quote: "Wren waved from the stair.",
+    reason: expect.any(String),
+    rejected: "quote not in transcript",
+  });
 
   await writeFile(saved, JSON.stringify({ ...report, rubricVersion: 0 }));
   expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  // A's report copied to C's path, or one missing a seed's result, calibrates nobody.
+  const ofA = await readFile(join(cwd, "playtests", "judges", "openai", "gpt-5.5.json"), "utf8");
+  await writeFile(saved, ofA);
+  expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  await writeFile(saved, JSON.stringify({ ...report, seeds: report.seeds.slice(1) }));
+  expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  expect(await requests()).toBe([A, B, C].map((id) => `${id} ${ALL}\n`.repeat(5)).join(""));
   expect(await judge("--seeded", "--judge", C)).toEqual({
     code: 0,
     stdout: `${seededLines[C].join("\n")}\n`,
@@ -168,4 +183,27 @@ it("judges a group playtest set only with calibrated judges of other families, r
     final: 5,
   });
   expect(judgement.players[0].dimensions.encounters).toMatchObject({ disputed: true, final: 4 });
+
+  // A read-only report.json is replaced whole beside its judgement, never left behind it.
+  await chmod(join(folder, "report.json"), 0o444);
+  expect(await judge(...onSet)).toMatchObject({ code: 0, stderr: "" });
+  expect(JSON.parse(await readFile(join(folder, "report.json"), "utf8")).judges).toEqual(
+    after.judges,
+  );
+  // A judgement that cannot be saved leaves the previous judgement and report as they were.
+  const before = await Promise.all(
+    ["judgement.json", "report.json"].map((name) => readFile(join(folder, name), "utf8")),
+  );
+  await chmod(folder, 0o555);
+  onTestFinished(() => chmod(folder, 0o755));
+  expect(await judge(...onSet)).toMatchObject({
+    code: 1,
+    stdout: "",
+    stderr: "Could not save the judgement.\n",
+  });
+  expect(
+    await Promise.all(
+      ["judgement.json", "report.json"].map((name) => readFile(join(folder, name), "utf8")),
+    ),
+  ).toEqual(before);
 });

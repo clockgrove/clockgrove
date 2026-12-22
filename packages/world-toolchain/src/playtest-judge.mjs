@@ -1,4 +1,5 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -87,6 +88,43 @@ async function gatewayJudge(apiKey, totals) {
     else total.unknownCalls++;
     return checkAnswer(result.output, items, transcript);
   };
+}
+
+/**
+ * Replaces each file with its new text, all or none: each is staged beside its file first, and
+ * when any staging or replacement fails, every file already replaced gets its previous text back.
+ * @param {[string, string][]} files @returns {Promise<boolean>} whether all were replaced
+ */
+async function replaceTogether(files) {
+  const staged = files.map(([path, text]) => ({
+    path,
+    text,
+    temporary: `${path}.${randomUUID()}`,
+  }));
+  /** @type {{path: string, previous: string|null}[]} */
+  const replaced = [];
+  try {
+    for (const { temporary, text } of staged)
+      await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
+    for (const { path, temporary } of staged) {
+      const previous = await readFile(path, "utf8").catch((error) => {
+        if (error?.code === "ENOENT") return null;
+        throw error;
+      });
+      await rename(temporary, path);
+      replaced.push({ path, previous });
+    }
+    return true;
+  } catch {
+    for (const { path, previous } of replaced.reverse())
+      await (previous === null
+        ? rm(path, { force: true })
+        : writeFile(path, previous, { mode: 0o600 })
+      ).catch(() => {});
+    return false;
+  } finally {
+    for (const { temporary } of staged) await rm(temporary, { force: true }).catch(() => {});
+  }
 }
 
 /** @param {string} path */
@@ -184,6 +222,29 @@ function flawLine(id, { caught, missed }) {
 }
 
 /**
+ * The flaws a saved seeded-set report says a judge caught and missed, or null unless it is this
+ * judge's report on the current rubric with a result for every seed of the set.
+ * @param {any} saved @param {string} id
+ */
+function calibrated(saved, id) {
+  if (saved?.rubricVersion !== RUBRIC_VERSION || saved.judge !== id) return null;
+  if (!Array.isArray(saved.seeds) || !Array.isArray(saved.caught) || !Array.isArray(saved.missed))
+    return null;
+  const flaws = seeds
+    .map((seed) => seed.flaw)
+    .sort()
+    .join();
+  const results = saved.seeds.map((/** @type {any} */ seed) => seed?.flaw);
+  if ([...results].sort().join() !== flaws) return null;
+  const caught = saved.seeds
+    .filter((/** @type {any} */ seed) => seed.caught === true)
+    .map((/** @type {any} */ seed) => seed.flaw);
+  const missed = results.filter((/** @type {string} */ flaw) => !caught.includes(flaw));
+  if (saved.caught.join() !== caught.join() || saved.missed.join() !== missed.join()) return null;
+  return { caught, missed };
+}
+
+/**
  * @param {string} directory @param {string[]} judges @param {string} tieBreak
  * @param {(key: Map<string, Total>) => Promise<Assess>} connect
  */
@@ -222,8 +283,8 @@ async function judgeSet(directory, judges, tieBreak, connect) {
   const uncalibrated = [];
   for (const id of all) {
     const saved = await readJson(reportPath(id)).catch(() => null);
-    if (saved?.rubricVersion === RUBRIC_VERSION && Array.isArray(saved.caught))
-      calibration.set(id, { caught: saved.caught, missed: saved.missed ?? [] });
+    const found = calibrated(saved, id);
+    if (found) calibration.set(id, found);
     else uncalibrated.push(id);
   }
   if (uncalibrated.length) {
@@ -330,15 +391,13 @@ async function judgeSet(directory, judges, tieBreak, connect) {
     costs: Object.fromEntries(totals),
     flawsCaught: Object.fromEntries(calibration),
   };
-  try {
-    await writeFile(join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    report.judges = all.map((id) => totals.get(id));
-    await writeFile(join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`, {
-      mode: 0o600,
-    });
-  } catch {
+  report.judges = all.map((id) => totals.get(id));
+  if (
+    !(await replaceTogether([
+      [join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`],
+      [join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`],
+    ]))
+  ) {
     console.error("Could not save the judgement.");
     return 1;
   }
