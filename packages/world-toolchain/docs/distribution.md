@@ -197,6 +197,50 @@ Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
 row but contributes to the run and set. Records without costs still show
 their runs and recorded games with unknown costs.
 
+### Group playtests
+
+`clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
+runs N players (positive integer) at the same time against one disposable world; `--goals`
+selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
+`{"goal": text, "reach"?: {"place": space id} | {"won": true}}`; player k gets goal
+(k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
+`start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
+ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
+(the pack must set `sharedGuests: true`). Player 1 is also told to try odd actions the
+world does not model. `--steps` (default 40) is Claude Code's `--max-turns`; `--time-limit`
+(default 600) bounds each session in seconds. Usage errors and an invalid goals file exit 2.
+
+Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id,
+or a `won` outcome), `stopped` (ended without reaching, or the goal has no `reach`),
+`step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the `failure`
+reasons of agent playtests. `reached` is true, false or null without `reach`.
+
+The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>.jsonl`, every
+stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
+only the top-level JSON files of its directory, so it skips these. The report records `setId`,
+`app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
+`violations` and per player `player`, `runId`, `goal`, `reach`, `odd`, `personaId` (from
+`shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
+`tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
+`model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
+whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it.
+
+Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
+T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
+Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
+failed player, no violation and no interruption; otherwise 1.
+
+The perception check is deterministic and uses no model. Its vocabulary is the visitor
+policy's entities and spaces, every `{id, name}` in a `people` array of any answer and every
+`personaId`. Perceivable on a call: every string `id` in that answer, strings under `to` or
+`placeId`, the player's own `personaId` and the actor (first token) of each `perceived` line.
+It scans strings under `description`, `text`, `reason` or `observation`, each `perceived` line
+without its actor, and a plain-string answer as field `(text)`; speech ("X said: …",
+whispered, emoted) is scanned only before its first colon. An entry is named by its id as a
+whole token or its name as whole words, case-insensitively; a name shared by several entries
+counts when any is perceivable. Each unperceivable named entry is reported once per call as
+`{player, runId, call, tool, id, name, field}` with the first field naming it.
+
 ## Generated worlds
 
 `world check --brief <file> --pack <directory> --out <artifact>` validates the brief, then
