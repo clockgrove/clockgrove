@@ -247,6 +247,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         tokens: 7,
         promptOrder: 1,
       };
+      // This world has no embedding route, so recall falls back to words and says so.
+      const noVectors = {
+        ...emptyScopes[0],
+        sourceId: "vector",
+        label: "retrieval",
+        scope: "actor",
+        rule: "vector_unavailable",
+      };
       const manifestHash = createHash("sha256")
         .update(
           canonicalBytes({
@@ -254,7 +262,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
             inputMessageId: "m3",
             inputRevision: 4,
             tokenBudget: 4096,
-            entries: [personality, ...entries.slice(0, 4).reverse(), entries[4], ...emptyScopes],
+            entries: [
+              personality,
+              noVectors,
+              ...entries.slice(0, 4).reverse(),
+              entries[4],
+              ...emptyScopes,
+            ],
           }),
         )
         .digest("hex");
