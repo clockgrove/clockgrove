@@ -458,8 +458,8 @@ scores the seed.
 Judging a set is refused, before any model call, unless the two judges and the tie-break come
 from three different providers, none is the players' model family (`anthropic` for app
 `claude-code`; an unknown app is refused) and each has its own seeded-set report for the current
-rubric version: one whose `judge` is that id, with one result for each seed (so not one with
-`failures`), each holding
+rubric version: one whose `judge` is that id, with one result for each seed (so not one
+with a failed seed), each holding
 the whole `scores` calibration writes (each item exactly what the answer check makes of its
 score, quote and reason on that seed, its rejection included) and a boolean `caught` that follows from them by the
 calibration rule (accepted, and 2 or less on the flaw's item), and whose `caught` and `missed`
@@ -492,8 +492,9 @@ the failed judge's field null; its line reads `A missing` (or `B missing`, or
 
 Exit codes: 0 when judged; 1 when a gateway call still fails after its tries, once the rest is
 finished and written, or when the set's report, transcripts, ledger or output files cannot be
-read or written, in which case nothing is written; 2 for usage errors, a missing key or a
-refusal.
+read or written, in which case the command stops there: a set writes no judgement or report,
+while tries already in the ledger and seeded-set reports already written stay; 2 for usage
+errors, a missing key or a refusal.
 
 ## Generated worlds
 
