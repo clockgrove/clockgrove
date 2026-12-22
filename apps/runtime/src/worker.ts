@@ -1695,16 +1695,23 @@ export class RuntimeWorker {
         let seen: readonly string[] | undefined;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
-          // A referee attempt and a sense are answered to their sender alone; other text is heard.
-          if (senderOnlyVisitorCommand(input.command.type))
-            seen = stringLeaves(input.command.payload);
-          else heard = stringLeaves(input.command.payload);
-          // The caller's own metadata is screened too: it reaches the request log and receipts.
+          // The caller's own metadata is screened too: it reaches the request log and receipts,
+          // and the command ID names the events others are delivered.
           const texts = [
             ...stringLeaves(input.command.payload),
             ...stringLeaves(input.command.context),
             input.command.commandId,
           ];
+          // A referee attempt and a sense are answered to their sender alone; other text is heard.
+          // Metadata is judged with it unless it is a generated identifier.
+          const judged = [
+            ...stringLeaves(input.command.payload),
+            ...[...stringLeaves(input.command.context), input.command.commandId].filter(
+              (id) => !GENERATED_ID.test(id),
+            ),
+          ];
+          if (senderOnlyVisitorCommand(input.command.type)) seen = judged;
+          else heard = judged;
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
         }
         return {
@@ -1968,10 +1975,13 @@ export class RuntimeWorker {
           error.denial !== undefined &&
           !privateRetry &&
           options.recordDenial !== false &&
-          // A denied receipt would keep the sensitive text, or heard text the personal-details
-          // judge has not seen; such a caller gets the plain refusal.
+          // A denied receipt would keep the sensitive text, or text the personal-details judge has
+          // not seen (heard or only the sender's); such a caller gets the plain refusal.
           decoded.sensitive === undefined &&
-          !personalDetailsJudged(this.bindings.personalDetails, input.scope, decoded.heard ?? [])
+          !personalDetailsJudged(this.bindings.personalDetails, input.scope, [
+            ...(decoded.heard ?? []),
+            ...(decoded.seen ?? []),
+          ])
         ) {
           note.authorization = "denied";
           let result: WorldCommandResult;
@@ -2634,13 +2644,25 @@ export class RuntimeWorker {
         note,
       );
       if (sensitive !== undefined) return sensitive;
-      const held = await this.personalDetails(
-        conversationHeard(route, body),
-        call.scope,
-        context,
-        note,
-        request,
-      );
+      const participant = {
+        ...context,
+        personaId,
+        sourceIdentityAssertion: {
+          kind: "authenticated_session" as const,
+          subject: identified.identity.externalIdentityId,
+        },
+      };
+      // A retry of a Talk message already accepted joins or resumes its turn: it was judged when
+      // first sent, so it is not judged again (docs/protocols/conversations.md).
+      const held = (await this.acceptedTalk(route, body, call.scope, participant))
+        ? undefined
+        : await this.personalDetails(
+            conversationHeard(route, body),
+            call.scope,
+            context,
+            note,
+            request,
+          );
       if (held !== undefined) return held;
       personalDetailsSeen({
         port: this.bindings.personalDetails,
@@ -2676,14 +2698,6 @@ export class RuntimeWorker {
           await this.bindings.prepareConversationPartition(observer, call.scope);
         }
       }
-      const participant = {
-        ...context,
-        personaId,
-        sourceIdentityAssertion: {
-          kind: "authenticated_session" as const,
-          subject: identified.identity.externalIdentityId,
-        },
-      };
       resolveInboundSourceIdentity(participant, call.ingress);
       if (call.owner !== undefined)
         return await this.turn(request, note, call.scope, call.owner, participant, context);
@@ -2839,6 +2853,31 @@ export class RuntimeWorker {
     if (category === undefined) return undefined;
     note.outcome = "refused";
     return jsonResponse(sensitiveTextRefusal(category), SENSITIVE_TEXT_STATUS);
+  }
+
+  /**
+   * Whether a Talk names a message its session already accepted as a turn. The store refuses the
+   * same message ID with other text (`message_id_reused`), so only an exact retry skips the judge.
+   */
+  private async acceptedTalk(
+    route: ConversationRoute,
+    body: unknown,
+    scope: BrowserScope,
+    participant: Parameters<NonNullable<ConversationCall["run"]>>[1],
+  ): Promise<boolean> {
+    const stores = this.bindings.conversations;
+    if (route !== "/v1/runtime/talk" || stores === undefined) return false;
+    const { sessionId, messageId } = (typeof body === "object" && body !== null ? body : {}) as {
+      sessionId?: unknown;
+      messageId?: unknown;
+    };
+    if (typeof sessionId !== "string" || typeof messageId !== "string") return false;
+    try {
+      await stores((store) => store.turnStatus(participant, { scope, sessionId, messageId }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -3912,6 +3951,10 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   const { text, title } = body as { text?: unknown; title?: unknown };
   return [text, title].filter((value): value is string => typeof value === "string");
 }
+
+/** A UUID, bare or after a word (`correlation-…`), as clients generate command metadata. */
+const GENERATED_ID =
+  /^(?:[a-z][a-z0-9_]*[-:])?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 /** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
 function senderOnlyVisitorCommand(type: string): boolean {

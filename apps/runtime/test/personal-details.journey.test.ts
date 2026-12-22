@@ -1,9 +1,11 @@
 // Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
 
-import type { ShadowDecider } from "@clockgrove/application";
+import { AuthorizationRefusedError, type ShadowDecider } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { visitorRequest } from "../../../packages/client/src/index.js";
+import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
@@ -42,6 +44,7 @@ const scripted: ShadowDecider["pick"] = async ({ state }) => {
 function runtime(
   role: "observer" | "operator",
   port: Partial<PersonalDetailsPort> & { pick?: ShadowDecider["pick"] },
+  bindings: Partial<RuntimeOwnerBindings> = {},
 ) {
   const fixture = authenticationFixture(undefined, role);
   fixture.setWorldGrants([decodeOpaqueId("runtime:world-observe", "GrantRef")]);
@@ -58,6 +61,7 @@ function runtime(
       select: async () =>
         ({ physical: { lifecycle: "alive", conversationMode: "canonical" } }) as never,
     },
+    ...bindings,
     personalDetails: {
       world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
       judges: () => true,
@@ -68,7 +72,7 @@ function runtime(
       ...port,
     },
   });
-  const send = async (path: string, fields: object, ticket?: string) => {
+  const send = async (path: string, fields: object, ticket?: string, raw = false) => {
     const response = await worker.fetch(
       new Request(`http://runtime.test${path}`, {
         method: "POST",
@@ -77,14 +81,14 @@ function runtime(
           "content-type": "application/json",
           ...(ticket === undefined ? {} : { "x-clockgrove-personal-details": ticket }),
         },
-        body: JSON.stringify({ version: 1, ...SCOPE, ...fields }),
+        body: JSON.stringify(raw ? fields : { version: 1, ...SCOPE, ...fields }),
       }),
     );
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   const say = (text: string, ticket?: string) =>
     send("/v1/runtime/say", { actorId: "fixture.keeper", messageId: "say-1", text }, ticket);
-  return { send, say };
+  return { send, say, fixture };
 }
 
 const OPEN_REASON =
@@ -322,5 +326,152 @@ describe("personal details at the runtime's doors", () => {
         kinds: ["phone_number"],
       },
     ]);
+  });
+
+  it("opted-out kinds are never asked, and a branch timeline, known by its stored kind, judges nothing", async () => {
+    const asked: string[][] = [];
+    const optedOut = runtime("observer", {
+      optOut: true,
+      pick: (request) => {
+        asked.push(Object.keys(request.questions ?? {}));
+        return scripted(request);
+      },
+    });
+    expect((await optedOut.say(PHONE)).status).toBe(200);
+    // The moderation judge's five questions, then only the always-refused kinds.
+    expect(asked.map((keys) => keys.slice(5))).toEqual([["password", "government_id"]]);
+    const branch = runtime("observer", {
+      world: async () => ({ names: [], places: [], open: false, branch: true }),
+      pick: () => Promise.reject(new Error("a branch must not be judged")),
+    });
+    expect((await branch.say(PASSWORD_LINE)).status).toBe(200);
+  });
+
+  it("a retry of a Talk message already accepted is not judged again", async () => {
+    const turnStatus = vi.fn(async () => ({
+      sessionId: "s-1",
+      messageId: "m-1",
+      phase: "model_running" as const,
+      attempt: 1,
+      outcomeCode: null,
+    }));
+    const door = runtime(
+      "observer",
+      { pick: () => Promise.reject(new Error("an accepted message must not be judged again")) },
+      {
+        conversations: (async (operation: (store: never) => unknown) =>
+          operation({ turnStatus } as never)) as never,
+      },
+    );
+    // Past the judge, the turn reaches its owner (none is bound here).
+    expect(
+      await door.send("/v1/runtime/talk", { sessionId: "s-1", messageId: "m-1", text: HELLO }),
+    ).toEqual({ status: 503, body: { error: "conversation_unavailable" } });
+    expect(turnStatus).toHaveBeenCalledOnce();
+    // A message the session never accepted is judged: the judge's failure holds it.
+    turnStatus.mockRejectedValueOnce(new Error("turn_not_found"));
+    expect(
+      await door.send("/v1/runtime/talk", { sessionId: "s-1", messageId: "m-2", text: HELLO }),
+    ).toEqual({ status: 503, body: UNAVAILABLE });
+  });
+
+  it("a visitor command refused authorization keeps no denial of text the judge has not seen", async () => {
+    const deny = vi.fn(async () => {
+      throw new Error("must not record a denial");
+    });
+    const worldCommands = {
+      prepare: async () => ({ ready: true, tenantMember: true }),
+      submit: async () => {
+        throw new Error("must not submit");
+      },
+      deny,
+    } as unknown as NonNullable<RuntimeOwnerBindings["worldCommands"]>;
+    const command = (correlationId?: string) => {
+      const { body, commandId } = visitorRequest(
+        SCOPE as never,
+        {
+          version: 1,
+          ...SCOPE,
+          worldMembershipId: "membership-1",
+          personaId: "persona-1",
+          partitionRevision: "1",
+          routingEpoch: "1",
+          authorityEpoch: "1",
+        },
+        { kind: "say", text: HELLO },
+      );
+      const json = JSON.stringify(body);
+      return JSON.parse(
+        correlationId === undefined
+          ? json
+          : json.replace(`correlation-${commandId}`, correlationId),
+      ) as object;
+    };
+    for (const correlationId of [undefined, "Jane Quarrie of 12 Wren Row"]) {
+      const door = runtime("observer", {}, { worldCommands });
+      vi.spyOn(door.fixture.authenticator, "authorize").mockRejectedValue(
+        new AuthorizationRefusedError("refused", { inputs: {} } as never),
+      );
+      const response = await door.send(
+        "/v1/runtime/commands",
+        command(correlationId),
+        undefined,
+        true,
+      );
+      expect(response.status).toBe(403);
+    }
+    expect(deny).not.toHaveBeenCalled();
+    // With models off nothing is judged, so the denial is recorded as before.
+    const off = runtime("observer", { judges: () => false }, { worldCommands });
+    vi.spyOn(off.fixture.authenticator, "authorize").mockRejectedValue(
+      new AuthorizationRefusedError("refused", { inputs: {} } as never),
+    );
+    await off.send("/v1/runtime/commands", command(), undefined, true);
+    expect(deny).toHaveBeenCalledOnce();
+  });
+
+  it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {
+    const answers = [
+      { status: 503, body: { error: "owner_mailbox_timeout" } },
+      { status: 503, body: UNAVAILABLE },
+    ];
+    const headers: (string | null)[] = [];
+    const play = sharedPlay(
+      {
+        retrySecret: "a-test-retry-key",
+        games: async () => Response.json({ scope: SCOPE }),
+        runtime: async (request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/v1/runtime/commands") {
+            headers.push(request.headers.get("x-clockgrove-personal-details"));
+            const answer = answers.shift() ?? { status: 503, body: UNAVAILABLE };
+            return Response.json(answer.body, { status: answer.status });
+          }
+          if (path === "/v1/runtime/visitors/context")
+            return Response.json({
+              personaId: "persona-1",
+              worldMembershipId: "membership-1",
+              routingEpoch: "1",
+              authorityEpoch: "1",
+              partitionRevision: "1",
+            });
+          if (path === "/v1/runtime/visitors/look")
+            return Response.json({ spaceId: "space-runtime", name: "The Hall", exits: [] });
+          return Response.json({ perceived: [], speech: [] });
+        },
+      },
+      "http://guest.test",
+      0,
+    );
+    const { outcome } = (await play.act("guest-token", "say", { text: HELLO }, "a.ticket")) as {
+      outcome: Record<string, unknown>;
+    };
+    expect(outcome).toEqual({
+      status: "pending",
+      code: "action-unknown",
+      reason:
+        "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+    });
+    expect(headers).toEqual(["a.ticket", "a.ticket", "a.ticket"]);
   });
 });

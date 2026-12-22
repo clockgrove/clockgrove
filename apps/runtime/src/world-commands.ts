@@ -2039,6 +2039,20 @@ export class PostgreSqlCommandOwner {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
   ): Promise<PersonalDetailsSpace> {
+    // A timeline ID is opaque: its stored kind says whether it is a branch, as the actor owner reads it.
+    const kind = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        return (result.rows[0] as { kind: string } | undefined)?.kind;
+      },
+    );
+    if (kind !== "live" && kind !== "branch")
+      throw new Error("personal-details timeline unavailable");
     const installed = await this.reader.installedResources(authorization, scope, "policies");
     const policy = visitorPolicyOf(
       installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
@@ -2047,6 +2061,7 @@ export class PostgreSqlCommandOwner {
       names: policy?.entities.map((entity) => entity.name) ?? [],
       places: policy?.spaces.map((space) => space.name) ?? [],
       open: policy?.sharedGuests === true,
+      branch: kind === "branch",
     };
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {

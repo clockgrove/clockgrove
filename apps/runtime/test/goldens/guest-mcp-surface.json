@@ -1380,6 +1380,11 @@
                   "type": "string",
                   "minLength": 1
                 }
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [
@@ -3036,6 +3041,11 @@
                   "type": "string",
                   "minLength": 1
                 }
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               }
             },
             "required": [

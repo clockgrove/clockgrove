@@ -80,6 +80,7 @@ import {
 import {
   decodeVisitorCommandResult,
   decodeVisitorRefusal,
+  type PersonalDetailsChallenge,
   type VisitorAction,
   type VisitorCommandResult,
   visitorRequest,
@@ -181,18 +182,7 @@ export interface SafetyRefusal {
   readonly rule: string;
   readonly claim: string;
 }
-/**
- * A `personal-details` answer (docs/protocols/personal-details.md): the text held real personal
- * details. To confirm, or to correct a wrong refusal, send the same text again with the
- * `confirmation` or `correction` ticket as `personalDetailsTicket`.
- */
-export interface PersonalDetailsChallenge {
-  readonly outcome: "confirm" | "refused";
-  readonly kinds: readonly string[];
-  readonly reason: string;
-  readonly confirmation?: string;
-  readonly correction: string;
-}
+export type { PersonalDetailsChallenge };
 /** Options of a call that sends text others hear. */
 export interface SendTextOptions extends TraceOptions {
   /** The `confirmation` or `correction` ticket of a `personal-details` answer to this same text. */
@@ -994,11 +984,12 @@ export class WorldClient {
     return this.visit(access, { kind: "move", exit }, signal, options);
   }
 
-  sayVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+  /** Speech others hear; a `personal-details` refusal is resent with `personalDetailsTicket`. */
+  sayVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: SendTextOptions) {
     return this.visit(access, { kind: "say", text }, signal, options);
   }
 
-  emoteVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+  emoteVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: SendTextOptions) {
     return this.visit(access, { kind: "emote", text }, signal, options);
   }
 
@@ -1007,7 +998,7 @@ export class WorldClient {
     personaId: string,
     text: string,
     signal?: AbortSignal,
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ) {
     return this.visit(
       access,
@@ -1021,7 +1012,7 @@ export class WorldClient {
     access: WorldAccess,
     action: VisitorAction,
     signal?: AbortSignal,
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ): Traced<VisitorCommandResult> {
     return traceCall<VisitorCommandResult>(options, async (trace) => {
       const context = await this.postInteraction(
@@ -1036,7 +1027,14 @@ export class WorldClient {
           ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
           : undefined;
       const answer = request
-        ? await this.postInteraction(access, "/v1/runtime/commands", request.body, trace, signal)
+        ? await this.postInteraction(
+            access,
+            "/v1/runtime/commands",
+            request.body,
+            trace,
+            signal,
+            options?.personalDetailsTicket,
+          )
         : context;
       const result =
         request &&
@@ -1056,6 +1054,14 @@ export class WorldClient {
         const refusal = tryDecode(decodeVisitorRefusal, { code: answer.refused, reason });
         if (refusal) return { status: "refused", refusal };
       }
+      // Held for personal details: nothing was kept; the tickets resend the same text.
+      const personalDetails = personalDetailsOf(answer.body);
+      if (personalDetails !== undefined)
+        return {
+          status: "refused",
+          refusal: { code: "personal-details", reason: personalDetails.reason },
+          personalDetails,
+        };
       return { status: "failed", refused: answer.refused };
     });
   }

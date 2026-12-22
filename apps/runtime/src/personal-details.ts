@@ -18,8 +18,8 @@ import {
   InMemoryModelBudget,
   type ModelGateway,
 } from "@clockgrove/model-gateway";
-import { base64url } from "jose";
-import { now } from "./clock.js";
+import { jwtVerify, SignJWT } from "jose";
+import { now, nowDate } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
@@ -38,6 +38,8 @@ export interface PersonalDetailsSpace {
   readonly names: readonly string[];
   readonly places: readonly string[];
   readonly open: boolean;
+  /** A branch timeline (its stored kind), whose live provider bindings are withheld: not judged. */
+  readonly branch?: boolean;
 }
 
 /** The personal-details door (issue 1889); absent, nothing is judged. */
@@ -45,9 +47,9 @@ export interface PersonalDetailsPort {
   /** Read as the caller. */
   world(scope: RuntimeScope, context: TrustedContext): Promise<PersonalDetailsSpace>;
   /**
-   * Whether text in this timeline is judged: false with models off for this check, that is
-   * without the world gateway's key or a configured judge, or on a branch timeline, whose live
-   * provider bindings are withheld.
+   * Whether text in this timeline may be judged: false with models off for this check, that is
+   * without the world gateway's key or a configured judge. A branch timeline is known only from
+   * `world`, which reads its stored kind.
    */
   judges(scope: RuntimeScope): boolean;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
@@ -111,20 +113,26 @@ function bound(port: PersonalDetailsPort, door: Pick<Door, "scope" | "context">)
   return decider === undefined ? undefined : { port, policy: port.policy, decider };
 }
 
+/** Text on a branch timeline: models are off there, so nothing is judged and it goes ahead. */
+const OFF = "off";
+
 async function judged(
   door: Pick<Door, "scope" | "context">,
   judge: NonNullable<ReturnType<typeof bound>>,
   message: string,
-): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | undefined> {
+): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | typeof OFF | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const judgement = async () => {
     const world = await judge.port.world(door.scope, door.context);
+    if (world.branch === true) return OFF;
     const answer = await judgePersonalDetails({
       text: message,
       world: { names: world.names, places: world.places },
       policy: judge.policy,
       decider: judge.decider,
       callId: `personal-details:${crypto.randomUUID()}`,
+      // A world that opted out is never asked about the confirmable kinds.
+      kinds: judge.port.optOut ? ALWAYS_REFUSED_PERSONAL_DETAILS : PERSONAL_DETAIL_KINDS,
     });
     return { ...answer, open: world.open };
   };
@@ -178,6 +186,7 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
   const judge = bound(port, door);
   if (judge === undefined) return UNAVAILABLE;
   const judgement = await judged(door, judge, message);
+  if (judgement === OFF) return undefined;
   const verdict = personalDetailsVerdict({
     status: judgement?.status ?? "unjudged",
     kinds: (judgement?.kinds ?? []).filter((kind) => !corrected.includes(kind)),
@@ -229,7 +238,7 @@ export function personalDetailsSeen(door: Omit<Door, "ticket">): void {
   if (judge === undefined) return;
   const work = (async () => {
     const judgement = await judged(door, judge, door.texts.join("\n"));
-    if (judgement === undefined || judgement.kinds.length === 0) return;
+    if (judgement === undefined || judgement === OFF || judgement.kinds.length === 0) return;
     console.info(
       JSON.stringify({
         event: "personal-details-seen",
@@ -254,7 +263,7 @@ interface Ticket extends TicketSubject {
   readonly kinds: readonly PersonalDetailKind[];
 }
 
-const TICKET_CONTEXT = "clockgrove.personal-details.v1:";
+const TICKET_TYPE = "clockgrove-personal-details+jwt";
 const utf8 = new TextEncoder();
 
 async function sha256(text: string): Promise<string> {
@@ -262,36 +271,24 @@ async function sha256(text: string): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function ticketKey(secret: string): Promise<CryptoKey> {
+function ticketKey(secret: string): Uint8Array {
   if (secret.length === 0) throw new Error("personal-details ticket secret required");
-  return crypto.subtle.importKey(
-    "raw",
-    utf8.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
+  return utf8.encode(secret);
 }
 
-async function signTicket(secret: string, ticket: Ticket): Promise<string> {
-  const payload = base64url.encode(
-    JSON.stringify({
-      v: 1,
-      action: ticket.action,
-      tenantId: ticket.tenantId,
-      worldId: ticket.worldId,
-      principalId: ticket.principalId,
-      text: ticket.text,
-      kinds: ticket.kinds,
-      exp: Math.floor(now() / 1000) + PERSONAL_DETAILS_TICKET_SECONDS,
-    }),
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    await ticketKey(secret),
-    utf8.encode(TICKET_CONTEXT + payload),
-  );
-  return `${payload}.${base64url.encode(new Uint8Array(signature))}`;
+/** An HS256 JWT, as the guest retry and connection tickets are; its subject is the principal. */
+function signTicket(secret: string, ticket: Ticket): Promise<string> {
+  return new SignJWT({
+    action: ticket.action,
+    tenantId: ticket.tenantId,
+    worldId: ticket.worldId,
+    text: ticket.text,
+    kinds: ticket.kinds,
+  })
+    .setProtectedHeader({ alg: "HS256", typ: TICKET_TYPE })
+    .setSubject(ticket.principalId)
+    .setExpirationTime(Math.floor(now() / 1000) + PERSONAL_DETAILS_TICKET_SECONDS)
+    .sign(ticketKey(secret));
 }
 
 /** The ticket when it is signed, unexpired and names this principal, world and exact text. */
@@ -301,28 +298,18 @@ async function readTicket(
   subject: TicketSubject,
 ): Promise<Ticket | undefined> {
   if (header === null || secret.length === 0) return undefined;
-  const [payload, signature, extra] = header.split(".");
-  if (payload === undefined || signature === undefined || extra !== undefined) return undefined;
   try {
-    const valid = await crypto.subtle.verify(
-      "HMAC",
-      await ticketKey(secret),
-      new Uint8Array(base64url.decode(signature)),
-      utf8.encode(TICKET_CONTEXT + payload),
-    );
-    if (!valid) return undefined;
-    const claims = JSON.parse(new TextDecoder().decode(base64url.decode(payload))) as Record<
-      string,
-      unknown
-    >;
+    const { payload: claims } = await jwtVerify(header, ticketKey(secret), {
+      algorithms: ["HS256"],
+      typ: TICKET_TYPE,
+      subject: subject.principalId,
+      requiredClaims: ["exp"],
+      currentDate: nowDate(),
+    });
     if (
-      claims.v !== 1 ||
       (claims.action !== "confirm" && claims.action !== "correct") ||
-      typeof claims.exp !== "number" ||
-      claims.exp <= now() / 1000 ||
       claims.tenantId !== subject.tenantId ||
       claims.worldId !== subject.worldId ||
-      claims.principalId !== subject.principalId ||
       claims.text !== subject.text ||
       !Array.isArray(claims.kinds)
     )

@@ -14,6 +14,32 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
 
+/** A personal-details answer: the command was held before anything was kept. */
+function personalDetailsHold(body: unknown) {
+  const error = message(body)?.error;
+  return error === "personal-details" || error === "personal-details-unavailable";
+}
+
+/**
+ * Text the runtime may refuse as sensitive, or that the personal-details judge has not yet cleared
+ * (a command's free text: speech, an emote, a whisper, a name or description), is never kept
+ * before its answer: an empty marker stands in, and a lost holder answers pending.
+ */
+function withheldBytes(bytes: string) {
+  if (holdsSensitiveText(bytes)) return true;
+  try {
+    const payload = message(
+      message(decodeCanonicalNode(message(JSON.parse(bytes))?.command))?.payload,
+    );
+    const action = message(payload?.action);
+    return [payload?.text, action?.name, action?.description].some(
+      (value) => typeof value === "string" && value.trim() !== "",
+    );
+  } catch {
+    return true;
+  }
+}
+
 function holdsSensitiveText(bytes: string) {
   let leaves: string[] = [];
   try {
@@ -73,10 +99,14 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
 export interface Claim {
-  /** Stores the command bytes before they are submitted; answers the bytes to submit. */
+  /**
+   * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
+   * keeps them after their text was committed, in place of the marker kept before.
+   */
   keep(
     bytes: string,
     listener?: string,
+    cleared?: boolean,
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -232,7 +262,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
+    // An attempt answered by neither a receipt nor a personal-details hold may still commit
+    // (`owner_mailbox_timeout`), so a later hold is no answer for this command.
+    let uncertain = false;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
+      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
       try {
         ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
       } catch (error) {
@@ -242,6 +276,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
       if (status < 500) break;
     }
+    if (uncertain && personalDetailsHold(body))
+      return {
+        status: "pending",
+        code: "action-unknown",
+        reason:
+          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+      };
     let result: Fields | undefined;
     try {
       result = message(decodeCanonicalNode(body));
@@ -353,7 +394,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     });
     if (claim === undefined) return submit(token, bytes, listener, ticket);
     const claimed = await claim.keep(bytes, listener);
-    return submit(token, claimed.bytes, claimed.listener, ticket);
+    const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
+    // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged.
+    if (outcome.status === "committed" && claimed.bytes === bytes && withheldBytes(bytes))
+      await claim.keep(bytes, listener, true);
+    return outcome;
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -510,12 +555,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
-          async keep(bytes, listener) {
-            // Text the runtime may refuse as sensitive is never kept: an empty marker stands in.
+          async keep(bytes, listener, cleared) {
+            // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
+            // text is never kept, cleared or not.
+            const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
             const row = await step({
               step: "bytes",
               holder,
-              bytes: holdsSensitiveText(bytes) ? "" : bytes,
+              bytes: withheld ? "" : bytes,
               ...(listener !== undefined && { listener }),
             });
             if (row.state !== "run") throw new Superseded(row);

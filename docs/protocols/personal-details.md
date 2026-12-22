@@ -58,10 +58,13 @@ a wrong-refusal rate per kind, results per cohort, and cases without an observat
 
 The runtime holds text others will hear until the judge answers, after the
 [sensitive-text](sensitive-text.md) check and, for a world command, after the world mode's refusal.
-That text is Say, Talk and the string values of a visitor's world command `payload`. One request's
-texts are joined into one message and judged in one call. The wait is at most 3 seconds
-(`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused authorization records no denial while
-its text would be judged: the caller gets the plain refusal, so unjudged text is never kept.
+That text is Say, Talk and the string values of a visitor's world command `payload`, with its
+`commandId`, `correlationId` and `requestId` unless each is a generated UUID (bare or after a word,
+as `correlation-…`). One request's texts are joined into one message and judged in one call. The
+wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused
+authorization records no denial while its text would be judged, heard or not: the caller gets the
+plain refusal, so unjudged text is never kept. A retry of a Talk message its session already
+accepted is not judged again: it joins or resumes its turn.
 
 Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
 `visitor.sense` are judged in the background, kept alive past the response. A hit logs one line,
@@ -69,9 +72,10 @@ Text only its sender sees does not wait: a conversation title, a `visitor.refere
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
 players are invited. The policy's entity and space names are the world's own names and places.
-`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off for this check (no
-gateway key, no judge configured in `MODERATION_SHADOW_CONFIG`, or a branch timeline, whose live
-provider bindings are withheld) nothing is judged; the deploy check in the later part below asks
+`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
+passwords and government ids. With models off for this check (no gateway key, no judge configured
+in `MODERATION_SHADOW_CONFIG`, or a timeline whose stored kind is `branch`, whose live provider
+bindings are withheld) nothing is judged; the deploy check in the later part below asks
 such a world to state the opt-out. With models on, a judge that cannot be reached holds heard text
 as unjudged.
 
@@ -85,16 +89,19 @@ A judge that is missing, fails, throws or is late answers
 Nothing is kept; the sender may try again.
 
 To confirm, the sender sends the same text again with the `confirmation` ticket in the
-`X-Clockgrove-Personal-Details` header. The text then goes ahead unjudged. A ticket is signed with
-the runtime's signing secret and names the principal, the world, a hash of the exact text and the
-kinds. It lasts 10 minutes. A ticket for another principal, world or text, or an expired one, is
+`X-Clockgrove-Personal-Details` header. The text then goes ahead unjudged. A ticket is an HS256
+JWT signed with the runtime's signing secret; it names the principal, the world, a hash of the
+exact text and the kinds. It lasts 10 minutes. A ticket for another principal, world or text, or an expired one, is
 ignored and the text is judged as usual.
 
 The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
-`say` and `talk` options, whose refusal carries `personalDetails`; `ticket` on the guest tools
-`shared_say`, `shared_emote` and `shared_whisper`; and `personalDetailsTicket` beside the command
+`say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
+`personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper` and
+`shared_commons`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
-`code: "personal-details"`.
+`code: "personal-details"`. A keyed guest action keeps its command's free text only once the
+command commits. A guest command held after an earlier attempt that may have committed answers
+`pending`, never a refusal.
 
 ## Correcting a wrong refusal
 
@@ -102,8 +109,8 @@ Every `confirm` and `refused` answer carries a `correction` ticket. A sender who
 refusal is wrong sends the same text again with it in the same header. The runtime logs one line,
 `personal-details-corrected`, with the world, the principal and the kinds; no text or hash. The
 text is judged again and the corrected kinds are set aside: it goes ahead unless another kind
-still holds it, whose answer carries a correction naming every kind so far. Only the principal the ticket names can use
-it.
+still holds it, whose answer carries a correction naming every kind so far. Only the principal
+the ticket names can use it.
 
 ## Code paths
 
@@ -121,3 +128,4 @@ adds:
 
 - The opt-out in the world's configuration, and a deploy check that fails when a deployed world
   with models off for this check (no gateway key or no judge configured) does not state it.
+- Usage admission of the judge's call, as [usage](usage.md) asks of each shadow's model call.
