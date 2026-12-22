@@ -27,7 +27,14 @@ const switched = await client.joinVisitor({
 const before = await client.moveVisitor(player, "north");
 const host = await client.joinVisitor(owner);
 const guest = await client.joinVisitor(third);
-const initial = await client.readAwaySummary(owner.credential, scope, signal);
+// The summary consumes only transactions older than every open one on the server, so a join
+// just committed may still be pending while another database's transaction runs. Wait for it.
+const guestEvent = guest.commandId + ":event:0";
+let initial = await client.readAwaySummary(owner.credential, scope, signal);
+for (let tries = 0; initial.readThroughEventId !== guestEvent && tries < 100; tries++) {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  initial = await client.readAwaySummary(owner.credential, scope, signal);
+}
 await client.markSummaryRead(owner.credential, scope, initial.readThroughEventId, signal);
 const join = await client.joinVisitor(player);
 const missing = await client.moveVisitor(player, "west");
