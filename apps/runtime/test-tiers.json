@@ -1579,6 +1579,11 @@
     "claim": "Canonical actor death rejects delayed deliveries once, preserves private provenance and stops pending work without a send",
     "seconds": 10
   },
+  "test/day-feed.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A past in-world day's ranked public PostgreSQL HTTP feed cites that day's events, stays stable and refuses unreached days and dayless worlds."
+  },
   "test/material-feed-status.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,
