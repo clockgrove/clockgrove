@@ -26,5 +26,9 @@
   {
     "baseline": "fb5706f08647f07b7057232eb16c757722d6fb8a152a4ace75bb5d33560d2090",
     "upgrade": "f2f78d00d4923496d1f776aef9c3aafec2442c8212e000815c07df9720c6ce18"
+  },
+  {
+    "baseline": "d49759843c07e33bb1e3a3cc800a5b9188d194eab513bfc42b65e4c083c91f78",
+    "upgrade": "44b36f5d03b68eaaed5845f396209b481db0e2cdf5b2b980f9c1c5cedfbc6c07"
   }
 ]
