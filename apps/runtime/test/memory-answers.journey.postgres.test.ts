@@ -326,7 +326,22 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
           FROM clockgrove.conversation_sessions JOIN clockgrove.conversation_participants USING (tenant_id,session_id)
           WHERE actor_id='beacon.pilot' LIMIT 1`);
         choice = "m0";
-        expect(await recall(question, undefined, 0)).toBe("vector_unavailable");
+        const refusedSession = await open(WITNESS);
+        const before = [gatewayCalls, decisions];
+        await ask(refusedSession, "spent-budget", question);
+        expect([gatewayCalls, decisions]).toEqual([before[0]! + 1, before[1]!]);
+        // Refusal also blocks the reply, so the prepared run has no committed turn number.
+        const entries: ContextInspection["manifest"]["entries"] = JSON.parse(
+          await owner.sql(`SELECT entries FROM clockgrove.context_manifests
+            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id,run_id)
+            WHERE session_id='${refusedSession}' AND message_id='spent-budget'`),
+        );
+        expect(entries.find((e) => e.sourceId === "memory_selection")?.rule).toBe(
+          "vector_unavailable",
+        );
+        expect(entries.filter((e) => e.source === "episode" && e.decision === "included")).toEqual(
+          [],
+        );
         return;
       }
 

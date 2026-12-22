@@ -44,8 +44,8 @@ write each when its source row commits. No role may insert, update or delete one
 | `delivery` | `deliveries` (1) |
 | `offer_shown`, `offer_chosen` | `offers` (1); no budget counts them |
 
-A run counts each provider attempt once, including retries. Recommitting an answer costs no call.
-Shadows and memory selection count one dispatched call and reported tokens, otherwise zeros.
+Runs count provider attempts including retries. Recommits add no calls.
+Shadows and memory selection count dispatches and reported tokens, otherwise zeros.
 An interrupted shadow reports `null` quantities.
 
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
