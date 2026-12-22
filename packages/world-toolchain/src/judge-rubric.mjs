@@ -169,6 +169,40 @@ export function checkAnswer(answer, items, transcript) {
 export const accepted = (entry) => entry !== undefined && entry.rejected === undefined;
 
 /**
+ * Whether a seed's named flaw was caught: its dimension's score is accepted and 2 or less, as in
+ * the rubric pilot. Calibration writes it and the judge command checks saved reports against it.
+ * @param {Score|undefined} entry
+ */
+export const flawCaught = (entry) =>
+  accepted(entry) &&
+  /** @type {Score} */ (entry).score !== null &&
+  /** @type {number} */ (/** @type {Score} */ (entry).score) <= 2;
+
+/**
+ * Whether a saved seed result's scores are whole as calibration writes them: one checked entry
+ * for every dimension and nothing else.
+ * @param {unknown} scores
+ */
+export function wholeScores(scores) {
+  const value = /** @type {any} */ (scores);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (Object.keys(value).sort().join() !== [...DIMENSIONS].sort().join()) return false;
+  return DIMENSIONS.every((item) => {
+    const entry = value[item];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const { score, quote, reason, rejected, ...rest } = entry;
+    const none = item === "encounters" && score === null;
+    return (
+      Object.keys(rest).length === 0 &&
+      (none || (Number.isInteger(score) && score >= 1 && score <= 5)) &&
+      (quote === null || typeof quote === "string") &&
+      typeof reason === "string" &&
+      (rejected === undefined || typeof rejected === "string")
+    );
+  });
+}
+
+/**
  * Unweighted Cohen's kappa over paired 1–5 ratings, as in scripts/ci/judge-rubric-pilot.mjs;
  * null when undefined.
  * @param {number[]} a @param {number[]} b

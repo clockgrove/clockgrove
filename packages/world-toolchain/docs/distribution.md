@@ -374,8 +374,10 @@ O output tokens`. A judge's report is written once its five seeds are scored.
 Judging a set is refused, before any model call, unless the two judges and the tie-break come
 from three different providers, none is the players' model family (`anthropic` for app
 `claude-code`; an unknown app is refused) and each has its own seeded-set report for the current
-rubric version: one whose `judge` is that id, with one result for each seed, and whose `caught`
-and `missed` agree with those results. The set prints the rubric and judges, one line per player and item
+rubric version: one whose `judge` is that id, with one result for each seed, each holding
+the whole `scores` calibration writes and a boolean `caught` that follows from them by the
+calibration rule (accepted, and 2 or less on the flaw's item), and whose `caught` and `missed`
+agree with those results. The set prints the rubric and judges, one line per player and item
 (`Player K <item>: A <score> "<quote>" | B … [| disagreement, tie-break C …] → <final>`, with
 `rejected (quote not in transcript)` or `n/a` in place of a score), the agreement, a cost line
 per judge and each judge's flaws caught and missed from its seeded-set report. It writes

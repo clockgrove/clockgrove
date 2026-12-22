@@ -7,10 +7,12 @@ import {
   answerSchema,
   checkAnswer,
   DIMENSIONS,
+  flawCaught,
   kappa,
   RUBRIC,
   RUBRIC_VERSION,
   renderTranscript,
+  wholeScores,
 } from "./judge-rubric.mjs";
 import seeds from "./judge-seeds.json" with { type: "json" };
 import { validId } from "./playtest-cost.mjs";
@@ -145,9 +147,7 @@ async function seeded(assess, judges, totals) {
         console.error(`Judge ${judge} failed on the ${seed.flaw} seed: ${error?.message ?? error}`);
         return 1;
       }
-      const flawed = scores[seed.flaw];
-      // A seed's flaw is caught when its dimension scores 2 or less, as in the rubric pilot.
-      const caught = accepted(flawed) && flawed.score !== null && flawed.score <= 2;
+      const caught = flawCaught(scores[seed.flaw]);
       scored.push({ flaw: seed.flaw, name: seed.name, scores, caught });
     }
     const caught = scored.filter((seed) => seed.caught).map((seed) => seed.flaw);
@@ -223,7 +223,7 @@ function flawLine(id, { caught, missed }) {
 
 /**
  * The flaws a saved seeded-set report says a judge caught and missed, or null unless it is this
- * judge's report on the current rubric with a result for every seed of the set.
+ * judge's report on the current rubric with a whole, consistent result for every seed of the set.
  * @param {any} saved @param {string} id
  */
 function calibrated(saved, id) {
@@ -236,6 +236,14 @@ function calibrated(saved, id) {
     .join();
   const results = saved.seeds.map((/** @type {any} */ seed) => seed?.flaw);
   if ([...results].sort().join() !== flaws) return null;
+  // Each result holds the scores calibration wrote and a `caught` that follows from them.
+  const whole = saved.seeds.every(
+    (/** @type {any} */ seed) =>
+      wholeScores(seed.scores) &&
+      typeof seed.caught === "boolean" &&
+      seed.caught === flawCaught(seed.scores[seed.flaw]),
+  );
+  if (!whole) return null;
   const caught = saved.seeds
     .filter((/** @type {any} */ seed) => seed.caught === true)
     .map((/** @type {any} */ seed) => seed.flaw);

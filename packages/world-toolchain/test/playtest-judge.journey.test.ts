@@ -115,6 +115,23 @@ it("judges a group playtest set only with calibrated judges of other families, r
   expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
   await writeFile(saved, JSON.stringify({ ...report, seeds: report.seeds.slice(1) }));
   expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  // Seeds holding only flaw names, all listed as missed, or a `caught` its scores contradict.
+  const flaws = report.seeds.map((seed: { flaw: string }) => seed.flaw);
+  const flawOnly = { ...report, seeds: flaws.map((flaw: string) => ({ flaw })) };
+  await writeFile(saved, JSON.stringify({ ...flawOnly, caught: [], missed: flaws }));
+  expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
+  const flipped = report.seeds.map((seed: { caught: boolean }, index: number) =>
+    index === 0 ? { ...seed, caught: !seed.caught } : seed,
+  );
+  const listed = (caught: boolean) =>
+    flipped
+      .filter((seed: { caught: boolean }) => seed.caught === caught)
+      .map((seed: { flaw: string }) => seed.flaw);
+  await writeFile(
+    saved,
+    JSON.stringify({ ...report, seeds: flipped, caught: listed(true), missed: listed(false) }),
+  );
+  expect(await judge(...onSet)).toEqual({ code: 2, stdout: "", stderr: `${uncalibrated(C)}\n` });
   expect(await requests()).toBe([A, B, C].map((id) => `${id} ${ALL}\n`.repeat(5)).join(""));
   expect(await judge("--seeded", "--judge", C)).toEqual({
     code: 0,
