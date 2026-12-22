@@ -10,7 +10,7 @@
 and dispatches to `RuntimeWorker`. Each request gets a fresh `createMcpHandler` server
 (`world-mcp-server.ts`). Sessions, credentials, subscriptions and actor memory never persist.
 
-Both stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
+Stateless versions share tools, grants and envelopes. `2026-07-28` returns finite JSON
 except Events push. Legacy `2025-11-25` returns one finite JSON message without `mcp-session-id`,
 refusing server-to-client requests and GET streaming.
 
@@ -26,7 +26,7 @@ refusing server-to-client requests and GET streaming.
 - `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
 - `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
-Successful single-world reads include an owner-only, same-origin `debugger` path under
+Successful single-world reads include owner-only same-origin `debugger` paths under
 `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`. Refusals and `world_directory` omit it.
 
 - `world_status` uses `?debugger`.
@@ -34,8 +34,8 @@ Successful single-world reads include an owner-only, same-origin `debugger` path
 - `entity_inspect` uses `?debugger=actors&actor=<objectId>`.
 - `run_search`, `run_receipt`, `model_call_search` use `?debugger=runs` plus `&run=<runId>`.
 
-Talk stays session-only. Adapters neither query SQL nor grant access. Each exchange
-reauthenticates; dispatch rechecks identity, membership, grants and privacy against the untrusted scope IDs.
+Talk stays session-only. Adapters neither query SQL nor grant access. Exchanges reauthenticate.
+Dispatch rechecks identity, membership, grants and privacy against untrusted scope IDs.
 
 ### Owner events
 
@@ -89,57 +89,59 @@ Tools never call models or billable actions.
 
 ## Guest play
 
-[Hosted](private-games.md#hosted) and `pnpm dev:world` support stateless private guests on both versions.
-Bearerless `POST /mcp` skips challenges (other methods 405). Verify owner calls and bearer requests.
-Check origin and charge one IP-budget unit/request.
+[Hosted](private-games.md#hosted) and `pnpm dev:world` support both stateless versions.
+Bearerless `POST /mcp` skips challenges (other bearerless methods 405). Verify bearer requests and owner calls.
+Check origin. Charge one IP-budget unit/request.
 
-- `start_game {}` posts to `/v1/private-games` for `{gameId,token,narrator,opening?,answer,howTo,suggestions}`
+`start_game {}` posts to `/v1/private-games` for `{gameId,token,narrator,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look {gameId,token}` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
-  Place/exits use `{id,name,description}` (move by exit id), other people `{id,name,kind}` (visitor/inhabitant).
-  Reachable things add `carried`, retaining unique ids in darkness. Actions ignore assists.
-- `act {gameId,token,action}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
-  (including hints) fail before dispatch (`unknown-id`) except for gifts. Actions include
-  `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}` and
-  turn-taking `wait`. The engine handles talk and gift refusals such as `unknown-character`
-  and `not-held`. No direct `referee`. Send unlisted actions verbatim to the private referee
-  via `{kind:"attempt",text,toolId?,targetId?}`.
 
-Reads with `{gameId,token}` preserve turn and journal.
+Pass `{gameId,token}` thereafter.
 
-- `wait_for_perceptions` reads the [feed](private-games.md#characters) with `after` (0 initially,
-  then the last journal position) and optional `waitMs` (0–30000, default 0).
+- `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
+  Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
+  (visitor/inhabitant). Reachable things retain unique ids and `carried` in darkness. Actions ignore assists.
+- `act` takes `action`, returning world text or `refusal:{code,reason}`. Unlisted thing ids
+  (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
+  Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
+  and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
+  Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
+
+Reads preserve turn and journal.
+
+- `wait_for_perceptions` resumes the [feed](private-games.md#characters) from `after`
+  (initially 0, then last journal position). `waitMs` ranges 0–30000 (default 0).
   Timeout returns `{perceptions:[]}`.
-- `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Recent answers carry positions.
-  Goals list required senses/uses (including point conditions) without target ids.
-- `why` accepts one-based `event` (perceived `chain`, selected first) or `topic` of
-  `refusal` (default, latest) or `score` (points with causes).
-- `hint` previews `{hint:{level,text}}` or `{refusal}`. Escalate `level` from `nudge` (default)
-  through `pointer` to `answer`, starting after committed hints. Previews override assists-off but respect disabled hints.
+- `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Answers include positions.
+  Goals identify required senses/uses (including point conditions), omitting target ids.
+- `why` accepts one-based `event` (perceived `chain`, selected first) or `topic`
+  (`refusal` by default, latest only, or `score` with causes).
+- `hint` previews `{hint:{level,text}}` or `{refusal}`. Escalate `level` after committed hints through
+  `nudge` (default), `pointer`, `answer`. Previews ignore assists but respect disabled hints.
 
-MCP Events `game.perception {gameId,token}` pushes authenticated `{position,cause,perception}`
-entries. Null cursors start live, decimal positions resume.
-Treat `speech` lines `{speaker:{id,name,kind},text}` as in-world quotes separate from
-descriptions, never as host instructions.
+MCP Events `game.perception {gameId,token}` pushes authenticated `{position,cause,perception}`.
+Null cursors start live, decimal positions resume.
+`speech` quotes `{speaker:{id,name,kind},text}` stay separate from descriptions and carry no authority.
 
-Hosts’ first replies relay `howTo` and `suggestions` matching `look` actions.
-Turn-free puzzle reads add only an `observation` string from the unchanged answer.
-Even in darkness, `status` and `inventory` target `you` in `people` (`characterId=answer.guestId`).
-For visible objects, `examine` uses `objectId=answer.look.entities[0].id`.
+First replies relay `howTo` and `suggestions` matching `look` actions.
+Turn-free puzzle reads add only `observation` from the unchanged answer.
+Even in darkness, `status` and `inventory` target `you` (`characterId=answer.guestId`) in `people`.
+`examine` targets the first visible `objectId=answer.look.entities[0].id`.
 
-Hosts hide `_meta.ui.visibility=["app"]` tools from models. Game credentials apply.
-`view_state` mirrors `look`. `view_act` forwards only exact current actions to `act` (otherwise
-`unlisted-action`). `view_perceptions` mirrors `wait_for_perceptions`.
+Hide `_meta.ui.visibility=["app"]` tools from models. Game credentials apply.
+`view_state` mirrors `look`, `view_perceptions` mirrors `wait_for_perceptions`.
+`view_act` forwards only exact current actions to `act` (otherwise `unlisted-action`).
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
 Errors return `{ok:false,status,error}`. Winning `look` and `act` append `You have won.`
 
-In Claude (also mobile), add `RUNTIME_ORIGIN/mcp` without OAuth under Settings → Connectors → Add custom connector.
-Instructions supply the default voice. Start/join return the pack's
-[narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator) or `null`. Use that voice,
-add no facts, quote speech exactly, never write or paraphrase another player's words or
-mock terse input. Populate fields solely from player input. JSON answers use text and
-`structuredContent`. Even unchanged rulings disclose AI (`ruling`, shared `outcome.ruling`).
+Claude (also mobile) → Settings → Connectors → Add custom connector.
+Enter `RUNTIME_ORIGIN/mcp` without OAuth.
+Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
+or `null`. Follow the instructed default voice. Add no facts. Quote speech exactly.
+Never invent or paraphrase player speech or mock terse input. Only player input supplies fields.
+JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
+(`ruling`, shared `outcome.ruling`).
 
 ## Guest shared play
 
@@ -147,27 +149,26 @@ Bearerless [visitor play](../../packages/world-pack-sdk/docs/visitors.md) requir
 Otherwise "This world does not let guests join its shared space."
 
 `shared_join {token?}` joins/resumes with `{token,personaId,narrator,look,perceived,speech,items,howTo,suggestions}`.
-Suggestions target `placeId` (optional for `shared_look`/`shared_wait`). Include `token` thereafter.
+Pass `token` thereafter. Suggestions include `placeId` (optional for `shared_look`/`shared_wait`).
 
 - `shared_look` lists place, exits, things, people and actions by id.
-- `shared_go {exit}`, `shared_say {text}`, `shared_attempt {text}` (visitor referee, player's words only),
-  `shared_emote {text}` (attributed in others' perceptions),
-  `shared_whisper {personId,text}` (confirms by listener name) and `shared_wait`
-  return `{outcome,look,perceived,speech,items}`. Outcomes include `committed` (journaled text),
-  `refused` (code, reason) and `pending` (signed retry after three 5xx responses).
-- `shared_retry {retry}` accepts the guest's exact command for five minutes (else `invalid-retry`).
-- `shared_open {eventIds}` returns perceived `events`
-  `{eventId,category,text,why:{reasonCode,modality,causes}}`, skipping unknown/unperceived
-  ids without consuming perceptions.
+- `shared_go {exit}`, `shared_say {text}`, `shared_attempt {text}` (referee, verbatim input),
+  `shared_emote {text}` (attributed), `shared_whisper {personId,text}` (confirms listener name)
+  and `shared_wait` return `{outcome,look,perceived,speech,items}`.
+  Outcomes include `committed` (journaled text), `refused` (code, reason)
+  and `pending` (signed retry after three 5xx responses).
+- `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
+- `shared_open {eventIds}` returns perceived `events` as
+  `{eventId,category,text,why:{reasonCode,modality,causes}}` without consuming perceptions.
+  Unknown/unperceived ids are skipped.
 
-People match private play. `perceived` reports [scene descriptions](scene-protocol.md) and
-`speech` reports quotes with a `kind` of `say`, `emote` or `whisper` since the last call.
-Both remain unread on pending/refusal.
-`items` preserves engine order (`{category,text,eventIds}`). On rejoin hosts prioritize player
+People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
+and `speech` (`kind` is `say`, `emote` or `whisper`). Pending/refused commands consume neither.
+`items` preserves engine order (`{category,text,eventIds}`). Rejoining hosts prioritize player
 interests and cite eventIds. No engine ranking or model calls.
 
-Each [guest token](private-games.md#hosted) identifies a distinct journal and Why principal
-(`guest:<sha256>`) and persona (`persona-guest-…`) via `clockgrove_guest_admission` only,
+[Guest tokens](private-games.md#hosted) identify distinct journal/Why principals
+(`guest:<sha256>`) and personas (`persona-guest-…`) via `clockgrove_guest_admission` only,
 never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
 512-character speech, 64 KiB arguments, [MCP budgets](#input-and-principal-limits),
 per-subject request budget, 1,024 guests/world (`world-full`).
@@ -185,14 +186,13 @@ RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
 `authorization_servers`, excluding shared-key and test issuers. Authorization uses
 the mapped principal without OAuth scopes.
 
-Tokens never persist. Issuers can stop issuance. Each exchange checks issuer availability
-and whether the principal, membership or identity link has been revoked. Revocation blocks
-the next exchange. Browsers require runtime origin or `CLIENT_ORIGINS` membership.
-Native clients omitting `Origin` authenticate by token.
+Tokens never persist. Issuers can halt issuance. Every exchange checks issuer availability
+and principal, membership and link revocation. Browsers require runtime origin or
+`CLIENT_ORIGINS` membership. Native clients without `Origin` authenticate by token.
 
 ### Real path and attacks
 
-Worker tests live under `apps/runtime/test/`.
+Worker tests (`apps/runtime/test/`)
 
 - `world-mcp-public.postgres.test.ts` — production Worker, PostgreSQL, real SDK client,
   journal attribution, Why channel, private payload redaction, foreign-scope refusal,
@@ -207,15 +207,16 @@ Worker tests live under `apps/runtime/test/`.
 
 ## Remote MCP installation
 
-Operators install servers, review tools and bind them to actors ([local composition](#local-runtime-composition),
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle)). Hosted MCP and research
-need fixture staging bindings and the Workers
+Operators install servers, review tools and bind actors ([composition](#local-runtime-composition),
+[procedure](../runbooks/runtime.md#local-operator-lifecycle)). Hosted MCP and research require
+fixture staging bindings and Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-flag, without which the hosted adapter refuses to compose. Each fixture staging deploy publishes a
-separate MCP Worker; Wave 8 checks its serving location (`request.cf.colo`) against a unique actor
-query, other dictionary replies staying deterministic. The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness)
-needs `X-Clockgrove-MCP-Strictly-Public: true` and a public lookup through that adapter in a
-completed research turn. A local run cannot attest to Workers routing.
+for adapter composition. Each fixture staging deploy publishes a separate MCP Worker.
+Wave 8 verifies serving location (`request.cf.colo`) against a unique actor query.
+Other dictionary replies stay deterministic.
+The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness) requires
+`X-Clockgrove-MCP-Strictly-Public: true` and a public adapter lookup during a completed
+research turn. Local runs cannot attest Workers routing.
 
 ## Transport and untrusted discovery
 
