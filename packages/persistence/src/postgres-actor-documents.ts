@@ -38,6 +38,7 @@ import {
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
+import { type RecallRow, recalledEpisodeText } from "./memory-recall.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -800,6 +801,28 @@ export class PostgreSqlActorDocuments {
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       };
+      // Recalled episode text may hold more than the indexed one, so every budget check
+      // (overflow, menu, restored selection, admission) costs an episode by its recalled text.
+      const recalled = new Map<string, string>();
+      const encoder = new TextEncoder();
+      const estimate = async (
+        entries: readonly RankedMemoryCandidate[],
+      ): Promise<RankedMemoryCandidate[]> => {
+        const episodes = entries.filter(
+          (item) => item.withheldBy === undefined && item.kind === "episode",
+        );
+        if (episodes.length) {
+          await bound();
+          for (const [key, text] of await this.memories(tenantId, sessionId, episodes))
+            recalled.set(key, text);
+        }
+        return entries.map((item) => {
+          const text = item.withheldBy === undefined ? recalled.get(memoryKey(item)) : undefined;
+          return text === undefined
+            ? item
+            : { ...item, tokens: tokensOfBytes(encoder.encode(text).length) };
+        });
+      };
       // Recheck current authorization, disclosure, revision and hash. The old menu
       // position may now belong to a different memory.
       const restore = async (selected: string): Promise<Row[] | undefined> => {
@@ -818,7 +841,7 @@ export class PostgreSqlActorDocuments {
             ],
           );
           const [current] = (result.rows[0] as Row).candidates as Row[];
-          const item = current && candidate(current);
+          const [item] = current ? await estimate([candidate(current)]) : [];
           if (current && item && item.withheldBy === undefined && admit([item]).length) {
             return [{ ...current, semantic: saved.semantic }];
           }
@@ -829,7 +852,7 @@ export class PostgreSqlActorDocuments {
         rows = await restore(selection.selected);
         vectorUnavailable = !rows;
       }
-      let manifestEntries = (rows ?? (await ranked())).map(candidate);
+      let manifestEntries = await estimate((rows ?? (await ranked())).map(candidate));
       const disclosed = () => manifestEntries.filter((item) => item.withheldBy === undefined);
       let selectionCallId = selection?.callId;
       let selectionSucceeded = !!selection?.selected;
@@ -881,12 +904,20 @@ export class PostgreSqlActorDocuments {
           selectionSucceeded = !!selection?.selected;
           const restored = selection?.selected ? await restore(selection.selected) : undefined;
           vectorUnavailable = !restored;
-          manifestEntries = (restored ?? (await ranked())).map(candidate);
+          manifestEntries = await estimate((restored ?? (await ranked())).map(candidate));
         }
       }
       await bound();
       const candidates = disclosed();
-      const texts = await this.memories(tenantId, sessionId, admit(candidates));
+      const admitted = admit(candidates);
+      const rest = admitted.filter((item) => item.kind !== "episode");
+      const texts = new Map([
+        ...(rest.length ? await this.memories(tenantId, sessionId, rest) : []),
+        ...admitted.flatMap((item) => {
+          const text = recalled.get(memoryKey(item));
+          return text === undefined ? [] : [[memoryKey(item), text] as const];
+        }),
+      ]);
       completed = true;
       return {
         candidates,
@@ -1040,9 +1071,11 @@ export class PostgreSqlActorDocuments {
       const live: MemoryCandidate[] = [];
       for (const candidate of scoped) {
         const text = current.get(memoryKey(candidate));
+        // The keyed read binds an episode to its indexed hash; its text is the recalled rendering.
         if (
           text !== undefined &&
-          (await sha256Hex(new TextEncoder().encode(text))) === candidate.sourceHash
+          (candidate.kind === "episode" ||
+            (await sha256Hex(new TextEncoder().encode(text))) === candidate.sourceHash)
         )
           live.push({ ...candidate, indexVersion: RETRIEVAL_INDEX_VERSION });
       }
@@ -1095,17 +1128,18 @@ export class PostgreSqlActorDocuments {
            ON item.tenant_id = $1 AND item.world_id = scope.world_id
           AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
           AND item.actor_sequence <= scope.through_sequence
-         JOIN unnest($3::text[], $4::text[], $5::integer[]) AS wanted (source_kind, source_id, revision)
+         JOIN unnest($3::text[], $4::text[], $5::integer[], $8::text[]) AS wanted (source_kind, source_id, revision, source_hash)
            ON wanted.source_kind = item.source_kind AND wanted.source_id = item.source_id
-          AND wanted.revision = item.revision
+          AND wanted.revision = item.revision AND item.source_hash = wanted.source_hash
          UNION ALL
          SELECT item.source_kind,item.source_id,item.revision,item.content,item.chunk_ordinal
          FROM clockgrove.conversation_sessions session
          JOIN clockgrove.cognitive_search item
            ON item.tenant_id=$1 AND item.world_id=session.world_id AND item.timeline_id=session.timeline_id
-         JOIN unnest($3::text[], $4::text[], $5::integer[], $6::integer[]) wanted(source_kind,source_id,revision,ordinal)
+         JOIN unnest($3::text[], $4::text[], $5::integer[], $6::integer[], $8::text[]) wanted(source_kind,source_id,revision,ordinal,source_hash)
            ON wanted.source_kind='source' AND item.source_kind='source'
           AND wanted.source_id=item.source_id AND wanted.revision=item.revision AND wanted.ordinal=item.chunk_ordinal
+          AND item.source_hash=wanted.source_hash
          WHERE session.tenant_id=$1 AND session.session_id=$2
            AND EXISTS (SELECT 1 FROM clockgrove.actor_memory_scope($1,$2,$7))
            AND item.privacy_class IN ('public_scene','conversation','private_cognition')
@@ -1120,18 +1154,38 @@ export class PostgreSqlActorDocuments {
         cited.map((memory) => memory.revision),
         cited.map((memory) => memory.chunkOrdinal ?? null),
         historical,
+        cited.map((memory) => memory.sourceHash),
       ],
     );
+    const rows = found.rows as Row[];
+    const episodeIds = [
+      ...new Set(
+        rows.filter((row) => row.source_kind === "episode").map((row) => String(row.source_id)),
+      ),
+    ];
+    const recalled = new Map<string, RecallRow>();
+    if (episodeIds.length) {
+      const recall = await this.client.query(
+        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
+        [tenantId, sessionId, episodeIds, historical],
+      );
+      for (const row of recall.rows as RecallRow[]) recalled.set(String(row.source_id), row);
+    }
     return new Map(
-      (found.rows as Row[]).map((row) => [
-        memoryKey({
-          kind: row.source_kind as MemoryCandidate["kind"],
-          sourceId: String(row.source_id),
-          revision: Number(row.revision),
-          ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
-        }),
-        String(row.content),
-      ]),
+      rows.map((row) => {
+        const content = String(row.content);
+        const recall =
+          row.source_kind === "episode" ? recalled.get(String(row.source_id)) : undefined;
+        return [
+          memoryKey({
+            kind: row.source_kind as MemoryCandidate["kind"],
+            sourceId: String(row.source_id),
+            revision: Number(row.revision),
+            ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
+          }),
+          recall === undefined ? content : recalledEpisodeText(content, recall),
+        ];
+      }),
     );
   }
 

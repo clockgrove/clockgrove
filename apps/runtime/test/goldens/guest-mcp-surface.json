@@ -176,7 +176,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -500,6 +500,11 @@
                     "additionalProperties": false
                   }
                 ]
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1036,7 +1041,7 @@
         },
         {
           "name": "shared_go",
-          "description": "Go through an exit, by the id a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Go through an exit, by the id a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1047,6 +1052,11 @@
               "exit": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1061,7 +1071,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1072,6 +1082,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1086,7 +1101,7 @@
         },
         {
           "name": "shared_emote",
-          "description": "Emote to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Emote to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1097,6 +1112,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1111,7 +1131,7 @@
         },
         {
           "name": "shared_say",
-          "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1122,6 +1142,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1136,7 +1161,7 @@
         },
         {
           "name": "shared_whisper",
-          "description": "Whisper to one person here, by the id a look listed in people; only they perceive it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Whisper to one person here, by the id a look listed in people; only they perceive it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1151,6 +1176,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -1787,7 +1817,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2111,6 +2141,11 @@
                     "additionalProperties": false
                   }
                 ]
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -2647,7 +2682,7 @@
         },
         {
           "name": "shared_go",
-          "description": "Go through an exit, by the id a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Go through an exit, by the id a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2658,6 +2693,11 @@
               "exit": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -2672,7 +2712,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2683,6 +2723,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -2697,7 +2742,7 @@
         },
         {
           "name": "shared_emote",
-          "description": "Emote to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Emote to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2708,6 +2753,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -2722,7 +2772,7 @@
         },
         {
           "name": "shared_say",
-          "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2733,6 +2783,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [
@@ -2747,7 +2802,7 @@
         },
         {
           "name": "shared_whisper",
-          "description": "Whisper to one person here, by the id a look listed in people; only they perceive it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Whisper to one person here, by the id a look listed in people; only they perceive it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2762,6 +2817,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
               }
             },
             "required": [

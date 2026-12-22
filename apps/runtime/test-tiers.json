@@ -1255,6 +1255,11 @@
     "seconds": 5.6,
     "claim": "A world without the shared-guest opt-in or a visitor policy refuses every shared tool with its plain reason, and its private game has no referee and scores the gallery without ending"
   },
+  "test/guest-action-keys.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14.2,
+    "claim": "A guest's keyed act and shared say and attempt repeated, concurrently or after a restart, answer as the first did with the world acting and the referee consulted once, and the key with another action is refused as reused; one shared keyed call runs at a time, a forced overlapping repeat waiting for its answer, a paused refusal kept, and a lost holder taken over"
+  },
   "test/guest-private-attempt.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.7,
@@ -1482,6 +1487,11 @@
     "tier": 0,
     "seconds": 6.5,
     "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
+  },
+  "test/recalled-perceptions.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Talk recalls only the recording words and visitor acts a character itself perceived, budgeted by the recalled text"
   },
   "test/readable-embedding.postgres.test.ts": {
     "tier": 0,

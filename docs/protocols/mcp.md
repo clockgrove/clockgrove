@@ -111,11 +111,12 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
   (visitor/inhabitant). Reachable things retain unique ids and `carried` in darkness. Actions ignore assists.
 - `view_state`: app-only `look`.
-- `act {action}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
+- `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
   Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
   and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
+  Repeating `key?` replays its answer; another action: 409 `key-reused`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
   `topic` (default `refusal`, latest only, or `score` with causes).
@@ -148,15 +149,15 @@ JSON answers use text and `structuredContent`. Even unchanged rulings disclose A
 ## Guest shared play
 
 Bearerless [visitor play](../../packages/world-pack-sdk/docs/visitors.md) requires `sharedGuests:true`.
-Otherwise "This world does not let guests join its shared space."
+Otherwise `guests-not-shared`.
 
 - `shared_join {token?}` joins/resumes with `{token,personaId,narrator,look,perceived,speech,items,howTo,suggestions}`.
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
-- `shared_go {exit}` moves.
-- `shared_attempt {text}` (referee, verbatim input).
-- `shared_say`/`shared_emote {text}` (aloud/attributed).
-- `shared_whisper {personId,text}` (confirms listener name).
+- `shared_go {exit,key?}` moves.
+- `shared_attempt {text,key?}` (referee, verbatim input).
+- `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
+- `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}` waits.
 - `shared_commons {kind,...}` [builds/makes/votes](../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).

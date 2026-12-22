@@ -28,3 +28,14 @@ export const list = (value: unknown) =>
     const entry = message(v);
     return entry === undefined ? [] : [entry];
   });
+
+/** The caller-chosen key that makes repeating an action safe: the repeat answers as the first did. */
+export const key = { type: "string", minLength: 1, maxLength: 64 } as const;
+export const KEYED =
+  " Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.";
+export const KEY_REUSED = {
+  ok: false,
+  status: 409,
+  error: "key-reused",
+  reason: "This key was already used for a different action; send a new key for a new action.",
+};

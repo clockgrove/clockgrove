@@ -56,7 +56,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "9ebabc543d745512a47371b928d2e9bc7f71d395c871c49f63afcb0730f56941",
+    "index.ts": "08c9dbdf3fa4cd0e34619b5a876651e00a7ffa4148a96df8dcd4df61ec00969c",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -71,6 +71,8 @@
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 
     "owner-controls.ts": "f0b6dd6852133a77c386abb645b9f0aff41584101e1e52b84137140ee7e187c2",
+
+    "perception-description.ts": "a5a2064d9234726259619c1bf3552a6a945d49b4beb1f66700ffa55928d36aed",
 
     "privacy.ts": "eee0e6d1cc4846816e590b3d4a59c46e35909831e303249b54c326e7b9bd9c28",
 

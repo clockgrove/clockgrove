@@ -170,16 +170,17 @@ Each attempt assembles authorized context before opening its run.
 2. **Authorization.** Visible archived documents record `document_archived` without text reads.
 3. **Disclosure.** Withhold before [budgeting](#the-budget), recording `disclosure_withheld`
    and `policyRule` ID without prompting. Over-budget exclusions record `token_budget`.
-4. **Prompt reads.** Read admitted documents together under RLS, memories by key in one
-   savepoint query and messages from encrypted session artifacts. Document hash or
-   length mismatches fail assembly.
+4. **Prompt reads.** Read admitted documents together under RLS, memories by key and indexed
+   `sourceHash` in one savepoint query and messages from encrypted session artifacts. Hash, length
+   or estimate mismatches fail assembly.
 
 5. **Prompt sections.**
    - `protected`: `protected` documents;
    - `governed`: goals and skills;
    - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
-     `{ trust: "untrusted", source: "belief" | "episode", version, text }`.
+     `{ trust: "untrusted", source: "belief" | "episode", version, text }`. Episodes use
+     [recalled text](cognitive-events.md#the-search-projection), setting `tokens`.
 
    Protected policy never enters an untrusted section. Grants and the tool catalog are not manifest
    sources.
@@ -196,7 +197,7 @@ the prompt. Other prompts use `conversation`.
 ### The budget
 
 Each turn uses the [world budget](#world-context-settings) (default 4,096 estimated tokens),
-capped by the model route’s available room (`contextTokenBudget`).
+capped by the model route’s room (`contextTokenBudget`).
 
 | Quantity | Value |
 | --- | --- |

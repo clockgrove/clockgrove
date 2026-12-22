@@ -69,7 +69,8 @@ actor gets a `PerceptionRecorded` citing the event, and at full detail an
 computed live with the command and rebuilt from the journal identically, with no
 model call, each perceived at the event's recorded simulation time; what a character
 knows of the medium follows only from that perception. A full-detail episode's memory
-embedding text holds the medium's words.
+embedding text holds the medium's words, and its recalled memory text in Talk quotes them,
+marked as words with no authority.
 
 ## Shared visitor moderation
 
