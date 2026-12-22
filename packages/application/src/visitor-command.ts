@@ -1,6 +1,7 @@
 import {
   ContractDecodeError,
   decodeOpaqueId,
+  type ObjectId,
   type PrincipalId,
   type SpaceId,
   type WorldMembershipId,
@@ -65,6 +66,7 @@ interface Speech {
   readonly kind: "say" | "emote" | "whisper";
   readonly text: string;
   readonly recipientPersonaId?: WorldPersonaId;
+  readonly recipientActorId?: ObjectId;
 }
 
 /** Visitor speech the runtime accepts: 1 to 512 well-formed characters, not only spaces, no NUL. */
@@ -79,16 +81,16 @@ export function validSpeechText(text: unknown): text is string {
 }
 
 function speechRecipient(value: unknown) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Object.keys(value).length !== 2 ||
-    !("kind" in value) ||
-    value.kind !== "persona" ||
-    !("personaId" in value)
-  )
-    throw new ContractDecodeError("command.payload.recipient", "expected a visitor persona");
-  return decodeOpaqueId(value.personaId, "WorldPersonaId");
+  if (value && typeof value === "object" && Object.keys(value).length === 2 && "kind" in value) {
+    if (value.kind === "persona" && "personaId" in value)
+      return { recipientPersonaId: decodeOpaqueId(value.personaId, "WorldPersonaId") };
+    if (value.kind === "character" && "characterId" in value)
+      return { recipientActorId: decodeOpaqueId(value.characterId, "ObjectId") };
+  }
+  throw new ContractDecodeError(
+    "command.payload.recipient",
+    "expected a visitor persona or a character",
+  );
 }
 
 export function isVisitorCommand(type: string) {
@@ -328,11 +330,7 @@ export function visitorAction(
         kind,
         text: payload.text,
         ...(kind === "whisper"
-          ? {
-              recipientPersonaId: speechRecipient(
-                "recipient" in payload ? payload.recipient : undefined,
-              ),
-            }
+          ? speechRecipient("recipient" in payload ? payload.recipient : undefined)
           : {}),
       };
       return (anchor) =>
@@ -477,6 +475,11 @@ function visitorWitnesses(state: WorldState, spaceId: SpaceId, fromSpaceId?: Spa
   return { arrivals: arrivals.sort(), departures: departures.sort() };
 }
 
+/** Whether `actorId` is a character a visitor in `spaceId` can address now. */
+export function characterPresent(state: WorldState, spaceId: SpaceId, actorId: string) {
+  return visitorWitnesses(state, spaceId).arrivals.includes(actorId);
+}
+
 interface VisitorSpeech extends Speech {
   readonly recipientPrincipalId?: PrincipalId;
   readonly recipientWorldMembershipId?: WorldMembershipId;
@@ -491,14 +494,17 @@ export function witnessedSpeech(
   speaker: WorldPersonaId,
   policy: WorldPerceptionPolicy | undefined,
 ): VisitorSpeech {
-  if (speech.kind === "whisper") return { ...speech, spaceId, witnesses: [] };
-  const local = visitorWitnesses(state, spaceId).arrivals;
+  const { recipientActorId } = speech;
+  if (speech.kind === "whisper" && recipientActorId === undefined)
+    return { ...speech, spaceId, witnesses: [] };
+  // Onlookers of a whisper to a character see it happen, as they would see an emote.
+  const local = visitorWitnesses(state, spaceId).arrivals.filter((id) => id !== recipientActorId);
   if (!policy) return { ...speech, spaceId, witnesses: local };
   const audience = resolveVisitorSpeechAudience(
     state,
     spaceId,
     speaker,
-    speech.kind === "emote" ? "sight" : "sound",
+    speech.kind === "say" ? "sound" : "sight",
     policy.policy,
   );
   const declared = new Set(policy.actors);
@@ -526,6 +532,14 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
   const { kind, text } = payload;
   if ((kind === "say" || kind === "emote") && Object.keys(payload).length === 4)
     return { kind, text, spaceId, witnesses };
+  if (kind === "whisper" && "recipientActorId" in payload && Object.keys(payload).length === 5)
+    return {
+      kind,
+      text,
+      spaceId,
+      witnesses,
+      recipientActorId: decodeOpaqueId(payload.recipientActorId, "ObjectId"),
+    };
   if (
     kind === "whisper" &&
     witnesses.length === 0 &&

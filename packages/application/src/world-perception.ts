@@ -641,24 +641,22 @@ export function visitorSpeechSource(
     readonly kind: string;
     readonly spaceId: string;
     readonly witnesses: readonly string[];
+    readonly recipientActorId?: string;
   },
   eventId: string,
   commandId: string,
 ): SpeechSource {
   const modality = speech.kind === "say" ? "sound" : "sight";
-  return {
-    eventId,
-    commandId,
-    spaceId: speech.spaceId,
-    observers:
-      speech.kind === "whisper"
-        ? []
-        : speech.witnesses.map((observerId) => ({
-            observerId,
-            modality,
-            reasonCode: "space-contents",
-          })),
-  };
+  const recipient = speech.recipientActorId;
+  // A persona whisper records no witnesses; a character whisper's witnesses are onlookers.
+  const observers: SpeechSource["observers"][number][] = speech.witnesses.map((observerId) => ({
+    observerId,
+    modality,
+    reasonCode: "space-contents",
+  }));
+  if (recipient !== undefined)
+    observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });
+  return { eventId, commandId, spaceId: speech.spaceId, observers };
 }
 
 export function physicalSources(

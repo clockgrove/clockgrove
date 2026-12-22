@@ -127,6 +127,7 @@ import {
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
 import {
+  characterPresent,
   type InstalledVisitorPolicy,
   isVisitorCommand,
   visitorAction,
@@ -732,7 +733,10 @@ async function runWorldCommand(
     timelineId: command.target.timelineId,
   };
   const roomSpeech =
-    visit !== undefined && (command.type === "visitor.say" || command.type === "visitor.emote");
+    visit !== undefined &&
+    (command.type === "visitor.say" ||
+      command.type === "visitor.emote" ||
+      command.type === "visitor.whisper");
   const speechPolicy = roomSpeech ? await ports.perception?.policyFor(worldScope) : undefined;
   const placementPolicy =
     visit === undefined && behavior !== undefined
@@ -1412,10 +1416,12 @@ function runKernel(
     const holdings = locked.holdings;
     if (result.speech) {
       const recipient = result.speech.recipientPersonaId;
+      const character = result.speech.recipientActorId;
       if (
-        recipient !== undefined &&
-        (recipient === authorityDecision.inputs.personaId ||
-          holdings?.presentRecipient?.recipientPersonaId !== recipient)
+        (recipient !== undefined &&
+          (recipient === authorityDecision.inputs.personaId ||
+            holdings?.presentRecipient?.recipientPersonaId !== recipient)) ||
+        (character !== undefined && !characterPresent(state, result.spaceId, character))
       )
         return {
           outcome: "rejected",
@@ -1450,7 +1456,7 @@ function runKernel(
         result.spaceId,
         state.simulationTime,
       );
-      if (!perception || witnessed.kind === "whisper") return append;
+      if (!perception || (witnessed.kind === "whisper" && character === undefined)) return append;
       try {
         return {
           ...append,
