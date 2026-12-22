@@ -27,6 +27,8 @@ export type ExpeditionAction =
 export type ExpeditionEvent =
   | { readonly kind: "turn"; readonly action: ExpeditionAction }
   | { readonly kind: "seep"; readonly amount: 1 }
+  | { readonly kind: "low"; readonly left: number }
+  | { readonly kind: "out" }
   | { readonly kind: "warning"; readonly message: string }
   | { readonly kind: "death" }
   | { readonly kind: "win" };
@@ -106,6 +108,8 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
         : action === takeTreasure
           ? treasureId
           : undefined;
+  /** The oil at or below which a burning light is low: a third of its capacity, rounded up. */
+  const lowMark = Math.ceil(capacity / 3);
   function initial(): ExpeditionState {
     return {
       place: home,
@@ -160,6 +164,9 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     if (next.lit) {
       next.oil--;
       next.lit = next.oil > 0;
+      if (!next.lit) events.push({ kind: "out" });
+      else if (next.oil <= lowMark && next.oil + 1 > lowMark)
+        events.push({ kind: "low", left: next.oil });
     }
     next.seepPhase = state.seepPhase === 0 ? 1 : 0;
     if (next.seepPhase === 0 && next.basin < capacity) {

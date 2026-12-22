@@ -23,7 +23,8 @@ import { clonePlain } from "./scenario/support.js";
 /**
  * An expedition in the private-game protocol's structured actions and answers. `move` goes
  * through an exit, `pickup` takes the lamp or the treasure, `light` and `extinguish` tend the
- * carried lamp, `use` with the lamp as tool and target refills it, and `wait` spends a turn.
+ * carried lamp, `refill` fills it from the source by that place's name, and `wait` spends a turn.
+ * Every answer says how much light is left, and the words say when it burns low or goes out.
  * A fatal action answers `confirm` with the warning; repeating it confirms, anything else
  * cancels. The journal records each structured action, so resume and replay rebuild the game.
  */
@@ -40,6 +41,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   const lamp = room(home).entities.find((entity) => entity.id === rules.lightId)!;
   const lights = new Set(policy.entities.filter((item) => item.light).map(({ id }) => id));
   const treasure = room(hazard).entities.find((entity) => entity.id === rules.treasureId)!;
+  const sourceName = room(decodeOpaqueId(rules.source, "SpaceId")).name;
   const issued = (guest: Guest) => ({ issue: () => guest });
 
   function command(
@@ -56,9 +58,13 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       case "pickup": {
         // A typed key by the id alone: the expedition selects the thing by it, never by a name.
         const take = `take:${action.objectId}` as const;
-        return available.includes(take)
-          ? take
-          : refused("unavailable", "You cannot take that now.");
+        if (available.includes(take)) return take;
+        if (action.objectId === treasure.id && s.treasure === s.place && !s.lit)
+          return refused(
+            "too-dark",
+            `The ${lamp.name} is out, so it is too dark to take the ${treasure.name}.`,
+          );
+        return refused("unavailable", "You cannot take that now.");
       }
       case "light":
       case "extinguish":
@@ -71,12 +77,13 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
             `The ${lamp.name} is ${action.kind === "light" ? "already lit" : "not lit"}.`,
           );
         return refused("not-held", `You cannot ${action.kind} the ${lamp.name} now.`);
-      case "use":
-        return action.toolId === lamp.id &&
-          action.targetId === lamp.id &&
-          available.includes("refill")
+      case "refill":
+        if (action.target !== lamp.id) return refused("unusable", "That does not refill.");
+        return action.from === sourceName && available.includes("refill")
           ? "refill"
-          : refused("unknown-use", `Only the ${lamp.name} refills, at the source.`);
+          : refused("unavailable", `You cannot refill the ${lamp.name} here now.`);
+      case "use":
+        return refused("unknown-use", "Nothing here is used that way.");
       case "wait":
         return "wait";
       case "referee":
@@ -136,6 +143,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           ...lit(id),
         })),
         people: [],
+        lightLeft: { id: lamp.id, name: lamp.name, left: s.oil, capacity: rules.capacity },
         ...(last.length ? { sounds: sounds(last) } : {}),
         ...extra,
         ...(prompt && !refusal ? { refusal: { code: "confirm", reason: prompt.warning } } : {}),
@@ -143,13 +151,20 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       });
     }
     function sounds(events: readonly ExpeditionEvent[]) {
-      return events.flatMap((event) =>
-        event.kind === "warning"
-          ? [event.message]
-          : event.kind === "death"
-            ? [`You die, drop everything on the ${bound.dropName} and wake at the start.`]
-            : [],
-      );
+      return events.flatMap((event) => {
+        switch (event.kind) {
+          case "low":
+            return [`The ${lamp.name} is burning low: ${event.left} of ${rules.capacity} left.`];
+          case "out":
+            return [`The ${lamp.name} goes out.`];
+          case "warning":
+            return [event.message];
+          case "death":
+            return [`You die, drop everything on the ${bound.dropName} and wake at the start.`];
+          default:
+            return [];
+        }
+      });
     }
     const remember = (answer: GameAnswer) => {
       if (answer.look.ok) places.set(journal.length, answer.look.name);

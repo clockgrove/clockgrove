@@ -76,7 +76,7 @@ it("requires a separate fatal confirmation and replays death, save and restore e
     position: 13,
     saved: null,
     prompt: null,
-    events: [{ kind: "turn", action: "wait" }, { kind: "death" }],
+    events: [{ kind: "turn", action: "wait" }, { kind: "low", left: 2 }, { kind: "death" }],
     state: {
       place: "cave.hut",
       lamp: "cave.ledge",
