@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { playClaude } from "./claude.mjs";
-import { goalProgress, stopHookSource } from "./goal-reach.mjs";
+import { goalProgress, notRuled, stopHookSource } from "./goal-reach.mjs";
 import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
 
@@ -257,33 +257,25 @@ export function oddActions(calls) {
     ].find((value) => typeof value === "string");
     tried.push({ call: index + 1, text, status: "accepted", code: null, reply: reply ?? null });
   });
-  // As goalProgress counts them: the world ruled unless the action is still pending or its
-  // referee was unavailable, out of budget or off.
+  // As goalProgress counts them: the world ruled unless the action is still pending or its answer
+  // was no ruling on its merits.
   return tried.map((entry) => ({
     ...entry,
-    ruled:
-      entry.status !== "pending" &&
-      !refereeFailures.codes.includes(entry.code ?? "") &&
-      !refereeFailures.reasons.includes(entry.reply ?? ""),
+    ruled: entry.status !== "pending" && !notRuled({ code: entry.code, reason: entry.reply }),
   }));
 }
 
-const refereeFailures = {
-  codes: [
-    "unavailable",
-    "referee-off",
-    "referee-budget",
-    "referee-unavailable",
-    "spend-cap-reached",
-    "budget_exceeded",
-  ],
-  reasons: [
-    "The referee is unavailable for this action.",
-    "The referee could not decide this action.",
-    "The referee has no budget left for this action.",
-    "The referee is off for this game.",
-  ],
-};
+/**
+ * How many odd actions the world answered without a ruling, across every player's attempts: a
+ * player with no odd part in its goal may still try one.
+ * @param {{oddActions:{ruled:boolean}[]}[]} players
+ */
+export function oddActionsNotRuled(players) {
+  return players.reduce(
+    (sum, player) => sum + player.oddActions.filter(({ ruled }) => !ruled).length,
+    0,
+  );
+}
 
 /**
  * @param {any} session
@@ -409,7 +401,7 @@ export async function groupPlaytest(args) {
     const directory = join("playtests", setId);
     const mode = config.shared ? "shared" : "private";
     let sessions;
-    /** @type {{capMicrousd:number, spentMicrousd:number|null, refusedCalls:number|null, code:string|null}|null} */
+    /** @type {{capMicrousd:number, spentMicrousd:number|null, pricedCalls:number|null, unpricedCalls:number|null, refusedCalls:number|null, worldSpentMicrousd:number|null, code:string|null}|null} */
     let referee = null;
     try {
       await mkdir(directory, { recursive: true });
@@ -534,11 +526,7 @@ export async function groupPlaytest(args) {
           .filter((other) => other.player !== player.player && other.personaId)
           .map((other) => seen(other, calls)),
       })),
-      oddActionsNotRuled: players.reduce(
-        (sum, player) =>
-          sum + player.parts.reduce((n, part) => n + (part.part === "odd" ? part.unruled : 0), 0),
-        0,
-      ),
+      oddActionsNotRuled: oddActionsNotRuled(players),
       referee,
       violations: checkPerception({ vocabulary, players }),
     };
@@ -568,14 +556,19 @@ export async function groupPlaytest(args) {
         );
       }
     }
-    if (report.players.some((player) => player.parts.some((part) => part.part === "odd")))
+    if (
+      report.players.some(
+        (player) => player.oddActions.length || player.parts.some((part) => part.part === "odd"),
+      )
+    )
       lines.push(`Odd actions not ruled on: ${report.oddActionsNotRuled}`);
     if (referee) {
       const cap = `$${(referee.capMicrousd / 1_000_000).toFixed(6)} cap`;
+      const dollars = (/** @type {number} */ micro) => `$${(micro / 1_000_000).toFixed(6)}`;
       lines.push(
         referee.spentMicrousd === null
           ? `Referee: unknown spend of ${cap}`
-          : `Referee: $${(referee.spentMicrousd / 1_000_000).toFixed(6)} spent of ${cap}, ${plural(referee.refusedCalls ?? 0, "refused call")}`,
+          : `Referee: ${dollars(referee.spentMicrousd)} spent of ${cap}, ${plural(referee.unpricedCalls ?? 0, "unpriced call")}, ${plural(referee.refusedCalls ?? 0, "refused call")}${referee.worldSpentMicrousd === null ? "" : ` (world ${dollars(referee.worldSpentMicrousd)} held against the cap)`}`,
       );
     }
     for (const v of report.violations) {
@@ -596,35 +589,44 @@ export async function groupPlaytest(args) {
 }
 
 /**
- * What the world's referee spent, by the provider's own figures; nulls when the world did not say.
+ * What the world's referee spent, by the provider's own figures, apart from the world's session
+ * total that the cap holds; nulls when the world did not say.
  * @param {{origin:string, owner:{credential:string}}} ready
  * @param {number} capMicrousd
  * @param {AbortSignal} interrupt
  */
 async function refereeSpend(ready, capMicrousd, interrupt) {
-  const unknown = { capMicrousd, spentMicrousd: null, refusedCalls: null, code: null };
-  try {
-    const response = await fetch(new URL("/v1/runtime/spend", ready.origin), {
-      headers: { authorization: `Bearer ${ready.owner.credential}` },
-      redirect: "error",
-      // Decision: 30 s, the spend host answers from memory.
-      signal: AbortSignal.any([interrupt, AbortSignal.timeout(30_000)]),
-    });
-    if (!response.ok) return unknown;
-    const body = /** @type {any} */ (await response.json());
-    const count = (/** @type {unknown} */ value) =>
-      Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
-        ? /** @type {number} */ (value)
-        : null;
-    return {
-      capMicrousd,
-      spentMicrousd: count(body?.spentMicrousd),
-      refusedCalls: count(body?.refusedCalls),
-      code: typeof body?.code === "string" ? body.code : null,
-    };
-  } catch {
-    return unknown;
-  }
+  const count = (/** @type {unknown} */ value) =>
+    Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
+      ? /** @type {number} */ (value)
+      : null;
+  /** @param {string} path */
+  const read = async (path) => {
+    try {
+      const response = await fetch(new URL(path, ready.origin), {
+        headers: { authorization: `Bearer ${ready.owner.credential}` },
+        redirect: "error",
+        // Decision: 30 s, the spend host answers from memory.
+        signal: AbortSignal.any([interrupt, AbortSignal.timeout(30_000)]),
+      });
+      return response.ok ? /** @type {any} */ (await response.json()) : null;
+    } catch {
+      return null;
+    }
+  };
+  const world = await read("/v1/runtime/spend");
+  const own = await read("/v1/runtime/spend?for=referee");
+  return {
+    capMicrousd,
+    // Only what the provider priced; a call it never priced is counted, not guessed.
+    spentMicrousd: count(own?.pricedMicrousd),
+    pricedCalls: count(own?.pricedCalls),
+    unpricedCalls: count(own?.unpricedCalls),
+    refusedCalls: count(own?.refusedCalls),
+    // Everything the world's spend host holds against the cap, unpriced ceilings included.
+    worldSpentMicrousd: count(world?.spentMicrousd),
+    code: typeof world?.code === "string" ? world.code : null,
+  };
 }
 
 /**

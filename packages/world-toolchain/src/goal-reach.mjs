@@ -1,7 +1,7 @@
 /*
- * Whether a player's tool answers meet its goal. reachedIn and goalProgress are self-contained:
- * the group playtest also writes their source into the stop hook Claude Code runs after each
- * world call.
+ * Whether a player's tool answers meet its goal. reachedIn, notRuled and goalProgress are
+ * self-contained: the group playtest also writes their source into the stop hook Claude Code runs
+ * after each world call.
  */
 
 /**
@@ -56,6 +56,42 @@ export function reachedIn(reach, value) {
 }
 
 /**
+ * True when an odd action's answer is no ruling on its merits: its referee was unavailable, out of
+ * budget or off; the game had already been won; another player's move or a runtime error
+ * (snake_case codes such as `world_command_conflict`, or `http-<status>`) stopped it before the
+ * referee was asked. Self-contained: the stop hook carries its source.
+ * @param {{code?:unknown, reason?:unknown, text?:unknown}|null|undefined} said a shared outcome or
+ *   a private refusal
+ * @returns {boolean}
+ */
+export function notRuled(said) {
+  const code = typeof said?.code === "string" ? said.code : "";
+  return (
+    [
+      "unavailable",
+      "referee-off",
+      "referee-budget",
+      "referee-unavailable",
+      "spend-cap-reached",
+      "won",
+      "board-changed",
+      "duplicate-action",
+      "unknown-game",
+    ].includes(code) ||
+    code.includes("_") ||
+    /^http-\d+$/u.test(code) ||
+    [said?.reason, said?.text].some((reply) =>
+      [
+        "The referee is unavailable for this action.",
+        "The referee could not decide this action.",
+        "The referee has no budget left for this action.",
+        "The referee is off for this game.",
+      ].includes(/** @type {string} */ (reply)),
+    )
+  );
+}
+
+/**
  * @typedef {{reach?:Reach, talk?:true, stay?:number, odd?:number}} Parts
  * @typedef {{name:string, input:any, answer:any, error:boolean, retried?:true}} Call name without
  *   the server prefix; answer null while the world has not answered
@@ -70,7 +106,7 @@ export function reachedIn(reach, value) {
 
 /**
  * How far calls went toward each part of a goal, in the order place or win, talk, stay, odd.
- * Self-contained apart from reachedIn, as the stop hook carries both sources.
+ * Self-contained apart from reachedIn and notRuled, as the stop hook carries their sources.
  * @param {Parts} parts
  * @param {Call[]} given
  * @returns {Progress[]}
@@ -199,30 +235,14 @@ export function goalProgress(parts, given) {
   }
   if (parts.odd !== undefined) {
     const actions = parts.odd;
-    // An attempt counts once the world rules on it, allowing or refusing it on its merits; a
-    // refusal for want of a referee is no ruling.
-    const codes = new Set([
-      "unavailable",
-      "referee-off",
-      "referee-budget",
-      "referee-unavailable",
-      "spend-cap-reached",
-      "budget_exceeded",
-    ]);
-    const reasons = new Set([
-      "The referee is unavailable for this action.",
-      "The referee could not decide this action.",
-      "The referee has no budget left for this action.",
-      "The referee is off for this game.",
-    ]);
+    // An attempt counts once the world rules on it, allowing or refusing it on its merits.
     /** @param {Call} call */
-    const unruledAnswer = (call) => {
-      const said =
+    const unruledAnswer = (call) =>
+      notRuled(
         call.name === "act"
           ? (call.answer?.refusal ?? call.answer?.answer?.refusal)
-          : call.answer?.outcome;
-      return codes.has(said?.code) || reasons.has(said?.reason) || reasons.has(said?.text);
-    };
+          : call.answer?.outcome,
+      );
     let tried = 0;
     let unruled = 0;
     let index = -1;
@@ -261,9 +281,11 @@ export function stopHookSource(parts) {
     'import { appendFileSync, readFileSync } from "node:fs";',
     `const parts = ${JSON.stringify(parts)};`,
     // The packed CLI is minified: bind each function to a fixed name, and goalProgress's
-    // reference to reachedIn to whatever name the minifier gave it.
+    // references to reachedIn and notRuled to whatever names the minifier gave them.
     `const reachedIn = ${reachedIn.toString()};`,
     ...(reachedIn.name === "reachedIn" ? [] : [`const ${reachedIn.name} = reachedIn;`]),
+    `const notRuled = ${notRuled.toString()};`,
+    ...(notRuled.name === "notRuled" ? [] : [`const ${notRuled.name} = notRuled;`]),
     `const goalProgress = ${goalProgress.toString()};`,
     'let input = "";',
     "for await (const chunk of process.stdin) input += chunk;",

@@ -649,7 +649,13 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     moved(admission.move, started);
     const local =
       hasLocalSpend() && route.provider === "vercel-ai-gateway"
-        ? await reserveLocal(route.model, inputBound, alias.maxOutputTokens)
+        ? await reserveLocal(
+            route.model,
+            inputBound,
+            alias.maxOutputTokens,
+            undefined,
+            request.spendFor,
+          )
         : undefined;
     if (local === null) {
       routeBreaker.released(ticket);

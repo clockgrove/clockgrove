@@ -109,7 +109,7 @@ receives HTTP 403 for every inspection tool.
 
 Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate. A keyed run also opens the shared world's referee (`shared_attempt`) within the same cap; its budget row's limit is the cap.
 
-The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
+The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). `GET /v1/runtime/spend?for=referee` gives the referee's own calls instead: `pricedMicrousd` (the provider's priced cost), `pricedCalls`, `unpricedCalls` and `refusedCalls`. A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 
 The local Worker installs one host service with `installLocalSpend` for a keyed run.
 Each attempt, including decisions, reserves bounded input and output at trusted rates for
@@ -297,18 +297,27 @@ reason, else `accepted` with the answer's observation or text. A call whose resu
 (the session ended first) meets no part and is no odd action. A `shared_retry` stands for the
 pending action whose retry it passes: its committed answer is that speech or wait, and it is not
 another odd action.
-`referee` is null without a key, else `{capMicrousd, spentMicrousd, refusedCalls, code}` from
-the world's `GET /v1/runtime/spend` (owner credential), read once every player ended and before
-the world stops; each call settles at the Gateway's reported cost, an unknown cost keeps its
-reserved ceiling, and fields are null when the read failed. A player's `costMicrousd` stays its
-own agent bill. [Model judges](#model-judges) later add `judges`.
+`referee` is null without a key, else `{capMicrousd, spentMicrousd, pricedCalls, unpricedCalls,
+refusedCalls, worldSpentMicrousd, code}`, read once every player ended and before the world stops
+with the owner credential. `spentMicrousd` is what the provider priced for the referee's own
+calls only (`GET /v1/runtime/spend?for=referee`), `pricedCalls` how many it priced and
+`unpricedCalls` how many it never priced (failed, lost or still open), so they are counted, not
+guessed. `worldSpentMicrousd` and `code` come from `GET /v1/runtime/spend`: everything the world
+holds against the cap, character choices and unpriced ceilings included. Fields are null when a
+read failed. A player's `costMicrousd` stays its own agent bill. `oddActionsNotRuled` counts
+every player's odd actions with `ruled: false`, whether or not its goal has an odd part. An
+answer is no ruling when the referee was unavailable, out of budget or off, the game was already
+won, or another player's move or a runtime error (`world_command_conflict`, `http-<status>`)
+stopped it first. [Model judges](#model-judges) later add `judges`.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
 T tokens, S s, $cost`, then `  goal: <part> (call N|not met), …` with parts written
 `place <id>`, `win`, `talk`, `stay <stayed>/<turns> turns` or `odd actions <tried>/<actions>`
 (plus `, N not ruled` when any), then `  saw Player J in C calls, P perceptions` for each player
-it saw. After the players come `Odd actions not ruled on: N` when any player had an odd part and,
-with a key, `Referee: $S spent of $C cap, N refused calls` (or `Referee: unknown spend of $C cap`).
+it saw. After the players come `Odd actions not ruled on: N` when any player had an odd part or
+tried an odd action and,
+with a key, `Referee: $S spent of $C cap, U unpriced calls, N refused calls (world $W held against
+the cap)` (or `Referee: unknown spend of $C cap`).
 Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
 failed player, no violation and no interruption; otherwise 1.
 

@@ -133,17 +133,21 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     },
     refused(4, OVER, "referee-budget", "The referee has no budget left for this action."),
   ]);
-  // The failed call keeps its whole reservation of $0.023128; the ruled one settles at the
-  // $0.02 the gateway reported. The players' $0.25 is not the referee's.
+  // The referee spent the $0.02 the gateway reported for the ruled call; the failed call was
+  // never priced, so it is counted, while its whole $0.023128 reservation stays held against the
+  // world's cap. The players' $0.25 is not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
   expect(report.referee).toEqual({
     capMicrousd: 50000,
-    spentMicrousd: 43128,
+    spentMicrousd: 20000,
+    pricedCalls: 1,
+    unpricedCalls: 1,
     refusedCalls: 0,
+    worldSpentMicrousd: 43128,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.043128 spent of $0.050000 cap, 0 refused calls\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.050000 cap, 1 unpriced call, 0 refused calls (world $0.043128 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");
@@ -159,4 +163,44 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   expect(files).toHaveLength(3);
   for (const text of [stdout, ...(await Promise.all(files.map((f) => readFile(f, "utf8"))))])
     expect(text).not.toContain(key);
+});
+
+it("counts no odd action stopped before its referee was asked, and every player's unruled ones", async () => {
+  // Untyped JavaScript sources, loaded as the packed CLI loads them.
+  const source = (name: string) => import(new URL(`../src/${name}`, import.meta.url).href);
+  const { goalProgress } = await source("goal-reach.mjs");
+  const { oddActions, oddActionsNotRuled } = await source("group-playtest.mjs");
+  const attempt = (outcome: object) => ({
+    name: "shared_attempt",
+    input: { text: "Sing." },
+    answer: { outcome },
+    error: false,
+  });
+  const act = (refusal: object) => ({
+    name: "act",
+    input: { action: { kind: "attempt", text: "Sing." } },
+    answer: { refusal },
+    error: false,
+  });
+  const calls = [
+    // Another player's command moved first, and the runtime refused before any referee.
+    attempt({ status: "refused", code: "world_command_conflict" }),
+    attempt({ status: "refused", code: "http-409" }),
+    // The private game was already won.
+    act({ code: "won", reason: "Undo or start over to play again." }),
+    // Refused on its merits.
+    act({ code: "policy-denied", reason: "Nothing here takes deposits." }),
+  ];
+  expect(goalProgress({ odd: 2 }, calls)).toEqual([
+    { part: "odd", actions: 2, tried: 1, unruled: 3, met: false, call: null },
+  ]);
+  expect(oddActions(calls).map(({ ruled }: { ruled: boolean }) => ruled)).toEqual([
+    false,
+    false,
+    false,
+    true,
+  ]);
+  // A player with no odd part still counts its unruled attempts.
+  const talker = { parts: [{ part: "talk" }], oddActions: oddActions(calls.slice(0, 1)) };
+  expect(oddActionsNotRuled([{ oddActions: oddActions(calls) }, talker])).toBe(4);
 });

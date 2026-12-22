@@ -22,13 +22,23 @@ export function sdkFetch(call: LocalDispatch, fallback?: typeof globalThis.fetch
   return fallback;
 }
 
-export async function reserveLocal(model: string, input: number, output: number, host = service) {
+export async function reserveLocal(
+  model: string,
+  input: number,
+  output: number,
+  host = service,
+  spendFor?: string,
+) {
   if (!host) return undefined;
   const post = (path: string, data: object) =>
     host.fetch(
       new Request(`https://spend/${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          // The host keeps a marked caller's costs apart from its total, too.
+          ...(spendFor && { "x-clockgrove-spend-for": spendFor }),
+        },
         body: JSON.stringify(data),
       }),
     );
