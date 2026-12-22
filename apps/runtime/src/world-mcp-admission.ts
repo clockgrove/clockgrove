@@ -3,6 +3,7 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
+import type { PrincipalId } from "@clockgrove/contracts";
 import { isGuestPrincipal } from "./guest-shared.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import {
@@ -49,30 +50,7 @@ export async function handleAdmittedWorldMcpRequest(
     );
     if (invalidBody) return refusal(413, "invalid_request_body");
     if (request.method !== "POST") return refusal(405, "method_refused");
-    const { games } = application;
-    const admitted: WorldMcpApplication = games
-      ? {
-          ...application,
-          fetch: application.fetch.bind(application),
-          ...(application.submitCommand && {
-            submitCommand: application.submitCommand.bind(application),
-          }),
-          games: {
-            async fetch(input) {
-              // One open stream can make many owner list reads after the initial exchange.
-              if (input.method === "GET" && new URL(input.url).pathname === "/v1/private-games") {
-                try {
-                  if ((await admission.begin(credential)) !== principalId)
-                    return refusal(403, "authorization_refused");
-                } catch (error) {
-                  return admissionFailure(error);
-                }
-              }
-              return games.fetch(input);
-            },
-          },
-        }
-      : application;
+    const admitted = admitWorldMcpGames(application, admission, credential, principalId);
     return await handleWorldMcpRequest(
       admitted,
       new Request(request.url, {
@@ -86,4 +64,36 @@ export async function handleAdmittedWorldMcpRequest(
   } catch (error) {
     return admissionFailure(error);
   }
+}
+
+export function admitWorldMcpGames(
+  application: WorldMcpApplication,
+  admission: WorldMcpAdmission,
+  credential: string,
+  principalId: PrincipalId,
+): WorldMcpApplication {
+  const { games } = application;
+  return games
+    ? {
+        ...application,
+        fetch: application.fetch.bind(application),
+        ...(application.submitCommand && {
+          submitCommand: application.submitCommand.bind(application),
+        }),
+        games: {
+          async fetch(input) {
+            // One subscription can make many owner list reads after the initial exchange.
+            if (input.method === "GET" && new URL(input.url).pathname === "/v1/private-games") {
+              try {
+                if ((await admission.begin(credential)) !== principalId)
+                  return refusal(403, "authorization_refused");
+              } catch (error) {
+                return admissionFailure(error);
+              }
+            }
+            return games.fetch(input);
+          },
+        },
+      }
+    : application;
 }

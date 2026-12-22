@@ -788,6 +788,9 @@ export async function withNativeWorldOwner(
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
     /** Synthetic provider keys and a fully intercepted transport for the real actor model route. */
     modelTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
+    eventWebhook = undefined as
+      | { url: string; receive(request: Request): Promise<Response> }
+      | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
@@ -903,6 +906,7 @@ export async function withNativeWorldOwner(
       ...(embeddingGateway ? { outboundService: embeddingGateway } : {}),
       ...(modelTransport ? { outboundService: modelTransport } : {}),
       ...(pilotTransport ? { outboundService: pilotTransport } : {}),
+      ...(eventWebhook && { outboundService: eventWebhook.receive }),
       modules: true,
       scriptPath: path.join(fixture.output, fixture.entry),
       compatibilityDate: "2026-10-01",
@@ -911,6 +915,7 @@ export async function withNativeWorldOwner(
       cf: false,
       handleStructuredLogs: (log: { readonly message: string }) => logs.push(log.message),
       durableObjects: {
+        ...(eventWebhook && { MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true } }),
         WORLD_DO: { className: "WorldDO", useSQLite: true },
         SPACE_DO: { className: "SpaceDO", useSQLite: true },
         ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
@@ -988,6 +993,7 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        ...(eventWebhook && { MCP_EVENT_WEBHOOK_URL: eventWebhook.url }),
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,

@@ -1,5 +1,5 @@
 import { z } from "@clockgrove/model-gateway";
-import { EventsError, type EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import {
   type GameEventQuery,
   gameEventPage,
@@ -7,6 +7,7 @@ import {
   gameEventQuery,
 } from "./private-game-events.js";
 import { readGameEvents, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+import type { WorldEvents } from "./world-mcp-subscriptions.js";
 
 function resume(cursor: string, type: string, idleSeconds: number | null) {
   try {
@@ -19,9 +20,9 @@ function resume(cursor: string, type: string, idleSeconds: number | null) {
 }
 
 export function registerGameEvents(
-  extension: EventsExtension,
+  extension: WorldEvents,
   games: WorldMcpReadApplication,
-  credential: string,
+  credential: () => string,
 ) {
   async function check(
     type: GameEventQuery["type"],
@@ -30,7 +31,7 @@ export function registerGameEvents(
     idleSeconds: number | null = null,
   ) {
     const after = cursor === null ? null : resume(cursor, type, idleSeconds);
-    const result = await readGameEvents(games, credential, { type, idleSeconds, after });
+    const result = await readGameEvents(games, credential(), { type, idleSeconds, after });
     if (!result.ok)
       throw new EventsError(result.status === 429 ? "resourceExhausted" : "forbidden", result.code);
     const { scope, next, events } = gameEventPage.parse(result.value);
@@ -49,19 +50,17 @@ export function registerGameEvents(
   }
 
   for (const type of ["game.started", "game.won"] as const)
-    extension.registerEvent(type, {
+    extension.registerCheck(type, {
       description:
         type === "game.started" ? "New private games." : "Private games entering won status.",
       inputSchema: z.strictObject({}),
       payloadSchema: gameEventPayload,
-      delivery: { webhook: false },
       check: ({ maxEvents }, _args, cursor) => check(type, cursor, maxEvents),
     });
-  extension.registerEvent("game.idle", {
+  extension.registerCheck("game.idle", {
     description: "Playing private games reaching the chosen inactivity threshold.",
     inputSchema: z.strictObject({ idleSeconds: z.int().positive() }),
     payloadSchema: gameEventPayload,
-    delivery: { webhook: false },
     check: ({ maxEvents }, args, cursor) => check("game.idle", cursor, maxEvents, args.idleSeconds),
   });
 }

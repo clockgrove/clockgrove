@@ -500,6 +500,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.6.0
         version: 2.6.0
+      ai:
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

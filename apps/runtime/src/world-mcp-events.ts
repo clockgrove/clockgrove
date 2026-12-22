@@ -1,6 +1,10 @@
 import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import {
+  type CheckEventDefinition,
+  EventsError,
+  EventsExtension,
+} from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 import { registerVisitorEvents } from "./visitor-events.js";
@@ -10,6 +14,7 @@ import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { registerGameEvents } from "./world-mcp-game-events.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
+import { type WebhookDelivery, WorldEvents } from "./world-mcp-subscriptions.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
   return fromJsonSchema<T>({
@@ -32,19 +37,27 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
   "commandId",
 );
 
-export function worldMcpEvents(
+// The SDK enables webhooks for the whole catalog. When only visitor webhooks are
+// configured, exclude every owner check from that delivery mode.
+type Schema = ReturnType<typeof fromJsonSchema>;
+class VisitorWebhookCatalog extends WorldEvents {
+  override registerCheck<I extends Schema, P extends Schema>(
+    name: string,
+    definition: CheckEventDefinition<I, P>,
+  ) {
+    super.registerCheck(name, {
+      ...definition,
+      delivery: { ...definition.delivery, webhook: false },
+    });
+  }
+}
+
+function registerVisitors(
+  extension: EventsExtension,
   application: WorldMcpApplication,
   credential: string,
-  ownerStream: boolean,
-  subscriber?: Subscriber,
-): EventsExtension {
-  const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
-  // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
-  const extension = new EventsExtension({
-    checkIntervalMs: ownerStream ? 15_000 : 1000,
-    defaultNextPollMs: ownerStream ? 15_000 : 1000,
-    ...webhooks?.options,
-  });
+  checked?: (cursor: string) => void,
+) {
   registerVisitorEvents(extension, async (name, args, cursor, max) => {
     const page = await readVisitorEvents(
       (request) => application.fetch(request),
@@ -54,15 +67,42 @@ export function worldMcpEvents(
       cursor,
       max,
     );
-    webhooks?.checked(page.cursor);
+    checked?.(page.cursor);
     return page;
   });
-  extension.registerEvent("world.journal", {
+}
+
+export function worldMcpEvents(
+  application: WorldMcpApplication,
+  credential: string | (() => string),
+  delivery?: WebhookDelivery,
+  subscriber?: Subscriber,
+  visitorEvent = false,
+): EventsExtension {
+  if (visitorEvent && typeof credential === "string") {
+    const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
+    const extension = new EventsExtension({
+      checkIntervalMs: 1000,
+      defaultNextPollMs: 1000,
+      ...webhooks?.options,
+    });
+    registerVisitors(extension, application, credential, webhooks?.checked);
+    return extension;
+  }
+  const extension =
+    !delivery && subscriber
+      ? new VisitorWebhookCatalog({
+          principal: subscriber.principalId,
+          send: async () => ({ error: "connection_refused" }),
+        })
+      : new WorldEvents(delivery);
+  if (typeof credential === "string") registerVisitors(extension, application, credential);
+  const bearer = typeof credential === "string" ? () => credential : credential;
+  extension.registerCheck("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
     inputSchema: journalFilter,
     payloadSchema: journalReference,
-    delivery: { webhook: false },
     // The SDK awaits the first check before acknowledging a new or resumed stream.
     async check({ maxEvents }, { kind, ...scope }, cursor) {
       if (cursor !== null && !/^(0|[1-9][0-9]{0,18})$/u.test(cursor))
@@ -80,7 +120,7 @@ export function worldMcpEvents(
             ...(end === null || end + 1n >= 10n ** 19n ? {} : { beforeSequence: String(end + 1n) }),
           },
         },
-        credential,
+        bearer(),
       );
       if (!result.ok)
         throw new EventsError(
@@ -112,8 +152,8 @@ export function worldMcpEvents(
       };
     },
   });
-  registerModelEvents(extension, application, credential);
-  registerRuntimeEvents(extension, application, credential);
-  if (application.games) registerGameEvents(extension, application.games, credential);
+  registerModelEvents(extension, application, bearer);
+  registerRuntimeEvents(extension, application, bearer);
+  if (application.games) registerGameEvents(extension, application.games, bearer);
   return extension;
 }

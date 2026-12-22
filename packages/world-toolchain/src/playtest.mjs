@@ -251,6 +251,8 @@ export async function playtest(args) {
   if (args[0] === "cost") return (await import("./playtest-cost.mjs")).playtestCost(args.slice(1));
   if (args[0] === "compare")
     return (await import("./playtest-compare.mjs")).playtestCompare(args.slice(1));
+  if (args[0] === "judge")
+    return (await import("./playtest-judge.mjs")).playtestJudge(args.slice(1));
   if (args[0] === "save") return (await import("./golden.mjs")).saveGolden(args.slice(1));
   if (args[0] === "replay") return (await import("./golden.mjs")).replayGoldens(args.slice(1));
   if (args.some((arg) => arg === "--goals" || arg.startsWith("--goals=")))

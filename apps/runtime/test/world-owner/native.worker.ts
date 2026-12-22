@@ -91,6 +91,7 @@ import worker, {
   composeWorldOwnerReader,
   type DurableObjectNamespace,
   type MessageBatch,
+  McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
   reconcileWorldProvisioning,
   runtimeConnection,
@@ -120,6 +121,11 @@ import {
 import { nativeAuthoring } from "./native-authoring.js";
 
 export * from "../../src/cloudflare-entry.js";
+
+export class McpOperatorDO extends ProductionMcpOperatorDO {
+  // Exercise both delivery and revocation on real SDK timers within the tier 0 budget.
+  protected override readonly webhookCheckIntervalMs = 2_000;
+}
 
 export class ConsolidationWorkflow extends ProductionConsolidationWorkflow {
   protected override decisionAdapter() {

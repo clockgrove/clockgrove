@@ -9,6 +9,7 @@ import {
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly owner?: PrincipalId;
+  manageWebhook?(request: Request, principalId: PrincipalId): Promise<Response>;
   readonly visitorLeaseOwner?: (id: string) => VisitorLeaseOwner;
   readonly retainWebhookLease?: (work: Promise<unknown>) => void;
   readonly games?: WorldMcpReadApplication;
