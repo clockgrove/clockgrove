@@ -888,7 +888,6 @@ export async function withNativeWorldOwner(
     url.password = fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-");
     return url.toString();
   };
-  const learning = testFile === "apps/runtime/test/north-star-learning.journey.postgres.test.ts";
   const logs: string[] = [];
   const options = (persistence: string, started: RuntimeWorld) =>
     convertV4MiniflareOptions({
@@ -907,9 +906,6 @@ export async function withNativeWorldOwner(
       cf: false,
       handleStructuredLogs: (log: { readonly message: string }) => logs.push(log.message),
       durableObjects: {
-        ...(learning
-          ? { LEARNING_SESSIONS: { className: "LearningSessions", useSQLite: true } }
-          : {}),
         WORLD_DO: { className: "WorldDO", useSQLite: true },
         SPACE_DO: { className: "SpaceDO", useSQLite: true },
         ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
@@ -987,11 +983,6 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
-        // Reserve half the 16 bridge slots for active calls across two worlds. Direct loopback
-        // has no shared bridge, so each world can keep a full bridge-sized idle pool.
-        ...(learning
-          ? { LEARNING_IDLE_LIMIT: fixture.environment.PGPASSWORD === undefined ? 4 : 16 }
-          : {}),
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,

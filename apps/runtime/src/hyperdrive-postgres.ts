@@ -3,18 +3,6 @@ import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
 
-interface NativeSessionScope {
-  take(url: string): Client | undefined;
-  release(url: string, client: Client): Promise<void>;
-}
-type OperationClient = Pick<HyperdrivePostgreSqlClient, "query" | "confirm" | "close">;
-let nativeSessions: ((url: string) => OperationClient | undefined) | undefined;
-
-/** Native fixture only. Production leaves session reuse to Hyperdrive. */
-export function installNativeSessions(current: (url: string) => OperationClient | undefined) {
-  nativeSessions = current;
-}
-
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   private readonly client: Client;
@@ -28,20 +16,12 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   /** The SQLSTATE of the fatal error that ended the session, when the server sent one. */
   private fatalCode: string | undefined;
 
-  private failed = false;
-  constructor(
-    private readonly connectionString: string,
-    private readonly sessions?: NativeSessionScope,
-  ) {
+  constructor(connectionString: string) {
     const url = new URL(connectionString);
     const socketPath = url.searchParams.get("host");
     // Only the local helper's NUL-prefixed full abstract address needs a stream.
     // Ordinary Hyperdrive URLs retain pg's default transport.
-    const reused = this.sessions?.take(connectionString);
-    if (reused) {
-      this.client = reused;
-      this.connection = Promise.resolve(reused);
-    } else if (socketPath?.startsWith("\0")) {
+    if (socketPath?.startsWith("\0")) {
       url.searchParams.delete("host");
       this.client = new Client({
         connectionString: url.toString(),
@@ -55,34 +35,25 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     } else {
       this.client = new Client({ connectionString });
     }
-    this.client.on("notice", this.notice);
-    this.client.on("error", this.onError);
+    this.client.on("notice", ({ code, detail }) => {
+      if (code !== "CGUB1" || !detail) return;
+      try {
+        const snapshot: Parameters<typeof observeBudgets>[0] = JSON.parse(detail);
+        const { worldId, category } = snapshot.admission;
+        this.settlements.set(JSON.stringify([worldId, category]), snapshot);
+      } catch {
+        // A diagnostic must never affect the transaction.
+      }
+    });
+    // Keep ownership through end, including errors between awaited queries. Ending a clean session
+    // is not part of its operation: the Workers socket's close can fail the pending read or the
+    // close itself with an error pg forwards (it ignores only Node's ECONNRESET and EPIPE).
+    this.client.on("error", (error: unknown) => {
+      if (this.releasing) return;
+      this.connectionFailed = true;
+      this.fatalCode ??= sqlState(error);
+    });
   }
-
-  private readonly notice = ({
-    code,
-    detail,
-  }: {
-    code?: string | undefined;
-    detail?: string | undefined;
-  }) => {
-    if (code !== "CGUB1" || !detail) return;
-    try {
-      const snapshot: Parameters<typeof observeBudgets>[0] = JSON.parse(detail);
-      const { worldId, category } = snapshot.admission;
-      this.settlements.set(JSON.stringify([worldId, category]), snapshot);
-    } catch {
-      // A diagnostic must never affect the transaction.
-    }
-  };
-  // Keep ownership through end, including errors between awaited queries. Ending a clean session
-  // is not part of its operation: the Workers socket's close can fail the pending read or the
-  // close itself with an error pg forwards (it ignores only Node's ECONNRESET and EPIPE).
-  private readonly onError = (error: unknown) => {
-    if (this.releasing) return;
-    this.connectionFailed = true;
-    this.fatalCode ??= sqlState(error);
-  };
 
   async query(
     text: string,
@@ -114,7 +85,6 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       this.assertConnectionHealthy();
       return { rows: result.rows };
     } catch (error) {
-      this.failed = true;
       const ending = sqlState(error);
       if (ending !== undefined && SESSION_ENDING.test(ending)) this.fatalCode ??= ending;
       this.assertConnectionHealthy();
@@ -201,11 +171,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       if (this.transactionOpen) await this.client.query("ROLLBACK").catch(() => undefined);
     } finally {
       try {
-        if (this.sessions && this.connection && this.releasing && !this.failed) {
-          this.client.off("notice", this.notice);
-          this.client.off("error", this.onError);
-          await this.sessions.release(this.connectionString, this.client);
-        } else await this.client.end();
+        await this.client.end();
       } catch {
         if (!this.releasing) this.connectionFailed = true;
       }
@@ -246,8 +212,7 @@ export async function withHyperdrivePostgreSqlClient<T>(
   operation: (client: PostgreSqlClient) => Promise<T>,
   options: { readonly confirm?: boolean } = {},
 ): Promise<T> {
-  const client =
-    nativeSessions?.(connectionString) ?? new HyperdrivePostgreSqlClient(connectionString);
+  const client = new HyperdrivePostgreSqlClient(connectionString);
   let result: T;
   try {
     result = await operation(client);
