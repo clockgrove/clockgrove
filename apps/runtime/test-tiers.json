@@ -1429,9 +1429,9 @@
   },
   "test/world-provisioning.postgres.test.ts": {
     "tier": 1,
-    "seconds": 13.5,
+    "seconds": 15,
     "claim": "World birth into PostgreSQL is idempotent, immutable and tenant-isolated, and converges after interruption",
-    "reason": "Measured 13.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "reason": "Measured 15 s locally with the Wickerfold birth, at tier 0's 15 s limit and over it on CI's slower runners, so it runs after each merge to main."
   },
   "test/world-readiness.postgres.test.ts": {
     "tier": 2,

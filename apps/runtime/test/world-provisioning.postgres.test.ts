@@ -6,11 +6,13 @@ import type {
   WorldProvisioningPorts,
 } from "@clockgrove/application";
 import {
+  canonicalBytes,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
   provisionWorld,
+  reconstructBirthState,
   reconstructSeedProjectionHash,
   WorldGenesisDefectError,
   WorldProvisioningRefusedError,
@@ -679,6 +681,39 @@ describe("world provisioning into PostgreSQL", () => {
         ),
       ).toBe("ready|2");
       expect(await eventTypes(truth, tenantId)).toEqual(expectedEventTypes(lamp.birth));
+    });
+  }, 120_000);
+
+  it("births Wickerfold's plots, trades and boundary payments into rows that reconstruct the simulator state byte for byte", async () => {
+    const wickerfold = await testWorld("wickerfold");
+    const { birth } = wickerfold;
+    const tenantId = birth.world.tenantId;
+    const { truth, withClient } = await freshDatabase([tenantId]);
+    await withClient(async (client) => {
+      const world = await provisionWorld(
+        requestOf(wickerfold, "case-wickerfold", tenantId),
+        portsOver(client),
+      );
+      expect(world.lifecycleStatus).toBe("ready");
+      expect(
+        await truth(
+          `SELECT string_agg(section, ',' ORDER BY section) FROM clockgrove_birth.birth_state_sections
+            WHERE tenant_id = '${tenantId}' AND section IN ('plots', 'trades')`,
+        ),
+      ).toBe("plots,trades");
+      const stored = await new PostgreSqlWorldProvisioningStore(client).readBirth({
+        authorization: authorization(tenantId),
+        worldId: world.worldId,
+        timelineId: world.timelineId,
+      });
+      const reconstructed = reconstructBirthState(
+        stored.birth,
+        stored.seedResources,
+        decodeResource,
+      );
+      expect(Buffer.from(canonicalBytes(reconstructed)).toString("hex")).toBe(
+        Buffer.from(canonicalBytes(birth.state)).toString("hex"),
+      );
     });
   }, 120_000);
 

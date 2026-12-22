@@ -50,5 +50,9 @@
   {
     "baseline": "dd53313c3f05d26e28d4c48d63ca6468e056eba18eaf91498d51b323f30c0cc6",
     "upgrade": "1e5cb4960bbf7f144b8ee7d5a918b9d66247c67a8e72df9099dcb30a97cf9265"
+  },
+  {
+    "baseline": "895492e348665f924b5c6cf552778fcd4b32fa2f2ba5c6e08ee31ae5e2d0e30c",
+    "upgrade": "fa3f5e19f3e0013d1dfe764b6b5d2c4537a8fa23766d974fdf36bc4fa6c67e4e"
   }
 ]
