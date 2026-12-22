@@ -6,9 +6,21 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
-import type { decideVisitorSense, decideVisitorUse, VisitorSenses } from "@clockgrove/kernel";
 import {
+  applyCommonsFact,
+  type CommonsFact,
+  createWorldState,
+  DomainValidationError,
+  type WorldState,
+} from "@clockgrove/domain";
+import type {
+  CommonsAction,
+  decideVisitorSense,
+  decideVisitorUse,
+  VisitorSenses,
+} from "@clockgrove/kernel";
+import {
+  commonsVisitorMap,
   decideVisitorAction,
   replayVisitorTransition,
   resolveVisitorSpeechAudience,
@@ -17,7 +29,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
-import { VISITOR_REFEREE, VISITOR_SENSE, VISITOR_USE } from "./event-registry.js";
+import { VISITOR_COMMONS, VISITOR_REFEREE, VISITOR_SENSE, VISITOR_USE } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -77,6 +89,7 @@ export function isVisitorCommand(type: string) {
     type === VISITOR_USE ||
     type === VISITOR_SENSE ||
     type === VISITOR_REFEREE ||
+    type === VISITOR_COMMONS ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -100,6 +113,120 @@ function decodeSense(value: unknown): Parameters<typeof decideVisitorSense>[3] {
   throw new ContractDecodeError("command.payload.action", "expected a visitor sense action");
 }
 
+const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly string[]>> = {
+  claim: [],
+  build: ["exit", "returnExit", "name", "description"],
+  describe: ["spaceId", "name", "description"],
+  share: ["spaceId", "personaId"],
+  access: ["spaceId", "entry"],
+  make: ["recipeId"],
+  name: ["objectId", "name", "description"],
+  propose: ["settingId", "optionId"],
+  vote: ["proposalId", "choice"],
+};
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function decodeCommons(value: unknown): CommonsAction {
+  if (value && typeof value === "object" && !Array.isArray(value) && "kind" in value) {
+    const record = value as Record<string, unknown>;
+    const kind = record.kind;
+    const fields =
+      typeof kind === "string" && Object.hasOwn(COMMONS_ACTION_FIELDS, kind)
+        ? COMMONS_ACTION_FIELDS[kind as CommonsAction["kind"]]
+        : undefined;
+    const admit = kind === "access" && "admit" in record;
+    if (
+      fields &&
+      Object.keys(record).length === fields.length + (admit ? 2 : 1) &&
+      fields.every((field) => typeof record[field] === "string") &&
+      (kind !== "access" || record.entry === "open" || record.entry === "invited") &&
+      (kind !== "vote" || record.choice === "yes" || record.choice === "no") &&
+      (!admit || isStringArray(record.admit))
+    )
+      return Object.fromEntries(
+        ["kind", ...fields, ...(admit ? ["admit"] : [])].map((field) => [
+          field,
+          field === "admit" ? [...(record.admit as string[])] : record[field],
+        ]),
+      ) as CommonsAction;
+  }
+  throw new ContractDecodeError("command.payload.action", "expected a commons action");
+}
+
+const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly string[]>> = {
+  claim: ["spaceId"],
+  build: ["spaceId", "fromSpaceId", "exit", "returnExit", "name", "description"],
+  describe: ["spaceId", "name", "description"],
+  share: ["spaceId", "sharedWith"],
+  access: ["spaceId", "entry", "admitted"],
+  make: ["objectId", "recipeId", "spaceId", "name", "description", "consumed"],
+  name: ["objectId", "name", "description"],
+  propose: ["proposalId", "settingId", "optionId"],
+  vote: ["proposalId", "choice", "outcome", "settingId", "optionId"],
+};
+
+function commonsFact(value: unknown): CommonsFact {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    const action = record.action;
+    const fields =
+      typeof action === "string" && Object.hasOwn(COMMONS_FACT_FIELDS, action)
+        ? COMMONS_FACT_FIELDS[action as CommonsFact["action"]]
+        : undefined;
+    if (
+      fields &&
+      typeof record.personaId === "string" &&
+      Object.keys(record).length === fields.length + 2 &&
+      fields.every((field) =>
+        field === "admitted"
+          ? isStringArray(record[field])
+          : field === "consumed"
+            ? Array.isArray(record[field]) &&
+              (record[field] as unknown[]).every(
+                (entry) =>
+                  entry !== null &&
+                  typeof entry === "object" &&
+                  Object.keys(entry).length === 2 &&
+                  typeof (entry as { material?: unknown }).material === "string" &&
+                  Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
+              )
+            : typeof record[field] === "string",
+      )
+    )
+      return record as CommonsFact;
+  }
+  throw new PartitionStateIntegrityError("malformed-document");
+}
+
+/** Apply one recorded `visitor.commons` fact: the commons change and the revision it took. */
+export function replayCommons(state: WorldState, payload: unknown): WorldState {
+  const event = (payload ?? {}) as { revision?: unknown; simulationTime?: unknown; fact?: unknown };
+  if (
+    typeof event.revision !== "string" ||
+    typeof event.simulationTime !== "string" ||
+    !/^(0|[1-9][0-9]*)$/.test(event.simulationTime) ||
+    event.revision !== (state.revision + 1n).toString() ||
+    BigInt(event.simulationTime) < state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  const fact = commonsFact(event.fact);
+  try {
+    return createWorldState({
+      ...state,
+      commons: applyCommonsFact(state.commons, fact),
+      revision: state.revision + 1n,
+      simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
+    });
+  } catch (error) {
+    if (error instanceof DomainValidationError)
+      throw new PartitionStateIntegrityError("malformed-document");
+    throw error;
+  }
+}
+
 /** Only the authenticated persona may act. The journal also checks current membership under lock. */
 export function visitorAction(
   request: WorldCommandRequest,
@@ -118,6 +245,7 @@ export function visitorAction(
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
+  readonly commons?: CommonsAction;
 } {
   const {
     command,
@@ -163,6 +291,17 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, sense };
+    }
+    if (
+      command.type === VISITOR_COMMONS &&
+      "action" in payload &&
+      Object.keys(payload).length === 2
+    ) {
+      const commons = decodeCommons(payload.action);
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, commons };
     }
     const kind = speechKind(command.type);
     if (
@@ -252,7 +391,15 @@ export function visitorAction(
       const exit = payload.exit;
       return (anchor, context) =>
         decideVisitorAction(
-          installed.policy,
+          context
+            ? commonsVisitorMap(
+                installed.policy,
+                context.state.commons,
+                inputs.personaId!,
+                context.state.simulationTime,
+                anchor ?? undefined,
+              )
+            : installed.policy,
           anchor,
           { kind: "move", exit },
           context && { ...context, personaId: inputs.personaId! },

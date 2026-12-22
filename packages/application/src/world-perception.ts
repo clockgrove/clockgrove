@@ -37,6 +37,7 @@ import {
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import {
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
@@ -53,6 +54,7 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
+import { replayCommons } from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
@@ -607,6 +609,7 @@ export async function rebuildActorCognition(
 type PhysicalSource =
   | PerceptionSourceEvent
   | { readonly mobility: unknown }
+  | { readonly commons: unknown }
   | {
       readonly referee: VisitorRefereePayload["effect"];
       readonly eventId: string;
@@ -627,6 +630,7 @@ export function physicalSources(
   for (const event of page) {
     if (event.commandId === undefined) continue;
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
+    else if (event.type === VISITOR_COMMONS) sources.push({ commons: event.payload });
     else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
       sources.push({
         referee: (event.payload as VisitorRefereePayload).effect,
@@ -674,6 +678,9 @@ export function perceivePage(
     if ("mobility" in source) {
       flush();
       state = replayMobility(state, source.mobility);
+    } else if ("commons" in source) {
+      flush();
+      state = replayCommons(state, source.commons);
     } else if ("use" in source || "referee" in source) {
       flush();
       state =

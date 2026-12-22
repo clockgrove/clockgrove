@@ -17,6 +17,7 @@ export const VISITOR_HEARING = "visitor.hearing";
 export const VISITOR_REFEREE = "visitor.referee";
 export const VISITOR_USE = "visitor.use";
 export const VISITOR_MOBILITY = "visitor.mobility";
+export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_SPEECH = "VisitorSpeech";
 export const VISITOR_TRANSITION = "VisitorTransition";
 export const RULE_CONTROL_CHANGED = "RuleControlChanged";
@@ -54,6 +55,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     RULE_CONTROL_CHANGED,
     VISITOR_SENSE,
     VISITOR_HEARING,
+    VISITOR_COMMONS,
     VISITOR_MOBILITY,
     VISITOR_REFEREE,
     VISITOR_USE,

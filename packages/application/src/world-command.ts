@@ -44,6 +44,7 @@ import {
   canonicalBytes,
   cognitionTime,
   createDeterministicIdSource,
+  decideCommons,
   decideVisitorUse,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -79,6 +80,7 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -1040,7 +1042,8 @@ function appendControl(
     | typeof VISITOR_TRANSITION
     | typeof VISITOR_REFEREE
     | typeof VISITOR_USE
-    | typeof VISITOR_SPEECH,
+    | typeof VISITOR_SPEECH
+    | typeof VISITOR_COMMONS,
   payload: object | null,
   clockPolicy?: TimelineClockPolicy,
   visitorSpaceId?: SpaceId,
@@ -1049,6 +1052,7 @@ function appendControl(
   settlement?: Omit<Settlement, "firstEventIndex">,
   lifecycle: readonly WorldSemanticEvent[] = [],
   refereeTargetId?: ObjectId,
+  commons?: WorldState,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -1102,9 +1106,8 @@ function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const state = encodePartitionState(
-    movement ? { ...locked.document, state: movement.next } : locked.document,
-  );
+  const next = movement?.next ?? commons;
+  const state = encodePartitionState(next ? { ...locked.document, state: next } : locked.document);
   return {
     outcome: "committed",
     events,
@@ -1143,7 +1146,7 @@ function appendControl(
     },
     ...(movement ? { mobility: movement.evidence } : {}),
     projectionDelta:
-      movement ||
+      next ||
       type === VISITOR_USE ||
       (type === VISITOR_REFEREE && locked.revision.toString() !== state.revision.toString())
         ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
@@ -1376,6 +1379,7 @@ function runKernel(
         ...(result.code === "entry-denied" ||
         result.code === "too-dark" ||
         command.type === VISITOR_SENSE ||
+        command.type === VISITOR_COMMONS ||
         command.type === VISITOR_MOBILITY ||
         command.type === VISITOR_USE ||
         command.type === VISITOR_REFEREE
@@ -1469,6 +1473,38 @@ function runKernel(
         undefined,
         { ...settlement, action: result.sense },
       );
+    if (result.commons) {
+      const decision = decideCommons(
+        policy,
+        state.commons,
+        { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
+        result.commons,
+      );
+      if (!decision.ok) return visitorRefusal(decision);
+      const next = createWorldState({
+        ...state,
+        commons: decision.commons,
+        revision: state.revision + 1n,
+      });
+      return appendControl(
+        request,
+        locked,
+        VISITOR_COMMONS,
+        {
+          revision: next.revision.toString(),
+          simulationTime: next.simulationTime.toString(),
+          fact: decision.fact,
+        },
+        undefined,
+        spaceId,
+        state.simulationTime,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        next,
+      );
+    }
     const carry =
       result.transition?.kind === "moved" &&
       holdings &&
