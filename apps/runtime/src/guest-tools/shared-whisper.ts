@@ -4,6 +4,7 @@ import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 defineSharedTool({
   name: "shared_whisper",
   commands: ["visitor.whisper"],
+  keyed: true,
   description: `Whisper to one person here, by the id a look listed in people; only they perceive it.${after}`,
   properties: { token: text, personId: text, text },
   run: async ({ scopeOf, lookAt, perform }, args) => {
