@@ -130,10 +130,12 @@ export function plotDisagreement(
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
     if (cursor.grants.some((value) => value.actorId === plot.ownerActorId))
       return `state.plots[${index}].grants`;
+    // A dead owner that lifecycle compaction moved out of `entities` resolves through lineage.
     if (
       !state.entities.some(
         (entity) => entity.objectId === plot.ownerActorId && entity.needs !== undefined,
-      )
+      ) &&
+      state.lifecycle?.lineage?.some((entry) => entry.objectId === plot.ownerActorId) !== true
     )
       return `policy.plots.entries[${index}].ownerActorId`;
   }

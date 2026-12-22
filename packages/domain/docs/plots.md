@@ -13,7 +13,7 @@ Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit,
 | `entries` | at most 64 `{id, name, plantId, ownerActorId}` |
 | `id`, `name` | at most 512 characters; ids unique |
 | `plantId` | a declared ecology plant, unique across plots |
-| `ownerActorId` | an actor (an entity with needs) |
+| `ownerActorId` | an actor (an entity with needs), or a dead one lifecycle compaction moved to `lineage` |
 
 `WorldState.plots` is present exactly when the policy has plots: one `{plotId, grants}` per plot in
 policy order, starting with no grants. `grants` holds at most 64 `{actorId, uses}`, sorted by actor
@@ -44,6 +44,7 @@ that is not walking.
 - `plot.watered@1` carries `{plotId, actorId, fromObjectId, plantId, quantity, wetness}`. The
   reducer debits the water and sets the plant's settled wetness to `wetness`: the old wetness plus
   `quantity × wetnessPerWaterUnit`, capped at 10000, the ceiling of the needs/wetness arithmetic.
+  At the cap it clears `wetnessRemainder`, as the integrator does at saturation.
   Conservation counts the water as a checked removal.
 - A harvest keeps the transfer rules: availability, headroom and the perishable single batch.
 - Any `resource.transfer` or `object.give` out of a plot's plant is refused unless the effective

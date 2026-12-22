@@ -6667,14 +6667,17 @@ function runContainmentCommand(
       : [];
   for (const change of mutations)
     if (change.kind === "cancel") schedules = cancelSchedule(schedules, change.scheduleId);
-  // A retired target, or food consumed or moved away, brings forward the decision of each actor
-  // whose selected action it was.
+  // A retired target, or food consumed or moved away (by a transfer, a harvest, watering or a
+  // settled trade), brings forward the decision of each actor whose selected action it was.
   const brought: WorldScheduleMutation[] = [];
   if (
     type === "object.retire" ||
     type === "resource.consume" ||
     type === "resource.transfer" ||
-    type === "object.give"
+    type === "object.give" ||
+    type === "plot.harvest" ||
+    type === "plot.water" ||
+    type === "trade.accept"
   ) {
     for (const objectId of impossibleSelections(final, new Set(), {
       policy: input.pack.pack.policy,

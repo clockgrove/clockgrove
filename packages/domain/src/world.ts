@@ -1354,7 +1354,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ecology: {
           ...ecology,
           plants: ecology.plants.map((entry) =>
-            entry === plant ? { ...entry, wetness: payload.wetness } : entry,
+            // At the cap the remainder clears, as `integrateNeedsWith` does at saturation.
+            entry === plant
+              ? {
+                  ...entry,
+                  wetness: payload.wetness,
+                  ...(payload.wetness === 10000 ? { wetnessRemainder: 0n } : {}),
+                }
+              : entry,
           ),
         },
       });

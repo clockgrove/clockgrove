@@ -42,8 +42,16 @@ const tend = (key: string, type: string, actor: string, payload: Rec) => ({
   payload: type === "resource.transfer" ? payload : { actorId: `wick.${actor}`, ...payload },
   via: { actor: `wick.${actor}`, capability: "wick.tend@1" },
 });
+const take = (key: string, actor: string, from: string, to: string) =>
+  tend(key, "resource.transfer", actor, {
+    fromObjectId: `wick.${from}`,
+    toObjectId: `wick.${to}`,
+    kind: "food",
+    quantity: 1,
+  });
 const until = (key: string, to: bigint) => ({ key, kind: "advance", mode: "fast-forward", to });
 const PLOT = { plotId: "wick.plot-bettany" };
+const UNBOUND = "CAPABILITY_COMMAND_UNDECLARED";
 const water = (key: string, actor: string) =>
   tend(key, "plot.water", actor, { ...PLOT, fromObjectId: `wick.can-${actor}`, quantity: 10 });
 const harvest = (key: string, actor: string) =>
@@ -60,7 +68,7 @@ const outcomes = (run: { commands: readonly Rec[] }) =>
     .filter((command) => command.role === "command")
     .map((command) => {
       const outcome = command.outcome as Rec;
-      return `${command.step} ${outcome.status === "accepted" ? "accepted" : outcome.check}`;
+      return `${command.step} ${outcome.status === "accepted" ? "accepted" : (outcome.check ?? outcome.code)}`;
     });
 
 let dayRun: ReturnType<typeof execute> | undefined;
@@ -151,12 +159,8 @@ it("gates a neighbour's watering, harvest and taking until the owner grants each
     water("owner-waters", "bettany"),
     until("ripe", 50_500_000n),
     harvest("corwin-harvests-early", "corwin"),
-    tend("corwin-takes", "resource.transfer", "corwin", {
-      fromObjectId: "wick.crop-bettany",
-      toObjectId: "wick.basket-corwin",
-      kind: "food",
-      quantity: 1,
-    }),
+    take("corwin-takes", "corwin", "crop-bettany", "basket-corwin"),
+    take("dellis-takes-basket", "dellis", "basket-bettany", "basket-dellis"),
     grant("grant-dellis", "dellis", ["harvest"]),
     water("dellis-waters", "dellis"),
     harvest("dellis-harvests", "dellis"),
@@ -170,7 +174,8 @@ it("gates a neighbour's watering, harvest and taking until the owner grants each
     "corwin-grants plot.owner@1",
     "owner-waters accepted",
     "corwin-harvests-early plot.permission@1",
-    "corwin-takes plot.permission@1",
+    `corwin-takes ${UNBOUND}`,
+    `dellis-takes-basket ${UNBOUND}`,
     "grant-dellis accepted",
     "dellis-waters plot.permission@1",
     "dellis-harvests accepted",
@@ -186,15 +191,29 @@ it("gates a neighbour's watering, harvest and taking until the owner grants each
       run.commands.find((c) => c.step === step)!.outcome as never,
     );
   const plot = "Plot Bettany's quickcress plot on Lantern Lane belongs to wick.bettany";
-  expect([
-    describe("dellis-waters"),
-    describe("corwin-grants"),
-    describe("corwin-takes", { fromObjectId: "wick.crop-bettany" }),
-  ]).toEqual([
+  expect([describe("dellis-waters"), describe("corwin-grants")]).toEqual([
     `${plot}, who has not allowed you to water it.`,
     `${plot}; only they may grant its use.`,
-    `${plot}, who has not allowed you to harvest it.`,
   ]);
+  // A pack that does bind a bare transfer still cannot take from a plot without a harvest grant.
+  const source = structuredClone(pack.source);
+  const manifest = source.manifest as { capabilities: { commands: Rec[] }[] };
+  manifest.capabilities[0]!.commands.push({ type: "resource.transfer", version: 1 });
+  const bound = await execute(
+    [
+      water("owner-waters", "bettany"),
+      until("ripe", 50_500_000n),
+      take("corwin-takes", "corwin", "crop-bettany", "basket-corwin"),
+    ],
+    {},
+    source,
+    await build(source),
+  );
+  expect(outcomes(bound)).toEqual(["owner-waters accepted", "corwin-takes plot.permission@1"]);
+  const takes = bound.commands.find((c) => c.step === "corwin-takes")!.outcome as never;
+  expect(describePlotRefusal(policy, { fromObjectId: "wick.crop-bettany" }, takes)).toBe(
+    `${plot}, who has not allowed you to harvest it.`,
+  );
   const holders = [
     "crop-bettany",
     "basket-bettany",
@@ -292,6 +311,19 @@ it("tells Bettany what happened on her plot during a day away", async () => {
     "Day 1 14:01 1 food moved from the quickcress to Corwin's basket.",
     "Day 1 14:01 2 food moved from the quickcress to her basket.",
   ]);
+  // A trade whose id happens to spell Dellis's plot is no event on Dellis's plot.
+  const renamed = events(run).map((event) =>
+    String(event.type).startsWith("trade.")
+      ? { ...event, payload: { ...(event.payload as Rec), tradeId: "wick.plot-dellis" } }
+      : event,
+  );
+  const dellis = plotAwayReport({
+    events: renamed as never,
+    objectIds: ["wick.plot-dellis", "wick.crop-dellis"],
+    since: 0n,
+    until: 86_500_000n,
+  });
+  expect(dellis.lines.filter((line) => line.includes("trade"))).toEqual([]);
 });
 
 it("replays the thirty-day month to the committed final state", async () => {

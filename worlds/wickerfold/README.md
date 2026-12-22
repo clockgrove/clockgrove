@@ -10,7 +10,9 @@ yield, and spoil if nobody harvests them. Neighbours help under a plot grant, tr
 and sell produce to the Lowwater Exchange, a finite market beyond the map that pays in water.
 
 Growers act only through the `wick.tend@1` capability (plot grant, water and harvest, trade offer,
-accept and withdraw, boundary exchange and resource transfer, each bound to the acting grower). They
+accept and withdraw, and boundary exchange, each bound to the acting grower). It binds no bare
+`resource.transfer`, which names no actor: goods leave a grower's basket or can only by that grower's
+own command or a trade they offered or accepted. They
 have needs but no hunger, thirst or routine repertoire, and wear oilskins (rain protection 10000), so
 they never act on their own. The weathervane holds `wick.sky-reading@1` (weather). The rule
 `wick.cloudburst-eases` and Bettany's memory of the well satisfy the engine-contract coverage; the

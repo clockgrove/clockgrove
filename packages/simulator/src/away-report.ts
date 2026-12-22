@@ -33,10 +33,22 @@ function clock(time: bigint): string {
   return `Day ${day} ${pad(into / HOUR_MS)}:${pad((into % HOUR_MS) / MINUTE_MS)}`;
 }
 
+/** A payload field that references a plot or an object: `plotId`, `plantId`, `objectId`, `…ObjectId`. */
+function referenceField(key: string): boolean {
+  return key === "plotId" || key === "plantId" || key === "objectId" || key.endsWith("ObjectId");
+}
+
+/**
+ * The first id in `ids` that a plot or object reference field of `value` names, at any depth. Free
+ * text and other identifiers (a trade id, a command key) never match, whatever they hold.
+ */
 function firstMatch(value: unknown, ids: ReadonlySet<string>): string | undefined {
-  if (typeof value === "string") return ids.has(value) ? value : undefined;
   if (typeof value !== "object" || value === null) return undefined;
-  for (const nested of Object.values(value)) {
+  for (const [key, nested] of Object.entries(value)) {
+    if (typeof nested === "string") {
+      if (referenceField(key) && ids.has(nested)) return nested;
+      continue;
+    }
     const found = firstMatch(nested, ids);
     if (found !== undefined) return found;
   }
@@ -107,7 +119,7 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
 
 /**
  * What happened to a player's plot objects in `(since, until]`: one line per material journal
- * event whose payload names any of `objectIds`, in journal order. Pure and deterministic.
+ * event whose plot or object reference fields name any of `objectIds`, in journal order. Pure and deterministic.
  */
 export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
   const ids = new Set(input.objectIds);
