@@ -352,6 +352,7 @@ export async function readScenePerceptions(
   context: TrustedExecutionContext,
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
+    readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
     readonly guestEvidence?: {
       joined(sequence: bigint): void;
       perceived(
@@ -699,7 +700,11 @@ export async function readScenePerceptions(
         const visit = decodeVisitorTransition(event);
         if (visit.kind === "joined") request.guestEvidence?.joined(event.partitionSequence);
         spaceId = visit.spaceId;
-      } else if (request.after !== undefined && event.attribution.personaId && !dark) {
+      } else if (
+        (request.after !== undefined || request.onVisibleTransition) &&
+        event.attribution.personaId &&
+        !dark
+      ) {
         const visit = decodeVisitorTransition(event);
         const action =
           visit.spaceId === spaceId
@@ -710,6 +715,12 @@ export async function readScenePerceptions(
               ? "left"
               : undefined;
         if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+          request.onVisibleTransition?.(
+            position(event.partitionSequence),
+            event.attribution.personaId,
+            action !== "left",
+          );
+          if (request.after === undefined) continue;
           emit(event.partitionSequence, event, visit.kind === "joined" ? "join" : "movement", {
             protocolVersion: 1,
             type: "perception",

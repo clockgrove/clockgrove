@@ -1,4 +1,5 @@
 import {
+  encodeCanonicalNode,
   openConsolidation,
   type RuntimeAuthorizationContext,
   runConsolidation,
@@ -101,33 +102,266 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(isNativeWorldOwnerChild())(
   "owns PostgreSQL and workerd for a world with a disclosure policy",
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      queues: true,
-      prepare: async (fixture) => {
-        await truthOf(fixture)(
-          `UPDATE clockgrove.world_memberships
+    for (const [pack, pattern] of [
+      ["fixture/reference", "offline embedding route (true|false)"],
+      ["fixture+perceptions", "offline embedding route recorded"],
+    ] as const)
+      await runNativeWorldOwnerProcess(FILE, pack, {
+        testNamePattern: pattern,
+        queues: true,
+        prepare: async (fixture) => {
+          await truthOf(fixture)(
+            `UPDATE clockgrove.world_memberships
                 SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY[
                       'runtime:world-observe', 'runtime:world-command', 'runtime:world-inspect'])),
                     privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation",
                       "private_cognition","operator_evidence"]}'`,
-        );
-      },
-    });
+          );
+        },
+      });
   },
   120_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
+// Two orthogonal recorded directions. Each episode fits the configured 512-token
+// window alone, but the combined list of witnesses exceeds it.
+const WITNESS = "beacon.pilot";
+const vector = (axis: number) => Array.from({ length: 1536 }, (_, i) => Number(i === axis));
+async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "social.told") {
+  const food = type === "resource.offered";
+  const id = food ? "episode-a" : "episode-b";
+  const event = encodeCanonicalNode({
+    type,
+    payload: food
+      ? { objectId: "beacon.larder", kind: "food", quantity: 1 }
+      : { recipientId: WITNESS, subjectId: "beacon.lamp", relation: "storm" },
+  });
+  const participants = [
+    food ? "beacon.master" : "visitor-8",
+    WITNESS,
+    food ? "_lamp" : "lamp",
+    ...Array.from({ length: 54 }, (_, i) =>
+      food && i === 0 ? "beacon.larder" : `witness-number-${1000 + i}`,
+    ),
+  ];
+  // As in the readable projection journey, install the historical event and
+  // its cognitive evidence together. New offers are closed-world refusals.
+  await owner.sql(`INSERT INTO clockgrove.events
+      (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
+       partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+       principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+    SELECT '${id}',tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,
+      stream_sequence+1,partition_sequence+1,'${type}',2,simulation_time,command_id,
+      correlation_id,principal_id,'public_scene','fixture',attribution,policy_versions,
+      jsonb_build_object('kernelEvent','${JSON.stringify(event)}'::jsonb),event_bytes
+    FROM clockgrove.events WHERE space_id='beacon.gallery'
+    ORDER BY partition_sequence DESC LIMIT 1;
+    INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,
+      actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,
+      payload,payload_hash,principal_id,command_id,authority_decision_id)
+    SELECT tenant_id,world_id,timeline_id,'${WITNESS}', (SELECT coalesce(max(actor_sequence),0)+1
+      FROM clockgrove.cognitive_events WHERE actor_id='${WITNESS}'),'${id}','EpisodeRecorded',2,
+      simulation_time,'private_cognition',jsonb_build_object('episodeId','${id}',
+      'sourceEventType',event_type,'sourceEventId',event_id,'place',jsonb_build_object('spaceId',space_id),
+      'participants','${JSON.stringify(participants)}'::jsonb,
+      'provenance',jsonb_build_object('epistemic','${food ? "direct" : "hearsay"}','ownerActorId','${WITNESS}',
+        'acquisition','${food ? "direct-perception" : "testimony"}','policyVersion','fixture','modelVersion','none',
+        'sources',jsonb_build_array(jsonb_build_object('kind','event','id',event_id,'revision',1)))),
+      'test-only','system:world:'||world_id,command_id,attribution->>'authorityDecisionId'
+    FROM clockgrove.events WHERE event_id='${id}';
+    INSERT INTO clockgrove.cognitive_search (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,
+      source_kind,source_id,revision,epistemic,content,byte_length,source_hash,principal_id)
+    SELECT * FROM clockgrove.cognitive_search_journal WHERE event_id='${id}';
+    INSERT INTO clockgrove.embedding_routes
+    SELECT tenant_id,world_id,'memory.embedding','google/gemini-embedding-001/1536/truncate-l2-v1/readable-v1',
+      'google/gemini-embedding-001',1536 FROM clockgrove.cognitive_search WHERE event_id='${id}'
+    ON CONFLICT DO NOTHING;
+    INSERT INTO clockgrove.cognitive_embeddings
+    SELECT i.tenant_id,i.world_id,i.timeline_id,i.event_id,i.source_kind,i.source_id,i.revision,0,i.source_hash,
+      jsonb_build_object('byteStart',0,'byteEnd',i.byte_length),r.alias,r.version,r.model,r.dimension,
+      '${JSON.stringify(vector(food ? 0 : 1))}'::public.vector,i.principal_id
+    FROM clockgrove.cognitive_search i JOIN clockgrove.embedding_routes r USING (tenant_id,world_id)
+    WHERE i.event_id='${id}' AND r.model='google/gemini-embedding-001'`);
+}
+
+it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
   `${MEMORY_CASE} (offline embedding route %s)`,
   async (configured) => {
     let gatewayCalls = 0;
+    let recorded: number | undefined;
+    let choice = "m0";
+    let decisions = 0;
     const embeddingGateway = (request: { url: string }) => {
-      if (new URL(request.url).pathname.endsWith("/embedding-model")) gatewayCalls++;
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/embedding-model")) {
+        gatewayCalls++;
+        if (recorded !== undefined)
+          return Response.json({ embeddings: [vector(recorded)], usage: { tokens: 7 } });
+      }
+      if (path.endsWith("/decision-model") && recorded !== undefined) {
+        decisions++;
+        return Response.json({
+          answers: { q: choice === "refuse" ? { type: "refusal" } : { type: "choice", choice } },
+          usage: { inputTokens: 20, outputTokens: 2 },
+        });
+      }
       return new Response(null, { status: 503 });
     };
     const checkTurn = async (owner: NativeWorldOwner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
+      const open = async (actorId: string) => {
+        const result = await post("/v1/runtime/conversations/create", { actorId });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        return decodeConversationSession(result.body).sessionId;
+      };
+      const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
+        const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
+        expect(result.status).toBe(200);
+        return (result.body as TalkReceipt).reply.text;
+      };
+      const inspect = async (sessionId: string) => {
+        const result = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
+        expect(result.status).toBe(200);
+        const inspection = result.body as ContextInspection;
+        expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
+        return inspection.manifest;
+      };
+
+      if (configured === "recorded") {
+        let turn = 0;
+        const recall = async (
+          text: string,
+          id: string | undefined,
+          calls: number,
+          embeds = 1,
+          marker = "memory_selection",
+        ) => {
+          const session = await open(WITNESS);
+          const before = [gatewayCalls, decisions];
+          await ask(session, `recall-${++turn}`, text);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          const result = await inspect(session);
+          expect([gatewayCalls, decisions]).toEqual([before[0]! + embeds, before[1]! + calls]);
+          expect(
+            result.entries
+              .filter((e) => e.source === "episode" && e.decision === "included")
+              .map((e) => e.sourceId),
+            JSON.stringify([
+              turn,
+              result.tokenBudget,
+              result.entries.map((e) => [e.sourceId, e.rule, e.tokens, e.rank?.semantic]),
+            ]),
+          ).toEqual(id ? [id] : []);
+          return result.entries.find((e) => e.sourceId === marker)?.rule;
+        };
+        await seedEpisode(owner, "resource.offered");
+        recorded = 0;
+        const question = "Do you remember when I gave you something to eat?";
+        expect(await recall(question, "episode-a", 0)).toBeUndefined();
+        const spentBudget = async () => {
+          await owner.sql(`INSERT INTO clockgrove.usage_budgets
+          (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+          SELECT tenant_id,world_id,timeline_id,space_id,'player','model_call','calls','total',0,principal_id
+          FROM clockgrove.conversation_sessions JOIN clockgrove.conversation_participants USING (tenant_id,session_id)
+          WHERE actor_id='beacon.pilot' LIMIT 1
+          ON CONFLICT (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period) DO UPDATE SET max_quantity=0`);
+          const refusedSession = await open(WITNESS);
+          const before = [gatewayCalls, decisions];
+          await ask(refusedSession, "spent-budget", question);
+          expect([gatewayCalls, decisions]).toEqual(before);
+          // Refusal also blocks the reply, so the prepared run has no committed turn number.
+          const entries: ContextInspection["manifest"]["entries"] = JSON.parse(
+            await owner.sql(`SELECT entries FROM clockgrove.context_manifests
+            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id,run_id)
+            WHERE session_id='${refusedSession}' AND message_id='spent-budget'`),
+          );
+          expect(entries.find((e) => e.sourceId === "vector")?.rule).toBe("vector_unavailable");
+          expect(
+            entries.filter((e) => e.source === "episode" && e.decision === "included"),
+          ).toEqual([]);
+        };
+        await spentBudget();
+        await owner.sql(
+          "UPDATE clockgrove.usage_budgets SET max_quantity=NULL WHERE scope='player' AND category='model_call' AND quantity='calls' AND period='total'",
+        );
+        await seedEpisode(owner, "social.told");
+        // A perfect vector and a lexical hit must both apply disclosure before admission.
+        // Only the public testimony names beacon.lamp, omitted from its participants.
+        const sessionId = await open(WITNESS);
+        const principal = await owner.sql(
+          `SELECT principal_id FROM clockgrove.conversation_participants WHERE session_id='${sessionId}'`,
+        );
+        const authorization: RuntimeAuthorizationContext = {
+          tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId(principal.trim(), "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
+        };
+        const embed = async () => ({
+          alias: "memory.embedding",
+          version: "google/gemini-embedding-001/1536/truncate-l2-v1/readable-v1",
+          vector: vector(0),
+        });
+        await withClient(owner.fixture.environment, async (client) => {
+          for (const route of [embed, undefined]) {
+            const result = await withClientTransaction(client, { authorization }, () =>
+              new PostgreSqlActorDocuments(client, route).retrieve(
+                owner.scope.tenantId,
+                sessionId,
+                route ? question : "offered",
+                (items) => items,
+                {
+                  actorId: WITNESS,
+                  retrievalScopes: ["actor"],
+                  withhold: [{ id: "hidden", about: ["beacon.larder", "beacon.lamp"] }],
+                },
+              ),
+            );
+            expect(result).toMatchObject({
+              candidates: [],
+              texts: new Map(),
+              manifestEntries: [
+                { sourceId: "episode-a", withheldBy: "hidden" },
+                ...(route ? [{ sourceId: "episode-b", withheldBy: "hidden" }] : []),
+              ],
+            });
+          }
+        });
+        expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
+        recorded = 1;
+        expect(await recall("Who told you about the storm?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
+        expect(await recall("¿Quién te habló de la tormenta?", "episode-b", 1)).toBe(
+          "selection_recorded",
+        );
+        choice = "m1";
+        expect(await recall("Quel souvenir?", "episode-a", 1)).toBe("selection_recorded");
+        choice = "invented";
+        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        choice = "refuse";
+        expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
+        expect(
+          await owner.sql(
+            `SELECT kind FROM clockgrove.moderation_cases WHERE message_id='recall-${turn}'`,
+          ),
+        ).toBe("provider_block");
+        expect(await recall("beacon.larder", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("_lamp", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("Larder", "episode-a", 0, 0)).toBeUndefined();
+        // A maximum-size ASCII message spends 256 of 512 tokens. Neither episode fits.
+        expect(await recall(question.padEnd(1024, "?"), undefined, 0, 1, "vector")).toBe(
+          "vector_unavailable",
+        );
+        expect(
+          await owner.sql(`SELECT quantities->>'calls' FROM clockgrove.usage_events
+            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id)
+            WHERE message_id='recall-2' AND resource='memory.selection'`),
+        ).toBe("1");
+        await spentBudget();
+        return;
+      }
+
       // The reference memory-answers plan starts with this advance and a meal from the dish.
       const mealTime = 8_700_000_000n;
       const advance = await owner.submit(
@@ -178,23 +412,6 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
           "2",
         );
       }
-
-      const open = async (actorId: string) =>
-        decodeConversationSession(
-          (await post("/v1/runtime/conversations/create", { actorId })).body,
-        ).sessionId;
-      const ask = async (sessionId: string, messageId: string, text = QUESTION) => {
-        const result = await post("/v1/runtime/talk", { sessionId, messageId, text });
-        expect(result.status).toBe(200);
-        return (result.body as TalkReceipt).reply.text;
-      };
-      const inspect = async (sessionId: string) => {
-        const result = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
-        expect(result.status).toBe(200);
-        const inspection = result.body as ContextInspection;
-        expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
-        return inspection.manifest;
-      };
 
       const keeper = await open(KEEPER);
       // Both private summaries are valid for the actor; only the first may reach this participant.
@@ -296,12 +513,10 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
-      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(
-        configured,
-      );
+      expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(true);
       expect(gatewayCalls > 0).toBe(configured);
       const episode = manifest.entries.find((entry) => entry.source === "episode");
-      expect(typeof episode?.rank?.semantic).toBe(configured ? "undefined" : "string");
+      expect(episode?.rank?.semantic).toBeUndefined();
       expect(
         manifest.entries.filter(({ source }) => source === "belief" || source === "episode"),
       ).toEqual([
@@ -355,6 +570,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
       const other = await inspect(companion);
       expect(other.entries.map(({ source }) => source)).toEqual([
         "personality",
+        "retrieval",
         "input",
         "retrieval",
         "retrieval",
@@ -391,7 +607,14 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true])(
         );
       }
     };
-    await withNativeWorldOwner(checkTurn, configured ? { embeddingGateway } : {});
+    await withNativeWorldOwner(
+      checkTurn,
+      configured === "recorded"
+        ? { embeddingGateway, context: { tokenBudget: 512 }, referenceModel: true }
+        : configured
+          ? { embeddingGateway }
+          : {},
+    );
   },
   90_000,
 );

@@ -775,6 +775,8 @@ export async function withNativeWorldOwner(
   {
     /** The world's context settings (`WORLD_MODEL_CONFIG`'s `context`), over the pack's model. */
     context = undefined as object | undefined,
+    /** Supply the reference model configuration for a pack without runtime.json. */
+    referenceModel = false,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
     approver = undefined as object | null | undefined,
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
@@ -841,7 +843,12 @@ export async function withNativeWorldOwner(
   };
   const runtimeSource = JSON.parse(
     await readFile(
-      path.resolve(REPO_ROOT, "worlds", packDirectory(fixture.packName), "runtime.json"),
+      path.resolve(
+        REPO_ROOT,
+        "worlds",
+        referenceModel ? "fixture/reference" : packDirectory(fixture.packName),
+        "runtime.json",
+      ),
       "utf8",
     ).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "{}";

@@ -13,6 +13,7 @@ write each when its source row commits. No role may insert, update or delete one
 | ------------ | ----------------------------------------------------------------- | ------------------ |
 | `model_call` | A run's `model_attempt` step ends, whatever its status            | `run_steps`        |
 | `tool_call`  | A run's `tool_execution` step is recorded (remote MCP included)   | `run_steps`        |
+| `model_call` | `memory.selection` settles before the run (null run ID) | `run_step` |
 | `delivery`   | A delivery sink records its receipt                               | `delivery_sink_receipts` |
 | `model_call` | A wake-triage decision outside any run finishes                   | `wake_triage`      |
 | `model_call` | A moderation-shadow decision outside any run finishes             | `moderation_shadow` |
@@ -25,7 +26,7 @@ write each when its source row commits. No role may insert, update or delete one
 
 | Field         | Meaning                                                                                   |
 | ------------- | ----------------------------------------------------------------------------------------- |
-| `eventId`     | From the source key: `run_step:<runId>:<step>`, `delivery:<sha256>`, `<shadow source>:<sha256 of [sessionId, messageId]>`, `<offer category>:<sha256 of [sessionId, offerId]>`. |
+| `eventId`     | From the source key: `run_step:<runId>:<step>`, `delivery:<sha256>`, `<shadow source or memory_selection>:<sha256 of [sessionId, messageId]>`, `<offer category>:<sha256 of [sessionId, offerId]>`. |
 | `sequence`    | Feed order, a decimal string, in commit order within a timeline. |
 | `worldId`, `timelineId`, `spaceId` | Where it was used.                                              |
 | `category`, `source` | From the table above; a delivery's source is `delivery_receipt`.                   |
@@ -43,9 +44,10 @@ write each when its source row commits. No role may insert, update or delete one
 | `delivery` | `deliveries` (1) |
 | `offer_shown`, `offer_chosen` | `offers` (1); no budget counts them |
 
-A run's `model_call` sums every route attempt that reached a provider; recommitting a checkpointed
-answer counts no call. A shadow decision sent to the provider counts `calls` 1 and its reported
-input and output tokens. One never sent counts all zeros. An interrupted one is all `null`.
+Runs count each provider attempt, including retries, once across recommits.
+Shadows and memory selection count dispatches and reported tokens, zero before dispatch.
+Interrupted shadows report `null` quantities. Interrupted selectors settle once with one
+call and unknown tokens after dispatch.
 
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
 of `outputTokens`. Never add a part to its total. A `null` quantity is unknown: never sum it as zero.
@@ -175,11 +177,11 @@ A space holds at most 24 budgets, one per combination. Setting one needs `runtim
 the query's grant and ceiling; it is audited as `usage-budget`. Counting starts when the scope and
 period are first budgeted and continues while off.
 
-Admission locks the world, checks the category's budgets and reserves one call per session,
-category and source. The usage event's commit adds real quantities and frees that source's
-reservation. An uncaptured reservation lapses after 300 s. A `calls` budget counts held
-reservations, so concurrent calls never pass it. A token budget admits while below its limit, so the
-admitted call may pass it. A budget whose tally met an unknown quantity refuses until set again.
+Admission locks the world, checks category budgets and reserves one call per session,
+category and source. Committing usage adds actual quantities and releases the reservation.
+Uncaptured reservations expire after 300 s. A `calls` budget counts held reservations,
+preventing concurrent overruns. Token budgets admit below the limit, which the admitted
+call may exceed. Unknown quantities block their budget until reset.
 
 ### Admission hook
 

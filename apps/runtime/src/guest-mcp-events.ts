@@ -1,14 +1,13 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
-import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { EventsError, type EventsExtension } from "@modelcontextprotocol/server/ext/events";
 
 type Perception = { position: number; cause: number; perception: Record<string, unknown> };
 
-export function guestMcpEvents(
+export function registerGuestMcpEvents(
+  extension: EventsExtension,
   game: JsonSchemaType,
   read: (path: string, token: string) => Promise<Response>,
 ) {
-  // Use the same periodic read cadence as the world's journal stream.
-  const extension = new EventsExtension({ checkIntervalMs: 15_000 });
   extension.registerEvent("game.perception", {
     description: "Your private game's perceptions. Start live or resume after a journal position.",
     inputSchema: fromJsonSchema<{ gameId: string; token: string }>(game),
@@ -45,5 +44,4 @@ export function guestMcpEvents(
       };
     },
   });
-  return extension;
 }

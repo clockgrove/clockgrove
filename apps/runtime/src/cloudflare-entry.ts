@@ -169,7 +169,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
-import { readGuestPerceptions } from "./guest-perceptions.js";
+import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
@@ -195,6 +195,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
@@ -758,6 +759,7 @@ export function composeConversations(
   historyWindow?: number,
   modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
+  selectionAdmission?: MemorySelectionAdmission,
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
@@ -775,7 +777,7 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            pairedFixture
+            pairedFixture || !worldModelGateway(modelBindings).key
               ? undefined
               : async (text, signal, principal) => {
                   // The turn's principal is the cause: the vendor sees its safety identifier.
@@ -795,6 +797,12 @@ export function composeConversations(
                 },
             pairedFixture?.providerBindingPresent,
             now,
+            true,
+            pairedFixture || !selectionAdmission
+              ? undefined
+              : memorySelector(modelBindings, selectionAdmission, (operation) =>
+                  withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+                ),
           ),
         );
       },
@@ -1751,7 +1759,12 @@ export interface RuntimeEnvironment {
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
       WorldDO,
-      "initialize" | "validateRequestEpochs" | "submitWorldCommand" | "resumeWorldCommand"
+      | "initialize"
+      | "validateRequestEpochs"
+      | "submitWorldCommand"
+      | "resumeWorldCommand"
+      | "readVisitorLease"
+      | "replaceVisitorLease"
     >
   >;
   readonly SPACE_DO: DurableObjectNamespace<
@@ -3471,6 +3484,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorMap(scope, context),
           );
         },
+        visitorEvents: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readVisitorPage(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              query,
+              env.RUNTIME_SIGNING_SECRET,
+            ),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: (scope, context, eventIds) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -3568,6 +3596,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               );
             },
           }),
+        visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
+        retainWebhookLease: waitUntil,
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),

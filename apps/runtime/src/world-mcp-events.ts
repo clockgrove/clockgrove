@@ -1,7 +1,14 @@
 import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { EventsError } from "@modelcontextprotocol/server/ext/events";
+import {
+  type CheckEventDefinition,
+  EventsError,
+  EventsExtension,
+} from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
+import { readVisitorEvents } from "./visitor-event-read.js";
+import { registerVisitorEvents } from "./visitor-events.js";
+import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { registerGameEvents } from "./world-mcp-game-events.js";
@@ -30,12 +37,66 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
   "commandId",
 );
 
+// The SDK enables webhooks for the whole catalog. When only visitor webhooks are
+// configured, exclude every owner check from that delivery mode.
+type Schema = ReturnType<typeof fromJsonSchema>;
+class VisitorWebhookCatalog extends WorldEvents {
+  override registerCheck<I extends Schema, P extends Schema>(
+    name: string,
+    definition: CheckEventDefinition<I, P>,
+  ) {
+    super.registerCheck(name, {
+      ...definition,
+      delivery: { ...definition.delivery, webhook: false },
+    });
+  }
+}
+
+function registerVisitors(
+  extension: EventsExtension,
+  application: WorldMcpApplication,
+  credential: string,
+  checked?: (cursor: string) => void,
+) {
+  registerVisitorEvents(extension, async (name, args, cursor, max) => {
+    const page = await readVisitorEvents(
+      (request) => application.fetch(request),
+      credential,
+      args,
+      name,
+      cursor,
+      max,
+    );
+    checked?.(page.cursor);
+    return page;
+  });
+}
+
 export function worldMcpEvents(
   application: WorldMcpApplication,
   credential: string,
   delivery?: WebhookDelivery,
-): WorldEvents {
-  const extension = new WorldEvents(delivery);
+  subscriber?: Subscriber,
+  visitorEvent = false,
+): EventsExtension {
+  if (visitorEvent) {
+    const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
+    const extension = new EventsExtension({
+      checkIntervalMs: 1000,
+      defaultNextPollMs: 1000,
+      ...webhooks?.options,
+    });
+    registerVisitors(extension, application, credential, webhooks?.checked);
+    return extension;
+  }
+  const extension =
+    !delivery && subscriber
+      ? new VisitorWebhookCatalog({
+          principal: subscriber.principalId,
+          send: async () => ({ error: "connection_refused" }),
+        })
+      : new WorldEvents(delivery);
+  registerVisitors(extension, application, credential);
   extension.registerCheck("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",

@@ -65,7 +65,18 @@ declare module "cloudflare:workers" {
 if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
 
 if (workerEnv.LOCAL_REFEREE_SCRIPT) {
-  const rulings = new Map(Object.entries(JSON.parse(workerEnv.LOCAL_REFEREE_SCRIPT)));
+  const rulings = new Map<string, unknown>(
+    Object.entries(JSON.parse(workerEnv.LOCAL_REFEREE_SCRIPT)),
+  );
+  // A list answers successive requests for its text in order, then repeats its last entry.
+  const asked = new Map<string, number>();
+  const scripted = (action: string) => {
+    const entry = rulings.get(action);
+    if (!Array.isArray(entry)) return entry;
+    const index = asked.get(action) ?? 0;
+    asked.set(action, index + 1);
+    return entry[Math.min(index, entry.length - 1)] as unknown;
+  };
   // Use the normal gateway limits and the owner's existing reservation and settlement.
   const alias: ModelAliasDefinition = {
     ...PRODUCTION_ALIASES[0]!,
@@ -84,7 +95,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   installLocalReferee({
     alias,
     gateway(action) {
-      const proposal = rulings.get(action);
+      const proposal = scripted(action);
       if (!proposal || typeof proposal !== "object") return undefined;
       if ("refused" in proposal) {
         const code = proposal.refused;

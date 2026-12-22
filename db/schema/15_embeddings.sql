@@ -61,8 +61,23 @@ REVOKE ALL ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgrove_runtime;
 -- No runtime table privileges: even a world system principal reads only authorized candidates.
 
+-- The object of a public offer or subject of testimony may not be a participant.
+CREATE FUNCTION clockgrove.episode_event_refs(t text,w text,tl text,episode jsonb) RETURNS text[]
+ LANGUAGE sql STABLE SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT ARRAY(
+  SELECT field #>> '{1,1}' FROM clockgrove.events e
+  CROSS JOIN LATERAL jsonb_array_elements(e.payload #> '{kernelEvent,1}') member
+  CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN member->>0='payload' THEN member #> '{1,1}' END) field
+  WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.event_id=episode->>'sourceEventId'
+   AND e.event_type=episode->>'sourceEventType' AND e.privacy_class='public_scene'
+   AND field->>0 IN ('objectId','subjectId')
+ )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.episode_event_refs(text,text,text,jsonb) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
- route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb) RETURNS jsonb
+ route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb,saved jsonb) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE lexical jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
  result jsonb; expand_search boolean;
@@ -76,17 +91,27 @@ BEGIN
  IF NOT FOUND OR clockgrove.actor_is_dead(t,session_row.world_id,session_row.timeline_id,session_row.actor_id)
   THEN RETURN '[]'::jsonb; END IF;
  IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
- lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
-  SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
-   INTO result FROM jsonb_array_elements(lexical) WITH ORDINALITY AS c(value,ordinal);
-  RETURN result;
+ IF saved IS NOT NULL THEN
+  -- Reauthorize a settled selection independently of the current ranking and route.
+  lexical := '[]'::jsonb;
+  expand_search := true;
+  query_embedding := NULL;
+ ELSE
+  IF query_embedding IS NOT NULL THEN
+   -- Word buckets annotate the lexical fixture without changing its cached order.
+   SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
+   FROM clockgrove.embedding_routes
+   WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
+   -- Distinguish an absent projection route from a successful search with no matches.
+   IF NOT FOUND THEN RETURN NULL; END IF;
+  END IF;
+  lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
+  -- A lexical recovery still applies event-reference disclosure, even without a projection.
+  IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
+   expand_search := false;
+   query_embedding := NULL;
+  END IF;
  END IF;
-
- -- Word buckets annotate the lexical fixture without changing its cached order.
- SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
- FROM clockgrove.embedding_routes
- WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
 
  WITH authorized AS MATERIALIZED (
   SELECT i.* FROM clockgrove.actor_memory_matches_private(t,sid,NULL) m
@@ -115,7 +140,11 @@ BEGIN
            'relationship',0),
          i.timeline_id,NULL::bigint
   FROM authorized i
-  WHERE NOT EXISTS (SELECT 1 FROM cached c
+  WHERE (saved IS NULL OR (saved->>'scope'=scope_name AND saved->>'kind'=i.source_kind
+    AND saved->>'sourceId'=i.source_id AND saved->>'revision'=i.revision::text
+    AND saved->>'sourceHash'=i.source_hash
+    AND saved->>'chunkOrdinal' IS NOT DISTINCT FROM i.chunk_ordinal::text))
+   AND NOT EXISTS (SELECT 1 FROM cached c
     WHERE c.origin_timeline=i.timeline_id AND c.candidate->>'source_kind'=i.source_kind
      AND c.candidate->>'source_id'=i.source_id AND (c.candidate->>'revision')::integer=i.revision
      AND (c.candidate->>'chunk_ordinal')::integer IS NOT DISTINCT FROM i.chunk_ordinal)
@@ -128,7 +157,7 @@ BEGIN
          policy.rule_id
   FROM eligible
   LEFT JOIN LATERAL (
-   SELECT e.embedding OPERATOR(public.<=>) query_embedding AS distance,e.source_event_id
+   SELECT e.embedding OPERATOR(public.<=>) query_embedding AS distance
    FROM clockgrove.cognitive_embeddings e
    WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=origin_timeline
     AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
@@ -136,31 +165,26 @@ BEGIN
     AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
     AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version
   ) AS matched ON true
-  -- The subject of testimony is not necessarily a participant. Read only the
-  -- public source event for this episode, never changing its indexed text/hash.
   LEFT JOIN LATERAL (
-   SELECT field #>> '{1,1}' AS subject
-   FROM clockgrove.cognitive_events c
-   JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
-    AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
-    AND e.event_type='social.told' AND e.privacy_class='public_scene'
-   CROSS JOIN LATERAL jsonb_array_elements(e.payload #> '{kernelEvent,1}') member
-   CROSS JOIN LATERAL jsonb_array_elements(
-     CASE WHEN member->>0='payload' THEN member #> '{1,1}' END) field
-   WHERE field->>0='subjectId' AND rules<>'[]'::jsonb AND candidate->>'source_kind'='episode'
-    AND c.tenant_id=t AND c.event_id=matched.source_event_id AND c.actor_id=session_row.actor_id
-    AND c.payload->>'sourceEventType'='social.told'
-  ) testimony ON true
+   SELECT clockgrove.episode_event_refs(t,i.world_id,i.timeline_id,c.payload) AS ids
+   FROM clockgrove.cognitive_search i
+   JOIN clockgrove.cognitive_events c ON c.tenant_id=t AND c.event_id=i.event_id
+   WHERE rules<>'[]'::jsonb AND candidate->>'source_kind'='episode'
+    AND i.tenant_id=t AND i.world_id=session_row.world_id AND i.timeline_id=origin_timeline
+    AND i.actor_id=session_row.actor_id AND i.source_kind='episode'
+    AND i.source_id=candidate->>'source_id' AND i.revision=(candidate->>'revision')::integer
+    AND i.source_hash=candidate->>'source_hash'
+  ) event_refs ON true
   -- Mirror withholdingRule: first matching kind and exact object selector.
   LEFT JOIN LATERAL (
    SELECT rule->>'id' AS rule_id FROM jsonb_array_elements(rules) WITH ORDINALITY AS r(rule,n)
    WHERE scope_name='actor'
     AND (NOT rule ? 'kinds' OR rule->'kinds' ? (candidate->>'source_kind'))
-    AND (NOT rule ? 'about' OR rule->'about' ? testimony.subject
+    AND (NOT rule ? 'about' OR rule->'about' ?| event_refs.ids
          OR rule->'about' ?| regexp_split_to_array(candidate->>'disclosure_text','\s+'))
    ORDER BY n LIMIT 1
   ) policy ON true
-  WHERE ordinal IS NOT NULL OR distance IS NOT NULL
+  WHERE saved IS NOT NULL OR ordinal IS NOT NULL OR distance IS NOT NULL
  ), nearest AS (
   -- Fill the menu first, then retain exclusion evidence in spare manifest slots.
   SELECT * FROM ranked ORDER BY rule_id IS NOT NULL,position LIMIT 20
@@ -173,13 +197,23 @@ BEGIN
  RETURN result;
 END
 $$;
+REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
+ route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb) RETURNS jsonb
+ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,rules,NULL)
+$$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
  route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
  LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
- SELECT clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,'[]'::jsonb)
+ SELECT coalesce(
+   clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,'[]'::jsonb),
+   clockgrove.turn_retrieval_candidates(t,sid,scope_name,q))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) TO clockgrove_runtime;
@@ -262,3 +296,84 @@ CREATE FUNCTION clockgrove.cognitive_embedding_input(item jsonb,route_alias text
 $$;
 REVOKE ALL ON FUNCTION clockgrove.cognitive_embedding_input(jsonb,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.cognitive_embedding_input(jsonb,text,text) TO clockgrove_runtime;
+
+-- An exact turn hit is an entity reference, never a stem in the indexed sentence.
+CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],rules jsonb) RETURNS jsonb
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ WITH session AS MATERIALIZED (
+  SELECT world_id,timeline_id,partition_id,space_id FROM clockgrove.conversation_sessions
+   WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
+    AND clockgrove.has_runtime_context(t) AND clockgrove.runtime_conversation_participant(t,sid)
+    AND clockgrove.runtime_can_access(t,privacy_class)
+    AND NOT clockgrove.actor_is_dead(t,world_id,timeline_id,actor_id)
+ ), visitor AS MATERIALIZED (
+  SELECT convert_from(r.content,'UTF8')::jsonb AS policy FROM session s
+    JOIN clockgrove_birth.pack_installations p ON p.tenant_id=t AND p.world_id=s.world_id
+    JOIN clockgrove_birth.pack_artifact_resources r USING (tenant_id,pack_id,pack_version)
+   WHERE r.resource_kind='policies' AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'
+ ), entities AS MATERIALIZED (
+  SELECT tokens || ARRAY(
+   SELECT entity->>'id' FROM visitor
+    CROSS JOIN LATERAL jsonb_array_elements(
+     coalesce(policy->'entities','[]'::jsonb) || coalesce(policy->'spaces','[]'::jsonb)) entity
+   WHERE entity->>'name'=ANY(tokens)
+    AND ((NOT entity ? 'discoverBy' AND NOT entity ? 'group')
+     OR (entity ? 'discoverBy' AND EXISTS (
+     SELECT 1 FROM session s
+     JOIN clockgrove.conversation_participants p ON p.tenant_id=t AND p.session_id=sid
+      AND p.principal_id=clockgrove.runtime_principal_id()
+     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t,s.world_id,s.timeline_id) cut
+      ON cut.partition_id=s.partition_id
+     JOIN clockgrove.events e ON e.tenant_id=t AND e.world_id=s.world_id
+      AND e.partition_id=s.partition_id AND e.space_id=s.space_id
+      AND (e.timeline_id=s.timeline_id OR
+           (e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
+     WHERE e.event_type='visitor.sense' AND e.schema_version=2 AND e.privacy_class='operator_evidence'
+      AND e.principal_id=p.principal_id
+      AND e.attribution->'principalId'=to_jsonb(p.principal_id)
+      AND e.attribution->'personaId'=to_jsonb(p.persona_id)
+      AND jsonb_typeof(e.attribution->'worldMembershipId')='string'
+      -- computePayloadHash over the exact three-field discovery record in canonical key order.
+      AND e.payload_hash='sha256:'||encode(sha256(convert_to(
+        '["clockgrove-canonical-v1",["record",[["kind",["string","discovered"]],["objectId",["string",'
+        ||to_jsonb(entity->>'id')::text||']],["personaId",["string",'||to_jsonb(p.persona_id)::text||']]]]]',
+        'UTF8')),'hex')
+      AND e.payload=jsonb_build_object('kind','discovered','personaId',p.persona_id,'objectId',entity->>'id')
+      AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
+        e.attribution->>'worldMembershipId',p.persona_id)
+    )))
+  ) AS ids
+ ), hits AS (
+  SELECT i.*,policy.rule_id
+  FROM session s CROSS JOIN entities
+  CROSS JOIN clockgrove.actor_memory_matches_private(t,sid,NULL) m
+  JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=m.event_id
+  JOIN clockgrove.cognitive_events c ON c.tenant_id=t AND c.event_id=i.event_id
+  LEFT JOIN LATERAL (
+   SELECT clockgrove.episode_event_refs(t,i.world_id,i.timeline_id,c.payload) AS ids
+   WHERE i.source_kind='episode'
+  ) event_refs ON true
+  LEFT JOIN LATERAL (
+   SELECT rule->>'id' AS rule_id FROM jsonb_array_elements(rules) WITH ORDINALITY AS r(rule,n)
+   WHERE (NOT rule ? 'kinds' OR rule->'kinds' ? i.source_kind)
+    AND (NOT rule ? 'about' OR rule->'about' ?| event_refs.ids
+         OR rule->'about' ?| regexp_split_to_array(i.content,'\s+'))
+   ORDER BY n LIMIT 1
+  ) policy ON true
+  WHERE i.world_id=s.world_id AND CASE i.source_kind
+    WHEN 'episode' THEN c.payload->'participants' ?| entities.ids
+      OR c.payload #>> '{place,spaceId}'=ANY(entities.ids)
+    WHEN 'belief' THEN c.payload #>> '{proposition,subject}'=ANY(entities.ids)
+      OR c.payload #>> '{proposition,object}'=ANY(entities.ids)
+    ELSE false END
+  ORDER BY policy.rule_id IS NOT NULL,i.actor_sequence DESC,i.event_id LIMIT 20
+ )
+ SELECT coalesce(jsonb_agg(jsonb_build_object(
+   'source_kind',source_kind,'source_id',source_id,'revision',revision,'scope','actor',
+   'byte_length',byte_length,'source_hash',source_hash,'chunk_ordinal',NULL,
+   'disclosure_text',content,'withheld_by',rule_id,'rank',0,'relationship',0)
+   ORDER BY rule_id IS NOT NULL,actor_sequence DESC,event_id),'[]'::jsonb)
+ FROM hits
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_exact_candidates(text,text,text[],jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_exact_candidates(text,text,text[],jsonb) TO clockgrove_runtime;

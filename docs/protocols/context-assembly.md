@@ -157,25 +157,23 @@ documents, excluding other sessions’ summaries (RLS). Document text never ente
 
 ## Context assembly
 
-Before opening a run, each attempt assembles participant-authorized context.
+Each attempt assembles authorized context before opening its run.
 
 1. **Candidates.**
-   - `actor_context_candidates(tenant, session)` returns actor-wide documents and this session's
-     summary. Other summaries leave no trace.
-   - Input and newest session messages through input revision, within the world's history window.
-   - Up to 20 current beliefs, direct episodes and attributed `social.told` episodes from the
-     [session actor's timeline and ancestry](cognitive-events.md#the-search-projection).
-   - Search shares step 4's savepoint and statement bound
-     (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s). Failure or cancellation (`57014`) excludes
-     memories, recording one `retrieval_unavailable` entry (`source: "retrieval"`,
-     `sourceId: "actor_memory"`, `version: 0`). The turn continues.
-2. **Authorization before reads.** Visible archived documents record `document_archived` without text reads.
-3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
-   budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
-   prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
-4. **Read.** Only admitted text: documents in one query under RLS, memories in one keyed read
-   in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
-   not match its candidate hash and length fails the assembly.
+   - `actor_context_candidates(tenant, session)` returns actor-wide documents and only this session's summary.
+   - Input and history through input revision within the world's window.
+   - Up to 20 current beliefs, direct and attributed `social.told` episodes from the
+     [actor's timeline and ancestry](cognitive-events.md#the-search-projection).
+   - Search shares step 4's savepoint and 10 s bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`).
+     Failure or cancellation (`57014`) replaces memories with one `retrieval_unavailable`
+     entry (`retrieval`, `actor_memory`, version 0). The turn continues.
+2. **Authorization.** Visible archived documents record `document_archived` without text reads.
+3. **Disclosure.** Withhold before [budgeting](#the-budget), recording `disclosure_withheld`
+   and `policyRule` ID without prompting. Over-budget exclusions record `token_budget`.
+4. **Prompt reads.** Read admitted documents together under RLS, memories by key in one
+   savepoint query and messages from encrypted session artifacts. Document hash or
+   length mismatches fail assembly.
+
 5. **Prompt sections.**
    - `protected`: `protected` documents;
    - `governed`: goals and skills;
@@ -221,11 +219,9 @@ Order:
 3. Ranked memories in scope order (`memoryDecisions`, 20 per scope), reserving room for history.
 4. History, newest first, against the full budget. Record exclusions from the first nonfitting message onward.
 
-Reserves (`CONTEXT_HISTORY_SHARE`): when the session has history, actor-writable documents leave a
-quarter of the budget to it. Every actor-writable document except the session's own summary also
-leaves the summary's size free, while the summary still fits. Protected and governed documents are
-decided against the whole budget. The history reserve is fixed, because message sizes are known only
-after decryption.
+Protected and governed documents use the full budget. Actor-writable documents
+reserve a quarter (`CONTEXT_HISTORY_SHARE`) for existing history, sized only
+after decryption, plus the session summary's size while it fits and remains pending.
 
 Research reserves one route's exact-request worst case (`reserve_turn_model_route`). Failover
 reserves its worst case against the remaining turn cap through `admitFallback`; insufficient room
@@ -234,15 +230,13 @@ cost; unknown costs retain their reservation.
 
 ### The manifest
 
-One immutable `context_manifests` row per run, written in the run's opening transaction with its
-`context_retrieval` step. Metadata:
+Run opening atomically records `context_retrieval` and one immutable `context_manifests` row.
 
-- `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
+- `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 384,
-  `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input, 20 candidates each for actor, space and world, two empty-scope markers, and one vector-availability marker.
-  `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
+- Candidate-ordered `entries`. SQL caps `CONTEXT_MANIFEST_MAX_ENTRIES` at 384
+  (256 documents, 64 messages, input, 20 candidates per actor/space/world scope,
+  two empty-scope markers and one retrieval marker). See `context-manifest-bound.postgres.test.ts`.
 
 Entry fields:
 
@@ -263,7 +257,19 @@ Integers −1, 0 and 1 preserve canonical hashes (#550 decision, 2026-12-07).
 Cosine distance ranks disclosed memories and published chunks before each 20-row cap.
 Lexical score breaks ties, then available lexical relationship rank, then identity.
 Spare slots record exclusions. Offline word counts preserve lexical order.
-Missing embeddings preserve lexical ranking. Route failure adds `vector_unavailable` and continues lexically.
+Talk skips models for disclosed memories matching perceived entity IDs or exact labels.
+References omitted from perception can trigger withholding but cannot select memories.
+Names with `discoverBy` require this participant's authorized discovery, even in groups.
+Other grouped names never match. Misses check usage budgets before embedding.
+Missing projections retain lexical order.
+On overflow, `memory.selection` picks one individually fitting disclosed memory
+(256 UTF-16 units per option, 32 KiB request cap). Each model gets one third of
+the search deadline. Settlement records the call ID on the fiber and saves the choice
+privately until claim or termination. Recovery rechecks identity, revision, scope,
+disclosure and fit without calling models. The `memory_selection` marker labels the call ID, recording
+`selection_recorded` and `not_selected` exclusions for replay without models.
+Absent routes, exhausted budgets, invalid choices and failures restore lexical
+ranking with `vector_unavailable`.
 
 Lexical `score` is `ts_rank` in millionths. Relationship sums familiarity and affection toward a
 belief’s subject or closest other episode participant in basis points, zero when unavailable or hidden.

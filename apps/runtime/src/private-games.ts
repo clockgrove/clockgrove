@@ -538,6 +538,33 @@ export function openPrivateGames(options: {
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    // Only the MCP adapter sends this path over the private games binding. It is
+    // outside /v1/private-games so neither public router forwards it.
+    const observation = /^\/internal\/private-game-events\/([a-f0-9-]{36})$/u.exec(path);
+    if (observation && request.method === "GET") {
+      const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+      if (!player || player.callerKind === "service") return denied();
+      const owner = await viewerId(player);
+      const after = searchParams.has("after") ? Number(searchParams.get("after")) : null;
+      const saved = store.observe(observation[1]!, owner, after);
+      if (!saved) return denied();
+      const { status, journal } = saved;
+      const position = journal.length;
+      if (searchParams.has("place")) {
+        const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
+        const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
+        const { place, exits } = game.scene();
+        return json({ status, position, place, exits, light: game.read().light });
+      }
+      if (after === null || !searchParams.has("perceptions")) return json({ status, position });
+      const perceptions = journal.flatMap((entry, index) =>
+        entry.kind === "perception" && index + 1 > after
+          ? [{ position: index + 1, perception: entry.perception }]
+          : [],
+      );
+      return json({ status, position, perceptions });
+    }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
     if (request.method === "GET" && path === "/internal/guest-narrator")
       return json({ narrator: narrator ?? null });

@@ -224,7 +224,7 @@ export async function boundedWorldMcpBody(
 export async function handleWorldMcpRequest(
   application: WorldMcpApplication,
   request: Request,
-  principalId?: PrincipalId,
+  subscriber?: { principalId: PrincipalId; clientOrigins: ReadonlySet<string> | undefined },
 ): Promise<Response> {
   const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
   const authentication = await readWorldMcpTool(
@@ -242,7 +242,9 @@ export async function handleWorldMcpRequest(
   }
   const manage = application.manageWebhook;
   const webhook =
-    manage && principalId ? (request: Request) => manage(request, principalId) : undefined;
+    manage && subscriber
+      ? (request: Request) => manage(request, subscriber.principalId)
+      : undefined;
   return answerStatelessMcp(
     request,
     body,
@@ -337,17 +339,19 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: () =>
+      events: (visitorEvent) =>
         worldMcpEvents(
           application,
           credential,
-          webhook && principalId
+          webhook && subscriber
             ? {
-                principal: principalId,
-                // Discovery only. Subscription exchanges are forwarded to the credential's object.
+                principal: subscriber.principalId,
+                // Discovery only. Owner subscriptions go to the credential's object.
                 send: async () => ({ error: "connection_refused" }),
               }
             : undefined,
+          subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
+          visitorEvent,
         ),
       ...(webhook && { webhook }),
       poll: true,
@@ -372,7 +376,7 @@ export async function answerStatelessMcp(
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
-    readonly events?: () => EventsExtension;
+    readonly events?: (visitorEvent: boolean) => EventsExtension;
   },
 ): Promise<Response> {
   try {
@@ -380,13 +384,28 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
-    const subscription =
+    const eventName = (input as { params?: { name?: unknown } }).params?.name;
+    const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
+    const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
+    if (
+      !visitorEvent &&
+      typeof info.webhook === "function" &&
       "method" in input &&
-      (input.method === EVENTS_SUBSCRIBE_METHOD || input.method === EVENTS_UNSUBSCRIBE_METHOD);
-    if (subscription && typeof info.webhook === "function")
+      (input.method === EVENTS_SUBSCRIBE_METHOD || input.method === EVENTS_UNSUBSCRIBE_METHOD)
+    )
       return info.webhook(
         new Request(request.url, { method: "POST", headers: request.headers, body }),
       );
+    const eventMethods = info.events
+      ? [
+          EVENTS_LIST_METHOD,
+          EVENTS_STREAM_METHOD,
+          ...(info.poll || guestVisitor ? [EVENTS_POLL_METHOD] : []),
+          ...(visitorEvent || info.webhook === true
+            ? [EVENTS_SUBSCRIBE_METHOD, EVENTS_UNSUBSCRIBE_METHOD]
+            : []),
+        ]
+      : [];
     if (
       !("method" in input) ||
       ![
@@ -396,19 +415,14 @@ export async function answerStatelessMcp(
         "tools/list",
         "tools/call",
         "ping",
-        ...(info.events ? [EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD] : []),
-        ...(info.events && info.poll ? [EVENTS_POLL_METHOD] : []),
-        ...(info.webhook === true ? [EVENTS_SUBSCRIBE_METHOD, EVENTS_UNSUBSCRIBE_METHOD] : []),
+        ...eventMethods,
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
+    const ownerStream = (stream || input.method === EVENTS_POLL_METHOD) && !visitorEvent;
     const events =
-      subscription ||
-      stream ||
-      input.method === EVENTS_POLL_METHOD ||
-      input.method === EVENTS_LIST_METHOD ||
-      input.method === "server/discover"
+      eventMethods.some((method) => input.method === method) || input.method === "server/discover"
         ? info.events
         : undefined;
     let applicationErrorText: string | undefined;
@@ -418,7 +432,9 @@ export async function answerStatelessMcp(
           { name: info.name, version: "1.0.0" },
           {
             instructions: info.instructions,
-            ...(events && { extensions: [events()] }),
+            ...(events && {
+              extensions: [events(ownerStream)],
+            }),
           },
         );
         build(server, (text) => {

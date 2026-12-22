@@ -222,39 +222,70 @@ their runs and recorded games with unknown costs.
 `clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
 runs N players (positive integer) at the same time against one disposable world; `--goals`
 selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
-`{"goal": text, "reach": {"place": space id} | {"won": true}}`, every `reach` required and every
-place a space of the pack's visitor policy; player k gets goal
+`{"goal": text, "reach"?: {"place": space id} | {"won": true}, "talk"?: true, "stay"?: N, "odd"?: N}`
+(N a positive integer), each with at least one of `reach`, `talk`, `stay` and `odd` and no other
+key, every place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
 ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
-(the pack must set `sharedGuests: true`). Player 1 is also told to try odd actions the
-world does not model. `--steps` (default 40) is Claude Code's `--max-turns`; `--time-limit`
-(default 600) bounds each session in seconds. Usage errors and an invalid goals file exit 2.
-A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
-reads each world answer and ends the session with `{"continue": false}` at the call that
-reaches the goal, so a player changes nothing in the world after it; the session's result
-event still carries its tokens and cost.
+(the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
+repository does, and the World playtest workflow's defaults play it shared). Player 1 is also
+told to try odd actions the world does not model, with an `odd` part of its goal's `odd` or
+else 3; a player whose goal names `odd` is told too. `--steps` (default 40) is Claude Code's
+`--max-turns`; `--time-limit` (default 600) bounds each session in seconds. Usage errors and an
+invalid goals file exit 2.
 
-Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id or
-its private handle `visitor-place-<index in the policy's spaces>`, a `look` with the place's
-name, as a private move's answer gives it, or a `won` outcome), `stopped` (ended without
+Each part is checked from the player's own calls and the world's answers, with no model:
+
+- `place`: an answer showed a `place` with the goal's id or its private handle
+  `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
+  private move's answer gives it; `won`: a `won` outcome.
+- `talk`: met at the first call by which the player has both spoken (a committed `shared_say`
+  or `shared_whisper`, or a private `act` of kind `say` or `talk` not refused) and heard someone
+  else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
+  `guestId`, not named `you`), another player or a character alike.
+- `stay` N: N waits (`shared_wait` answered `waited`, a private `act` of kind `wait` not
+  refused); with a place, only waits at or after arrival whose answer shows the place count.
+- `odd` N: N attempts (`shared_attempt`, a private `act` of kind `attempt`) that were not tool
+  errors.
+
+A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
+keeps the session's calls in `goal-calls.jsonl` beside its script in the session's temporary
+home and ends the session with `{"continue": false}` at the call after which every part is met,
+so a player changes nothing in the world after it; otherwise the step or time limit ends it.
+The session's result event still carries its tokens and cost.
+
+Each player ends in one `outcome`: `reached` (every part met), `stopped` (ended without
 reaching), `step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the
-`failure` reasons of agent playtests. `reached` is true or false.
+`failure` reasons of agent playtests. `reached` is true only when every part is met; an arrival
+alone does not reach a goal that names more, so such a player ends `stopped`, `step-limit` or
+`timed-out`.
 
 The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>.jsonl`, every
 stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
 only the top-level JSON files of its directory, so it skips these. The report records `setId`,
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
-`violations` and per player `player`, `runId`, `goal`, `reach`, `odd`, `personaId` (from
+`violations` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
+`parts`, `oddActions`, `odd`, `personaId` (from
 `shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
 whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
 said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
-speech kind.
+speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
+`{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
+`actions` and `tried`. `oddActions` is `[{call, text, status, code, reply}]`: in shared play the
+outcome's status and code and its reason or text, a `pending` one replaced by the answer of the
+`shared_retry` that passes its retry; in private play `refused` with the refusal's code and
+reason, else `accepted` with the answer's observation or text. A call whose result never came
+(the session ended first) meets no part and is no odd action. A `shared_retry` stands for the
+pending action whose retry it passes: its committed answer is that speech or wait, and it is not
+another odd action.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
-T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
+T tokens, S s, $cost`, then `  goal: <part> (call N|not met), …` with parts written
+`place <id>`, `win`, `talk`, `stay <stayed>/<turns> turns` or `odd actions <tried>/<actions>`,
+then `  saw Player J in C calls, P perceptions` for each player it saw.
 Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
 failed player, no violation and no interruption; otherwise 1.
 
@@ -273,6 +304,57 @@ whole token (a dot that ends a sentence ends the id; `beacon.master.kind` does n
 `beacon.master`) or its name as whole words, case-insensitively; a name shared by several entries
 counts when any is perceivable. Each unperceivable named entry is reported once per call as
 `{player, runId, call, tool, id, name, field}` with the first field naming it.
+
+#### Playtest goldens
+
+A won playtest can be kept as a regression check. These playtest goldens are distinct
+from pack scenario goldens in `<pack>/goldens/`, which `clockgrove pack check` runs
+unchanged.
+
+`clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
+writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
+`.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
+saved, and only when its last `playing` or `won` answer, the one the recorder reads `won` from,
+won; an existing golden is never overwritten. The command exits 0 when saved, 1 when the
+record is unreadable, not won, the golden exists or a wording is missing or misplaced, and 2 for a
+usage error.
+
+A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
+with one step per played `act` call of the game whose answer set the win; the record's other
+games are left out.
+`outcome` is the refusal code, or `playing` or `won`.
+`place` is the answer's look name, `carried` the sorted inventory names and `score` the
+score; each is null or empty when the answer lacks it. `ruled: true` marks a step the engine
+answered with an AI ruling (`ruling` in the answer). Ids found in play are generated, so the
+operands `objectId`, `containerId`, `toolId`, `targetId`, `characterId` and `target` are saved as
+`{"self": true}` for the player, or as `{name, description?, carried?, person?}` from the answers
+before the step, and resolved against a fresh `look` on replay to the entity with that name,
+description, carrying and kind. A later entry for an id updates only what it states, so a
+name-only entry keeps the last description; `carried` follows the latest answer that lists the
+inventory, and an id seen among people stays a person. A reference that matches more than one
+entity on replay fails that step rather than picking one. The agent's own words, an `attempt` or `say` text and a `talk`
+topic, are never saved: no token, `gameId`, model, agent text or costs are kept.
+`--wording STEP=TEXT`, repeatable, gives the author's own wording for such a step, and a ruled
+step needs one, since the referee rules on the wording. A step without wording replays with
+fixed wording (`Try it.` for an attempt, `Hello.` for a say, no topic for a talk).
+
+`clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
+so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
+calls `look` and stops the golden at the first outcome or state difference. Each golden prints
+`<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
+
+A golden with a ruled step is live. Without `--live` it is listed as
+`Skipped live golden <name> (replay with --live --repeats N)` and not played.
+`--live --repeats N` plays the others first, still in a world with the referee off, then each
+live golden N times in a second world. Only that world gets the author's
+`VERCEL_AI_GATEWAY_API_KEY` with the required `--spend-cap DOLLARS`, or uses
+`--referee-script FILE`, whose entries may be lists answered in order. A live golden passes
+only when every repeat matches. Its report reads `<name>: passed, M of N repeats matched`
+(or `failed`), then `step I (<kind>): M of N matched` per ruled step and the first failing
+repeat. Live replays use the author's key and are not run in CI.
+
+Replay exits 0 when every played golden passes or all are skipped, 1 when a golden fails,
+none exist, one cannot be read (named on stderr), the world does not start or the replay is interrupted, and 2 for a usage error.
 
 ## Generated worlds
 
