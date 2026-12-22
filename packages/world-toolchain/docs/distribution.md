@@ -147,11 +147,15 @@ with `?` for an unavailable score and `act` calls including refusals, for exampl
 `Run 1: agent failed (not installed): <detail>, score ?/?, 0 action calls`.
 No wins means a nonzero exit.
 
-A failed run records `failure: {reason, exitCode, detail}`; otherwise `failure` is null.
+A failed run records `failure: {reason, exitCode, signal, spawnError, detail}`; otherwise
+`failure` is null. `signal` is the signal that ended Claude Code and `spawnError` the error code
+(such as `EACCES`) when it could not be started; each is null otherwise.
 `reason` is one of:
 
-- `not-installed`: no `claude` on PATH, exit 127, or error output says not installed or not found.
-- `exited`: another non-zero exit code or signal; `exitCode` holds the code.
+- `not-installed`: no `claude` on PATH, exit 127, or error output says not installed or command
+  not found.
+- `exited`: another non-zero exit code or signal, a start failure (printed "could not start:
+  <code>"), or an error result event even with exit code 0; `exitCode` holds the code.
 - `refused`: the result event or error output reports a usage, rate or credit limit, or a
   login, API key or authentication problem.
 - `world-not-started`: the disposable world did not become ready.
@@ -159,7 +163,7 @@ A failed run records `failure: {reason, exitCode, detail}`; otherwise `failure` 
 
 `detail`, also printed, is the result event's error, then standard error, with whitespace
 collapsed, Claude and world credentials, issued player tokens and home paths (as `~`) removed,
-cut to 300 characters.
+cut to 300 characters. Recorded calls drop the same credentials, tokens and home paths.
 
 Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
 records the app, reported model, pack ID and version, toolchain version, calls and answers

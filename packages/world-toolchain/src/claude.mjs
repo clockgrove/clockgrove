@@ -85,10 +85,12 @@ export async function playClaude({ url, signal, secrets }) {
     const calls = new Map();
     let model = null;
     let agent = null;
+    let resultError = false;
     for await (const line of createInterface({ input: child.stdout })) {
       const event = parse(line);
       if (event?.type === "result") {
         agent = agentTotal(event);
+        resultError = event.is_error === true;
         if (event.is_error === true || event.subtype !== "success")
           reported.push(...errorTexts(event));
       }
@@ -131,13 +133,17 @@ export async function playClaude({ url, signal, secrets }) {
     }
     const paths = [home, homedir()].filter(Boolean).sort((a, b) => b.length - a.length);
     /** @param {string} text */
-    const clean = (text) => {
-      for (const token of credentials) if (token) text = text.replaceAll(token, "[redacted]");
+    const scrub = (text) => {
       text = text
         .replace(/sk-ant-[\w-]+/g, "[redacted]")
         .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]");
       for (const path of paths) text = text.replaceAll(path, "~");
-      return text.replace(/\s+/g, " ").trim();
+      return text;
+    };
+    /** @param {string} text */
+    const clean = (text) => {
+      for (const token of credentials) if (token) text = text.replaceAll(token, "[redacted]");
+      return scrub(text).replace(/\s+/g, " ").trim();
     };
     const reportedText = clean(reported.join(" "));
     const stderrText = clean(Buffer.concat(stderr).toString("utf8"));
@@ -145,9 +151,9 @@ export async function playClaude({ url, signal, secrets }) {
     return {
       agent,
       ...ending,
-      diagnostics: { reported: reportedText, stderr: stderrText },
+      diagnostics: { reported: reportedText, stderr: stderrText, resultError },
       detail: combined.length > detailLength ? `${combined.slice(0, detailLength)}…` : combined,
-      ...redact({ model, gameIds: [...gameIds], calls: [...calls.values()] }, credentials),
+      ...redact({ model, gameIds: [...gameIds], calls: [...calls.values()] }, credentials, scrub),
       harnessCompleted: ending.exitCode === 0,
       actions,
       won: last?.outcome === "won",
@@ -213,8 +219,9 @@ function readAnswer(content) {
  * Only issued credentials can identify echoes. Rejected inputs can contain arbitrary tokens.
  * @param {unknown} record
  * @param {Set<string|undefined>} tokens
+ * @param {(text: string) => string} scrub removes key-shaped secrets and home paths
  */
-function redact(record, tokens) {
+function redact(record, tokens, scrub) {
   const json = JSON.stringify(record, (key, value) => {
     if (/token$/i.test(key) && typeof value === "string") {
       return "[redacted]";
@@ -226,7 +233,7 @@ function redact(record, tokens) {
     for (const token of tokens) {
       if (token) text = text.replaceAll(token, "[redacted]");
     }
-    return JSON.stringify(text);
+    return JSON.stringify(scrub(text));
   });
   return JSON.parse(cleaned);
 }

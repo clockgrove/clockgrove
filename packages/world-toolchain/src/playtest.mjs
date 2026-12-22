@@ -39,24 +39,30 @@ class WorldStartError extends Error {}
 
 /**
  * @param {{won:boolean, exitCode:number|null, exitSignal:string|null, spawnError:string|null,
- *   diagnostics:{reported:string, stderr:string}, detail:string}} agent
+ *   diagnostics:{reported:string, stderr:string, resultError:boolean}, detail:string}} agent
  * @param {{interrupted:boolean, timedOut:boolean}} ending
  */
 function classify(agent, { interrupted, timedOut }) {
   if (agent.won) return { outcome: "won", failure: null };
   const failed = (/** @type {string} */ reason) => ({
     outcome: "failed",
-    failure: { reason, exitCode: agent.exitCode, detail: agent.detail },
+    failure: {
+      reason,
+      exitCode: agent.exitCode,
+      signal: agent.exitSignal,
+      spawnError: agent.spawnError,
+      detail: agent.detail,
+    },
   });
   if (interrupted) return failed("interrupted");
   if (timedOut) return { outcome: "timed-out", failure: null };
-  const { reported, stderr } = agent.diagnostics;
+  const { reported, stderr, resultError } = agent.diagnostics;
   const text = `${reported} ${stderr}`;
   const abnormal = agent.exitCode !== 0 || agent.exitSignal !== null;
   if (
     agent.spawnError === "ENOENT" ||
     agent.exitCode === 127 ||
-    (abnormal && /not installed|not found/i.test(text))
+    (abnormal && /not installed|command not found/i.test(text))
   ) {
     return failed("not-installed");
   }
@@ -68,12 +74,13 @@ function classify(agent, { interrupted, timedOut }) {
   ) {
     return failed("refused");
   }
-  if (abnormal || agent.spawnError) return failed("exited");
+  // An error result means the session stopped early, even when the process exits zero.
+  if (abnormal || agent.spawnError || resultError) return failed("exited");
   return { outcome: "played", failure: null };
 }
 
-/** @param {{outcome:string, failure:{reason:string, exitCode:number|null, detail:string}|null}} result @param {string|null} [exitSignal] */
-function describe({ outcome, failure }, exitSignal) {
+/** @param {{outcome:string, failure:{reason:string, exitCode:number|null, signal?:string|null, spawnError?:string|null, detail:string}|null}} result */
+function describe({ outcome, failure }) {
   if (outcome === "won") return "won";
   if (outcome === "played") return "played without winning";
   if (outcome === "timed-out") return "ran out of time";
@@ -89,9 +96,11 @@ function describe({ outcome, failure }, exitSignal) {
             ? "interrupted"
             : failure?.exitCode != null
               ? `exited with code ${failure.exitCode}`
-              : exitSignal
-                ? `exited on ${exitSignal}`
-                : "exited";
+              : failure?.signal
+                ? `exited on ${failure.signal}`
+                : failure?.spawnError
+                  ? `could not start: ${failure.spawnError}`
+                  : "exited";
   return `agent failed (${words})${failure?.detail ? `: ${failure.detail}` : ""}`;
 }
 
@@ -182,7 +191,6 @@ async function attempt(pack, interrupt, limit) {
         games.push({ gameId, world: total });
       }
       return {
-        exitSignal,
         result: {
           ...result,
           gameId: games[0]?.gameId ?? null,
@@ -226,39 +234,36 @@ export async function playtest(args) {
     const setId = randomUUID();
     let wins = 0;
     for (let run = 1; run <= config.runs && !interrupt.signal.aborted; run++) {
-      const { result, exitSignal } = await attempt(
-        config.pack,
-        interrupt.signal,
-        config.limit,
-      ).catch((error) => {
-        const started = !(error instanceof WorldStartError);
-        if (started && !interrupt.signal.aborted) {
-          console.error("The playtest stopped unexpectedly after the world started.");
-        }
-        const reason = interrupt.signal.aborted
-          ? "interrupted"
-          : started
-            ? "exited"
-            : "world-not-started";
-        return {
-          exitSignal: null,
-          result: {
-            pack: { id, version },
-            model: null,
-            gameId: null,
-            games: [],
-            costs: { agent: null, world: null, judges: [] },
-            calls: [],
-            harnessCompleted: false,
-            won: false,
-            score: null,
-            maximumScore: null,
-            actions: 0,
-            outcome: "failed",
-            failure: { reason, exitCode: null, detail: "" },
-          },
-        };
-      });
+      const { result } = await attempt(config.pack, interrupt.signal, config.limit).catch(
+        (error) => {
+          const started = !(error instanceof WorldStartError);
+          if (started && !interrupt.signal.aborted) {
+            console.error("The playtest stopped unexpectedly after the world started.");
+          }
+          const reason = interrupt.signal.aborted
+            ? "interrupted"
+            : started
+              ? "exited"
+              : "world-not-started";
+          return {
+            result: {
+              pack: { id, version },
+              model: null,
+              gameId: null,
+              games: [],
+              costs: { agent: null, world: null, judges: [] },
+              calls: [],
+              harnessCompleted: false,
+              won: false,
+              score: null,
+              maximumScore: null,
+              actions: 0,
+              outcome: "failed",
+              failure: { reason, exitCode: null, signal: null, spawnError: null, detail: "" },
+            },
+          };
+        },
+      );
       const runId = randomUUID();
       const record = { setId, runId, app: config.app, toolchainVersion, ...result };
       await writeFile(join("playtests", `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, {
@@ -267,7 +272,7 @@ export async function playtest(args) {
       });
       if (result.won) wins++;
       process.stdout.write(
-        `Run ${run}: ${describe(result, exitSignal)}, score ${result.score ?? "?"}/${result.maximumScore ?? "?"}, ${result.actions} action calls\n`,
+        `Run ${run}: ${describe(result)}, score ${result.score ?? "?"}/${result.maximumScore ?? "?"}, ${result.actions} action calls\n`,
       );
     }
     return wins && !interrupt.signal.aborted ? 0 : 1;
