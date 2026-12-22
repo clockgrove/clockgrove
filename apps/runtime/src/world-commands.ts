@@ -140,6 +140,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
+import type { SpaceAdmissionGrant } from "./usage-admission.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
   allowedMediaOf,
@@ -2062,6 +2063,47 @@ export class PostgreSqlCommandOwner {
       places: policy?.spaces.map((space) => space.name) ?? [],
       open: policy?.sharedGuests === true,
       branch: kind === "branch",
+    };
+  }
+  /** Asks the space's mode and budgets, and finds its hook, before the personal-details judge's call. */
+  async personalDetailsAdmission(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+  ): Promise<SpaceAdmissionGrant> {
+    const row = await withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,'personal_details')",
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+      );
+      return result.rows[0] as {
+        decision: "admitted" | "refused";
+        cause: string | null;
+        hook_id: string | null;
+        hook_url: string | null;
+        principal_id: string;
+        persona_id: string;
+      };
+    });
+    return {
+      decision: row.decision,
+      cause: row.cause,
+      hook:
+        row.hook_id === null || row.hook_url === null
+          ? null
+          : { hookId: row.hook_id, url: row.hook_url },
+      admission: {
+        category: "model_call",
+        source: "personal_details",
+        resource: null,
+        worldId: scope.worldId,
+        timelineId: scope.timelineId,
+        spaceId: scope.spaceId,
+        principalId: row.principal_id,
+        personaId: row.persona_id,
+        actorId: null,
+        sessionId: null,
+        runId: null,
+      },
     };
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {

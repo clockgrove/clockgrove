@@ -747,6 +747,11 @@
     "claim": "A scene client follows a manual anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/personal-details-admission.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1.9,
+    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member"
+  },
   "test/personal-details.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,

@@ -6,8 +6,8 @@ import type {
 } from "@clockgrove/application";
 import {
   decodeUsageAdmissionAnswer,
+  type TurnUsageAdmissionSource,
   type UsageAdmissionRequestBody,
-  type UsageAdmissionSource,
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
 import { now } from "./clock.js";
@@ -31,6 +31,14 @@ export type AdmissionAnswer =
   | { readonly admitted: true; readonly reservePreviewRoute?: () => Promise<SpendAdmission> }
   | { readonly admitted: false; readonly cause: string };
 
+/** A space's admission outside any turn: its mode and budgets' answer and its hook (`admit_space_usage`). */
+export interface SpaceAdmissionGrant {
+  readonly decision: "admitted" | "refused";
+  readonly cause: string | null;
+  readonly hook: { readonly hookId: string; readonly url: string } | null;
+  readonly admission: UsageAdmissionRequestBody["admission"];
+}
+
 const UNAVAILABLE: AdmissionAnswer = { admitted: false, cause: "usage_admission_unavailable" };
 
 /**
@@ -45,7 +53,7 @@ export async function admitSpend(
   fiber: TurnFiber,
   category: "model_call" | "tool_call",
   resource?: string,
-  source: UsageAdmissionSource = "run_step",
+  source: TurnUsageAdmissionSource = "run_step",
   previewProviderWithheld = false,
 ): Promise<AdmissionAnswer> {
   const requestGrant = () =>
@@ -72,7 +80,25 @@ export async function admitSpend(
       },
     };
   }
-  if (grant.hook === null) return { admitted: true };
+  return askGrantedHook(grant, send, deploymentSecret);
+}
+
+/** Asks a space's admission for a call outside any turn, such as the personal-details judge's. */
+export async function admitSpaceSpend(
+  grant: SpaceAdmissionGrant,
+  send: typeof fetch,
+  deploymentSecret: UsageSigningSecret | undefined,
+): Promise<SpendAdmission> {
+  if (grant.decision === "refused") return { admitted: false, cause: String(grant.cause) };
+  return askGrantedHook(grant, send, deploymentSecret);
+}
+
+function askGrantedHook(
+  grant: Pick<SpaceAdmissionGrant, "hook" | "admission">,
+  send: typeof fetch,
+  deploymentSecret: UsageSigningSecret | undefined,
+): Promise<AdmissionAnswer> {
+  if (grant.hook === null) return Promise.resolve({ admitted: true });
   return askAdmissionHook(
     send,
     configuredSigningSecret(deploymentSecret),
