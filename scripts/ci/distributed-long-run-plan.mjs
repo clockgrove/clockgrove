@@ -26,6 +26,7 @@ const packs = [
   "mirror-room",
   "playground",
   "routine-household",
+  "tallowmere",
 ];
 const others = packs.filter((name) => name !== "fixture/reference");
 export const parents = {
@@ -37,7 +38,7 @@ export const parents = {
   "other-native": [
     ...others.flatMap((pack) => [
       [native, `runs every ${pack} scenario natively`],
-      ...(pack === "routine-household"
+      ...(pack === "routine-household" || pack === "tallowmere"
         ? []
         : [[native, `runs the ${pack} rule scenarios natively`]]),
       [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],

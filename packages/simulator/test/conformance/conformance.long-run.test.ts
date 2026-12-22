@@ -31,6 +31,7 @@ const WORKERS_SESSIONS = 3;
 const WORKERD_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   reference: ["birth-and-parentage", "food-decay-and-conservation", "walk-out-of-den"],
   playground: ["weathered-rock"],
+  tallowmere: ["tallowmere-hub"],
   "mirror-room": ["mirror-room-surviving-testimony", "mirror-room-traces"],
 };
 
