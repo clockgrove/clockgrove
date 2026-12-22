@@ -185,6 +185,18 @@ const manifestShape = z.strictObject({
           `modelGateway ${String(input).slice(0, 64)} is no model gateway: choose ${modelGatewayNames.join(" or ")}`,
       })
       .optional(),
+    // "opt-out" lets the confirmable personal-detail kinds through (PERSONAL_DETAILS); absent is "on".
+    personalDetails: z.enum(["on", "opt-out"]).optional(),
+    // The judge for the personal-details check, published as MODERATION_SHADOW_CONFIG.
+    moderationJudge: z
+      .strictObject({
+        policyVersion: safe.pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/)).optional(),
+        modelAlias: safe,
+        model: safe,
+        confidenceThreshold: z.number().int().min(0).max(10000).optional(),
+        maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      })
+      .optional(),
   });
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {
@@ -196,6 +208,18 @@ const schemaFor = (world: string | undefined) =>
       context.addIssue({
         code: "custom",
         message: `${manifest.environment} is no world environment name (${worldEnvironmentName})`,
+      });
+    // A gateway key without a judge is models off too (apps/runtime/src/cloudflare-entry.ts).
+    if (
+      world !== undefined &&
+      (manifest.modelGateway === undefined || manifest.moderationJudge === undefined) &&
+      manifest.personalDetails !== "opt-out"
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["personalDetails"],
+        message:
+          'models are off for the personal-details check (no modelGateway or no moderationJudge): state "personalDetails": "opt-out"; without a judge, passwords and government ids are caught only by the exact checks',
       });
     if (reserved.includes(manifest.environment) !== (world === undefined))
       context.addIssue({

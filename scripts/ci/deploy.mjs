@@ -302,8 +302,9 @@ export function telemetrySecrets(endpoint, headers) {
 
 /**
  * The plain variables published with the Worker: the Wrangler file's own, with the runtime origin
- * and authentication settings taken from the environment configuration.
- * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown } }} config
+ * and authentication settings taken from the environment configuration. `PERSONAL_DETAILS` is always
+ * written, so a Wrangler file keeping earlier vars cannot keep an old opt-out.
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown> }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
  * @returns {Record<string, string>}
  */
@@ -315,6 +316,10 @@ export function workerVariables(config, vars) {
     TRUSTED_ISSUERS: JSON.stringify(config.authentication.trustedIssuers),
     CLIENT_ORIGINS: JSON.stringify(config.authentication.clientOrigins),
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
+    PERSONAL_DETAILS: config.personalDetails ?? "on",
+    ...(config.moderationJudge
+      ? { MODERATION_SHADOW_CONFIG: JSON.stringify(config.moderationJudge) }
+      : {}),
   };
 }
 
