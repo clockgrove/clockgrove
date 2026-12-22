@@ -159,14 +159,12 @@ Otherwise "This world does not let guests join its shared space."
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
 `shared_go`–`shared_wait` return `{outcome,look,perceived,speech,items}`. Outcomes include
-`committed` (journaled text), `refused` (code, reason) and `pending` (signed retry after three 5xxs).
+`committed` (journaled text), `refused` (code/reason) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
-and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused commands consume neither.
-`items` preserves engine order (`{category,text|speech,eventIds}`; a visitor's join or movement
-item adds `personId`,`placeId`). Descriptions name people and places as `people` and `place` do,
-never by id. Rejoining hosts cite eventIds,
-prioritizing player interests. No engine ranking or model calls.
+and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neither.
+`items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
+`personId`,`placeId`; text names). Rejoining hosts cite eventIds, prioritizing player interests; no engine ranking/model calls.
 
 [Guest tokens](private-games.md#hosted) identify distinct journal/Why principals
 (`guest:<sha256>`) and personas (`persona-guest-…`) via `clockgrove_guest_admission` only,
