@@ -15,6 +15,13 @@ function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
 
+function admissionFailure(error: unknown): Response {
+  if (error instanceof AuthenticationRefusedError) return refusal(401, "authentication_refused");
+  if (error instanceof WorldMcpAdmissionRefusedError)
+    return refusal(error.code === "mcp_rate_limited" ? 429 : 503, error.code);
+  return refusal(503, "mcp_admission_unavailable");
+}
+
 /** Internal only: public routing first verifies the bearer token with the trusted issuers. */
 export async function handleAdmittedWorldMcpRequest(
   application: WorldMcpApplication,
@@ -42,8 +49,32 @@ export async function handleAdmittedWorldMcpRequest(
     );
     if (invalidBody) return refusal(413, "invalid_request_body");
     if (request.method !== "POST") return refusal(405, "method_refused");
+    const { games } = application;
+    const admitted: WorldMcpApplication = games
+      ? {
+          ...application,
+          fetch: application.fetch.bind(application),
+          ...(application.submitCommand && {
+            submitCommand: application.submitCommand.bind(application),
+          }),
+          games: {
+            async fetch(input) {
+              // One open stream can make many owner list reads after the initial exchange.
+              if (input.method === "GET" && new URL(input.url).pathname === "/v1/private-games") {
+                try {
+                  if ((await admission.begin(credential)) !== principalId)
+                    return refusal(403, "authorization_refused");
+                } catch (error) {
+                  return admissionFailure(error);
+                }
+              }
+              return games.fetch(input);
+            },
+          },
+        }
+      : application;
     return await handleWorldMcpRequest(
-      application,
+      admitted,
       new Request(request.url, {
         method: "POST",
         headers: request.headers,
@@ -53,9 +84,6 @@ export async function handleAdmittedWorldMcpRequest(
       isGuestPrincipal(principalId) ? undefined : { principalId, clientOrigins },
     );
   } catch (error) {
-    if (error instanceof AuthenticationRefusedError) return refusal(401, "authentication_refused");
-    if (error instanceof WorldMcpAdmissionRefusedError)
-      return refusal(error.code === "mcp_rate_limited" ? 429 : 503, error.code);
-    return refusal(503, "mcp_admission_unavailable");
+    return admissionFailure(error);
   }
 }

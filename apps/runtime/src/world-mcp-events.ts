@@ -7,6 +7,7 @@ import { registerVisitorEvents } from "./visitor-events.js";
 import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
+import { registerGameEvents } from "./world-mcp-game-events.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
 
@@ -106,5 +107,6 @@ export function worldMcpEvents(
   });
   registerModelEvents(extension, application, credential);
   registerRuntimeEvents(extension, application, credential);
+  if (application.games) registerGameEvents(extension, application.games, credential);
   return extension;
 }

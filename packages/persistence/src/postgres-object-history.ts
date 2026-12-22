@@ -27,6 +27,8 @@ const MATERIAL_SCAN_SEQUENCES = 10_000n;
 // bounded number of round trips: 100, 200, 400, 800, 1,600 then 2,000-row pages, at most 9 queries
 // for the 10,000-sequence window.
 const MATERIAL_PAGE_CAP = 2_000;
+/** PostgreSQL's largest bigint, the last simulation time a window can name. */
+const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
 /** A verified, caller-authorized fork cut for one partition and this request only. */
 export interface PartitionHistoryCut {
@@ -221,9 +223,7 @@ export class PostgreSqlObjectHistoryReader {
               ],
             );
             for (const row of rows.rows) {
-              const bytes = (row as { event_bytes?: unknown }).event_bytes;
-              if (!(bytes instanceof Uint8Array))
-                throw new TypeError("PostgreSQL returned malformed event bytes");
+              const bytes = this.bytesOf(row);
               const sequence = this.sequenceOf(bytes);
               if (sequence >= cursor || sequence < segment.from)
                 throw new TypeError("history source returned an invalid sequence");
@@ -240,9 +240,102 @@ export class PostgreSqlObjectHistoryReader {
     return events;
   }
 
-  private sequenceOf(bytes: Uint8Array): bigint {
+  /**
+   * The newest visible public events of the given types whose simulation time is in
+   * [fromTime, toTime), at or below `throughSequence`, newest first by (simulation time, partition
+   * sequence). Only public_scene rows are read, the rows events_partition_simulation_time_idx
+   * holds; privacy-hidden rows are absent; rows `keep` refuses do not count toward `limit`.
+   */
+  async readWindow(
+    authorization: RuntimeAuthorizationContext,
+    scope: PartitionScope,
+    throughSequence: bigint,
+    fromTime: bigint,
+    toTime: bigint,
+    eventTypes: readonly string[],
+    limit: number,
+    keep: (event: StoredEvent) => boolean = () => true,
+  ): Promise<readonly StoredEvent[]> {
+    if (throughSequence < 1n || fromTime >= toTime) return [];
+    const events: StoredEvent[] = [];
+    // The issue 354 cost bound, counted in rows scanned across segments rather than sequences.
+    let budget = Number(MATERIAL_SCAN_SEQUENCES);
+    const segments = historySegments(authorization, scope, 1n, throughSequence, this.cut);
+    for (const segment of segments.reverse()) {
+      if (events.length >= limit || budget <= 0) break;
+      await withClientTransaction(
+        this.client,
+        { authorization: segment.authorization },
+        async () => {
+          // The window's last instant, inclusive, so a day ending past PostgreSQL's bigint range
+          // (the final representable day) still reads; the tuple cursor applies after a page.
+          const lastTime = toTime - 1n > MAX_BIGINT ? MAX_BIGINT : toTime - 1n;
+          let cursor: { time: bigint; sequence: bigint } | undefined;
+          let page = limit;
+          while (events.length < limit && budget > 0) {
+            const ask = Math.min(page, budget);
+            const rows = await this.client.query(
+              `SELECT event_bytes FROM clockgrove.events
+            WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+              AND partition_sequence BETWEEN $4::bigint AND $5::bigint
+              AND simulation_time >= $6::bigint AND simulation_time <= $7::bigint
+              AND event_type = ANY($8::text[])
+              AND privacy_class = 'public_scene'${
+                cursor === undefined
+                  ? ""
+                  : "\n              AND (simulation_time, partition_sequence) < ($10::bigint, $11::bigint)"
+              }
+            ORDER BY simulation_time DESC, partition_sequence DESC LIMIT $9`,
+              [
+                segment.scope.tenantId,
+                segment.scope.timelineId,
+                segment.scope.partitionId,
+                String(segment.from),
+                String(segment.to),
+                String(fromTime),
+                String(lastTime),
+                [...eventTypes],
+                ask,
+                ...(cursor === undefined ? [] : [String(cursor.time), String(cursor.sequence)]),
+              ],
+            );
+            budget -= rows.rows.length;
+            for (const row of rows.rows) {
+              const bytes = this.bytesOf(row);
+              const { partitionSequence: sequence, simulationTime: time } = this.decode(bytes);
+              const descends =
+                cursor === undefined
+                  ? time <= lastTime
+                  : time < cursor.time || (time === cursor.time && sequence < cursor.sequence);
+              if (!descends || time < fromTime || sequence < segment.from || sequence > segment.to)
+                throw new TypeError("history source returned an invalid sequence");
+              cursor = { time, sequence };
+              for (const event of await this.verify(segment.scope, bytes, sequence))
+                if (events.length < limit && keep(event)) events.push(event);
+            }
+            if (rows.rows.length < ask) break;
+            page = Math.min(page * 2, Math.max(MATERIAL_PAGE_CAP, limit));
+          }
+        },
+      );
+    }
+    return events;
+  }
+
+  private bytesOf(row: unknown): Uint8Array {
+    const bytes = (row as { event_bytes?: unknown }).event_bytes;
+    if (!(bytes instanceof Uint8Array))
+      throw new TypeError("PostgreSQL returned malformed event bytes");
+    return bytes;
+  }
+
+  private decode(bytes: Uint8Array) {
     // Decode only to locate the visible singleton; verify() then checks it before any use.
-    return decodeEventBytes(bytes, actorDecodeOptions(bytes)).partitionSequence;
+    return decodeEventBytes(bytes, actorDecodeOptions(bytes));
+  }
+
+  private sequenceOf(bytes: Uint8Array): bigint {
+    return this.decode(bytes).partitionSequence;
   }
 
   private verify(

@@ -32,6 +32,8 @@
 
     "conversations.ts": "856e710473aeaef1648f7418a959c2632db6babe0f1473648d53ccd23e16496c",
 
+    "day-feed.ts": "c4f760cf3e3b6cad748bc9d1ca6895f0e306445805d2f50f3669b6ca34390205",
+
     "deliveries.ts": "75e73324884087b4c2e767788c7391d1323679637b82ad4841cdb471c3c644fa",
 
     "diff/causal-events.ts": "dc69aacc48b02cff7e31463abd0fdbe919624f3de0bcd4613b511454ec827767",
@@ -54,7 +56,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "28d5e8e4b8f8d6272fd5455bb61fb1c339ebeb5229cc7cc522728fd79655dacc",
+    "index.ts": "8f4b39cf923247cbcabe5c8ba42ed3447445c6fe28ebdbc5be128442407c68b6",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -124,7 +126,7 @@
   },
 
   "sceneSpecification": {
-    "document": "b4778c72f38e012fd83c3fea889fa31860f5d695e9cf0b4ef0c26ed876accd9f",
+    "document": "7e569eadd9f0623d9b7ded7c9da66dede8aaa7a684bb9e708e0e324c927bf883",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "494e73be8becd79d7c72f9f70c3bd97574cb21283c85838c88d65c3ff0717fa3",

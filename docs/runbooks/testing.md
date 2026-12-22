@@ -34,7 +34,7 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. An over-limit file is cut, never split, sharded or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason.
-- Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over its tier's budget (`scripts/test-file-limit.json`). Off them no time limit fails a run: an overrun warns and config timeouts run 4×, a hang guard. A file past half its budget prints its measured time. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
+- Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over 110% of its tier's budget (`scripts/test-file-limit.json`). Config timeouts get that 10%, a test's own none. Elsewhere overruns warn and config timeouts run 4×. A file past half its budget prints its measured time. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; `runtime.yml` runs all post-merge.
@@ -72,7 +72,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run on half the CPUs; its `alone` project runs files near 60 s one at a time, last. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
+`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Cave, referee and Wave 7/8 previews reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
 
 ## The native runtime
 

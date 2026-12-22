@@ -911,10 +911,20 @@
     "seconds": 15,
     "claim": "Private cave games isolate inventories and replay live choices under the spend cap, the packed client decodes daylight, lantern and dark, one shared treasure race replays with signed-in player identities, and all of it is played on /v1/private-games."
   },
+  "test/world-mcp-game-events.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "The local world streams private game starts, idle thresholds and wins through MCP only to the inspecting owner."
+  },
   "test/private-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 9,
     "claim": "An authenticated visitor and a guest play isolated private games over HTTP across a local server restart."
+  },
+  "test/schema-upgrade.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A signed-in player resumes private games and reads the same journal and personal cursor after a deploy upgrades a populated database."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
     "tier": 1,
@@ -1578,6 +1588,11 @@
     "tier": 0,
     "claim": "Canonical actor death rejects delayed deliveries once, preserves private provenance and stops pending work without a send",
     "seconds": 10
+  },
+  "test/day-feed.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "A past in-world day's ranked public PostgreSQL HTTP feed cites that day's events, stays stable and refuses unreached days and dayless worlds."
   },
   "test/material-feed-status.journey.postgres.test.ts": {
     "tier": 0,

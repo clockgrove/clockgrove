@@ -34,6 +34,14 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // before the parallel files so PostgreSQL and worker startups stay within the per-file limit.
 // The paired learning journey competes with simultaneous local world launches for its 60 s tier.
 const alone = [
+  // Concurrent local world launches and private PostgreSQL setup compete for CPU (#1840).
+  "test/cave-private-game.journey.postgres.test.ts",
+  "test/private-game-referee.journey.postgres.test.ts",
+  "test/visitor-journal.journey.postgres.test.ts",
+  "test/wave7-staging.postgres.test.ts",
+  "test/wave8-staging.postgres.test.ts",
+  // Competing Worker builds pushed the guest journey's sequential visitor events past 30 s (#1766).
+  "test/guest-shared-mcp.journey.postgres.test.ts",
   // The perception journey hit its 30 s tier limit alongside other native tests in the merge queue (#1514).
   "test/perception-feed.journey.postgres.test.ts",
   "test/north-star-learning.journey.postgres.test.ts",
@@ -95,6 +103,7 @@ const project = (
     globalSetup: [
       `${import.meta.dirname}/../../packages/testkit/src/postgres.mjs`,
       `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
+      ...(include === alone ? [`${import.meta.dirname}/test/local-worker-setup.ts`] : []),
     ],
     provide: { runtimeWorker: worldOwnerWorker },
     environment: "node" as const,

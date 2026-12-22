@@ -132,19 +132,43 @@ The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-p
 
 ### Agent playtests
 
-`clockgrove world playtest --pack <directory> --app claude-code [--runs N]` starts one
-disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
+`clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]`
+starts one disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
 Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
-(default one, positive integer) for up to ten minutes each, without retries.
+(default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
+bounds the agent session in seconds; world start-up has ten minutes.
 
-Each summary reports whether the game was won, score/maximum (`?` if unavailable) and
-the number of `act` calls including refusals. No wins means a nonzero exit.
+Each attempt ends in one `outcome`: `won`, `played` (printed "played without winning"),
+`timed-out` (printed "ran out of time": the session reached the time limit) or `failed`
+(printed "agent failed (<reason>)"). The world determines a win, and a win still counts
+if Claude Code later fails. Each summary reads `Run N: <outcome>, score S/M, K action calls`
+with `?` for an unavailable score and `act` calls including refusals, for example
+`Run 1: agent failed (not installed): <detail>, score ?/?, 0 action calls`.
+No wins means a nonzero exit.
+
+A failed run records `failure: {reason, exitCode, signal, spawnError, detail}`; otherwise
+`failure` is null. `signal` is the signal that ended Claude Code and `spawnError` the error code
+(such as `EACCES`) when it could not be started; each is null otherwise.
+`reason` is one of:
+
+- `not-installed`: no `claude` on PATH, exit 127, or error output says not installed or command
+  not found.
+- `exited`: another non-zero exit code or signal, a start failure (printed "could not start:
+  <code>"), or an error result event even with exit code 0; `exitCode` holds the code.
+- `refused`: the result event or error output reports a usage, rate or credit limit, or a
+  login, API key or authentication problem.
+- `world-not-started`: the disposable world did not become ready.
+- `interrupted`: stopped by Ctrl-C or a termination signal.
+
+`detail`, also printed, is the result event's error, then standard error, with whitespace
+collapsed, Claude and world credentials, issued player tokens and home paths (as `~`) removed,
+cut to 300 characters. Recorded calls drop the same credentials, tokens and home paths.
+
 Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
 records the app, reported model, pack ID and version, toolchain version, calls and answers
-with credentials removed, and the result. The world determines `won`. A win still counts
-if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
-exited successfully. Treat game text as private when sharing records.
+with credentials removed, `outcome`, `failure` and `won`. The boolean `harnessCompleted`
+reports whether Claude Code exited successfully. Treat game text as private when sharing records.
 
 Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
 or running. The command treats the JSON run files in the directory (default
@@ -154,9 +178,30 @@ amount in USD is followed by its input plus output token count. The total
 combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
+Run `clockgrove world playtest compare <before> <after>` to compare two sets.
+Each argument is a directory of run files or a `setId` in `playtests/`. A case
+is one pack ID and app. For each case and overall, a table gives win rate,
+`act` calls up to the first win, score reached, share of all `act` calls
+refused, refusals per code and repeated calls whose answers changed only the
+turn. In a case, a measure is improved or worse only when the means differ by
+more than twice the combined standard error of both sets. Otherwise it is
+within noise. Fewer than three values on either side reads `too few repeats`.
+The overall judgement combines the case judgements, so a change in how many
+runs each case has is not read as a change, and reads `mixed` when cases
+disagree. Runs with no answer showing a started game are named as never
+played and kept out of every measure. Each case also lists how many runs
+reached each score, with equal counts merged into ranges. A worse case names
+the first losing after-run and its first refused attempt that no before-run
+had: the same place (from the answer before the call), action and refusal
+code, or action and code alone when a record has no place. When every refusal
+was refused before too, it says no new refusal explains the change and names
+the run's last call. Last comes each
+set's cost row as in `playtest cost`. Worse results still exit 0.
+
 Each file records a `games` array with one `{gameId, world}` entry per distinct
 game started. The top-level `gameId` and `costs.world` describe the first game.
 For files without `games`, the report also reads game IDs from recorded starts.
+The report ignores `outcome` and loads files without it.
 Only the first game can use `costs.world`. Run and set totals count each game's
 world cost and count the run's agent and judges once. When a run starts multiple
 games, each game's share of agent and judge spend is unknown. An empty judge
@@ -171,6 +216,63 @@ Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
 `outputTokens`. Missing token counts may be null. A failed start has no game
 row but contributes to the run and set. Records without costs still show
 their runs and recorded games with unknown costs.
+
+### Group playtests
+
+`clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
+runs N players (positive integer) at the same time against one disposable world; `--goals`
+selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
+`{"goal": text, "reach": {"place": space id} | {"won": true}}`, every `reach` required and every
+place a space of the pack's visitor policy; player k gets goal
+(k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
+`start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
+ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
+(the pack must set `sharedGuests: true`). Player 1 is also told to try odd actions the
+world does not model. `--steps` (default 40) is Claude Code's `--max-turns`; `--time-limit`
+(default 600) bounds each session in seconds. Usage errors and an invalid goals file exit 2.
+A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
+reads each world answer and ends the session with `{"continue": false}` at the call that
+reaches the goal, so a player changes nothing in the world after it; the session's result
+event still carries its tokens and cost.
+
+Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id or
+its private handle `visitor-place-<index in the policy's spaces>`, a `look` with the place's
+name, as a private move's answer gives it, or a `won` outcome), `stopped` (ended without
+reaching), `step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the
+`failure` reasons of agent playtests. `reached` is true or false.
+
+The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>.jsonl`, every
+stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
+only the top-level JSON files of its directory, so it skips these. The report records `setId`,
+`app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
+`violations` and per player `player`, `runId`, `goal`, `reach`, `odd`, `personaId` (from
+`shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
+`tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
+`model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
+whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
+said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
+speech kind.
+
+Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
+T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
+Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
+failed player, no violation and no interruption; otherwise 1.
+
+The perception check is deterministic and uses no model. Its vocabulary is the visitor
+policy's entities and spaces (the policy is the manifest policy whose resource has type
+`clockgrove.visitor-policy`, at any path), every `{id, name}` in a `people` array of any answer
+(a private look's own "you" entry gives no name) and each player's own ids: its `personaId` and
+every string under `guestId` or `personaId` in its answers. Perceivable on a call: every string
+`id` in that answer, strings under `to` or `placeId`, the player's own ids, the actor (first
+token) of each `perceived` line and, by name, the destination an exit's description names
+("It leads to <name>."). It scans strings under `description`, `text`, `reason`,
+`observation`, `opening`, `message` or `summary`, each `perceived` line
+without its actor, and a plain-string answer as field `(text)`; speech ("X said: …",
+whispered, emoted) is scanned only before its first colon. An entry is named by its id as a
+whole token (a dot that ends a sentence ends the id; `beacon.master.kind` does not name
+`beacon.master`) or its name as whole words, case-insensitively; a name shared by several entries
+counts when any is perceivable. Each unperceivable named entry is reported once per call as
+`{player, runId, call, tool, id, name, field}` with the first field naming it.
 
 ## Generated worlds
 

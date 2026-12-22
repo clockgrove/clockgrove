@@ -572,7 +572,7 @@ anything else is an error code. Routes under `/v1/runtime/`:
 
 Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate scope, entity and entry.
 [Observation routes](living-yard-observation.md) under `/v1/runtime/`:
-`world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`,
+`world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`, `world-day-feed`,
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
 Why/flashback accept journal identifiers without a shorter byte limit.
 

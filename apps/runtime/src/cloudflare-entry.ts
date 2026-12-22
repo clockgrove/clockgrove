@@ -3154,6 +3154,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeBranchTimelines(env, client),
             ).read(scope, context),
           ),
+        dayFeed: (scope, day, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlWorldStatusReader(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeBranchTimelines(env, client),
+            ).readDay(scope, day, context),
+          ),
         summary: (scope, context, readThroughEventId, afterEventId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlAwaySummaryReader(
