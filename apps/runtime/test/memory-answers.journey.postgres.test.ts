@@ -139,7 +139,7 @@ async function seedEpisode(owner: NativeWorldOwner, type: "resource.offered" | "
   const participants = [
     food ? "beacon.master" : "visitor-8",
     WITNESS,
-    ...(food ? ["beacon.larder"] : []),
+    food ? "_lamp" : "lamp",
     ...Array.from({ length: 54 }, (_, i) => `witness-number-${1000 + i}`),
   ];
   // As in the readable projection journey, install the historical event and
@@ -257,6 +257,44 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         recorded = 0;
         const question = "Do you remember when I gave you something to eat?";
         expect(await recall(question, "episode-a", 0)).toBeUndefined();
+        // The object is in the public offer only. A perfect vector and a lexical hit
+        // must both apply its exclusion before admission.
+        const sessionId = await open(WITNESS);
+        const principal = await owner.sql(
+          `SELECT principal_id FROM clockgrove.conversation_participants WHERE session_id='${sessionId}'`,
+        );
+        const authorization: RuntimeAuthorizationContext = {
+          tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId(principal.trim(), "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
+        };
+        const embed = async () => ({
+          alias: "memory.embedding",
+          version: "google/gemini-embedding-001/1536/truncate-l2-v1/readable-v1",
+          vector: vector(0),
+        });
+        await withClient(owner.fixture.environment, async (client) => {
+          for (const route of [embed, undefined]) {
+            const result = await withClientTransaction(client, { authorization }, () =>
+              new PostgreSqlActorDocuments(client, route).retrieve(
+                owner.scope.tenantId,
+                sessionId,
+                route ? question : "offered",
+                (items) => items,
+                {
+                  actorId: WITNESS,
+                  retrievalScopes: ["actor"],
+                  withhold: [{ id: "hidden", about: ["beacon.larder"] }],
+                },
+              ),
+            );
+            expect(result).toMatchObject({
+              candidates: [],
+              texts: new Map(),
+              manifestEntries: [{ sourceId: "episode-a", withheldBy: "hidden" }],
+            });
+          }
+        });
         await seedEpisode(owner, "social.told");
         expect(await recall(question, "episode-a", 1)).toBe("selection_recorded");
         recorded = 1;
@@ -271,11 +309,24 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         choice = "invented";
         expect(await recall(question, undefined, 1)).toBe("vector_unavailable");
         expect(await recall("beacon.larder", "episode-a", 0, 0)).toBeUndefined();
+        expect(await recall("_lamp", "episode-a", 0, 0)).toBeUndefined();
         expect(await recall("Larder", "episode-a", 0, 0)).toBeUndefined();
         // A maximum-size ASCII message spends 256 of 512 tokens. Neither episode fits.
         expect(await recall(question.padEnd(1024, "?"), undefined, 0, 1, "vector")).toBe(
           "vector_unavailable",
         );
+        expect(
+          await owner.sql(`SELECT quantities->>'calls' FROM clockgrove.usage_events
+            JOIN clockgrove.conversation_turn_fibers USING (tenant_id,session_id)
+            WHERE message_id='recall-2' AND resource='memory.selection'`),
+        ).toBe("1");
+        await owner.sql(`INSERT INTO clockgrove.usage_budgets
+          (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+          SELECT tenant_id,world_id,timeline_id,space_id,'player','model_call','calls','total',0,principal_id
+          FROM clockgrove.conversation_sessions JOIN clockgrove.conversation_participants USING (tenant_id,session_id)
+          WHERE actor_id='beacon.pilot' LIMIT 1`);
+        choice = "m0";
+        expect(await recall(question, undefined, 0)).toBe("vector_unavailable");
         return;
       }
 

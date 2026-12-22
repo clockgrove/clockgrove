@@ -453,6 +453,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         spaceId: "space-a",
       });
       for (const available of [true, false]) {
+        let queryCalls = 0;
         const store = new PostgreSqlConversationStore(
           client,
           artifacts,
@@ -461,11 +462,11 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           undefined,
           undefined,
           undefined,
-          available
-            ? embed
-            : async () => {
-                throw new Error("vector_unavailable");
-              },
+          async (text) => {
+            queryCalls++;
+            if (!available) throw new Error("vector_unavailable");
+            return embed(text);
+          },
         );
         const accepted = await store.acceptTurn(participant, {
           scope,
@@ -507,6 +508,13 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           text: "Remembered food.",
           usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
         }))!;
+        fiber = (await store.claimTurn(participant, fiber, "replacement", 1))!;
+        expect(queryCalls).toBe(1);
+        expect(
+          await sql(
+            `SELECT manifest_hash FROM clockgrove.context_manifests WHERE run_id='${fiber.runId}'`,
+          ),
+        ).toBe(manifest!.manifest.manifestHash);
         fiber = (await store.commitTurn(participant, fiber))!;
         await store.endTurn(participant, fiber, "completed");
         expect((await store.turnReceipt(participant, fiber)).reply.text).toBe("Remembered food.");

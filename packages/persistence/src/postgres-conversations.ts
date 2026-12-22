@@ -872,6 +872,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
+        // Never pair a context prepared before a competing claim or checkpoint with its reply.
+        if (current.runId !== fiber.runId || current.replyArtifactId !== fiber.replyArtifactId)
+          return undefined;
         // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
         // once the actor or conversation is unmuted. Its previous attempt's run is left as it was.
         if (await actorMuted(this.client, fiber.scope, current.actorId, fiber.sessionId))
@@ -2204,6 +2207,32 @@ export class PostgreSqlConversationStore implements ConversationStore {
     personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
+    const { runId } = request;
+    if (runId !== null) {
+      const scope = { ...request.scope, spaceId: stored.spaceId };
+      const previous = await this.transaction(participant, () =>
+        this.manifests.find(scope, { runId }),
+      );
+      if (
+        !previous?.participant ||
+        previous.manifest.sessionId !== request.sessionId ||
+        previous.manifest.inputMessageId !== request.messageId ||
+        previous.manifest.actorId !== request.actorId ||
+        previous.manifest.inputRevision !== count
+      )
+        throw new ConversationRefusedError("conversation_not_found");
+      // A choice belongs to the turn, even if the owner lost its lease before storing the reply.
+      const { manifest } = previous;
+      if (
+        request.replyArtifactId !== null ||
+        manifest.entries.some((e) => e.source === "retrieval" && e.sourceId === "memory_selection")
+      ) {
+        const replay = await this.replayContext(participant, scope, manifest);
+        if (replay?.context.manifestHash !== manifest.manifestHash)
+          throw new ConversationRefusedError("conversation_not_found");
+        return replay.context;
+      }
+    }
     const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
@@ -2245,7 +2274,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
-        { request, select: this.selectMemory },
+        { request, participant, select: this.selectMemory },
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }

@@ -1,5 +1,6 @@
 import {
   type ConsolidationJobRecord,
+  type ConversationParticipant,
   citedSummaryContent,
   type DocumentCandidate,
   type MemoryCandidate,
@@ -51,11 +52,12 @@ type Row = Record<string, unknown>;
 type RankedMemoryCandidate = MemoryCandidate & { readonly semantic?: string };
 
 export type MemorySelector = (
-  request: Pick<TurnFiber, "scope" | "actorId" | "principalId" | "personaId">,
+  request: TurnFiber,
   callId: string,
   query: string,
   menu: readonly string[],
   signal: AbortSignal,
+  participant: ConversationParticipant,
 ) => Promise<string | undefined>;
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
@@ -648,7 +650,11 @@ export class PostgreSqlActorDocuments {
     disclosure?: ActorDisclosure,
     signal: AbortSignal = new AbortController().signal,
     principalId?: string,
-    turn?: { request: TurnFiber; select: MemorySelector | undefined },
+    turn?: {
+      request: TurnFiber;
+      participant: ConversationParticipant;
+      select: MemorySelector | undefined;
+    },
   ): Promise<
     | {
         readonly candidates: readonly RankedMemoryCandidate[];
@@ -707,22 +713,23 @@ export class PostgreSqlActorDocuments {
           await bound();
           const rules =
             scope === "actor" && disclosure?.withhold.length ? disclosure.withhold : undefined;
+          const lexical = embedding === undefined && !rules;
           const cached = await this.client.query(
-            embedding === undefined
+            lexical
               ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
               : rules
                 ? "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector,$8::jsonb) AS candidates"
                 : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
-            embedding === undefined
+            lexical
               ? [tenantId, sessionId, scope, query]
               : [
                   tenantId,
                   sessionId,
                   scope,
                   query,
-                  embedding.alias,
-                  embedding.version,
-                  JSON.stringify(embedding.vector),
+                  embedding?.alias ?? null,
+                  embedding?.version ?? null,
+                  embedding ? JSON.stringify(embedding.vector) : null,
                   ...(rules ? [JSON.stringify(rules)] : []),
                 ],
           );
@@ -795,6 +802,7 @@ export class PostgreSqlActorDocuments {
                 query,
                 options,
                 modelSignal(),
+                turn.participant,
               );
               picked = menu.find((_, index) => answer === `m${index}`);
             } catch {

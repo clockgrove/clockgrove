@@ -690,6 +690,88 @@ BEGIN
     WHERE x.tenant_id=t AND x.session_id=s AND x.message_id=m);
 END $$;
 
+-- Before the first run, only memory selection can hold a model step. Leave room for the reply.
+CREATE FUNCTION clockgrove.reserve_memory_selection(t text,s text,m text,epoch bigint,max_steps integer,max_cost bigint,ceiling_cost bigint,reply_cost bigint) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR ceiling_cost IS NULL OR ceiling_cost<=0 OR reply_cost IS NULL OR reply_cost<0
+     OR (max_steps IS NULL)<>(max_cost IS NULL) THEN
+    RAISE EXCEPTION 'memory selection reservation refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.phase<>'accepted'
+     OR f.preview_fixture_run_key IS NOT NULL OR f.research_model_steps<>0 THEN RETURN false; END IF;
+  max_steps:=least(max_steps,f.research_max_model_steps);
+  max_cost:=least(max_cost,f.research_max_cost_microusd);
+  IF max_steps<2 OR ceiling_cost+reply_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)
+     THEN RETURN false; END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET research_max_model_steps=coalesce(research_max_model_steps,max_steps),
+        research_max_cost_microusd=coalesce(research_max_cost_microusd,max_cost),
+        research_model_steps=1,
+        research_reserved_microusd=research_reserved_microusd+ceiling_cost,
+        research_step_reserved_microusd=ceiling_cost
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  RETURN true;
+END $$;
+
+CREATE FUNCTION clockgrove.settle_memory_selection(t text,s text,m text,epoch bigint,usage jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; sp text; q jsonb; cost bigint;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR jsonb_typeof(usage) IS DISTINCT FROM 'object' OR coalesce(usage->>'status','') NOT IN ('succeeded','failed') THEN
+    RAISE EXCEPTION 'memory selection settlement refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.phase<>'accepted'
+     OR f.research_model_steps<>1 OR f.research_step_reserved_microusd=0 THEN
+    RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
+  END IF;
+  q:=clockgrove.shadow_usage_quantities(jsonb_build_object('usage',usage));
+  IF q->'calls' IS DISTINCT FROM '0'::jsonb AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.usage_reservations r WHERE r.tenant_id=t AND r.session_id=s
+      AND r.category='model_call' AND r.source='run_step') THEN
+    RAISE EXCEPTION 'memory selection was not admitted' USING ERRCODE='42501';
+  END IF;
+  cost:=CASE WHEN q->'calls'='0'::jsonb THEN 0
+    WHEN jsonb_typeof(usage->'costMicrousd')='number' AND (usage->>'costMicrousd') ~ '^[0-9]+$'
+    THEN least((usage->>'costMicrousd')::numeric, f.research_step_reserved_microusd)::bigint END;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET research_model_answers=1,
+        research_known_cost_microusd=research_known_cost_microusd+coalesce(cost,0),
+        research_unknown_cost_count=research_unknown_cost_count+CASE WHEN cost IS NULL THEN 1 ELSE 0 END,
+        research_released_microusd=research_released_microusd+coalesce(research_step_reserved_microusd-cost,0),
+        research_step_reserved_microusd=0
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  SELECT space_id INTO STRICT sp FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s;
+  PERFORM clockgrove.usage_feed_lock(t,f.world_id,f.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id,event_id,world_id,timeline_id,space_id,category,source,resource,status,
+    principal_id,persona_id,actor_id,session_id,quantities,occurred_at,world_time
+  ) VALUES (
+    t,'memory_selection:' || encode(sha256(convert_to(jsonb_build_array(s,m)::text,'UTF8')),'hex'),
+    f.world_id,f.timeline_id,sp,'model_call','run_step','memory.selection',usage->>'status',
+    f.principal_id,f.persona_id,f.actor_id,s,q,statement_timestamp(),
+    clockgrove.usage_world_time(t,f.world_id,f.timeline_id,sp)
+  );
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_memory_selection(text,text,text,bigint,integer,bigint,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.reserve_memory_selection(text,text,text,bigint,integer,bigint,bigint,bigint) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.settle_memory_selection(text,text,text,bigint,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.settle_memory_selection(text,text,text,bigint,jsonb) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'

@@ -13,6 +13,7 @@ write each when its source row commits. No role may insert, update or delete one
 | ------------ | ----------------------------------------------------------------- | ------------------ |
 | `model_call` | A run's `model_attempt` step ends, whatever its status            | `run_steps`        |
 | `tool_call`  | A run's `tool_execution` step is recorded (remote MCP included)   | `run_steps`        |
+| `model_call` | `memory.selection` settles before the run (null run ID) | `run_step` |
 | `delivery`   | A delivery sink records its receipt                               | `delivery_sink_receipts` |
 | `model_call` | A wake-triage decision outside any run finishes                   | `wake_triage`      |
 | `model_call` | A moderation-shadow decision outside any run finishes             | `moderation_shadow` |
@@ -25,7 +26,7 @@ write each when its source row commits. No role may insert, update or delete one
 
 | Field         | Meaning                                                                                   |
 | ------------- | ----------------------------------------------------------------------------------------- |
-| `eventId`     | From the source key: `run_step:<runId>:<step>`, `delivery:<sha256>`, `<shadow source>:<sha256 of [sessionId, messageId]>`, `<offer category>:<sha256 of [sessionId, offerId]>`. |
+| `eventId`     | From the source key: `run_step:<runId>:<step>`, `delivery:<sha256>`, `<shadow source or memory_selection>:<sha256 of [sessionId, messageId]>`, `<offer category>:<sha256 of [sessionId, offerId]>`. |
 | `sequence`    | Feed order, a decimal string, in commit order within a timeline. |
 | `worldId`, `timelineId`, `spaceId` | Where it was used.                                              |
 | `category`, `source` | From the table above; a delivery's source is `delivery_receipt`.                   |
@@ -43,9 +44,9 @@ write each when its source row commits. No role may insert, update or delete one
 | `delivery` | `deliveries` (1) |
 | `offer_shown`, `offer_chosen` | `offers` (1); no budget counts them |
 
-A run's `model_call` sums every route attempt that reached a provider; recommitting a checkpointed
-answer counts no call. A shadow decision sent to the provider counts `calls` 1 and its reported
-input and output tokens. One never sent counts all zeros. An interrupted one is all `null`.
+A run counts each provider attempt once, including retries. Recommitting an answer costs no call.
+Shadows and memory selection count one dispatched call and reported tokens, otherwise zeros.
+An interrupted shadow reports `null` quantities.
 
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
 of `outputTokens`. Never add a part to its total. A `null` quantity is unknown: never sum it as zero.

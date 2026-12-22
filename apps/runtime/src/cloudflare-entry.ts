@@ -193,7 +193,7 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
-import { memorySelector } from "./memory-selection.js";
+import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import {
@@ -754,6 +754,7 @@ export function composeConversations(
   historyWindow?: number,
   modelBindings: Pick<RuntimeEnvironment, ModelGatewayBinding | "RUNTIME_SIGNING_SECRET"> = env,
   pairedFixture?: { readonly providerBindingPresent: boolean },
+  selectionAdmission?: MemorySelectionAdmission,
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
@@ -792,9 +793,9 @@ export function composeConversations(
             pairedFixture?.providerBindingPresent,
             now,
             true,
-            pairedFixture
+            pairedFixture || !selectionAdmission
               ? undefined
-              : memorySelector(modelBindings, (operation) =>
+              : memorySelector(modelBindings, selectionAdmission, (operation) =>
                   withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
                 ),
           ),
