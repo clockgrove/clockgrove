@@ -52,7 +52,8 @@ export function checkWinnability(
       });
     }
     if (decisions === "worst-case") {
-      const proof = caveStrategy(game);
+      const proof = caveStrategy(game, limit);
+      if ("tooLarge" in proof) return tooLarge(proof.tooLarge);
       if (proof.trapped)
         return failed(
           {
@@ -333,12 +334,15 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
       );
     return succeed({ walkthrough, positions: positions.size, shared });
   }
-  const { shared, recoveries } = exploreShared(game, rules, home, hermitRoom);
+  const { shared, recoveries, complete } = exploreShared(game, rules, home, hermitRoom, limit);
+  if (!complete) return tooLarge(shared.boards);
   // Report failures closest to a completed game first.
   const deposits = (s: CaveState) =>
     s.locations.filter((slot) => typeof slot === "object" && "credit" in slot).length;
   for (const state of [...recoveries.values()].sort((a, b) => deposits(b) - deposits(a))) {
-    if (!canFinish(game, state, positions))
+    const finishes = canFinish(game, state, positions, limit);
+    if (finishes === undefined) return tooLarge(limit);
+    if (!finishes)
       return failed(
         {
           code: "UNPROVEN_RECOVERY",
@@ -351,11 +355,17 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
   return succeed({ walkthrough, positions: positions.size, shared });
 }
 
-function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>) {
+/** Whether some route from `start` wins, or undefined past `limit` positions. */
+function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>, limit: number) {
   const queue = new Map([[game.position(start), start]]);
   for (const [key, board] of queue) {
     if (board.won || proven.has(key)) return true;
-    for (const { state } of game.transitions(board)) queue.set(game.position(state), state);
+    for (const { state } of game.transitions(board)) {
+      const next = game.position(state);
+      if (queue.has(next)) continue;
+      if (queue.size >= limit) return undefined;
+      queue.set(next, state);
+    }
   }
   return false;
 }

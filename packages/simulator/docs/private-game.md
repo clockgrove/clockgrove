@@ -99,12 +99,14 @@ the player. Undo and restart are outside the check.
 
 The check treats two positions as the same when nothing that can still affect winning differs.
 The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
-take an unlit exit of a dark room they crossed before. The check keeps only those passages. It
-ignores every other passage walked and the order of all of them. Reported routes are still the
-shortest real routes.
+take an unlit exit of a dark room they crossed before. The check keeps only the set of such exits
+remembered. It ignores which way a passage was crossed, every other passage walked and the
+order of all of them. The order in which lights were lit or things were found doesn't matter
+either. Reported routes are still the shortest real routes.
 
 `--max-positions <n>` limits how many positions each search checks. This covers the ordinary,
-expedition and cave searches. The default is 2,000,000. The largest world known to finish is a
+expedition and cave searches. For a cave, it also covers the worst-case search, the shared
+boards and the recovery after a shared recall. The default is 2,000,000. The largest world known to finish is a
 23-place cave at 1,682,497 positions. A value that is not a positive integer exits 2 with a
 usage refusal.
 

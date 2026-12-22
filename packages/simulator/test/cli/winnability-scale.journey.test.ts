@@ -1,9 +1,20 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { isDeepStrictEqual } from "node:util";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
+import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../../src/index.js";
+import { explore, type Position } from "../../src/walkthrough.js";
 import { loadPack } from "../conformance/pack-source.js";
-import { editVisitorPolicy } from "../fixtures/winnability.js";
+import { type FixtureSource, sha256Hex } from "../fixtures/lamp-hall.js";
+import { editVisitorPolicy, lighthouseSource } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 const orchard = "packages/simulator/test/fixtures/orchard";
@@ -61,4 +72,62 @@ it("refuses a world with more positions than its limit", async () => {
     expect(failure.refusal?.code).toBe("TOO_LARGE");
     expect(failure.result).toEqual({ positions: limit });
   }
+});
+
+it("refuses Bellwater when its shared boards pass the limit", async () => {
+  const failure = await winnability("examples/world-packs/bellwater", "--max-positions", "46667");
+  expect(failure.exitCode).toBe(1);
+  expect(failure.refusal?.code).toBe("TOO_LARGE");
+  expect(failure.result).toEqual({ positions: 46667 });
+});
+
+async function positions(source: FixtureSource) {
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const issuer = { issue: () => ({ gameId: "game", guestId: "guest" }) };
+  const definition = {
+    state: seeded.value.bundle.state,
+    policy: { ...policy, spaceDefinitions: validated.value.spaces },
+  } as const;
+  const world = createPrivateGameWorld(definition, issuer);
+  const { start } = explore(definition.policy, () => world.start(issuer), "complete");
+  return (route: unknown[]) =>
+    route.reduce<Position>((at, action) => {
+      const move = at.moves.find((m) => isDeepStrictEqual(m.action, action));
+      if (!move) throw new Error(`No move ${JSON.stringify(action)}`);
+      return move.target;
+    }, start);
+}
+
+it("merges positions that differ only in a passage walked back", async () => {
+  const follow = await positions(
+    (await loadPack(join(import.meta.dirname, "../fixtures/orchard"))).source,
+  );
+  const cellar = ["east", "east", "south", "south"].map(move);
+  expect(follow([...cellar, move("north"), move("south")])).toBe(follow(cellar));
+});
+
+it("merges positions that differ only in the order lights were lit", async () => {
+  const lights = ["beacon.chest", "beacon.chair"];
+  const follow = await positions(
+    await lighthouseSource((policy) => ({
+      ...policy,
+      entities: policy.entities.map((item) => ({ ...item, light: lights.includes(item.id) })),
+      game: {
+        points: [{ id: "gallery", when: { kind: "moved", spaceId: "beacon.gallery" } }],
+        win: { points: ["gallery"] },
+      },
+    })),
+  );
+  const light = (id: string) => ({ kind: "light", target: decodeOpaqueId(id, "ObjectId") });
+  const [chest, chair] = lights.map(light);
+  expect(follow([chest, chair])).toBe(follow([chair, chest]));
 });

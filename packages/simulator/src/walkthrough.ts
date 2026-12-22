@@ -104,37 +104,42 @@ export function explore(
   let complete = true;
 
   // A walked passage only matters to a turn when it lets the visitor take an unlit exit of a dark
-  // room; every other crossing is guidance alone and must not split positions.
-  const relevance = new Map<string, boolean>();
+  // room; every other crossing is guidance alone and must not split positions. The key holds the
+  // set of such exits remembered, so crossing a passage back adds nothing.
+  const unlitExits = policy.spaces.flatMap((room) =>
+    room.dark ? room.exits.filter((exit) => !exit.lit).map((exit) => ({ room, exit })) : [],
+  );
+  const relevance = new Map<string, string[]>();
   function remembered(crossing: VisitorSenses["crossings"][number]) {
     const key = canonicalSerialize(crossing);
-    let relevant = relevance.get(key);
-    if (relevant === undefined) {
+    let exits = relevance.get(key);
+    if (exits === undefined) {
       const visitor = {
         personaId: crossing.personaId,
         senses: { ...emptyVisitorSenses, crossings: [crossing] },
       };
-      relevant = policy.spaces.some(
-        (room) =>
-          room.dark &&
-          room.exits.some((exit) => !exit.lit && remembersVisitorExit(policy, visitor, room, exit)),
-      );
-      relevance.set(key, relevant);
+      exits = unlitExits
+        .filter(({ room, exit }) => remembersVisitorExit(policy, visitor, room, exit))
+        .map(({ room, exit }) => canonicalSerialize([crossing.personaId, room.id, exit.name]));
+      relevance.set(key, exits);
     }
-    return relevant ? key : undefined;
+    return exits;
   }
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
     const { spaceId, state, inventory, earned, outcome } = snapshot;
-    // Journal offsets and point order cannot affect a turn.
-    const crossings = snapshot.senses.crossings
-      .map(remembered)
-      .filter((key) => key !== undefined)
-      .sort();
+    // Journal offsets, point order and the order lights were lit or things found cannot affect a
+    // turn: the kernel asks only whether each is there.
+    const crossings = [...new Set(snapshot.senses.crossings.flatMap(remembered))].sort();
     const key = canonicalSerialize([
       spaceId,
       state.entities,
-      { ...snapshot.senses, crossings },
+      {
+        ...snapshot.senses,
+        burning: [...snapshot.senses.burning].sort(),
+        discoveries: snapshot.senses.discoveries.map((d) => canonicalSerialize(d)).sort(),
+        crossings,
+      },
       inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
