@@ -1,6 +1,10 @@
 import { MAX_RUN_SEARCH_PAGE, RUN_STATUSES } from "@clockgrove/contracts";
 import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
-import { EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD } from "@modelcontextprotocol/server/ext/events";
+import {
+  EVENTS_LIST_METHOD,
+  EVENTS_POLL_METHOD,
+  EVENTS_STREAM_METHOD,
+} from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
@@ -326,6 +330,7 @@ export async function handleWorldMcpRequest(
     {
       name: "clockgrove-world",
       events: () => worldMcpEvents(application, credential),
+      poll: true,
       instructions:
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
@@ -345,6 +350,7 @@ export async function answerStatelessMcp(
   info: {
     readonly name: string;
     readonly instructions: string;
+    readonly poll?: boolean;
     readonly events?: () => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
@@ -363,12 +369,16 @@ export async function answerStatelessMcp(
         "tools/call",
         "ping",
         ...(info.events ? [EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD] : []),
+        ...(info.events && info.poll ? [EVENTS_POLL_METHOD] : []),
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
     const events =
-      stream || input.method === EVENTS_LIST_METHOD || input.method === "server/discover"
+      stream ||
+      input.method === EVENTS_POLL_METHOD ||
+      input.method === EVENTS_LIST_METHOD ||
+      input.method === "server/discover"
         ? info.events
         : undefined;
     let applicationErrorText: string | undefined;

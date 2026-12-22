@@ -57,8 +57,8 @@ export function registerRuntimeEvents(
       "Newly visible runtime_state interventions. Follow up with runtime_state before acting.",
     inputSchema: scope,
     payloadSchema: payload,
-    delivery: { poll: false, webhook: false },
-    async check(_ctx, args, cursor) {
+    delivery: { webhook: false },
+    async check({ maxEvents }, args, cursor) {
       const previous = cursor === null ? null : resume(cursor);
       const result = await operateWorldMcpTool(
         application,
@@ -76,6 +76,7 @@ export function registerRuntimeEvents(
       } = state.parse(decodeCanonicalNode(result.value));
       const current: string[] = [];
       const events = [];
+      let hasMore = false;
       for (const row of value.redacted ? [] : value.oldest) {
         const action = intervention(row, observedAt);
         if (!action) continue;
@@ -84,11 +85,16 @@ export function registerRuntimeEvents(
         const transitionAt =
           action === "reconcile-publication" ? row.nextAttemptAt : (row.deadLetter?.at ?? null);
         const eventId = sha256Hex(canonicalBytes([data, row.attempts, transitionAt]));
-        current.push(eventId);
-        if (previous && !previous.has(eventId))
+        if (previous && !previous.has(eventId)) {
+          if (events.length === maxEvents) {
+            hasMore = true;
+            continue;
+          }
           events.push({ eventId, timestamp: new Date(observedAt).toISOString(), data });
+        }
+        current.push(eventId);
       }
-      return { events, cursor: JSON.stringify(current) };
+      return { events, hasMore, cursor: JSON.stringify(current) };
     },
   });
 }

@@ -8,7 +8,7 @@ import { withNativeWorldOwner } from "./world-owner/native-harness.js";
 const fixtureIt = nativeMcpCases("apps/runtime/test/world-mcp-model-events.postgres.test.ts");
 
 fixtureIt(
-  "pushes failed attempts and a cumulative spend crossing only with current inspector authority",
+  "delivers failed attempts by push and poll and pushes a spend crossing only with current inspector authority",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const scope = { version: 1, ...owner.scope };
@@ -35,18 +35,22 @@ fixtureIt(
           name: (typeof names)[number],
           cursor: string | null = null,
           threshold = budget,
+          delivery: "poll" | "push" = "push",
         ) =>
           events.subscribe({
             name,
             arguments:
               name === "spend.crossed" ? { ...owner.scope, ...threshold } : { ...owner.scope },
-            delivery: "push",
+            delivery,
             cursor,
             onGap: (position) => gaps.push(position),
           });
+        const poll = (cursor: string | null = null) =>
+          subscribe("model.failed", cursor, budget, "poll");
+        await expect(poll()).rejects.toMatchObject({ kind: "forbidden" });
         for (const name of names) {
           expect(listed).toContainEqual(
-            expect.objectContaining({ name, delivery: expect.arrayContaining(["push"]) }),
+            expect.objectContaining({ name, delivery: expect.arrayContaining(["push", "poll"]) }),
           );
           await expect(subscribe(name)).rejects.toMatchObject({ kind: "forbidden" });
         }
@@ -60,6 +64,10 @@ fixtureIt(
           expect(cursor).not.toBeNull();
           return cursor;
         };
+        const initial = await poll();
+        const pollCursor = initial.cursor;
+        await initial.cancel();
+        expect(pollCursor).not.toBeNull();
         const failures = await start("model.failed");
         const spend = await start("spend.crossed");
         const { sessionId } = decodeConversationSession(
@@ -124,6 +132,14 @@ fixtureIt(
             FROM clockgrove.model_calls WHERE call_id='${first.callId}'`);
           return { ...owner.scope, callId: "repeated", traceId, runId: null, commandId: null };
         };
+        const active = await poll(pollCursor);
+        expect(active.deliveryMode).toBe("poll");
+        const polled = active[Symbol.asyncIterator]();
+        for (const data of [first, second, terminal]) {
+          const event = await polled.next();
+          expect(event.done).toBe(false);
+          expect(event.value.data).toEqual(data);
+        }
         const before = await background("1", 54);
         const crossing = await background("2", 1);
         const after = await background("3", 1);
@@ -132,6 +148,8 @@ fixtureIt(
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-inspect')",
         );
+        // The next automatic poll has three pending failures, but the grant is gone.
+        await expect(polled.next()).rejects.toMatchObject({ kind: "forbidden" });
         await expect(subscribe("model.failed", failures)).rejects.toMatchObject({
           kind: "forbidden",
         });
