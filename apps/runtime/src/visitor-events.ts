@@ -108,22 +108,22 @@ async function privateEvents(
   if (cursor === "won" || cursor === "ended") throw new EventsError("forbidden", "Game ended");
   const url = new URL(`/internal/private-game-events/${gameId}`, base);
   const outcome = name === "visitor.outcome";
-  const after = Number(cursor ?? 0);
+  const [offset, previousPlace] = cursor?.split(":") ?? [];
+  const after = Number(offset ?? 0);
+  if (!Number.isSafeInteger(after) || after < 0)
+    throw new EventsError("invalidParams", "Invalid game cursor");
+  if (cursor !== null) url.searchParams.set("after", String(after));
   if (name === "visitor.place") url.searchParams.set("place", "1");
-  else if (!outcome) {
-    if (!Number.isSafeInteger(after) || after < 0)
-      throw new EventsError("invalidParams", "Invalid game cursor");
-    url.searchParams.set("after", String(after));
-  }
+  else if (!outcome) url.searchParams.set("perceptions", "1");
   const response = await games(new Request(url, { headers: { authorization: `Bearer ${token}` } }));
   if (!response.ok)
     throw new EventsError(
       response.status === 429 ? "resourceExhausted" : "forbidden",
       "Private game unavailable",
     );
-  const { status, turn, place, exits, light, perceptions } = (await response.json()) as {
+  const { status, position, place, exits, light, perceptions } = (await response.json()) as {
     status: string;
-    turn: number;
+    position: number;
     place?: { id: string };
     exits?: unknown;
     light?: string;
@@ -132,16 +132,17 @@ async function privateEvents(
   const ended = status !== "playing";
   if (ended && cursor === null) throw new EventsError("forbidden", "Game ended");
   if (outcome || name === "visitor.place") {
-    const next = outcome
-      ? status
+    const digest = outcome
+      ? undefined
       : sha256Hex(new TextEncoder().encode(JSON.stringify([place, exits, light])));
-    const changed = cursor !== null && cursor !== next && (outcome ? ended : place !== undefined);
+    const changed =
+      cursor !== null && (outcome ? ended : place !== undefined && previousPlace !== digest);
     return {
-      cursor: ended ? status : next,
+      cursor: ended ? status : outcome ? String(position) : `${position}:${digest}`,
       events: changed
         ? [
             {
-              eventId: `${gameId}-${name}-${turn}`,
+              eventId: `${gameId}-${name}-${position}`,
               data: outcome ? { outcome: status } : { placeId: place?.id },
             },
           ]
@@ -161,5 +162,5 @@ async function privateEvents(
     }
     last = position;
   }
-  return { events, cursor: ended ? status : String(last) };
+  return { events, cursor: ended ? status : String(position) };
 }

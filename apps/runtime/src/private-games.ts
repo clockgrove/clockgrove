@@ -545,28 +545,24 @@ export function openPrivateGames(options: {
       const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
       if (!player || player.callerKind === "service") return denied();
       const owner = await viewerId(player);
-      const saved = store.observe(observation[1]!, owner);
+      const after = searchParams.has("after") ? Number(searchParams.get("after")) : null;
+      const saved = store.observe(observation[1]!, owner, after);
       if (!saved) return denied();
-      const { status, turn } = saved;
+      const { status, journal } = saved;
+      const position = journal.length;
       if (searchParams.has("place")) {
         const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
-        const game = createPrivateGameWorld(options.definition, issuer).resume(
-          issuer,
-          saved.journal(),
-        );
+        const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
         const { place, exits } = game.scene();
-        return json({ status, turn, place, exits, light: game.read().light });
+        return json({ status, position, place, exits, light: game.read().light });
       }
-      if (!searchParams.has("after")) return json({ status, turn });
-      const after = Number(searchParams.get("after"));
-      const perceptions = saved
-        .journal()
-        .flatMap((entry, index) =>
-          entry.kind === "perception" && index + 1 > after
-            ? [{ position: index + 1, perception: entry.perception }]
-            : [],
-        );
-      return json({ status, turn, perceptions });
+      if (after === null || !searchParams.has("perceptions")) return json({ status, position });
+      const perceptions = journal.flatMap((entry, index) =>
+        entry.kind === "perception" && index + 1 > after
+          ? [{ position: index + 1, perception: entry.perception }]
+          : [],
+      );
+      return json({ status, position, perceptions });
     }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
     if (request.method === "GET" && path === "/internal/guest-narrator")

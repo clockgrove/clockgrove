@@ -32,6 +32,7 @@ function status({ outcome, turn }: GameAnswer) {
 export interface RecordState {
   assists: boolean;
   journal: GameEvent[];
+  endings: { position: number; status: "won" | "ended" }[];
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
 }
@@ -122,7 +123,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       db.query(sql, ...params)[0];
   const inspectGame = first("SELECT state FROM games WHERE id = ?");
   const peekGame = first(
-    "SELECT state, turn, status FROM games WHERE id = ? AND owner = ? AND expires_at > ?",
+    "SELECT state, status FROM games WHERE id = ? AND owner = ? AND expires_at > ?",
   );
   /** The owner's saved record, read without extending, recording or auditing anything. */
   function peekRecord(id: string, owner: string): RecordState | undefined {
@@ -145,7 +146,7 @@ export function openGameStore(db: GameSql, now: () => number) {
   }
   const load = first(`
     UPDATE games SET expires_at = max(expires_at, ? + lifetime_ms)
-    WHERE id = ? AND owner = ? RETURNING state
+    WHERE id = ? AND owner = ? RETURNING state, status
   `);
   const insert = statement(`
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
@@ -247,7 +248,13 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) {
       const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
-      const state = JSON.stringify({ journal, refusal: null, refusals: [], assists: false });
+      const state = JSON.stringify({
+        journal,
+        endings: [],
+        refusal: null,
+        refusals: [],
+        assists: false,
+      });
       return access((time) => {
         if (
           !insert(
@@ -286,14 +293,16 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** The owner's saved record, read as `peek` reads its journal. */
     peekRecord,
-    observe(id: string, owner: string) {
+    observe(id: string, owner: string, after: number | null) {
       const row = peekGame(id, owner, now());
       if (typeof row?.state !== "string") return undefined;
-      const { state } = row;
+      const { journal, endings }: RecordState = JSON.parse(row.state);
+      // Undo and restart restore play under the same id. A listener can see only
+      // the first ending after its cursor and the journal up to that point.
+      const end = after === null ? undefined : endings.find(({ position }) => position > after);
       return {
-        status: String(row.status),
-        turn: Number(row.turn),
-        journal: () => (JSON.parse(state) as RecordState).journal,
+        status: end?.status ?? String(row.status),
+        journal: end ? journal.slice(0, end.position) : journal,
       };
     },
     play(
@@ -327,8 +336,12 @@ export function openGameStore(db: GameSql, now: () => number) {
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
-          const updated = JSON.stringify({ journal, refusal, refusals, assists });
-          if (change(updated, answer.turn, status(answer), id, owner, prior).length !== 1)
+          const outcome = status(answer);
+          const { endings } = state;
+          if (player.status === "playing" && outcome !== "playing")
+            endings.push({ position: journal.length, status: outcome });
+          const updated = JSON.stringify({ journal, endings, refusal, refusals, assists });
+          if (change(updated, answer.turn, outcome, id, owner, prior).length !== 1)
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },

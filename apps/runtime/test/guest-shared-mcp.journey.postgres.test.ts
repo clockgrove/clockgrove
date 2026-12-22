@@ -62,7 +62,7 @@ async function startWorld(
   const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
   const { manifest, resources } = await lighthouseSource((policy) => ({
     ...policy,
-    game,
+    game: sharedGuests ? game : { points: game.points },
     ...(sharedGuests && { sharedGuests, narrator }),
   }));
   for (const [name, bytes] of plain ? [] : Object.entries(resources)) {
@@ -180,6 +180,24 @@ it("lets guests with no account play beside each other in a shared world that al
     refusal: { code: "referee-off", reason: "The referee is off for this game." },
   });
   expect(refused.value).not.toHaveProperty("ruling");
+
+  // The gallery scores without ending this game. Both north moves are turn one.
+  const player = { gameId: off.gameId, token: off.token };
+  const places = await closed.listen("visitor.place", player, "poll");
+  const moveNorth = { kind: "move", exit: "north" };
+  await closed.call("act", { ...player, action: moveNorth });
+  const gallery = (await closed.call("look", player)).value.place;
+  expect(gallery.name).toBe("Chart gallery");
+  await places({ placeId: gallery.id }, false);
+  const undo = await fetch(`${closed.world.origin}/v1/private-games/${off.gameId}/undo`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${off.token}`, "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(undo.ok).toBe(true);
+  await places({ placeId: (await closed.call("look", player)).value.place.id }, false);
+  await closed.call("act", { ...player, action: moveNorth });
+  await places({ placeId: gallery.id });
 
   const started = (await call("start_game")).value;
   expect(started.narrator).toEqual(narrator);
@@ -663,7 +681,16 @@ it("lets guests with no account play beside each other in a shared world that al
   await expect(open.listen("visitor.speech", capped, "poll")).rejects.toMatchObject({
     kind: "forbidden",
   });
-  const win = await call("act", { gameId, token, action: { kind: "move", exit: "north" } });
+  const outcome = {
+    name: "visitor.outcome",
+    arguments: { gameId, token },
+    delivery: "poll",
+  } as const;
+  const paused = await open.feed.subscribe(outcome);
+  const cursor = paused.cursor;
+  expect(cursor).not.toBeNull();
+  await paused.cancel();
+  const win = await call("act", { gameId, token, action: moveNorth });
   expect(win.value.outcome).toBe("won");
   await Promise.all([
     gamePoll({ outcome: "won" }),
@@ -674,6 +701,14 @@ it("lets guests with no account play beside each other in a shared world that al
   await expect(open.listen("visitor.place", { gameId, token }, "poll")).rejects.toMatchObject({
     kind: "forbidden",
   });
+
+  // The reconnected poll must stop at the win even though play has restarted.
+  expect((await post(`/v1/private-games/${gameId}/restart`, {}, token)).ok).toBe(true);
+  const reconnected = await open.feed.subscribe({ ...outcome, cursor });
+  const replay = reconnected[Symbol.asyncIterator]();
+  expect((await replay.next()).value.data).toEqual({ outcome: "won" });
+  await expect(replay.next()).rejects.toMatchObject({ kind: "forbidden" });
+  await reconnected.cancel();
 
   const signed = eventClient("signed");
   const credential = world.owner.credential;
