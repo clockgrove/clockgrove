@@ -120,12 +120,24 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     expect(await response.json()).toEqual({ error: "authentication_refused" });
   });
 
-  // Before any token: a credential that is no token. A runtime with identity configuration reads it
-  // and refuses it as `malformed-token`. One without trusts no issuer and answers `unknown-issuer`
-  // to everything; its `identity_configuration_unavailable` record in Workers Logs names the cause.
-  // A world that declares no trusted issuer (guests only) is meant to answer that way.
-  const guestsOnly = config?.authentication.trustedIssuers?.length === 0;
+  // Hosted private games are served where the pack defines one and the Worker binds its store.
+  const servesPrivateGames = async () => {
+    const { wrangler } = await readWorldEnvironment(world, target);
+    const bound = (wrangler.durable_objects?.bindings ?? []).some(
+      ({ name }) => name === "PRIVATE_GAME_DO",
+    );
+    return (
+      bound && (await privateGameDefinition(await localWorldSource(world.directory))) !== undefined
+    );
+  };
+
+  // Before any token: a credential that is no token. A runtime that trusts an issuer reads it and
+  // refuses it as `malformed-token`; private games are their guests' issuer. One that trusts no
+  // issuer answers `unknown-issuer` to everything. Where an issuer is declared, that answer means
+  // its `identity_configuration_unavailable` record in Workers Logs names the cause.
   it("has the identity configuration its world declares: a credential that is no token is refused", async () => {
+    const trustsNobody =
+      config?.authentication.trustedIssuers?.length === 0 && !(await servesPrivateGames());
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
       headers: { authorization: "Bearer not-a-token", "content-type": "application/json" },
@@ -139,19 +151,13 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
       401,
       {
         error: "authentication_refused",
-        reason: guestsOnly ? "unknown-issuer" : "malformed-token",
+        reason: trustsNobody ? "unknown-issuer" : "malformed-token",
       },
     ]);
   });
 
-  // Hosted private games are served where the pack defines one and the Worker binds its store.
   it("starts a guest private game and plays one action, or serves none", async () => {
-    const { wrangler } = await readWorldEnvironment(world, target);
-    const bound = (wrangler.durable_objects?.bindings ?? []).some(
-      ({ name }) => name === "PRIVATE_GAME_DO",
-    );
-    const defined = await privateGameDefinition(await localWorldSource(world.directory));
-    if (!bound || defined === undefined) {
+    if (!(await servesPrivateGames())) {
       await privateGamesNotServed(origin);
       return;
     }
