@@ -109,7 +109,7 @@ receives HTTP 403 for every inspection tool.
 
 Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate. A keyed run also opens the shared world's referee (`shared_attempt`) within the same cap; its budget row's limit is the cap.
 
-The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). `GET /v1/runtime/spend?for=referee` gives the referee's own calls instead: `pricedMicrousd` (the provider's priced cost), `pricedCalls`, `unpricedCalls` and `refusedCalls`. A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
+The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). `GET /v1/runtime/spend?for=referee` gives the referee's own calls instead: `pricedMicrousd` (the cost the gateway reported), `pricedCalls`, `unpricedCalls` and `refusedCalls`; a call the gateway gave no cost for is unpriced, even with token counts. A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 
 The local Worker installs one host service with `installLocalSpend` for a keyed run.
 Each attempt, including decisions, reserves bounded input and output at trusted rates for
@@ -299,11 +299,12 @@ pending action whose retry it passes: its committed answer is that speech or wai
 another odd action.
 `referee` is null without a key, else `{capMicrousd, spentMicrousd, pricedCalls, unpricedCalls,
 refusedCalls, worldSpentMicrousd, code}`, read once every player ended and before the world stops
-with the owner credential. `spentMicrousd` is what the provider priced for the referee's own
+with the owner credential. `spentMicrousd` is what the gateway reported for the referee's own
 calls only (`GET /v1/runtime/spend?for=referee`), `pricedCalls` how many it priced and
-`unpricedCalls` how many it never priced (failed, lost or still open), so they are counted, not
-guessed. `worldSpentMicrousd` and `code` come from `GET /v1/runtime/spend`: everything the world
-holds against the cap, character choices and unpriced ceilings included. Fields are null when a
+`unpricedCalls` how many it never priced (failed, lost, still open or without a reported cost),
+so they are counted, not guessed. `worldSpentMicrousd` and `code` come from
+`GET /v1/runtime/spend`: everything the world holds against the cap, character choices, unpriced
+ceilings and tariff estimates included. Fields are null when a
 read failed. A player's `costMicrousd` stays its own agent bill. `oddActionsNotRuled` counts
 every player's odd actions with `ruled: false`, whether or not its goal has an odd part. An
 answer is no ruling when the referee was unavailable, out of budget or off, the game was already

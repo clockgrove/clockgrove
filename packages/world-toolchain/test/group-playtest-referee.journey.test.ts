@@ -17,13 +17,14 @@ const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.m
 const lighthouse = fileURLToPath(
   new URL("../../../examples/world-packs/shared-lighthouse", import.meta.url),
 );
-const [UNAVAILABLE, RULED, OVER] = [
+const [UNAVAILABLE, UNPRICED, RULED, OVER] = [
   "Juggle the lighthouse.",
+  "Hum to the lamp.",
   "Sing to the tide.",
   "Count the gulls aloud.",
 ];
 
-// One scripted player: it saves its environment, joins and tries three odd actions, running the
+// One scripted player: it saves its environment, joins and tries four odd actions, running the
 // PostToolUse hook of its --settings after each call as Claude Code does.
 const player = `#!/usr/bin/env node
 import {createRequire} from "node:module";
@@ -54,7 +55,7 @@ async function call(name, input) {
   return JSON.parse(content[0].text);
 }
 const {token} = await call("shared_join", {});
-for (const text of ${JSON.stringify([UNAVAILABLE, RULED, OVER])}) await call("shared_attempt", {token, text});
+for (const text of ${JSON.stringify([UNAVAILABLE, UNPRICED, RULED, OVER])}) await call("shared_attempt", {token, text});
 await client.close();
 result();
 `;
@@ -71,7 +72,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   await writeFile(join(cwd, "claude"), player, { mode: 0o755 });
   await writeFile(
     join(cwd, "goals.json"),
-    JSON.stringify([{ goal: "Try odd actions in the hall.", odd: 2 }]),
+    JSON.stringify([{ goal: "Try odd actions in the hall.", odd: 3 }]),
   );
   const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
   const key = randomUUID();
@@ -108,14 +109,14 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   });
   expect(await readdir(cwd)).not.toContain("playtests");
 
-  const { code, stdout, stderr } = await playtest("--spend-cap", "0.05");
+  const { code, stdout, stderr } = await playtest("--spend-cap", "0.08");
   const report = JSON.parse(await readFile(join(cwd, stdout.split("Report: ")[1]!.trim()), "utf8"));
   expect([code, stderr]).toEqual([0, ""]);
   const [p] = report.players;
-  expect(p).toMatchObject({ outcome: "stopped", toolCalls: 4, costMicrousd: 250000 });
-  // Only the ruled action counts toward the goal; the other two were answered without a ruling.
+  expect(p).toMatchObject({ outcome: "stopped", toolCalls: 5, costMicrousd: 250000 });
+  // Only the ruled actions count toward the goal; the other two were answered without a ruling.
   expect(p.parts).toEqual([
-    { part: "odd", actions: 2, tried: 1, unruled: 2, met: false, call: null },
+    { part: "odd", actions: 3, tried: 2, unruled: 2, met: false, call: null },
   ]);
   const refused = (call: number, text: string, code: string, reply: string) => {
     return { call, text, status: "refused", code, reply, ruled: false };
@@ -125,29 +126,38 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     refused(2, UNAVAILABLE, "budget_exceeded", "The referee could not decide this action."),
     {
       call: 3,
+      text: UNPRICED,
+      status: "committed",
+      code: null,
+      reply: "That action has no supported effect here.",
+      ruled: true,
+    },
+    {
+      call: 4,
       text: RULED,
       status: "committed",
       code: null,
       reply: "That action has no supported effect here.",
       ruled: true,
     },
-    refused(4, OVER, "referee-budget", "The referee has no budget left for this action."),
+    refused(5, OVER, "referee-budget", "The referee has no budget left for this action."),
   ]);
-  // The referee spent the $0.02 the gateway reported for the ruled call; the failed call was
-  // never priced, so it is counted, while its whole $0.023128 reservation stays held against the
-  // world's cap. The players' $0.25 is not the referee's.
+  // The referee spent the $0.02 the gateway reported for one ruled call. The failed call and the
+  // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
+  // call's whole $0.023128 reservation and the other's $0.0014 tariff estimate hold only against
+  // the world's cap. The players' $0.25 is not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
   expect(report.referee).toEqual({
-    capMicrousd: 50000,
+    capMicrousd: 80000,
     spentMicrousd: 20000,
     pricedCalls: 1,
-    unpricedCalls: 1,
+    unpricedCalls: 2,
     refusedCalls: 0,
-    worldSpentMicrousd: 43128,
+    worldSpentMicrousd: 44528,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.050000 cap, 1 unpriced call, 0 refused calls (world $0.043128 held against the cap)\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.080000 cap, 2 unpriced calls, 0 refused calls (world $0.044528 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");
@@ -156,7 +166,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     .split("\n")
     .map((l) => JSON.parse(l));
   expect(requests).toEqual(
-    [UNAVAILABLE, RULED].map((action) => ({ action, authorization: bearer })),
+    [UNAVAILABLE, UNPRICED, RULED].map((action) => ({ action, authorization: bearer })),
   );
   // Nothing outside the world holds the key.
   const files = [join(cwd, "player-env.json"), ...(await filesUnder(join(cwd, "playtests")))];

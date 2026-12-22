@@ -44,7 +44,8 @@ export function localSpend(
   const active = new Map<string, { ceiling: number; sent: boolean; referee: boolean }>();
   const code = "spend-cap-reached";
   // The referee's own calls, apart from the session total the cap holds: what the provider
-  // priced, and calls it never priced (failed, lost or still open), whose ceiling stays reserved.
+  // reported it cost, and calls it never priced (failed, lost, still open, or priced only from
+  // the tariff), whose reservation or calculated amount still holds against the cap.
   const referee = { pricedMicrousd: 0, pricedCalls: 0, unpricedCalls: 0, refusedCalls: 0 };
 
   return async (request: Request): Promise<Response> => {
@@ -106,18 +107,21 @@ export function localSpend(
         return Response.json({ id, price });
       }
       if (request.method === "POST" && url.pathname === "/settle") {
-        const { id, costMicrousd } = (await request.json()) as {
+        const { id, costMicrousd, reportedMicrousd } = (await request.json()) as {
           id: string;
           costMicrousd: number | null;
+          reportedMicrousd?: number | null;
         };
         const reservation = active.get(id);
         if (reservation) {
           active.delete(id);
-          const priced =
-            costMicrousd !== null && Number.isSafeInteger(costMicrousd) && costMicrousd >= 0;
-          if (priced) spentMicrousd += costMicrousd - reservation.ceiling;
-          if (reservation.referee && priced) {
-            referee.pricedMicrousd += costMicrousd;
+          const known = (value: number | null | undefined): value is number =>
+            typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+          // The cap settles with any known cost, a tariff estimate included.
+          if (known(costMicrousd)) spentMicrousd += costMicrousd - reservation.ceiling;
+          // The referee's spend is only what the gateway itself reported.
+          if (reservation.referee && known(reportedMicrousd) && reportedMicrousd === costMicrousd) {
+            referee.pricedMicrousd += reportedMicrousd;
             referee.pricedCalls++;
           } else if (reservation.referee) referee.unpricedCalls++;
         }
