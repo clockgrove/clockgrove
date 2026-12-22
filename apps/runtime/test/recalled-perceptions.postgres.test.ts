@@ -184,7 +184,7 @@ it("recalls what each character itself perceived of a recording, a visitor's act
         recipient && `,'recipientActorId','${recipient}'`
       }`;
     const said = "Meet me at the pier.";
-    const secret = "Only you know the code.";
+    const hushed = "Only you know the code.";
     await seed("say", "VisitorSpeech", speech("say", said, "'beacon.master'"), [
       ["beacon.master", 8, "full", "sound"],
       ["beacon.pilot", 3, "full", "sound"],
@@ -192,7 +192,7 @@ it("recalls what each character itself perceived of a recording, a visitor's act
     await seed("emote", "VisitorSpeech", speech("emote", "waves", "'beacon.pilot'"), [
       ["beacon.pilot", 5, "full", "sight"],
     ]);
-    const whisper = speech("whisper", secret, "'beacon.master'", "beacon.pilot");
+    const whisper = speech("whisper", hushed, "'beacon.master'", "beacon.pilot");
     await seed("whisper", "VisitorSpeech", whisper, [
       ["beacon.pilot", 7, "full", "sound"],
       ["beacon.master", 10, "full", "sight"],
@@ -218,7 +218,7 @@ it("recalls what each character itself perceived of a recording, a visitor's act
         expect(await recall("session-b")).toEqual([
           indexed,
           `${spoken}I saw visitor persona-guest emote; ${quote("waves")}`,
-          `${spoken}Visitor persona-guest whispered to me; ${quote(secret)}`,
+          `${spoken}Visitor persona-guest whispered to me; ${quote(hushed)}`,
         ]);
         expect(await recall("session-c")).toEqual([]);
       }),
