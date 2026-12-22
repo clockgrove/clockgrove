@@ -106,6 +106,10 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(up.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
   expect(up.look.exits).toEqual([{ id: "down", name: workshop.name, to: "tallowmere.lot-1" }]);
   expect(up.look.people).toEqual([visitor(b.personaId)]);
+  // B resumes inside the loft, a lot the pack still declares unbuilt, and perceives A arrive.
+  const resumed = (await call("shared_join", { token: b.token })).value;
+  expect(resumed.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
+  expect(resumed.perceived).toEqual([`${visitor(a.personaId).name} moved into ${loft.name}.`]);
 
   // A makes a lamp from the market's stores and names it.
   expect((await commons(a.token, { kind: "make", recipeId: "lamp" })).outcome).toEqual(
@@ -116,12 +120,18 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(seen.made).toEqual([{ id: "made-1", ...lamp }]);
 
   // A proposes evening hours (her vote counts yes); B's yes passes it.
-  await commons(a.token, {
+  const proposed = await commons(a.token, {
     kind: "propose",
     settingId: "tallowmere.market-hours",
     optionId: "evening",
   });
-  const voted = await commons(b.token, { kind: "vote", proposalId: "proposal-1", choice: "yes" });
+  const open = { settingId: "tallowmere.market-hours", optionId: "evening", yes: 1, no: 0 };
+  expect(proposed.look.proposals).toEqual([{ id: expect.any(String), ...open }]);
+  // B learns the proposal's id from a look, as any resident would.
+  const [proposal] = (await call("shared_look", { token: b.token })).value.proposals;
+  expect(proposal).toEqual(proposed.look.proposals[0]);
+  const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
+  expect(voted.look.proposals).toBeUndefined();
   expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
 
   const { tenantId, worldId, timelineId } = world.scope;
@@ -172,7 +182,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(facts[10]).toEqual({
     action: "vote",
     personaId: b.personaId,
-    proposalId: "proposal-1",
+    proposalId: proposal.id,
     choice: "yes",
     outcome: "passed",
     settingId: "tallowmere.market-hours",

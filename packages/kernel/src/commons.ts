@@ -334,13 +334,13 @@ export function decideCommons(
  * when that is a built room, the space it was built from is closed to them, so a change of access
  * or hours never strands anyone: the return exits always lead back toward the declared map.
  */
-export function commonsVisitorMap(
-  policy: VisitorMap,
+export function commonsVisitorMap<P extends VisitorMap>(
+  policy: P,
   commons: CommonsState | undefined,
   personaId: string,
   simulationTime: bigint,
   anchor?: string,
-): VisitorMap {
+): P {
   const rules = policy.commons;
   if (!rules) return policy;
   const state = commons ?? empty;
@@ -386,5 +386,5 @@ export function commonsVisitorMap(
       const reason = closed.get(space.id);
       return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
     }),
-  };
+  } as P;
 }

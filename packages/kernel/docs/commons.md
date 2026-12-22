@@ -100,6 +100,8 @@ the partition revision by one. Every reader that folds visitor physical events (
 perception, rule replay, forks, branches, scene history) applies the fact with `applyCommonsFact`
 and rejects a revision gap or an earlier time.
 
-`visitor.move` and the visitor look read `commonsVisitorMap`. The look lists the made objects in
-its space as `made: [{ id, name, description }]`. Guests use the MCP tool `shared_commons`
+`visitor.join`, `visitor.move`, the visitor look and the scene feed read `commonsVisitorMap` at
+the visitor's anchor. The look lists the made objects in its space as
+`made: [{ id, name, description }]` and the open proposals as
+`proposals: [{ id, settingId, optionId, yes, no }]`. Guests use the MCP tool `shared_commons`
 ([MCP](../../../docs/protocols/mcp.md)).

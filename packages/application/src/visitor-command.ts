@@ -405,9 +405,23 @@ export function visitorAction(
           ? { ok: false as const, code: "not-joined" as const, reason: "Join as a visitor first." }
           : { ok: true as const, spaceId: anchor, transition: null, action };
     }
+    // A resumed visitor is judged against the same commons overlay as their moves, so a built
+    // room they entered (a lot the pack still declares closed) remains a place to resume in.
     if (command.type === "visitor.join" && Object.keys(payload).length === 1)
-      return (anchor: SpaceId | null) =>
-        decideVisitorAction(installed.policy, anchor, { kind: "join" });
+      return (anchor: SpaceId | null, context) =>
+        decideVisitorAction(
+          context
+            ? commonsVisitorMap(
+                installed.policy,
+                context.state.commons,
+                inputs.personaId!,
+                context.state.simulationTime,
+                anchor ?? undefined,
+              )
+            : installed.policy,
+          anchor,
+          { kind: "join" },
+        );
     if (
       command.type === "visitor.move" &&
       Object.keys(payload).length === 2 &&

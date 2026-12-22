@@ -157,6 +157,14 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly enterable?: readonly string[];
   /** In a world with commons: the objects visitors made in this space, by id. */
   readonly made?: readonly { id: string; name: string; description: string }[];
+  /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
+  readonly proposals?: readonly {
+    id: string;
+    settingId: string;
+    optionId: string;
+    yes: number;
+    no: number;
+  }[];
 };
 
 export interface WorldCommandInput {
@@ -607,11 +615,22 @@ export class PostgreSqlCommandOwner {
             .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
             .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         : [];
+    // Proposals are the town's business, open to every resident wherever they stand.
+    const proposals = policy.commons
+      ? (commons?.proposals ?? []).map(({ proposalId, settingId, optionId, yes, no }) => ({
+          id: proposalId,
+          settingId,
+          optionId,
+          yes: yes.length,
+          no: no.length,
+        }))
+      : [];
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(enterable && { enterable }),
       ...(made.length > 0 && { made }),
+      ...(proposals.length > 0 && { proposals }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,
