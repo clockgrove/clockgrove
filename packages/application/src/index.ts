@@ -60,6 +60,7 @@ export * from "./moderation-telemetry.js";
 export * from "./partition-replay.js";
 export * from "./partition-state.js";
 export * from "./persistence.js";
+export * from "./personal-details.js";
 export * from "./preview-comparison.js";
 export * from "./promotion.js";
 export * from "./replay.js";
