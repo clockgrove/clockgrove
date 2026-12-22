@@ -314,6 +314,42 @@ it("keeps each visitor's sight and refusals true to the record, and names every 
   expect(resumed.visitor("guest-2")!.scene()).toEqual(bo.scene());
 });
 
+it("names the turn whose change still stands, or nobody when the action was never possible since", async () => {
+  const { issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    game: { visitors: { maximum: 4 } },
+  }));
+  const pickup = { kind: "pickup", objectId: hammer } as const;
+  const drop = { kind: "drop", objectId: hammer } as const;
+  const strike = {
+    kind: "use",
+    toolId: hammer,
+    targetId: decodeOpaqueId("beacon.desk", "ObjectId"),
+    use: "strike",
+  } as const;
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = joined(world.join(issuer, ada, { name: "Bo" }));
+  const cal = joined(world.join(issuer, ada, { name: "Cal" }));
+  ada.act({ kind: "listen" });
+
+  // Bo takes the hammer and drops it, then Cal takes it: Cal's turn is the one that stands.
+  bo.act(pickup);
+  bo.act(drop);
+  cal.act(pickup);
+  const taken = ada.act(strike);
+  expect(taken.refusal?.reason).toMatch(/ Since you last looked, Cal took the Hammer\.$/u);
+
+  // Already impossible at Ada's last turn and never possible since: the plain refusal.
+  ada.act({ kind: "listen" });
+  bo.act({ kind: "listen" });
+  const plain = ada.act(strike);
+  expect(plain.refusal?.reason).toBeDefined();
+  expect(plain.refusal?.reason).not.toMatch(/Since you last looked/u);
+  expect(world.resume(issuer, ada.snapshot().journal).visitor("guest-1")!.scene()).toEqual(
+    ada.scene(),
+  );
+});
+
 type PlayableGame = ReturnType<Awaited<ReturnType<typeof lighthouse>>["world"]["start"]>;
 
 function joined(

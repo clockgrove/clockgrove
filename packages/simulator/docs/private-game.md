@@ -217,10 +217,13 @@ Every visitor's next answer carries `outcome: "won"`. A cave answers from its ow
 `perception` entries.
 
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
-action has since made yours impossible, but the turn of your last action or arrival would have
-taken it. The refusal then names the visitor whose turn made it impossible and what they did to
-a thing yours needed (a use's tool too), or else "changed something here", for example
-"Try listening or feeling around here. Since you last looked, Bo took the Hammer."
+action has since made yours impossible. Your action is decided at the turn of your last action
+or arrival and after each turn since; the cause is the latest turn where it went from possible to
+impossible. The refusal then names the visitor whose turn that was and what they did to a thing
+yours needed (a use's tool too), or else "changed something here", for example
+"Try listening or feeling around here. Since you last looked, Bo took the Hammer." If Bo took
+the Hammer and dropped it and Cal then took it, the refusal names Cal. An action already
+impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
 From the first join, `undo()` and `startOver()` return the current answer with
 `refusal: { code: "shared-game" }` and record nothing. After a win, actions are refused `won`

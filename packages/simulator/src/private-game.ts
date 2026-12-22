@@ -1403,27 +1403,30 @@ export function createPrivateGameWorld(
       } as const;
     }
     /**
-     * A refusal of an action that the turn of this visitor's last action or arrival would have
-     * taken says what another visitor has done since: the turn that made it impossible.
+     * A refusal says what another visitor has done since this visitor's last action or arrival:
+     * the action is decided at that turn and after each turn since, and the cause is the latest
+     * turn where it went from possible to impossible (it stays impossible until now). One already
+     * impossible at that turn and never possible since gets the plain refusal.
      */
     function explained(input: GameAction, refusal: Refusal): Refusal {
       if (!together() || lastSeen >= turns.length - 1) return refusal;
       let then: ReturnType<typeof decide> | undefined;
       let culprit: Turn | undefined;
       try {
-        viewing = lastSeen;
-        then = decide(input);
-        if (!then.ok) return refusal;
-        for (let index = lastSeen + 1; index < turns.length; index++) {
+        let previous: ReturnType<typeof decide> | undefined;
+        for (let index = lastSeen; index < turns.length; index++) {
           viewing = index;
-          if (decide(input).ok) continue;
-          culprit = turns[index];
-          break;
+          const decided = decide(input);
+          if (!decided.ok && previous?.ok) {
+            then = previous;
+            culprit = turns[index];
+          }
+          previous = decided;
         }
       } finally {
         viewing = undefined;
       }
-      if (!culprit || culprit.actor === guestId) return refusal;
+      if (!culprit || !then?.ok || culprit.actor === guestId) return refusal;
       const entry = journal[culprit.action - 1]!;
       const who = members.find((member) => member.guestId === culprit.actor)?.name;
       const told = (what: string): Refusal => ({
