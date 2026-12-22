@@ -313,6 +313,7 @@ import {
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
   type WorldCommandRpcReply,
@@ -533,7 +534,15 @@ export class WorldDO extends OwnerAdapter {
       input.scope.worldId,
       input.command.commandId,
       async () => {
-        const ids = { ...ownerLogIds(input.scope, context, input.command.commandId), traceId };
+        const ids = {
+          ...ownerLogIds(
+            input.scope,
+            context,
+            input.command.commandId,
+            isVisitorCommand(input.command.type),
+          ),
+          traceId,
+        };
         return worldCommandRpc(this.logger, ids, async (at) => {
           at("route_check");
           await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
@@ -623,14 +632,17 @@ function requestEntry(
   context: TrustedExecutionContext,
   input?: WorldCommandInput,
 ): OwnerMailboxRequest {
+  const ids = {
+    requestId: context.requestId,
+    correlationId: context.correlationId,
+    ...(input === undefined ? {} : { commandId: input.command.commandId }),
+  };
+  // The entry's IDs are only logged: a visitor's caller-made ones are kept in generated form only.
   return {
     kind,
     scope,
-    requestId: context.requestId,
-    correlationId: context.correlationId,
-    ...(input === undefined
-      ? {}
-      : { commandId: input.command.commandId, routeEpoch: input.epochs.routingEpoch }),
+    ...(input !== undefined && isVisitorCommand(input.command.type) ? visitorLogIds(ids) : ids),
+    ...(input === undefined ? {} : { routeEpoch: input.epochs.routingEpoch }),
   };
 }
 /** A catch-up entry; prepare and step requests for one Workflow run each share a waiting entry. */
@@ -1995,7 +2007,15 @@ export class SpaceDO extends OwnerAdapter {
     spanId = currentTrace()?.spanId,
   ) {
     return withTrace({ traceId, spanId, commandId: input.command.commandId }, async () => {
-      const ids = { ...ownerLogIds(input.scope, context, input.command.commandId), traceId };
+      const ids = {
+        ...ownerLogIds(
+          input.scope,
+          context,
+          input.command.commandId,
+          isVisitorCommand(input.command.type),
+        ),
+        traceId,
+      };
       return worldCommandRpc(this.logger, ids, async () => {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));

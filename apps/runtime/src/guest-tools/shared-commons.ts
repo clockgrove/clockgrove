@@ -1,5 +1,5 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { type Fields, kind, message, text } from "./schema.js";
+import { type Fields, kind, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 /** The fields each commons action takes, as the kernel's `CommonsAction` names them; `admit` is optional. */
@@ -17,7 +17,7 @@ const ACTIONS: Record<string, readonly string[]> = {
 
 const fields = [...new Set(Object.values(ACTIONS).flat())];
 
-type Args = Record<string, string | undefined> & { admit?: readonly string[] };
+type Args = Record<string, string | undefined> & { admit?: readonly string[]; ticket?: string };
 
 defineSharedTool<Args>({
   name: "shared_commons",
@@ -33,8 +33,9 @@ defineSharedTool<Args>({
       ]),
     ),
     admit: { type: "array", items: text },
+    ticket,
   },
-  optional: [...fields, "admit"],
+  optional: [...fields, "admit", "ticket"],
   run: async ({ scopeOf, perform }, args) => {
     const token = args.token!;
     const action: Fields = { kind: args.kind };
@@ -49,7 +50,16 @@ defineSharedTool<Args>({
       action[field] = args[field];
     }
     if (args.kind === "access" && args.admit !== undefined) action.admit = args.admit;
-    const result: Fields = await perform(token, await scopeOf(token), "commons", { action });
+    // A name or description refused for personal details is sent again with its ticket, apart from
+    // the action (docs/protocols/personal-details.md).
+    const result: Fields = await perform(
+      token,
+      await scopeOf(token),
+      "commons",
+      { action },
+      undefined,
+      args.ticket,
+    );
     const outcome = message(result.outcome);
     return outcome?.status === "committed"
       ? { ...result, outcome: { ...outcome, text: "Done." } }

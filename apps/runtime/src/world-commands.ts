@@ -124,6 +124,7 @@ import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
+import type { PersonalDetailsSpace } from "./personal-details.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -2030,6 +2031,39 @@ export class PostgreSqlCommandOwner {
       }),
     );
   }
+  /**
+   * The world's own names and places, never personal details, and whether its space is open to
+   * strangers (`sharedGuests`), from the installed visitor policy; without one, none and invited.
+   */
+  async personalDetailsWorld(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+  ): Promise<PersonalDetailsSpace> {
+    // A timeline ID is opaque: its stored kind says whether it is a branch, as the actor owner reads it.
+    const kind = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        return (result.rows[0] as { kind: string } | undefined)?.kind;
+      },
+    );
+    if (kind !== "live" && kind !== "branch")
+      throw new Error("personal-details timeline unavailable");
+    const installed = await this.reader.installedResources(authorization, scope, "policies");
+    const policy = visitorPolicyOf(
+      installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
+    );
+    return {
+      names: policy?.entities.map((entity) => entity.name) ?? [],
+      places: policy?.spaces.map((space) => space.name) ?? [],
+      open: policy?.sharedGuests === true,
+      branch: kind === "branch",
+    };
+  }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);
     const policyResources = installed.resources.filter((resource) => resource.kind === "policies");
@@ -2358,20 +2392,58 @@ export function runtimeFailureClass(error: unknown): RuntimeFailureClass | undef
   return databaseFailureClass(error);
 }
 
-/** The log IDs of an owner call: its scope, the trusted correlation and the command, where known. */
+/**
+ * The log IDs of an owner call: its scope, the trusted correlation and the command, where known.
+ * A visitor's command (`visitor`) keeps its caller-made IDs only in the generated form.
+ */
 export function ownerLogIds(
   scope: RuntimeScope,
   context?: TrustedExecutionContext,
   commandId?: string,
+  visitor = false,
 ): RuntimeLogIds {
-  return {
+  const ids: RuntimeLogIds = {
     ...scope,
     ...(context === undefined
       ? {}
       : { correlationId: context.correlationId, requestId: context.requestId }),
     ...(commandId === undefined ? {} : { commandId }),
   };
+  return visitor ? visitorLogIds(ids) : ids;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/**
+ * The fixed prefixes our own clients write before a command's UUID (`@clockgrove/client`'s
+ * `visitorRequest` and world client, and shared play): `correlation-` on the correlation ID and
+ * `action-` on the causal root action. Any other prefix is the caller's own text.
+ */
+const CLIENT_ID_PREFIXES = ["correlation-", "action-"] as const;
+
+/** A caller-made ID in the form our clients generate: a bare UUID, or one after a fixed prefix. */
+export function generatedId(id: string): boolean {
+  const prefix = CLIENT_ID_PREFIXES.find((candidate) => id.startsWith(candidate));
+  return UUID.test(prefix === undefined ? id : id.slice(prefix.length));
+}
+
+/**
+ * A visitor command's log IDs less its caller-made command, correlation and request IDs not in
+ * the generated form (issue 1889): every record is kept whether the command went ahead or not.
+ */
+export function visitorLogIds<
+  T extends {
+    commandId?: string | undefined;
+    correlationId?: string | undefined;
+    requestId?: string | undefined;
+  },
+>(ids: T): T {
+  return Object.fromEntries(
+    Object.entries(ids).filter(
+      ([key, value]) => !CALLER_ID_KEYS.has(key) || typeof value !== "string" || generatedId(value),
+    ),
+  ) as T;
+}
+const CALLER_ID_KEYS: ReadonlySet<string> = new Set(["commandId", "correlationId", "requestId"]);
 
 /**
  * RPC transports copy standard Error fields but not application exception types or their fences.

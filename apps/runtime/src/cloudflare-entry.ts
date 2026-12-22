@@ -197,8 +197,10 @@ import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspec
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
+import { shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
+import { moderationShadowPolicy } from "./moderation-shadow.js";
 import {
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
@@ -217,6 +219,7 @@ import {
   recordCommittedPerceptions,
   recoverDeathPages,
 } from "./perceptions.js";
+import { type PersonalDetailsPort, personalDetailsDecider } from "./personal-details.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -370,6 +373,46 @@ export function physicalCommandRoute(
       return composeBranchTimelines(env, client).materialize(context, scope, grant);
     }
   });
+}
+
+/** The personal-details door: the moderation judge's policy, through the world's model gateway. */
+function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
+  const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
+  // The accounting row is written beside the call, so a slow insert never holds a player's text;
+  // the Worker keeps the write past the response, and a write that fails after its retry is logged.
+  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+    waitUntil(
+      write.catch(() => {
+        console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
+      }),
+    );
+  });
+  return {
+    policy,
+    optOut: env.PERSONAL_DETAILS === "opt-out",
+    secret: env.RUNTIME_SIGNING_SECRET ?? "",
+    retain: waitUntil,
+    // Models are off for this check without a configured judge or the gateway's key. A branch
+    // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
+    judges: () => policy !== undefined && !!worldModelGateway(env).key,
+    decider: (scope, context) =>
+      policy === undefined
+        ? undefined
+        : personalDetailsDecider(
+            env,
+            policy,
+            scope,
+            {
+              principalId: context.principalId,
+              ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+            },
+            connect,
+          ),
+    world: (scope, context) =>
+      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+        owner.personalDetailsWorld(worldAuthorization(context), scope),
+      ),
+  };
 }
 
 /** Open an independent Hyperdrive connection for each database operation. */
@@ -1681,6 +1724,11 @@ export interface RuntimeEnvironment {
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
+  /**
+   * Personal details in heard text (issue 1889): "on", the default, holds them; "opt-out" lets the
+   * confirmable kinds through. Published by the world's environment manifest in a later part.
+   */
+  readonly PERSONAL_DETAILS?: string;
   /** The live crisis-referral judge's configuration (issue 268); absent, no message is judged. */
   readonly CRISIS_REFERRAL_CONFIG?: string;
   /** Calibrated moderation case thresholds (issue 270), a Worker secret; absent, no case opens. */
@@ -3103,6 +3151,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
+      personalDetails: personalDetailsPort(env),
       safetyRules: rules,
       // A read under the Settings authorization: the installed pack is the world's, whatever the
       // timeline, so a branch read routes and materializes nothing.
