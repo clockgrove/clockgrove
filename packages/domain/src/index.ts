@@ -8,6 +8,7 @@ export * from "./commands/containment-commands.js";
 export * from "./commands/movement-commands.js";
 export * from "./commands/portal-commands.js";
 export * from "./commands/world-commands.js";
+export * from "./commons.js";
 export * from "./component-world-adapter.js";
 export {
   type ArchetypeState,

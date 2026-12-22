@@ -1,0 +1,53 @@
+# Visitor commons
+
+Visitors claim spaces, build rooms on vacant lots, make objects from finite materials and vote on
+settings. Each change is a *fact*; `applyCommonsFact` applies one fact to `WorldState.commons`.
+The pack declares the limits as `CommonsPolicy` (the `commons` field of the visitor policy); the
+kernel decides whether a fact may happen, so applying a fact needs no policy.
+
+## State
+
+`WorldState.commons` is an optional `CommonsState`, absent until the first fact. Lists are sorted
+by their key in plain UTF-16 order, and persona lists are sorted and distinct.
+
+| Field | Contract |
+| --- | --- |
+| `owners` | `{spaceId, personaIds}` by `spaceId`; `personaIds` nonempty |
+| `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, entry: "open" \| "invited", admitted}` by `spaceId` |
+| `consumed` | material totals `{material, quantity}` by `material`; quantities positive |
+| `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId` |
+| `settings` | `{settingId, optionId}` by `settingId`; only settings changed by a vote |
+| `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, yes, no}` by `proposalId` |
+| `made`, `proposed` | nonnegative safe integers: objects made and proposals raised so far |
+
+`validateCommonsState(value, path)` checks this shape (exact keys, nonempty ids, sorted distinct
+lists) and throws `DomainValidationError` at `path...`; `validateWorldState` calls it at
+`state.commons`.
+
+## Facts
+
+`CommonsFact` is discriminated by `action`. Every fact carries the acting `personaId`.
+
+| Action | Effect |
+| --- | --- |
+| `claim {spaceId}` | adds the owner entry `{spaceId, [personaId]}` |
+| `build {spaceId, fromSpaceId, exit, returnExit, name, description}` | adds the room (`entry: "open"`, nobody admitted) and its owner entry |
+| `describe {spaceId, name, description}` | replaces the room's name and description |
+| `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners |
+| `access {spaceId, entry, admitted}` | replaces the room's entry and admitted list |
+| `make {objectId, recipeId, spaceId, name, description, consumed}` | increments `made`, adds the object with the maker and adds `consumed` to the totals |
+| `name {objectId, name, description}` | replaces the object's name and description |
+| `propose {proposalId, settingId, optionId}` | increments `proposed` and adds the open proposal with the proposer voting yes |
+| `vote {proposalId, choice, outcome, settingId, optionId}` | `open` adds the voter to `yes` or `no`; `passed` removes the proposal and sets the setting; `failed` removes it |
+
+`applyCommonsFact(commons, fact)` is pure: it starts from the empty state when `commons` is
+undefined and returns a new deep-frozen state in canonical order.
+
+## Refusal
+
+`applyCommonsFact` throws `DomainValidationError` at `fact...` when the fact cannot apply: a claim
+or build on an owned space, a build on a lot that already has a room, an unknown room, object or
+proposal, a share with someone who already owns the space, an object id other than
+`made-<made+1>`, a proposal id other than `proposal-<proposed+1>`, a vote whose setting or option
+differs from the proposal, or a second vote by the same persona. A result that would break the
+state's shape (an empty id, an unsorted `admitted` or `consumed`) is refused at `commons...`.

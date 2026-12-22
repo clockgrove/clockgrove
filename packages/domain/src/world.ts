@@ -44,6 +44,7 @@ import {
 } from "./changesets/relationship.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
+import { type CommonsState, validateCommonsState } from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -306,6 +307,8 @@ export interface WorldState {
   /** Present exactly when the policy declares `surfaces`. */
   readonly surfaces?: SurfaceState;
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
+  /** Visitor commons facts applied so far; absent until the first fact. */
+  readonly commons?: CommonsState;
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -705,6 +708,8 @@ function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "
   return value !== undefined && known.has(value) ? value : undefined;
 }
 
+const validateStateCommons = (value: unknown) => validateCommonsState(value, "state.commons");
+
 function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
   const known = validatedParts.get(validate);
   if (value !== null && typeof value === "object" && known?.has(value)) return;
@@ -746,6 +751,7 @@ export function validateWorldState(state: WorldState): void {
     validateConfrontationMemories(state.confrontationMemories);
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
+  if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
