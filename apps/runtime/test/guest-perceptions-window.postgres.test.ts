@@ -73,7 +73,13 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
     const recovered = await withClient(fixture.environment, (client) =>
       readGuestPerceptions(client, new PostgreSqlWorldOwnerReader(client), undefined, scope, guest),
     );
-    expect(recovered.perceived).toContain("alice-persona said: Before");
+    expect(recovered.speech).toEqual([
+      {
+        speaker: { id: "alice-persona", name: "A visitor", kind: "visitor" },
+        kind: "say",
+        text: "Before",
+      },
+    ]);
     // Move the partition a replay window and more past the speech without committing that many acts.
     const head = start + BigInt(SCENE_FEED_WINDOW) + 2n;
     await sql(`UPDATE clockgrove.timeline_partitions SET head_sequence=${head};

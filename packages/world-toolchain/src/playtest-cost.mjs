@@ -39,8 +39,10 @@ function sum(parts) {
   return [display(cost, missingCost, true), display(tokens, missingTokens, false)];
 }
 
+export const header = "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens";
+
 /** @param {string} scope @param {Costs[]} runs */
-function row(scope, runs) {
+export function row(scope, runs) {
   const agents = runs.map((run) => run.agent);
   const worlds = runs.flatMap((run) => run.worlds);
   const judges = runs.flatMap((run) => run.judges);
@@ -73,6 +75,22 @@ function gameTotals(run, firstWorld) {
   return totals;
 }
 
+/**
+ * Reads one record's costs and the world total of each game it started.
+ * @param {any} run
+ * @returns {{costs: Costs, totals: Map<string, Part>}}
+ */
+export function runCosts(run) {
+  const { agent, world, judges } = run.costs ?? {};
+  const totals = gameTotals(run, world);
+  const costs = {
+    agent,
+    worlds: totals.size ? [...totals.values()] : [world],
+    judges: Array.isArray(judges) ? judges : [null],
+  };
+  return { costs, totals };
+}
+
 /** @param {string} directory @param {string | undefined} set */
 async function table(directory, set) {
   /** @type {Map<string, Costs>} */
@@ -87,19 +105,13 @@ async function table(directory, set) {
     if (!validId(run.runId) || runs.has(run.runId) || (run.setId != null && !validId(run.setId)))
       throw new Error("Invalid playtest record");
     sets.add(run.setId);
-    const { agent, world, judges } = run.costs ?? {};
-    const totals = gameTotals(run, world);
-    const costs = {
-      agent,
-      worlds: totals.size ? [...totals.values()] : [world],
-      judges: Array.isArray(judges) ? judges : [null],
-    };
+    const { costs, totals } = runCosts(run);
     runs.set(run.runId, costs);
     for (const [gameId, total] of totals) {
       if (!validId(gameId)) throw new Error("Invalid playtest record");
       const group = games.get(gameId) ?? [];
       group.push({
-        agent: totals.size === 1 ? agent : null,
+        agent: totals.size === 1 ? costs.agent : null,
         worlds: [total],
         judges: totals.size === 1 || !costs.judges.length ? costs.judges : [null],
       });
@@ -109,7 +121,7 @@ async function table(directory, set) {
   if (!runs.size) throw new Error("Empty set");
   const id = sets.size === 1 && sets.values().next().value;
   return [
-    "Scope\tAgent\tTokens\tWorld\tTokens\tJudges\tTokens\tTotal\tTokens",
+    header,
     row(id ? `set ${id}` : "set", [...runs.values()]),
     ...[...runs.keys()]
       .sort()
@@ -119,7 +131,7 @@ async function table(directory, set) {
 }
 
 /** @param {unknown} id */
-function validId(id) {
+export function validId(id) {
   return typeof id === "string" && /^[\w.-]+$/u.test(id);
 }
 

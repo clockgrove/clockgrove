@@ -232,12 +232,19 @@ it("lets guests with no account play beside each other in a shared world that al
   expect(a.personaId).toMatch(/^persona-guest-/u);
   // A first join reports nothing from before it.
   expect(a.perceived).toEqual([]);
+  expect(a.speech).toEqual([]);
+  const visitor = (id: string) => ({
+    id,
+    name: `Guest ${id.slice("persona-guest-".length, "persona-guest-".length + 6)}`,
+    kind: "visitor",
+  });
+  const line = (id: string, text: string, kind = "say") => ({ speaker: visitor(id), kind, text });
   // Joining again with its token resumes the same guest: no second visitor, no second cap place,
   // and what it perceived since its last call is reported, not dropped.
   await call("shared_say", { token: c.token, text: "Before the resume." });
   const resumed = (await call("shared_join", { token: a.token })).value;
   expect(resumed).toMatchObject({ token: a.token, personaId: a.personaId });
-  expect(resumed.perceived).toContain(`${c.personaId} said: Before the resume.`);
+  expect(resumed.speech).toEqual([line(c.personaId, "Before the resume.")]);
   for (const joined of [a, resumed]) {
     expect(joined.howTo.trim()).not.toBe("");
     expect(joined.howTo.trim().split(/\s+/u).length).toBeLessThan(80);
@@ -275,10 +282,9 @@ it("lets guests with no account play beside each other in a shared world that al
   // The oil store's door is in sight, but its entry policy refuses visitors: no go is offered.
   expect(hall.exits).toContainEqual({ id: "east", name: expect.any(String), to: "beacon.store" });
   expect(hall.actions).not.toContainEqual({ kind: "go", exit: "east" });
-  expect((await call("shared_look", { token: b.token })).value.people).toContainEqual({
-    id: a.personaId,
-    name: `Guest ${a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`,
-  });
+  expect((await call("shared_look", { token: b.token })).value.people).toContainEqual(
+    visitor(a.personaId),
+  );
 
   const said = await call("shared_say", { token: a.token, text: "Hello there." });
   expect(said.value.outcome).toMatchObject({
@@ -289,9 +295,15 @@ it("lets guests with no account play beside each other in a shared world that al
   // The speaker's own words are its outcome, not something it perceived.
   expect(said.value.perceived).not.toContain(`${a.personaId} said: Hello there.`);
   const heard = await call("shared_wait", { token: b.token });
-  expect(heard.value.perceived).toContain(`${a.personaId} said: Hello there.`);
+  expect(said.value.speech).toEqual([]);
+  const hello = line(a.personaId, "Hello there.");
+  expect(heard.value.speech).toEqual([hello]);
+  expect(JSON.stringify(heard.value.perceived)).not.toContain("Hello there.");
   // Read once: the next call reports only what happened since.
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toEqual([]);
+  expect((await call("shared_wait", { token: b.token })).value).toMatchObject({
+    perceived: [],
+    speech: [],
+  });
 
   const whisper = await call("shared_whisper", {
     token: a.token,
@@ -301,25 +313,24 @@ it("lets guests with no account play beside each other in a shared world that al
   const listener = hall.people.find(({ id }: { id: string }) => id === b.personaId);
   expect(whisper.value.outcome.text).toBe(`You whispered to ${listener.name}: Psst.`);
   expect(whisper.value.outcome.text).not.toContain(b.personaId);
-  const whispered = `${a.personaId} whispered: Psst.`;
+  const whispered = line(a.personaId, "Psst.", "whisper");
   const [recipient, bystander] = await Promise.all([
     call("shared_wait", { token: b.token }),
     call("shared_wait", { token: c.token }),
   ]);
-  expect(recipient.value.perceived).toContain(whispered);
-  const third = bystander.value.perceived;
-  expect(third).toContain(`${a.personaId} said: Hello there.`);
-  expect(third).not.toContain(whispered);
+  expect(recipient.value.speech).toEqual([whispered]);
+  expect(bystander.value.speech).toEqual([hello]);
+  expect(JSON.stringify(bystander.value)).not.toContain("Psst.");
 
   const emote = await call("shared_emote", { token: a.token, text: "waves" });
   expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
-  const seen = `${a.personaId} emoted: waves`;
+  const seen = line(a.personaId, "waves", "emote");
   const [looked, waited] = await Promise.all([
     call("shared_look", { token: b.token }),
     call("shared_wait", { token: c.token }),
   ]);
-  expect(looked.value.perceived).toContain(seen);
-  expect(waited.value.perceived).toContain(seen);
+  expect(looked.value.speech).toEqual([seen]);
+  expect(waited.value.speech).toEqual([seen]);
   const budget = await call("shared_attempt", { token: a.token, text: "Try again." });
   expect(budget.structured).toMatchObject({
     outcome: {
@@ -368,9 +379,9 @@ it("lets guests with no account play beside each other in a shared world that al
   const forged = await call("shared_say", { token: `${b.token}x`, text: "As someone." });
   expect(forged.error).toBe(true);
   await call("shared_say", { token: b.token, text: "From B." });
-  expect((await call("shared_wait", { token: a.token })).value.perceived).toContain(
-    `${b.personaId} said: From B.`,
-  );
+  expect((await call("shared_wait", { token: a.token })).value.speech).toEqual([
+    line(b.personaId, "From B."),
+  ]);
 
   const gone = await call("shared_go", { token: a.token, exit: "north" });
   expect(gone.value).toMatchObject({
@@ -388,7 +399,7 @@ it("lets guests with no account play beside each other in a shared world that al
     });
   }
   expect((await call("shared_look", { token: b.token })).value.people).toEqual([
-    { id: c.personaId, name: expect.stringMatching(/^Guest /u) },
+    visitor(c.personaId),
   ]);
 
   await call("shared_go", { token: a.token, exit: "south" });
@@ -449,7 +460,7 @@ it("lets guests with no account play beside each other in a shared world that al
   const speaker = b;
   const away = c;
   // Generate background traffic through visitor commands without a look and feed read per act.
-  const visitor = (token: string, identity: Record<string, string>) => {
+  const sendVisitorAction = (token: string, identity: Record<string, string>) => {
     return async (action: VisitorAction) => {
       const { body } = visitorRequest(decodeBrowserScope(scope), identity, action);
       const response = await post("/v1/runtime/commands", body, token);
@@ -458,15 +469,21 @@ it("lets guests with no account play beside each other in a shared world that al
       return receipt.commandId;
     };
   };
-  const move = visitor(mover.token, context);
+  const move = sendVisitorAction(mover.token, context);
   const speakerContext = await post(
     "/v1/runtime/visitors/context",
     { version: 1, ...scope },
     speaker.token,
   );
-  const say = visitor(speaker.token, (await speakerContext.json()) as Record<string, string>);
+  const say = sendVisitorAction(
+    speaker.token,
+    (await speakerContext.json()) as Record<string, string>,
+  );
   let firstMove: string | undefined;
-  const expected: { category: string; text: string }[] = [];
+  const expected: (
+    | { category: string; text: string }
+    | { category: string; speech: ReturnType<typeof line> }
+  )[] = [];
   for (let step = 0; step < 40; step++) {
     const north = step % 2 === 0;
     const id = await move({ kind: "move", exit: north ? "north" : "south" });
@@ -544,16 +561,16 @@ it("lets guests with no account play beside each other in a shared world that al
   // Concurrent speech shares a revision. Match every submitted line to its command
   // in journal order, independently of response order and the guest feed.
   expect(lines.size).toBe(30);
-  for (let line = 0; line < 30; line++) {
-    if (line === 15)
+  for (let index = 0; index < 30; index++) {
+    if (index === 15)
       expected.push({
         category: "whisper",
-        text: `${speaker.personaId} whispered: ${whisperText}`,
+        speech: line(speaker.personaId, whisperText, "whisper"),
       });
     const id = sources[expected.length]!.commandId;
     const text = lines.get(id);
     expect(lines.delete(id)).toBe(true);
-    expected.push({ category: "say", text: `${speaker.personaId} said: ${text}` });
+    expected.push({ category: "say", speech: line(speaker.personaId, text!) });
   }
   for (const personaId of newcomers)
     expected.push({ category: "join", text: `${personaId} joined beacon.hall.` });
@@ -574,8 +591,8 @@ it("lets guests with no account play beside each other in a shared world that al
   ]);
   await call("shared_wait", { token: mover.token });
   expect(await openItem(mover.token)).toEqual([]);
-  expect((await call("shared_wait", { token: away.token })).value.perceived).toEqual([
-    `${speaker.personaId} said: Still unread`,
+  expect((await call("shared_wait", { token: away.token })).value.speech).toEqual([
+    line(speaker.personaId, "Still unread"),
   ]);
   // Check attribution independently of the background traffic.
   const acts = (persona: string) =>
