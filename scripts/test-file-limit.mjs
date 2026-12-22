@@ -6,19 +6,19 @@ import path from "node:path";
 import { afterAll, aroundEach, beforeAll, vi } from "vitest";
 import { withDatabaseTestContext } from "./database/test-context.mjs";
 import {
+  configTimeouts,
   fileBudgetSeconds,
-  offRunnerTimeouts,
+  overrunFails,
   TIER_LIST,
   tierEntry,
   timeLimitsFail,
 } from "./test-tiers.mjs";
 
-// Off GitHub's runners a time limit reports and never fails (scripts/test-tiers.mjs). This file
+// A time limit has a grace on GitHub's runners and only reports off them (scripts/test-tiers.mjs). This file
 // runs before each test file registers its tests and hooks, which take their timeouts then, and
 // Vitest restores the config after the file. Vitest exports no reader for the worker's config;
 // tests/ci/test-tiers.test.mjs proves, in a child run, that the timeouts take effect.
-const timeouts = offRunnerTimeouts(globalThis.__vitest_worker__?.config ?? {});
-if (timeouts) vi.setConfig(timeouts);
+vi.setConfig(configTimeouts(globalThis.__vitest_worker__?.config ?? {}));
 
 // Concurrent tests share Vitest's global current test; the hook's context belongs to this run.
 aroundEach((runTest, context) => withDatabaseTestContext(runTest, context));
@@ -56,8 +56,9 @@ afterAll(({}, suite) => {
     return;
   }
   const over = `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"}`;
-  if (timeLimitsFail()) throw new Error(`${over} (docs/runbooks/testing.md)`);
-  console.warn(
-    `${over}; reported, not failed: time limits fail on GitHub runners only (docs/runbooks/testing.md)`,
-  );
+  if (overrunFails(seconds, budget)) throw new Error(`${over} (docs/runbooks/testing.md)`);
+  const why = timeLimitsFail()
+    ? "within the grace, so cut its time"
+    : "time limits fail on GitHub runners only";
+  console.warn(`${over}; reported, not failed: ${why} (docs/runbooks/testing.md)`);
 });

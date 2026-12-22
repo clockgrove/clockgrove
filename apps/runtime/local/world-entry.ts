@@ -28,6 +28,7 @@ import worker, {
   guestMcpCharge,
   injectRuntimeComposition,
   ActorAgentDO as ProductionActorAgentDO,
+  IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
@@ -42,6 +43,14 @@ import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
+
+export class IngestionWorkflow extends ProductionIngestionWorkflow {
+  // Match the native owner's 500 ms recheck because both index queues deliver without batching.
+  protected override indexStepConfig() {
+    const config = super.indexStepConfig();
+    return { ...config, retries: { ...config.retries, delay: 500 } };
+  }
+}
 
 type SpendBinding = { fetch(request: Request): Promise<Response> };
 

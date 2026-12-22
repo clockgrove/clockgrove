@@ -132,19 +132,43 @@ The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-p
 
 ### Agent playtests
 
-`clockgrove world playtest --pack <directory> --app claude-code [--runs N]` starts one
-disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
+`clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]`
+starts one disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
 Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
-(default one, positive integer) for up to ten minutes each, without retries.
+(default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
+bounds the agent session in seconds; world start-up has ten minutes.
 
-Each summary reports whether the game was won, score/maximum (`?` if unavailable) and
-the number of `act` calls including refusals. No wins means a nonzero exit.
+Each attempt ends in one `outcome`: `won`, `played` (printed "played without winning"),
+`timed-out` (printed "ran out of time": the session reached the time limit) or `failed`
+(printed "agent failed (<reason>)"). The world determines a win, and a win still counts
+if Claude Code later fails. Each summary reads `Run N: <outcome>, score S/M, K action calls`
+with `?` for an unavailable score and `act` calls including refusals, for example
+`Run 1: agent failed (not installed): <detail>, score ?/?, 0 action calls`.
+No wins means a nonzero exit.
+
+A failed run records `failure: {reason, exitCode, signal, spawnError, detail}`; otherwise
+`failure` is null. `signal` is the signal that ended Claude Code and `spawnError` the error code
+(such as `EACCES`) when it could not be started; each is null otherwise.
+`reason` is one of:
+
+- `not-installed`: no `claude` on PATH, exit 127, or error output says not installed or command
+  not found.
+- `exited`: another non-zero exit code or signal, a start failure (printed "could not start:
+  <code>"), or an error result event even with exit code 0; `exitCode` holds the code.
+- `refused`: the result event or error output reports a usage, rate or credit limit, or a
+  login, API key or authentication problem.
+- `world-not-started`: the disposable world did not become ready.
+- `interrupted`: stopped by Ctrl-C or a termination signal.
+
+`detail`, also printed, is the result event's error, then standard error, with whitespace
+collapsed, Claude and world credentials, issued player tokens and home paths (as `~`) removed,
+cut to 300 characters. Recorded calls drop the same credentials, tokens and home paths.
+
 Keep or delete `playtests/<runId>.json` in the working directory as needed. Each file
 records the app, reported model, pack ID and version, toolchain version, calls and answers
-with credentials removed, and the result. The world determines `won`. A win still counts
-if Claude Code later fails. The boolean `harnessCompleted` reports whether Claude Code
-exited successfully. Treat game text as private when sharing records.
+with credentials removed, `outcome`, `failure` and `won`. The boolean `harnessCompleted`
+reports whether Claude Code exited successfully. Treat game text as private when sharing records.
 
 Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
 or running. The command treats the JSON run files in the directory (default
@@ -157,6 +181,7 @@ combines agent, world and judges. Missing evidence reads `unknown`, or
 Each file records a `games` array with one `{gameId, world}` entry per distinct
 game started. The top-level `gameId` and `costs.world` describe the first game.
 For files without `games`, the report also reads game IDs from recorded starts.
+The report ignores `outcome` and loads files without it.
 Only the first game can use `costs.world`. Run and set totals count each game's
 world cost and count the run's agent and judges once. When a run starts multiple
 games, each game's share of agent and judge spend is unknown. An empty judge
