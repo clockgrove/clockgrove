@@ -29,8 +29,10 @@ import {
 import {
   cognitionTime,
   type PerceptionSourceEvent,
+  perceiveRecordedSpeech,
   perceiveWorldEvent,
   type RecordedPerception,
+  type SpeechSource,
   type UseSource,
   type WorldPerceptionPolicy,
 } from "./perceptions.js";
@@ -237,6 +239,23 @@ export function perceiveVisitorUse(
     policy,
     new Set(policy.actors),
   );
+  return [
+    ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
+    ...episodes,
+  ];
+}
+
+/**
+ * A visitor's say, emote or whisper as its recorded observers took it in: full detail of the room,
+ * with no actor or target, at `state`'s time.
+ */
+export function perceiveVisitorSpeech(
+  state: WorldState,
+  source: SpeechSource,
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions = {},
+): PerceivedCognition[] {
+  const { perceptions, episodes } = perceiveRecordedSpeech(state, source, policy);
   return [
     ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
     ...episodes,

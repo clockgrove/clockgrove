@@ -36,6 +36,13 @@ of active local conversation characters in `witnesses`. With a perception policy
 declared actors who perceive the sound of a say or the sight of an emote at full detail
 qualify. Without one, all active local conversation characters qualify.
 
+With a perception policy, each declared witness of a say or emote gets a
+`PerceptionRecorded` citing the event: a say by sound, an emote by sight, reason
+`space-contents`, at full detail of the room with no actor or target. Each also gets an
+`EpisodeRecorded` under `clockgrove-visitor-speech-salience@1`. The drafts are computed
+live with the command and rebuilt from the journal identically, with no model call, each
+perceived at the event's recorded simulation time.
+
 Whispers have no witnesses. The journal binds `recipientPrincipalId`,
 `recipientWorldMembershipId` and `recipientPersonaId` to the authorized transition.
 The feed checks all three on live delivery and replay. The command response and causal

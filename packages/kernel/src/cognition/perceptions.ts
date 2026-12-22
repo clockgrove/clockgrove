@@ -1,4 +1,5 @@
 import {
+  type AudienceInclusionReason,
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,
   decodeOpaqueId,
@@ -30,6 +31,9 @@ import { formEpisode } from "./episodes.js";
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 
 const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
+
+/** The journal event type of a visitor's words (the application's `VISITOR_SPEECH`). */
+const VISITOR_SPEECH_EVENT_TYPE = "VisitorSpeech";
 
 /** A world's installed perception declaration. */
 export interface WorldPerceptionPolicy {
@@ -330,6 +334,59 @@ export function perceiveWorldEvent(
   return result;
 }
 
+/** One observer of a visitor's words, with how it took them in and why it was there. */
+export interface SpeechObserver {
+  readonly observerId: string;
+  readonly modality: "sound" | "sight";
+  readonly reasonCode: AudienceInclusionReason;
+}
+
+export interface SpeechSource {
+  readonly eventId: string;
+  readonly commandId: string;
+  readonly spaceId: string;
+  readonly observers: readonly SpeechObserver[];
+}
+
+const VISITOR_SPEECH_RESOLVER_VERSION = "visitor-speech@1";
+
+/**
+ * The full-detail perceptions of a visitor's recorded words by its recorded observers that `policy`
+ * declares, in observer order, and the episodes they form, at `state`'s time. No resolver runs: the
+ * journal already holds who perceived them.
+ */
+export function perceiveRecordedSpeech(
+  state: WorldState,
+  source: SpeechSource,
+  policy: WorldPerceptionPolicy,
+): { readonly perceptions: RecordedPerception[]; readonly episodes: RecordedPerception[] } {
+  const declared = new Set(policy.actors);
+  const perceptions: RecordedPerception[] = [];
+  const episodes: RecordedPerception[] = [];
+  const observers = source.observers
+    .filter(({ observerId }) => declared.has(observerId))
+    .sort((left, right) => compareText(left.observerId, right.observerId));
+  for (const { observerId, modality, reasonCode } of observers) {
+    const draft = perceptionDraft({
+      source: {
+        eventId: source.eventId,
+        type: VISITOR_SPEECH_EVENT_TYPE,
+        simulationTime: state.simulationTime,
+      },
+      reason: { observerId, code: reasonCode, detailLevel: "full" },
+      modality,
+      resolverVersion: VISITOR_SPEECH_RESOLVER_VERSION,
+      revision: state.revision,
+      policyVersion: policy.policyVersion,
+      perceived: { spaceId: source.spaceId, regionIds: [], actorId: null, targetId: null },
+    });
+    perceptions.push({ commandId: source.commandId, draft });
+    const episode = formEpisode(draft);
+    if (episode !== undefined) episodes.push({ commandId: source.commandId, draft: episode });
+  }
+  return { perceptions, episodes };
+}
+
 /**
  * The target the arriving actor experienced: a failed visit to its empty food holder or a rainy
  * visit inside the protective cover of the shelter it sought. Unrelated arrivals have no target.
@@ -386,7 +443,7 @@ function perceptionDraft(input: {
     readonly type: string;
     readonly simulationTime: bigint;
   };
-  readonly reason: AudienceReason;
+  readonly reason: Pick<AudienceReason, "observerId" | "detailLevel"> & { readonly code: string };
   readonly modality: string;
   readonly resolverVersion: string;
   readonly revision: bigint;

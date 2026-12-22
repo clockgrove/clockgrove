@@ -17,6 +17,7 @@ import {
   mediaModality,
   type PerceivedCognition,
   type PerceptionSourceEvent,
+  perceiveVisitorSpeech,
   perceiveVisitorUse,
   perceiveWorldCognition,
   type RecordedPerception,
@@ -28,6 +29,7 @@ import {
   relationshipIdOf,
   reviseWorldBeliefs,
   reviseWorldRelationships,
+  type SpeechSource,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 
@@ -42,6 +44,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SPEECH,
   VISITOR_USE,
   WORLD_KERNEL_EVENT_TYPES,
 } from "./event-registry.js";
@@ -56,7 +59,12 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { decodeVisitorMedia, replayCommons, type VisitorMediaPayload } from "./visitor-command.js";
+import {
+  decodeVisitorMedia,
+  decodeVisitorSpeech,
+  replayCommons,
+  type VisitorMediaPayload,
+} from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
@@ -624,7 +632,34 @@ type PhysicalSource =
       readonly commandId: string;
       /** The recorded event's time: live perception was evaluated there. */
       readonly simulationTime: bigint;
-    };
+    }
+  | { readonly speech: SpeechSource; readonly simulationTime: bigint };
+
+/** Who perceives a visitor's say or emote: each recorded witness, by ear or by eye. A whisper has none. */
+export function visitorSpeechSource(
+  speech: {
+    readonly kind: string;
+    readonly spaceId: string;
+    readonly witnesses: readonly string[];
+  },
+  eventId: string,
+  commandId: string,
+): SpeechSource {
+  const modality = speech.kind === "say" ? "sound" : "sight";
+  return {
+    eventId,
+    commandId,
+    spaceId: speech.spaceId,
+    observers:
+      speech.kind === "whisper"
+        ? []
+        : speech.witnesses.map((observerId) => ({
+            observerId,
+            modality,
+            reasonCode: "space-contents",
+          })),
+  };
+}
 
 export function physicalSources(
   page: readonly {
@@ -660,6 +695,13 @@ export function physicalSources(
         media: decodeVisitorMedia(event),
         eventId: event.eventId,
         commandId: event.commandId,
+        simulationTime: BigInt(event.simulationTime),
+      });
+    } else if (VISITOR_SPEECH === event.type) {
+      if (event.simulationTime === undefined)
+        throw new PartitionStateIntegrityError("malformed-document");
+      sources.push({
+        speech: visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId),
         simulationTime: BigInt(event.simulationTime),
       });
     } else if (KERNEL_EVENT_TYPES.has(event.type))
@@ -722,9 +764,8 @@ export function perceivePage(
         ),
       );
       last = source;
-    } else if ("media" in source) {
+    } else if ("media" in source || "speech" in source) {
       flush();
-      const { objectId, spaceId, kind } = source.media;
       // Perceive at the recorded event's time, as live did, without advancing physical state.
       if (source.simulationTime < state.simulationTime)
         throw new PartitionStateIntegrityError("revision-mismatch");
@@ -732,6 +773,12 @@ export function perceivePage(
         ...state,
         simulationTime: source.simulationTime as WorldState["simulationTime"],
       });
+      if ("speech" in source) {
+        perceptions.push(...perceiveVisitorSpeech(at, source.speech, policy, options));
+        last = source.speech;
+        continue;
+      }
+      const { objectId, spaceId, kind } = source.media;
       perceptions.push(
         ...perceiveVisitorUse(
           at,
