@@ -33,7 +33,7 @@ it("spends only accepted turns, resolves local nouns and follows the exchange to
   ]);
   refuse("go seep", "Too heavy. Leave something at home.");
   expect(cave.view(state).visible).toEqual(["pin", "tinker"]);
-  expect(play("listen").message).toBe("The choir sounds louder toward seep.");
+  expect(play("listen").message).toBe("Sounds from the seep grow louder toward seep.");
   play("go hut");
   play("drop grey stone");
   play("go mouth");
@@ -131,7 +131,7 @@ it("recalls a traded stone to the choir when its original stairs are inaccessibl
     reason: "Cross empty-handed.",
   });
   expect(play("bob", "recall singing stone")).toBe(
-    "The singing stone returns to the choir. Its holder returns home.",
+    "The singing stone returns to the seep. Its holder returns home.",
   );
   play("bob", "recall key");
   for (const action of [

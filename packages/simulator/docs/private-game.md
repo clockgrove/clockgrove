@@ -304,11 +304,17 @@ winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it).
 ## Cave turns
 
 A cave uses the visitor map and the active, uncontained actors in the seeded world.
-The entry must be lit by daylight and hold the lantern. Place the tinker and his
-trinkets at the first stop of his walk, the fork in the choir and each target beside
-its guarded exit. Use distinct item names and unambiguous tool and target pairs.
+The entry must be lit by daylight and hold the light (`lightId`). Place the collector
+(`decisions.tinker.actorId`) and its trinkets at the first stop of its walk, the fork in
+the choir room (`decisions.tinker.choir`) and each target beside its guarded exit. Use distinct item names and unambiguous tool and target pairs.
 Caves supply their own movement, visibility and use rules. Leave ordinary mobility,
 standing sounds, state conditions, entry restrictions and special visitor uses unset.
+
+The cave's own sentences name the collector, the choir room, the light and other things
+by their pack names: "the NAME" by default, with the declared `article`, or bare when
+`proper`; a carried light reads "your NAME". Bellwater says "Your lantern shines." and
+"Sounds from the Choir of cups grow louder toward seep."; a pack whose collector is a
+magpie never shows the word "tinker".
 
 The view gives the current room, exits, visible names, inventory, load, `lit`, `light`
 (`daylight`, `lantern` or `dark`, as for private-game answers), legal commands,
@@ -318,16 +324,16 @@ asks which one. A refusal leaves the whole position unchanged.
 
 - `take NAME` picks up a loose item. At home, `drop NAME` sets one down and
   `deposit NAME` banks a treasure permanently for one point. The last deposit ends play.
-- `go EXIT` checks the directed guard and requires a carried, burning lantern to
-  enter darkness. `light` lasts until the lantern leaves your hands or `extinguish`
+- `go EXIT` checks the directed guard and requires a carried, burning light to
+  enter darkness. `light` lasts until the light leaves your hands or `extinguish`
   puts it out. Without it you can still leave darkness for a daylit room. A carried key
   permits passage, weight includes every carried item, and `use TOOL on TARGET`
   opens that passage permanently. Trying to use a missing tool names what to hold.
-- `listen` points along a shortest path to the choir, even if a puzzle bars the way.
+- `listen` points along a shortest path to the choir room, even if a puzzle bars the way.
   Take items there normally. At the hermit, `talk` hears her request and
   `return NAME` gives her the fork. She repeats the clue thereafter.
 - At home in shared play, `recall NAME` puts another visitor's carried item back
-  in the choir if previously exchanged, or at its seed location otherwise.
+  in the choir room if previously exchanged, or at its seed location otherwise.
   Its holder returns home safely, even if disconnected.
   The visitor keeps other holdings. Recall never awards points or resets exchange history.
 
@@ -433,8 +439,9 @@ question, decision and empty event list. Its `turn` is a one-based journal
 position. Refusals without a decision add no record. A selected take goes
 through the usual move check.
 
-Use `corner tinker` in his room. At `tinker.corner` he can flee (fixed), hide,
-bargain or bluff before continuing his walk. A bargain is an offer. Only the
+Use `corner NAME` with the collector's name (`corner tinker` in Bellwater) in its
+room. At `tinker.corner` it can flee (fixed), hide, bargain or bluff before
+continuing its walk. A bargain is an offer. Only the
 usual collection rule can move an object.
 
 On `talk` or returning the fork, `hermit.trust` evaluates the speaking visitor
@@ -498,11 +505,17 @@ choice the action meets without changing the game, and `session.act(action,
 decisions)` replays them. A failed or invalid answer falls back. The action
 entry keeps its `decisions` for resume, the answer adds `explanations`, and
 `session.explanations(position)` returns them for the action at a journal
-position.
+position. These are the player's lines: only what acted in the player's room on
+that turn, in pack names, such as "The tinker arrives, making the rounds.", "The
+tinker leaves everything in place." or "The hermit is not ready to confide in
+you." The collector's walk elsewhere stays hidden. `session.explanations(position,
+"operator")` returns the operator's lines instead, by id and with how each choice
+was made, as `why()` gives them.
 
 `world.sharedCave(issuer)(gameId, records)` opens the cave's shared board, a
 `world.cave` journal of `CaveRecord`s, in the same actions and answers. Each
 `visitor(subjectId)` has `read()`, `act(action)`, `actLive(action, choose)`,
-`perceptions(after)` and `explanations(turn)`. A visitor perceives only their own
+`perceptions(after)` and `explanations(turn, view?)`, the player's lines unless
+`view` is `"operator"`. A visitor perceives only their own
 turns, and `say` is refused. A choice interrupted by another turn is refused with
 `board-changed`.
