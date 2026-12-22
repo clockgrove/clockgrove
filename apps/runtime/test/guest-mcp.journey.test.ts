@@ -252,6 +252,8 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "act",
       "gazette",
       "hint",
+      "invite",
+      "join_game",
       "look",
       "recap",
       ...[
@@ -270,6 +272,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "start_game",
       "wait_for_perceptions",
       "why",
+      "withdraw_invitation",
     ]);
     expect(player.started).toMatchObject({
       opening: "You wake in a dark cave.",

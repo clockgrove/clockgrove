@@ -102,8 +102,14 @@ Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Ver
 Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-only twins
 (`_meta.ui.visibility=["app"]`) from models. Game credentials apply.
 
-- `start_game {}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
-  ([answer](private-games.md#play), policy-dependent opening/goal).
+- `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
+  ([answer](private-games.md#play), policy-dependent opening/goal). `name` (1–64 characters) is what other
+  visitors and refusals call you by.
+- `join_game {invitation,name?}` posts `/v1/private-games/join` (no bearer) and returns what `start_game` does,
+  with the joined game's `gameId` and the joiner's own `token`.
+- `invite {gameId,token}` (starter only) returns `{invitation,expiresAt}`; `withdraw_invitation
+  {gameId,token,invitation}` returns `{withdrawn:true}`. See [private games](private-games.md) for refusals.
+  Every member's `look`, `recap`, `why` and `game.perception` answer in that member's own view.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -137,7 +143,7 @@ Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId
 `examine` answers any id `look` names.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
-Errors return `{ok:false,status,error}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`
+Errors return `{ok:false,status,error,reason?}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`
 
 Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
