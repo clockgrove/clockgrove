@@ -23,7 +23,7 @@ export function checkPage(file, manifest, directory) {
   assert.equal(manifest.homepage, `${repository}/tree/main/${directory}#readme`);
   assert.equal(manifest.bugs?.url, `${repository}/issues`);
   assert.equal(manifest.license, "MIT");
-  assert.match(manifest.author, /\bClockgrove\b/u);
+  assert.equal(manifest.author, "Kirk Marple");
   assert.equal(manifest.engines?.node, ">=24.0.0");
 
   const readme = execFileSync("tar", ["-xzOf", file, "package/README.md"], { encoding: "utf8" });
