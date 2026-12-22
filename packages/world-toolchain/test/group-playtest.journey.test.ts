@@ -128,7 +128,7 @@ if (run.tools[0] === "mcp__world__shared_join") {
   if (odd) for (const text of ${JSON.stringify(ODD)}) await call("act", {gameId, token, action:{kind:"attempt", text}});
   if (prompt.includes("gallery")) {
     await call("act", {gameId, token, action:{kind:"move", exit:"north"}});
-    stopped();
+    if (!odd) stopped();
   } else {
     await call("look", {gameId, token:"forged"});
     limited = true;
@@ -249,12 +249,11 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   const place = (call: number) => ({ part: "place", place: "beacon.upper", met: true, call });
   const unheard = { part: "talk", met: false, call: null };
   // Player 1 arrived and tried its odd actions, but never talked: arriving is not its whole goal.
+  // Without a referee the world ruled on none of them.
+  const unruled = { part: "odd", actions: 3, tried: 0, unruled: 3, met: false, call: null };
   expect(players[0]).toMatchObject({ outcome: "stopped", reached: false, toolCalls: 6 });
-  expect(players[0].parts).toEqual([
-    place(6),
-    unheard,
-    { part: "odd", actions: 3, tried: 3, met: true, call: 4 },
-  ]);
+  expect(players[0].parts).toEqual([place(6), unheard, unruled]);
+  expect(together.report).toMatchObject({ oddActionsNotRuled: 3, referee: null });
   expect(players[0].oddActions).toEqual(
     ODD.map((text, i) => ({
       call: i + 2,
@@ -262,6 +261,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       status: "refused",
       code: "unavailable",
       reply: "The referee is unavailable for this action.",
+      ruled: false,
     })),
   );
   expect(players[3]).toMatchObject({ outcome: "stopped", reached: false, toolCalls: 2 });
@@ -323,13 +323,14 @@ it("runs Claude Code players at once in a shared and a private world and checks 
     for (const words of ["Anyone staying?", "I am staying."])
       expect(together.transcripts[p - 1]).toContain(words);
   expect(together.stdout).toMatch(
-    /^Player 1 \(goal 1, odd actions\): stopped, 6 tool calls, 1 tool error, 19 tokens, \d+ s, \$0\.250000\n {2}goal: place beacon\.upper \(call 6\), talk \(not met\), odd actions 3\/3 \(call 4\)\n {2}saw Player 2 in \d+ calls?, \d+ perceptions?\n/u,
+    /^Player 1 \(goal 1, odd actions\): stopped, 6 tool calls, 1 tool error, 19 tokens, \d+ s, \$0\.250000\n {2}goal: place beacon\.upper \(call 6\), talk \(not met\), odd actions 0\/3 \(not met\), 3 not ruled\n {2}saw Player 2 in \d+ calls?, \d+ perceptions?\n/u,
   );
   expect(together.stdout).toMatch(
     /\nPlayer 4 \(goal 1\): stopped, 2 tool calls, 0 tool errors, 19 tokens, \d+ s, \$0\.250000\n {2}goal: place beacon\.upper \(call 2\), talk \(not met\)\n/u,
   );
   for (const wait of [3, 4])
     expect(together.stdout).toContain(`\n  goal: talk (call 3), stay 1/1 turns (call ${wait})\n`);
+  expect(together.stdout).toContain("\nOdd actions not ruled on: 3\nReport: ");
   expect(together.stdout).not.toContain("Violation:");
   expect(together.code).toBe(0);
 
@@ -342,11 +343,10 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   const apart = await run("private", "broken", apartGoals, ["--players", "3"]);
   expect(apart.report).toMatchObject({ mode: "private", steps: 6 });
   const [odd, walked, limited] = apart.report.players;
-  expect(odd).toMatchObject({ odd: true, outcome: "reached", reached: true, toolCalls: 6 });
-  expect(odd.parts).toEqual([
-    { part: "won", met: true, call: 6 },
-    { part: "odd", actions: 3, tried: 3, met: true, call: 5 },
-  ]);
+  expect(odd).toMatchObject({ odd: true, outcome: "stopped", reached: false, toolCalls: 6 });
+  expect(odd.parts).toEqual([{ part: "won", met: true, call: 6 }, unruled]);
+  expect(apart.report).toMatchObject({ oddActionsNotRuled: 3, referee: null });
+  expect(apart.stdout).toContain("odd actions 0/3 (not met), 3 not ruled\n");
   expect(odd.oddActions).toEqual(
     ODD.map((text, i) => ({
       call: i + 3,
@@ -354,6 +354,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       status: "refused",
       code: "referee-off",
       reply: "The referee is off for this game.",
+      ruled: false,
     })),
   );
   expect(walked).toMatchObject({ odd: false, outcome: "reached", reached: true, toolCalls: 3 });
@@ -470,12 +471,15 @@ it("credits a pending action at the retry that settles it and never an unanswere
       error: false,
     },
   ];
-  expect(goalProgress({ talk: true, odd: 2 }, shared)).toEqual([
+  // The world refused the juggling on its merits: a ruling.
+  expect(goalProgress({ talk: true, odd: 1 }, shared)).toEqual([
     { part: "talk", met: true, call: 7 },
-    { part: "odd", actions: 2, tried: 1, met: false, call: null },
+    { part: "odd", actions: 1, tried: 1, unruled: 0, met: true, call: 6 },
   ]);
-  expect(oddActions(shared)).toEqual([
-    { call: 3, text: "Juggle.", status: "refused", code: "no", reply: "You cannot juggle." },
+  const juggled = { call: 3, text: "Juggle.", status: "refused", code: "no" };
+  expect(oddActions(shared)).toEqual([{ ...juggled, reply: "You cannot juggle.", ruled: true }]);
+  expect(goalProgress({ odd: 1 }, shared.slice(0, 5))).toEqual([
+    { part: "odd", actions: 1, tried: 0, unruled: 1, met: false, call: null },
   ]);
   // The session ended before these results came: no wait, speech or attempt is credited.
   const cut = [
@@ -490,7 +494,7 @@ it("credits a pending action at the retry that settles it and never an unanswere
   ];
   expect(goalProgress({ stay: 1, odd: 1 }, cut)).toEqual([
     { part: "stay", turns: 1, stayed: 0, met: false, call: null },
-    { part: "odd", actions: 1, tried: 0, met: false, call: null },
+    { part: "odd", actions: 1, tried: 0, unruled: 0, met: false, call: null },
   ]);
   expect(oddActions(cut)).toEqual([]);
 });
