@@ -9,7 +9,7 @@ import {
   visitorRefereeDecision,
 } from "@clockgrove/model-gateway";
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
-import type { localSpend } from "./spend.js";
+import { type localSpend, SPEND_FOR } from "./spend.js";
 
 export type RefereeScript = Readonly<Record<string, RefereeRuling | readonly RefereeRuling[]>>;
 
@@ -41,11 +41,18 @@ export function refereeDecisions(
     model: "anthropic/claude-opus-5.5",
     priceUsdPerMTok: OPUS_5_5_PRICE,
   });
+  // The referee's reservations and settlements are marked so the host tells its spend apart.
+  const refereeSpend = (request: Request) => {
+    if (new URL(request.url).origin !== "https://spend") return spend(request);
+    const marked = new Request(request);
+    marked.headers.set(SPEND_FOR, "referee");
+    return spend(marked);
+  };
   const gateway = createModelGateway({
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
-    decisionSpend: { fetch: spend },
+    decisionSpend: { fetch: refereeSpend },
     // Only the reserving host replaces this placeholder with the session credential.
     decisionAdapters: { "vercel-ai-gateway": new AiSdkDecisionAdapter(() => randomUUID()) },
     budget: new InMemoryModelBudget(() => capMicrousd),
