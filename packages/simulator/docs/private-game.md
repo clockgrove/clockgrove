@@ -123,6 +123,11 @@ Send `{ kind: "listen" }` or `{ kind: "touch" }` to discover local objects. The 
 `found` list gives each new name and public handle. Use those handles in inventory actions.
 To light a carried or loose lamp, send `{ kind: "light", target: "Lamp" }`. Use
 `extinguish` with the same target to put it out. Successful sense actions take a turn.
+Lighting a burning light or putting out a dark one is refused `light-unchanged` ("The Lamp
+is already lit." or "The Lamp is not lit."), in caves and expeditions too.
+A light source's entry in `look.entities`, `inventory` and `scene().things` carries `lit`,
+true while it burns for this player, so the change shows in the same answer, in daylight too.
+Other entries have no `lit`.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.
@@ -164,12 +169,17 @@ Neither spends a turn or changes the journal.
 - `game.availableActions()` returns accepted actions using visible exits, public item
   handles, local discoveries and inventory. After winning it returns an empty list.
 - `game.scene()` returns `{ place, exits, things, actions }`: the place as `{ id, name,
-  description }` with a public `visitor-place-<n>` id, the exits the player can take now (a
-  lit one even in the dark) as `{ id, name, description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
+  description }` with a public `visitor-place-<n>` id, the answer's exits as `{ id, name,
+  description }`, `id` the `move` operand, the items behind those actions as `{ id, name, description, carried }`,
   including things found in the dark and after winning, and `availableActions()`. A thing whose
   public id would not resolve to exactly it (another thing's name is that id) gets a world-issued
   `visitor-object-<n>` handle, as hidden things do; no name stands in. A cave or an expedition
   lists its answer's place, exits, things and `people` by pack id, and the actions it would take.
+  In the dark, the answer's exits are those the player can take there: a lit exit or a
+  passage they remember crossing. Every id in the actions is one the scene lists, or the
+  player's own id; `examine` names a thing in `things`, and examine answers for each. Only
+  the one of `light` and `extinguish` that would change something is offered. `listen` and
+  `touch` are offered when the world accepts them or refuses them `state-condition`.
 
 ## Request a hint
 
@@ -458,7 +468,7 @@ turn adds `speech` when someone spoke.
 
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
 a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
-`listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
+`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
 `give { objectId, characterId }`. A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
@@ -467,7 +477,7 @@ for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit t
 …"); talk and give answer in `speech`. A solo game takes each action as a typed move
 by its ids, never by matching a name. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
-fork, which earns her clue. `put`, `touch` and `extinguish` are refused with
+fork, which earns her clue. `put` and `touch` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an
 absent one with `not-present` and any other gift with `declined`. A refusal never
 spends a turn or changes the journal.
