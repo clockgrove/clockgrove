@@ -102,8 +102,8 @@ Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Ver
 Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-only twins
 (`_meta.ui.visibility=["app"]`) from models. Game credentials apply.
 
-- `start_game {}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,answer,howTo,suggestions}`
-  ([answer](private-games.md#play), policy-dependent opening).
+- `start_game {}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
+  ([answer](private-games.md#play), policy-dependent opening/goal).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -119,8 +119,8 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
   `topic` (default `refusal`, latest only, or `score` with causes).
-- `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Answers include positions.
-  Goals name required senses/uses (point conditions), not target ids.
+- `recap` returns `{place,carried,score,maximumScore?,goal,answers}` (answers with positions).
+  `goal` is the stated goal or plain scoring words.
 - `hint {level?}` previews `{hint:{level,text}}` or `{refusal}`. After committed hints, escalate `level`:
   `nudge` (default), `pointer`, `answer`. Previews ignore assists, respect disabled hints.
 - `gazette {day}`: finished day's [paper](gazette.md); `why`/`shared_open` [take](gazette.md#citations)
@@ -133,7 +133,7 @@ Null cursors start live. Decimal positions resume.
 First replies relay `howTo`/`suggestions` matching `look` actions.
 Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
-`examine` targets `look`'s first `things` id.
+`examine` answers any id `look` names.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
 Errors return `{ok:false,status,error}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`

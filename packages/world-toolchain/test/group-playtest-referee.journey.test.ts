@@ -123,7 +123,12 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   };
   expect(p.oddActions).toEqual([
     // The gateway's 500 ends the referee call; it is not allowed to fall back to another route.
-    refused(2, UNAVAILABLE, "budget_exceeded", "The referee could not decide this action."),
+    refused(
+      2,
+      UNAVAILABLE,
+      "budget_exceeded",
+      "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+    ),
     {
       call: 3,
       text: UNPRICED,
@@ -140,7 +145,12 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
       reply: "That action has no supported effect here.",
       ruled: true,
     },
-    refused(5, OVER, "referee-budget", "The referee has no budget left for this action."),
+    refused(
+      5,
+      OVER,
+      "referee-budget",
+      "That can't be tried right now. Try one of the actions look lists.",
+    ),
   ]);
   // The referee spent the $0.02 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed

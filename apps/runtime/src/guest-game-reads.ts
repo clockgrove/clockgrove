@@ -37,32 +37,65 @@ export function guestWhy(game: Game, event: number, score: boolean) {
   return events.length ? { chain: events } : undefined;
 }
 
-// Authored text and target ids can name things the player has not discovered.
-function condition(fact: GameFact) {
-  const { kind } = fact;
-  if (kind === "sensed") return { kind, sense: fact.sense };
-  if (kind === "use") return { kind, use: fact.use };
-  return { kind };
+type Rules = PrivateGameDefinition["policy"]["game"];
+
+/** The goal a pack states in words, which a guest reads when starting a game and in recap. */
+export function statedGoal(rules: Rules) {
+  return rules?.cave?.goal ?? rules?.expedition?.goal;
 }
 
-function playerGoals(rules: PrivateGameDefinition["policy"]["game"], current: GameAnswer) {
-  if (rules?.cave) return [{ kind: "deposit", count: current.maximumScore }];
-  if (rules?.expedition) return [{ kind: "return-with-treasure" }];
+const senses: Record<string, string> = {
+  listen: "listening",
+  touch: "touching what is around you",
+  light: "tending a light",
+  extinguish: "tending a light",
+};
+
+// Authored text and target ids can name things the player has not discovered: say only the kind.
+function doing(fact: GameFact) {
+  switch (fact.kind) {
+    case "moved":
+      return "reaching places";
+    case "pickup":
+      return "picking things up";
+    case "drop":
+      return "setting things down";
+    case "put":
+      return "putting things in containers";
+    case "use":
+      return "using things on other things";
+    case "sensed":
+      return senses[fact.sense] ?? "using your senses";
+    case "sound-stopped":
+    case "sound-returned":
+      return "changing what you hear";
+  }
+}
+
+const listed = (words: readonly string[]) =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+function playerGoal(rules: Rules) {
+  const stated = statedGoal(rules);
+  if (stated) return stated;
+  const points = rules?.points ?? [];
   const win = rules?.win;
-  if (!win) return [];
-  if (!("points" in win)) return [condition(win)];
-  const required = new Set(win.points);
-  const conditions = rules?.points
-    ?.filter(({ id }) => required.has(id))
-    .map(({ when }) => condition(when));
-  return [{ points: win.points.length, conditions }];
+  const earn = points.length
+    ? `You earn points by ${listed([...new Set(points.map(({ when }) => doing(when)))])}.`
+    : "";
+  const finish = !win
+    ? points.length
+      ? "There is no win to reach; play as long as you like."
+      : "Nothing here earns points; explore as you like."
+    : !("points" in win)
+      ? `You win by ${doing(win)}.`
+      : win.points.length >= points.length
+        ? "You win by earning them all."
+        : "You win by earning the ones that count.";
+  return earn ? `${earn} ${finish}` : finish;
 }
 
-export function guestRecap(
-  game: Game,
-  rules: PrivateGameDefinition["policy"]["game"],
-  turns: Map<number, GameAnswer>,
-): object {
+export function guestRecap(game: Game, rules: Rules, turns: Map<number, GameAnswer>): object {
   const current = game.read();
   const answers = gameJournal(game, false).map((entry, index) => {
     const position = index + 1;
@@ -75,7 +108,7 @@ export function guestRecap(
     place: game.scene().place,
     carried: playerAnswer(current).inventory,
     ...playerScore(current),
-    goals: playerGoals(rules, current),
+    goal: playerGoal(rules),
     answers,
   };
 }

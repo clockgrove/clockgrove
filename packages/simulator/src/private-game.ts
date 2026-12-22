@@ -301,8 +301,12 @@ export interface PrivateGameSession {
   accepts?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
-  /** The recorded choices behind the action at a journal position, when it recorded any. */
-  explanations?(position: number): readonly string[] | undefined;
+  /**
+   * The reasons behind the action at a journal position, when there are any. The player's view
+   * (the default) tells only what acted in their own room, in the pack's names; the operator's
+   * view names every choice and routine by id, with how each choice was made.
+   */
+  explanations?(position: number, view?: "player" | "operator"): readonly string[] | undefined;
   undo(): GameAnswer;
   startOver(): GameAnswer;
   why(): EarnedPoint[];

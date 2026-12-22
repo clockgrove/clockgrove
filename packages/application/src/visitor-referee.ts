@@ -228,7 +228,7 @@ export function settleVisitorReferee(
     throw new TypeError("Visitor referee settlement context does not match the prepared request.");
 
   const evidence = { action: request.action, ...(pair && { pair }), receipt: record };
-  const disclosure = { voiceMode: "interpreted", text: "AI referee decision" } as const;
+  const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   const unchanged = (reason: string, code?: string) =>
     ({
       state,

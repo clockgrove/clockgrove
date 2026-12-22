@@ -9,7 +9,15 @@ import {
 } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave, type CaveState, type CaveTurn } from "./cave.js";
-import { type CaveChooser, type CaveRecord, caveGames, explain } from "./cave-session.js";
+import { called, capitalized, normalize } from "./cave-commands.js";
+import {
+  type CaveChooser,
+  type CaveRecord,
+  caveGames,
+  explain,
+  type PlayerScope,
+  tell,
+} from "./cave-session.js";
 import type {
   EarnedPoint,
   GameAction,
@@ -100,7 +108,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const origin = new Map<string, string>(
     seed.entities.map((entity) => [entity.objectId, entity.spaceId]),
   );
-  const name = (id: string) => entities.get(id)?.name ?? id;
+  const name = (id: string) => entities.get(id)!.name;
+  /** A refusal's reading of a thing by id: never the id itself. */
+  const the = (id: string) => {
+    const entity = entities.get(id);
+    return entity ? called(entity) : "that thing";
+  };
+  const The = (id: string) => capitalized(the(id));
+  const collector = The(tinker.actorId);
   const characters = policy.entities
     .filter(({ id }) => id === hermit.actorId || id === tinker.actorId)
     .map(
@@ -197,9 +212,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           command: `go ${exit.name}`,
           key: `go:${exit.name}`,
           refused: (reason) =>
-            rooms.get(exit.to)?.dark && reason.startsWith("Light your lantern")
-              ? deny("too-dark", reason)
-              : deny("entry-denied", reason),
+            reason === cave.darkness ? deny("too-dark", reason) : deny("entry-denied", reason),
         };
       }
       case "pickup": {
@@ -237,7 +250,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           return deny("not-held", "You are not carrying that object.");
         if (where !== home) return policyDenied("You can deposit treasures only at home.");
         if (!treasures.includes(objectId))
-          return deny("unusable", `The ${name(objectId)} is no treasure to deposit.`);
+          return deny("unusable", `${The(objectId)} is no treasure to deposit.`);
         return {
           action: { kind: "deposit", objectId },
           event: { kind: "drop", objectId },
@@ -258,7 +271,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         if (!guard || use !== "open")
           return deny(
             "target-unsupported",
-            `The ${name(targetId)} does not answer to that use of the ${name(toolId)}.`,
+            `${The(targetId)} does not answer to that use of ${the(toolId)}.`,
           );
         return {
           action: { kind: "use", toolId, targetId, use },
@@ -272,7 +285,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const { target } = input;
         if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
         if (target !== lightId) return deny("unusable", "That does not light.");
-        if (s.lit) return deny("light-unchanged", `The ${name(target)} is already lit.`);
+        if (s.lit) return deny("light-unchanged", `${The(target)} is already lit.`);
         return {
           action: { kind: "light", target },
           event: { kind: "sensed", sense: "light" },
@@ -308,11 +321,12 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         if (!characters.some(({ id }) => id === characterId))
           return deny("unknown-character", "No one here answers to that name.");
         if (roomOf(s, characterId) !== where)
-          return deny("not-present", `The ${name(characterId)} is not here.`);
+          return deny("not-present", `${The(characterId)} is not here.`);
         return {
           action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
           event: { kind: "talked", characterId },
-          command: characterId === hermit.actorId ? "talk" : "corner tinker",
+          command:
+            characterId === hermit.actorId ? "talk" : `corner ${normalize(name(tinker.actorId))}`,
           key: characterId === hermit.actorId ? "talk" : "corner",
         };
       }
@@ -323,9 +337,9 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         if (!holds(s, actor, objectId))
           return deny("not-held", "You are not carrying that object.");
         if (roomOf(s, characterId) !== where)
-          return deny("not-present", `The ${name(characterId)} is not here.`);
+          return deny("not-present", `${The(characterId)} is not here.`);
         if (characterId !== hermit.actorId || objectId !== hermit.forkId)
-          return deny("declined", `The ${name(characterId)} does not take the ${name(objectId)}.`);
+          return deny("declined", `${The(characterId)} does not take ${the(objectId)}.`);
         return {
           action: { kind: "give", objectId, characterId },
           event: { kind: "gave", objectId, characterId },
@@ -350,7 +364,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const { target } = input;
         if (!holds(s, actor, target)) return deny("not-held", "You are not carrying that object.");
         if (target !== lightId) return deny("unusable", "That does not light.");
-        if (!s.lit) return deny("light-unchanged", `The ${name(target)} is not lit.`);
+        if (!s.lit) return deny("light-unchanged", `${The(target)} is not lit.`);
         return {
           action: { kind: "extinguish", target },
           event: { kind: "sensed", sense: "extinguish" },
@@ -394,7 +408,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         seen.push({
           kind: "act",
           person: person(tinker.actorId),
-          text: `The tinker takes the ${name(event.itemId)} and leaves the ${name(event.trinketId)}.`,
+          text: `${collector} takes ${the(event.itemId)} and leaves ${the(event.trinketId)}.`,
         });
     }
     return seen;
@@ -415,6 +429,24 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     return itemId && trinketId
       ? [walk, { kind: "exchange", actorId: tinker.actorId, place, itemId, trinketId } as const]
       : [walk];
+  }
+
+  /** The player's and the operator's reasons for one turn of `actor`'s, from `before` to `after`. */
+  function reasonsFor(
+    record: Pick<CaveRecord, "events" | "decisions">,
+    actor: string,
+    before: CaveState,
+    after: CaveState,
+  ) {
+    const scope: PlayerScope = {
+      actor,
+      here: place(after, actor),
+      collectorWas: tinker.route[before.phase]!,
+      collector,
+      hermit: The(hermit.actorId),
+      thing: the,
+    };
+    return { player: tell(record, scope), operator: explain(record) };
   }
 
   /** The cave's own words for a turn the player hears: its listening guidance. */
@@ -459,7 +491,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     const guest: PrivateGamePerson = { id: guestId, name: "you", kind: "visitor" };
     const turns: Turn[] = [{ state: cave.initial(), action: 0, earned: [] }];
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
-    const reasons = new Map<number, readonly string[]>();
+    const reasons = new Map<number, Reasons>();
     const current = () => turns[turns.length - 1]!;
 
     function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
@@ -516,7 +548,13 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       if (!result.ok) return read((planned.refused ?? policyDenied)(result.reason));
       const recorded = live && decisions.length ? decisions : undefined;
       // Fixed choices explain themselves as well as recorded ones.
-      const explanations = explain({ events: result.events, decisions });
+      const given = reasonsFor(
+        { events: result.events, decisions },
+        actor,
+        before.state,
+        result.state,
+      );
+      const explanations = given.player;
       const cause = journal.push({
         kind: "action",
         action: planned.action,
@@ -539,7 +577,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           earned.push({ id: event.itemId, cause, event: { kind: "drop", objectId: event.itemId } });
         }
       turns.push({ state: result.state, action: cause, earned });
-      if (explanations.length) reasons.set(cause, explanations);
+      reasons.set(cause, given);
       const speech = spoken(perceptions);
       return remember(
         cause,
@@ -582,7 +620,10 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       act,
       accepts,
       decide,
-      explanations: (position: number) => reasons.get(position),
+      explanations: (position: number, view: ReasonView = "player") => {
+        const lines = reasons.get(position)?.[view];
+        return lines?.length ? lines : undefined;
+      },
       undo,
       startOver,
       why: () => clonePlain([...current().earned]),
@@ -634,7 +675,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       actor: string;
       perception: PrivateGamePerception;
     }[] = [];
-    const reasons = new Map<number, readonly string[]>();
+    const reasons = new Map<number, Reasons>();
     // Each member's own view after the last turn projected for them.
     const views = new Map<string, CaveState>();
     // The members who came before a turn of their own, with the journal size they came at.
@@ -667,7 +708,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         views.set(other, now);
       }
       views.set(actor, after);
-      reasons.set(record.turn, explain(record));
+      reasons.set(record.turn, reasonsFor(record, actor, before, after));
       return perceptions;
     }
     const arrivals = [...joined].sort((a, b) => a.at - b.at);
@@ -701,7 +742,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
         const s = board.visitor(id).state();
         const last = own().at(-1);
-        const explanations = last && reasons.get(last.turn);
+        const explanations = last && reasons.get(last.turn)?.player;
         // The board's common score, with this visitor's own deposits and the lit lanterns.
         const view = board.visitor(id).view();
         const { score, credit } = view;
@@ -741,7 +782,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
               : (planned.refused ?? policyDenied)(result.reason),
           );
         const speech = spoken(note(subject, before, result.record));
-        const explanations = reasons.get(result.record.turn);
+        const explanations = reasons.get(result.record.turn)?.player;
         return read(undefined, {
           ...(speech.length ? { speech } : {}),
           ...heard(planned, result.record.message),
@@ -765,8 +806,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           feed
             .filter((entry) => entry.actor === subject && entry.position > after)
             .map(({ position, cause, perception }) => clonePlain({ position, cause, perception })),
-        explanations: (turn: number) =>
-          board.journal()[turn - 1]?.actor === subject ? reasons.get(turn) : undefined,
+        explanations: (turn: number, view: ReasonView = "player") =>
+          board.journal()[turn - 1]?.actor === subject ? reasons.get(turn)?.[view] : undefined,
       };
     }
     return {
@@ -788,3 +829,6 @@ export interface SharedMember {
 }
 
 type CaveEvents = Extract<CaveTurn, { ok: true }>["events"];
+
+type ReasonView = "player" | "operator";
+type Reasons = Readonly<Record<ReasonView, readonly string[]>>;

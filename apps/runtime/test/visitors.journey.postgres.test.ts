@@ -522,7 +522,7 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
         changed: true,
         reason: "The tool left a mark on the target.",
         mark: 1,
-        disclosure: { voiceMode: "interpreted", text: "AI referee decision" },
+        disclosure: { voiceMode: "interpreted", text: "AI decision" },
       };
       expect(result).toMatchObject({
         events: [

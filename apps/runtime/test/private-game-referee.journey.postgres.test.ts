@@ -19,7 +19,7 @@ const run = promisify(execFile);
 const scratch = "Pry at the desk drawer with the hammer claw, scratching the wood.";
 const gold = "Turn the desk to gold.";
 const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
-const disclosure = { voiceMode: "interpreted", text: "AI referee decision" };
+const disclosure = { voiceMode: "interpreted", text: "AI decision" };
 
 const live = `
 import { PrivateGameClient, decodeRefereeRuling } from "@clockgrove/client";
@@ -250,7 +250,11 @@ it("rules a free-text referee action through the packed client and replays it wi
     expect(desk(result.marked)).toEqual(marked);
     expect(result.refused).toMatchObject({
       turn: 1,
-      refusal: { code: "referee-unavailable", reason: "The referee could not decide this action." },
+      refusal: {
+        code: "referee-unavailable",
+        reason:
+          "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+      },
     });
     expect(result.refused).not.toHaveProperty("ruling");
     expect(desk(result.refused)).toEqual(marked);
