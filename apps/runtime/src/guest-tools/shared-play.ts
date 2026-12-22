@@ -89,6 +89,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ok: false,
       status,
       error: value?.error ?? value?.code ?? body,
+      ...(typeof value?.category === "string" && { category: value.category }),
       ...(value?.reason !== undefined && { reason: value.reason }),
     });
   }
@@ -201,6 +202,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
+      ...(typeof error?.category === "string" && { category: error.category }),
       ...(error?.reason !== undefined && { reason: error.reason }),
     };
   }

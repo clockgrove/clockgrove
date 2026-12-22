@@ -44,6 +44,13 @@ import {
 } from "./private-game-view.js";
 import { withRequestTrace } from "./request-trace.js";
 import {
+  authoredSensitiveValues,
+  SENSITIVE_TEXT_STATUS,
+  screenSensitiveText,
+  sensitiveTextRefusal,
+  stringLeaves,
+} from "./sensitive-text.js";
+import {
   composeIssuerPorts,
   type IdentityLinkResolver,
   type IssuedToken,
@@ -318,6 +325,31 @@ export type RefereePort = (menu: RefereeMenu) => Promise<RefereeRuling>;
 /** Decides whether an authored hint reveals something unseen; `undefined` leaves it to the name screen. */
 export type HintPort = (screen: HintScreen) => Promise<boolean | undefined>;
 
+function jsonLeaves(text: string): string[] {
+  try {
+    return stringLeaves(JSON.parse(text));
+  } catch {
+    return [text];
+  }
+}
+
+/** Every text a player sent: body strings, the call note's strings and query values but the action ID. */
+function sentTexts(request: Request, text: string | undefined | null, params: URLSearchParams) {
+  const texts = text ? jsonLeaves(text) : [];
+  const header = request.headers.get("Clockgrove-Call");
+  if (header !== null) {
+    let decoded: string | undefined;
+    try {
+      decoded = new TextDecoder("utf-8", { fatal: true }).decode(base64url.decode(header));
+    } catch {
+      decoded = undefined;
+    }
+    texts.push(...(decoded === undefined ? [header] : jsonLeaves(decoded)));
+  }
+  for (const [key, value] of params) if (key !== "actionId") texts.push(value);
+  return texts;
+}
+
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
@@ -338,6 +370,11 @@ export function openPrivateGames(options: {
   environment: string;
 }) {
   const pending = new Set<Promise<unknown>>();
+  let authored: ReadonlySet<string> | undefined;
+  const authoredValues = () => {
+    authored ??= authoredSensitiveValues(options.definition);
+    return authored;
+  };
   // Referee calls in flight by game and action ID, so a retried action never pays twice.
   const asking = new Set<string>();
   // Hint decisions in flight by game; a later hint request on the game waits for its turn.
@@ -717,6 +754,11 @@ export function openPrivateGames(options: {
     } catch {
       text = null;
     }
+    const sensitive = await screenSensitiveText(
+      sentTexts(request, text, searchParams),
+      authoredValues,
+    );
+    if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
     if (complete && id) {
       const target = ACTION_ID.test(complete[2]!) ? complete[2]! : Number(complete[2]);
       let value: ReturnType<typeof completion>;
