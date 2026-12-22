@@ -105,6 +105,21 @@ qualifies only with nonzero collection or evaporation. The reader ranks at most 
 sources below the covered head, scanning 10,000 partition sequences in doubling pages of 100–2,000
 rows (up to nine queries per transaction). Private events never affect ranking or grouping.
 
+## Past day's material feed
+
+Read-only `POST /v1/runtime/world-day-feed` tells a past day's public story to late clients; it
+widens time, not visibility. `WorldDayFeedRequest` adds `day` (positive decimal, as
+`WorldClock.day`) to `ObservationRequest`; day d covers simulation time
+[(d−1)·dayLengthMs, d·dayLengthMs). `WorldDayFeed` (`decodeWorldDayFeed`, `encodeWorldDayFeed`) has
+exactly `version`, scope, `privacyClass: "public_scene"`, `revision`, `day`, `dayLengthMs` and
+`feed`, all within the day.
+
+`feed` is `WorldStatus.feed` with its bounds, over that day's sources at or below the covered head,
+newest first by simulation time then partition sequence, read by partition and simulation time.
+Forks read through their cut. A finished day never earns current interest and always reads the same.
+Authority, ceiling and refusals are `world-status`'s, plus 409 `day_not_reached` (a later day), 409
+`no_day_length` and 400 `invalid_inspection_request` (day 0).
+
 ## Authorized scene stream
 
 The live scene is one WebSocket at `/v1/projection`, opened with a connection ticket. Its wire
