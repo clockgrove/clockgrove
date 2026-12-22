@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { base64url, decodeJwt } from "jose";
@@ -238,7 +239,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "hint",
       "look",
       "recap",
-      ...["go", "join", "look", "open", "retry", "say", "wait", "whisper"].map(
+      ...["attempt", "emote", "go", "join", "look", "open", "retry", "say", "wait", "whisper"].map(
         (tool) => `shared_${tool}`,
       ),
       "start_game",
@@ -416,6 +417,9 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   // With one request left in the caller's budget, the owner call spends it once and still gets
   // today's answer, not a 429 from charging the same request twice.
   const last = await start("last", true, 1);
+  // Miniflare resets the budget on the wall-clock minute. Leave both calls in one window.
+  const untilReset = 60_000 - (Date.now() % 60_000);
+  if (untilReset < 2_000) await delay(untilReset + 1);
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);
@@ -665,6 +669,7 @@ function sharedWorld(commands: number[], observations: number[], speech: string[
           name: "Lighthouse hall",
           exits: [],
           enterable: ["south"],
+          people: [{ id: "persona-guest-abcdef", name: "Guest Robin" }],
         });
       const acted = unread;
       unread = [];
@@ -759,7 +764,7 @@ it("resubmits only the guest's own visitor command in its own space, within the 
   }
   const forged = [
     envelope,
-    // A command no guest tool sends, such as a referee's, which would spend the world's budget.
+    // An unsigned change from speech to a referee command could spend the world’s budget.
     { ...envelope, command: encodeCanonicalNode({ ...command, type: "visitor.referee" }) },
     // Another visitor's command.
     {
@@ -795,6 +800,18 @@ it("returns a command's outcome even when the observation after it fails", async
   const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
   expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
   expect(done.unobserved).toMatchObject({ status: 503 });
+
+  const whisper = await sharedWorld([200], [200, 503]).call("shared_whisper", {
+    token: "guest-token",
+    personId: "persona-guest-abcdef",
+    text: "Psst.",
+  });
+  expect(whisper.outcome).toEqual({
+    status: "committed",
+    placeId: "beacon.hall",
+    text: "You whispered to Guest Robin: Psst.",
+  });
+  expect(whisper.unobserved).toMatchObject({ status: 503 });
 });
 
 it("preserves unread speech when a resumed guest's look fails", async () => {

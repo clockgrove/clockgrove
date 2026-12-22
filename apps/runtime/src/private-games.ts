@@ -416,14 +416,25 @@ export function openPrivateGames(options: {
     const auth = request.headers.get("authorization");
     if (request.method === "POST") {
       if (auth !== null) return json({ error: "guest-route-takes-no-credential" }, 400);
-      return json({ token: await mintGuest(), scope: guestScope() }, 201);
+      return json(
+        { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
+        201,
+      );
     }
     const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
       return json({ error: "invalid-token" }, 401);
     const { issuer, subject, audience, issuedAt, expiresAt } = verified;
-    return json({ issuer, subject, audience, issuedAt, expiresAt, scope: guestScope() });
+    return json({
+      issuer,
+      subject,
+      audience,
+      issuedAt,
+      expiresAt,
+      scope: guestScope(),
+      narrator: narrator ?? null,
+    });
   }
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
@@ -527,6 +538,9 @@ export function openPrivateGames(options: {
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
+    // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
+    if (request.method === "GET" && path === "/internal/guest-narrator")
+      return json({ narrator: narrator ?? null });
     if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
     // after an empty wake measures the time left against it.
