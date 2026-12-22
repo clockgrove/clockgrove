@@ -144,6 +144,35 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+## Play together
+
+A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
+several visitors share one game. A start may send `{"name": "Ada"}`: how other visitors see
+you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
+and a name in a cave or expedition 409 `single-visitor`.
+
+- `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
+  (ISO time, 24 hours on). Only the starter may invite: another member gets 403 `not-starter`
+  and anyone else 404 `unknown-game`. A full, won or one-visitor game answers 409 `game-full`,
+  `game-finished` or `single-visitor`. Outstanding invitations never exceed the open seats; a
+  new one past that withdraws the oldest. The invitation is a secret, stored only as a digest.
+- `POST /v1/private-games/{gameId}/invitations/withdraw` with `{"invitation"}` answers
+  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used.
+- `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
+  (no credential returns a guest token) and answers what a start answers, for the joiner at
+  the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
+  game with no room left or already won, answers the same 403
+  `{"error":"invitation-refused","reason":"This invitation can't be used."}`. A member of the
+  game answers 409 `already-member` and the invitation stays usable.
+
+Every refusal is `{error, reason}`. Any member's request keeps the game alive, and the game
+counts once toward the world's 1,024. Each member plays and reads as their own visitor: the
+answer, look, journal, recap, why and perceptions hold only their own entries, at their own
+positions, with their own refusals and assists. Once someone joined, the perceptions feed also
+holds `{kind: "heard" | "won", text}`; undo, start-over and restart answer the current answer
+with refusal `shared-game`, recording nothing; and the owner's copy answers 409 `shared-game`.
+A referee ruling still applies when the game moved meanwhile if the caller's menu is unchanged.
+
 ## List retained games
 
 Send `GET /v1/private-games` with the linked world owner's bearer token. The same
@@ -544,7 +573,8 @@ answers as the local world. It handles these routes before the runtime's authent
 PostgreSQL is not involved.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
-as the local store: `issuer`, `games`, `game_activity`, `game_calls`, `game_call_audit` and `read_audit`.
+as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,
+`game_calls`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.

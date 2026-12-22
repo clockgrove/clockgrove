@@ -5,6 +5,7 @@ import type {
   GameAction,
   GameAnswer,
   GameEvent,
+  PrivateGameFeedPerception,
   PrivateGamePerception,
 } from "@clockgrove/simulator";
 
@@ -141,7 +142,9 @@ export function redactAction(action: GameAction): GameAction {
   return action;
 }
 
-export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception {
+export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception;
+export function redactPerception(perception: PrivateGameFeedPerception): PrivateGameFeedPerception;
+export function redactPerception(perception: PrivateGameFeedPerception) {
   return perception.kind === "speech" && perception.speaker.kind === "visitor"
     ? { ...perception, text: REDACTED }
     : perception;
