@@ -57,22 +57,6 @@ For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology
 pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
 an out-of-envelope measurement, which stays reportable.
 
-## Commons
-
-A joined visitor sends `visitor.commons` with `{ schemaVersion: 1, action }`. `action` is the
-kernel's `CommonsAction`: `claim`, `build`, `describe`, `share`, `access`, `make`, `name`,
-`propose` or `vote`, with exactly its declared string fields (`entry` is `open` or `invited`,
-`admit` an optional string array, `choice` `yes` or `no`). Any other payload is a decode error.
-
-The decision runs under the partition lock from the visitor's anchor, roles and
-`state.simulationTime`. An unjoined visitor is refused with `not-joined`. Other refusals and their
-visitor-safe reasons are in [commons](../../packages/kernel/docs/commons.md#refusals). A refusal
-journals nothing. Success commits one public-scene `visitor.commons` event with
-`{ revision, simulationTime, fact }` (decimal strings and the kernel's `CommonsFact`) and advances
-the partition revision by one. Replay applies the fact with `applyCommonsFact` and rejects a
-revision gap or earlier time. `visitor.move` reads the commons overlay: built rooms, their exits,
-invited entry and opening hours.
-
 ## Timeline clock controls
 
 These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
