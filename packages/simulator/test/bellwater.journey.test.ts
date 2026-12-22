@@ -201,6 +201,7 @@ it("carries a pack's declared name readings, and only those, in the answer's JSO
     name: "lantern",
     article: "a",
     description: "The lamp has a flat copper foot for warming things.",
+    lit: false,
   };
   const start = json(game.read());
   expect(start.people).toContainEqual({
@@ -220,6 +221,21 @@ it("carries a pack's declared name readings, and only those, in the answer's JSO
     game.act({ kind: "pickup", objectId: decodeOpaqueId("bellwater.lantern", "ObjectId") }),
   );
   expect(taken.inventory).toEqual([lantern]);
+  // Another declared light source says it is out: only the lantern lights in a cave.
+  const keyed = createPrivateGameWorld(
+    {
+      state: seeded.value.bundle.state,
+      policy: {
+        ...policy,
+        entities: policy.entities.map((item) =>
+          item.id === "bellwater.key" ? { ...item, light: true } : item,
+        ),
+        spaceDefinitions: validated.value.spaces,
+      },
+    },
+    issuer,
+  ).start(issuer);
+  expect(json(keyed.read()).look.entities).toContainEqual({ ...key, lit: false });
 });
 
 it("plays Bellwater's structured session with guidance, guarded uses, points and live choices", async () => {

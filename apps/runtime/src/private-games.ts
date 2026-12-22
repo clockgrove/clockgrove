@@ -63,6 +63,7 @@ const rules = new Map(
     "unknown-target": "Unique visible target",
     group: "Individual discovery",
     "not-light": "Light source required",
+    "light-unchanged": "Light state change",
     "policy-denied": "Visitor action policy",
     "state-condition": "State change conditions",
     unavailable: "Local movable object required",
@@ -131,23 +132,15 @@ export function action(value: unknown): GameAction | undefined {
       return fields === 1 ? { kind } : undefined;
     case "light":
     case "extinguish":
-    case "put-out":
       if (fields === 2 && "target" in value)
-        return {
-          kind: kind === "put-out" ? "extinguish" : kind,
-          target: decodeOpaqueId(value.target, "ObjectId"),
-        };
+        return { kind, target: decodeOpaqueId(value.target, "ObjectId") };
       return;
-    case "take":
     case "pickup":
     case "drop":
     case "deposit":
     case "recall":
       if (fields === 2 && "objectId" in value)
-        return {
-          kind: kind === "take" ? "pickup" : kind,
-          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
-        };
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
       return;
     case "put":
       if (fields === 3 && "objectId" in value && "containerId" in value)

@@ -1240,6 +1240,11 @@
     "seconds": 4.6,
     "claim": "A private game's outcome events reach only its own player without touching its activity, end with the game and replay from a cursor up to the win after a restart"
   },
+  "test/guest-look-act.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.4,
+    "claim": "A guest plays a cave over /mcp where look and act agree: a light says whether it is lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions name only listed ids, authored listen refusals are offered, and take and put-out are not act verbs"
+  },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,
     "seconds": 0.5,

@@ -66,7 +66,13 @@ export function visitedRooms(policy: PrivateGameDefinition["policy"]) {
   return { record, wayBack, exits, leadsTo };
 }
 
-export type SceneThing = { id: string; name: string; description: string; carried: boolean };
+export type SceneThing = {
+  id: string;
+  name: string;
+  description: string;
+  carried: boolean;
+  lit?: boolean;
+};
 
 export function availableActions(...args: Parameters<typeof actionScene>) {
   return actionScene(...args).actions;
@@ -82,18 +88,21 @@ export function actionScene(
   /** The handle the world issued a thing whose public handle does not resolve to exactly it. */
   issued: (itemId: string) => string | null | undefined,
   protectedItems: boolean,
-  accepts: (action: GameAction) => boolean,
+  decide: (action: GameAction) => { readonly ok: boolean; readonly code?: string },
 ) {
   const actions: GameAction[] = [];
   const things: SceneThing[] = [];
   if (!look.ok) return { actions, things };
   const won = outcome === "won";
-  function offer(action: GameAction) {
-    if (!won && accepts(action)) actions.push(action);
+  /** `authored`: also offer it when the world refuses it with a reason its author wrote. */
+  function offer(action: GameAction, authored = false) {
+    if (won) return;
+    const verdict = decide(action);
+    if (verdict.ok || (authored && verdict.code === "state-condition")) actions.push(action);
   }
   for (const exit of exits) offer({ kind: "move", exit });
-  offer({ kind: "listen" });
-  offer({ kind: "touch" });
+  offer({ kind: "listen" }, true);
+  offer({ kind: "touch" }, true);
 
   const carried = new Set<string>(inventory.map(({ id }) => id));
   const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
@@ -119,7 +128,13 @@ export function actionScene(
     return [{ item, id, held, target, view }];
   });
   for (const { item, id: objectId, held, target, view } of items) {
-    things.push({ id: objectId, name: view.name, description: view.description, carried: held });
+    things.push({
+      id: objectId,
+      name: view.name,
+      description: view.description,
+      carried: held,
+      ...(item.light && { lit: visitor.senses.burning.some((id) => id === item.id) }),
+    });
     offer({ kind: held ? "drop" : "pickup", objectId });
     if (item.light && target) {
       offer({ kind: "light", target });
