@@ -3079,6 +3079,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       safetyRules: rules,
+      allowedMedia: async (scope, context) => {
+        if (scope.timelineId.startsWith("branch:"))
+          await physicalCommandRoute(env, context, scope, "runtime:world-observe", true);
+        return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.allowedMedia(scope, context),
+        );
+      },
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
