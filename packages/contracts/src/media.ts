@@ -14,7 +14,7 @@ export type MediaKind = (typeof MEDIA_KINDS)[number];
 export type MediaEntitlement =
   | { readonly allowed: true }
   | { readonly allowed: false; readonly reason: "world_disallows" | "not_granted" };
-export type MediaEntitlements = { readonly [K in MediaKind]: MediaEntitlement };
+export type MediaEntitlements = Readonly<Record<MediaKind, MediaEntitlement>>;
 
 const MEDIA_DENIAL_REASONS = ["world_disallows", "not_granted"] as const;
 
