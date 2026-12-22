@@ -57,7 +57,8 @@ export function reachedIn(reach, value) {
 
 /**
  * @typedef {{reach?:Reach, talk?:true, stay?:number, odd?:number}} Parts
- * @typedef {{name:string, input:any, answer:any, error:boolean}} Call name without the server prefix
+ * @typedef {{name:string, input:any, answer:any, error:boolean, retried?:true}} Call name without
+ *   the server prefix; answer null while the world has not answered
  * @typedef {{part:"place", place:string, met:boolean, call:number|null}
  *   | {part:"won", met:boolean, call:number|null}
  *   | {part:"talk", met:boolean, call:number|null}
@@ -69,10 +70,10 @@ export function reachedIn(reach, value) {
  * How far calls went toward each part of a goal, in the order place or win, talk, stay, odd.
  * Self-contained apart from reachedIn, as the stop hook carries both sources.
  * @param {Parts} parts
- * @param {Call[]} calls
+ * @param {Call[]} given
  * @returns {Progress[]}
  */
-export function goalProgress(parts, calls) {
+export function goalProgress(parts, given) {
   /** @param {unknown} value @param {(key:string, value:any) => void} visit */
   const walk = (value, visit) => {
     if (!value || typeof value !== "object") return;
@@ -85,12 +86,34 @@ export function goalProgress(parts, calls) {
     }
   };
   /** @param {Call} call */
+  const status = (call) => call.answer?.outcome?.status;
+  // A shared action the world left pending is settled by the shared_retry that passes its retry:
+  // that retry stands for the action itself. A call whose result never came is no answer.
+  /** @type {Map<string, Call>} */
+  const pending = new Map();
+  const calls = given.map((call) => {
+    const origin =
+      call.name === "shared_retry" && typeof call.input?.retry === "string"
+        ? pending.get(call.input.retry)
+        : undefined;
+    const retry = call.answer?.outcome?.retry;
+    if (status(call) === "pending" && typeof retry === "string") pending.set(retry, origin ?? call);
+    const error = call.error || call.answer === null || call.answer === undefined;
+    return origin
+      ? {
+          ...call,
+          name: origin.name,
+          input: origin.input,
+          retried: /** @type {const} */ (true),
+          error,
+        }
+      : { ...call, error };
+  });
+  /** @param {Call} call */
   const refused = (call) =>
     call.answer?.refusal !== undefined || call.answer?.answer?.refusal !== undefined;
   /** @param {Call} call */
   const kind = (call) => call.input?.action?.kind;
-  /** @param {Call} call */
-  const status = (call) => call.answer?.outcome?.status;
   const self = new Set();
   for (const call of calls) {
     if (call.name === "shared_join" && typeof call.answer?.personaId === "string")
@@ -154,7 +177,8 @@ export function goalProgress(parts, calls) {
     calls.forEach((call, i) => {
       const waited =
         !call.error &&
-        ((call.name === "shared_wait" && status(call) === "waited") ||
+        ((call.name === "shared_wait" &&
+          status(call) === (call.retried ? "committed" : "waited")) ||
           (call.name === "act" && kind(call) === "wait" && !refused(call)));
       if (!waited) return;
       if (
@@ -175,6 +199,7 @@ export function goalProgress(parts, calls) {
     calls.forEach((call, i) => {
       if (
         call.error ||
+        call.retried ||
         !(call.name === "shared_attempt" || (call.name === "act" && kind(call) === "attempt"))
       )
         return;

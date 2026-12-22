@@ -181,28 +181,42 @@ function walk(value, visit) {
 }
 
 /**
- * The odd actions a player tried and how the world answered each.
+ * The odd actions a player tried and how the world answered each. A call whose result never came
+ * is no attempt; a pending shared attempt takes the answer of the shared_retry that settles it.
  * @param {import("./goal-reach.mjs").Call[]} calls
  */
 export function oddActions(calls) {
-  /** @type {{call:number, text:string|null, status:string|null, code:string|null, reply:string|null}[]} */
+  /** @typedef {{call:number, text:string|null, status:string|null, code:string|null, reply:string|null}} Tried */
+  /** @type {Tried[]} */
   const tried = [];
+  /** @type {Map<string, Tried>} */
+  const pending = new Map();
+  /** @param {any} outcome */
+  const shared = (outcome) => ({
+    status: outcome?.status ?? null,
+    code: outcome?.code ?? null,
+    reply: outcome?.reason ?? outcome?.text ?? null,
+  });
+  /** @param {Tried} entry @param {any} outcome */
+  const awaiting = (entry, outcome) => {
+    if (outcome?.status === "pending" && typeof outcome.retry === "string")
+      pending.set(outcome.retry, entry);
+  };
   calls.forEach(({ name, input, answer, error }, index) => {
-    if (
-      error ||
-      !(name === "shared_attempt" || (name === "act" && input?.action?.kind === "attempt"))
-    )
+    if (error || answer === null || answer === undefined) return;
+    const settled = name === "shared_retry" ? pending.get(input?.retry) : undefined;
+    if (settled) {
+      Object.assign(settled, shared(answer?.outcome));
+      awaiting(settled, answer?.outcome);
+      return;
+    }
+    if (!(name === "shared_attempt" || (name === "act" && input?.action?.kind === "attempt")))
       return;
     const text = input?.text ?? input?.action?.text ?? null;
     if (name === "shared_attempt") {
-      const outcome = answer?.outcome;
-      tried.push({
-        call: index + 1,
-        text,
-        status: outcome?.status ?? null,
-        code: outcome?.code ?? null,
-        reply: outcome?.reason ?? outcome?.text ?? null,
-      });
+      const entry = { call: index + 1, text, ...shared(answer?.outcome) };
+      tried.push(entry);
+      awaiting(entry, answer?.outcome);
       return;
     }
     const refusal = answer?.refusal ?? answer?.answer?.refusal;

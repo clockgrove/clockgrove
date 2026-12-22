@@ -275,8 +275,12 @@ said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` 
 speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
 `{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
 `actions` and `tried`. `oddActions` is `[{call, text, status, code, reply}]`: in shared play the
-outcome's status and code and its reason or text; in private play `refused` with the refusal's
-code and reason, else `accepted` with the answer's observation or text.
+outcome's status and code and its reason or text, a `pending` one replaced by the answer of the
+`shared_retry` that passes its retry; in private play `refused` with the refusal's code and
+reason, else `accepted` with the answer's observation or text. A call whose result never came
+(the session ended first) meets no part and is no odd action. A `shared_retry` stands for the
+pending action whose retry it passes: its committed answer is that speech or wait, and it is not
+another odd action.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
 T tokens, S s, $cost`, then `  goal: <part> (call N|not met), …` with parts written

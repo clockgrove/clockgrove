@@ -410,3 +410,61 @@ it("checks names at a sentence's end and knows a private guest as itself", async
     },
   ]);
 });
+
+it("credits a pending action at the retry that settles it and never an unanswered call", async () => {
+  const { goalProgress } = (await import(
+    new URL("../src/goal-reach.mjs", import.meta.url).href
+  )) as { goalProgress: (parts: unknown, calls: unknown[]) => unknown[] };
+  const { oddActions } = (await import(
+    new URL("../src/group-playtest.mjs", import.meta.url).href
+  )) as { oddActions: (calls: unknown[]) => unknown[] };
+  const pending = (retry: string) => ({
+    outcome: { status: "pending", code: "owner_mailbox_timeout", retry },
+  });
+  const retry = (token: string, answer: unknown) => ({
+    name: "shared_retry",
+    input: { token: "guest-token", retry: token },
+    answer,
+    error: false,
+  });
+  const shared = [
+    { name: "shared_join", input: {}, answer: { personaId: "p-1" }, error: false },
+    { name: "shared_say", input: { text: "Hello." }, answer: pending("r-say"), error: false },
+    { name: "shared_attempt", input: { text: "Juggle." }, answer: pending("r-odd"), error: false },
+    retry("r-say", { outcome: { status: "committed", text: "You said: Hello." } }),
+    retry("r-odd", pending("r-odd-2")),
+    retry("r-odd-2", { outcome: { status: "refused", code: "no", reason: "You cannot juggle." } }),
+    {
+      name: "shared_wait",
+      input: {},
+      answer: {
+        outcome: { status: "waited" },
+        speech: [{ kind: "say", text: "Hi there.", speaker: { id: "p-2", name: "Ann" } }],
+      },
+      error: false,
+    },
+  ];
+  expect(goalProgress({ talk: true, odd: 2 }, shared)).toEqual([
+    { part: "talk", met: true, call: 7 },
+    { part: "odd", actions: 2, tried: 1, met: false, call: null },
+  ]);
+  expect(oddActions(shared)).toEqual([
+    { call: 3, text: "Juggle.", status: "refused", code: "no", reply: "You cannot juggle." },
+  ]);
+  // The session ended before these results came: no wait, speech or attempt is credited.
+  const cut = [
+    { name: "act", input: { action: { kind: "wait" } }, answer: null, error: false },
+    {
+      name: "act",
+      input: { action: { kind: "attempt", text: "Fly." } },
+      answer: null,
+      error: false,
+    },
+    { name: "shared_wait", input: {}, answer: null, error: false },
+  ];
+  expect(goalProgress({ stay: 1, odd: 1 }, cut)).toEqual([
+    { part: "stay", turns: 1, stayed: 0, met: false, call: null },
+    { part: "odd", actions: 1, tried: 0, met: false, call: null },
+  ]);
+  expect(oddActions(cut)).toEqual([]);
+});
