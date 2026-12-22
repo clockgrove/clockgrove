@@ -120,11 +120,6 @@
     "seconds": 0.1,
     "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
   },
-  "test/plots-scaffold.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.5,
-    "claim": "Scaffolding: plot grants, watering, harvest gates and spoiling stages"
-  },
   "test/policy-proposal.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,
@@ -260,10 +255,5 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Executes pack repertoire with exact named draws, preferred dens and continuation replay"
-  },
-  "test/exchange-scaffold.journey.test.ts": {
-    "tier": 0,
-    "seconds": 0.2,
-    "claim": "Scaffolding: trades settle as two transfers and paid boundary exports draw on a finite purse"
   }
 }

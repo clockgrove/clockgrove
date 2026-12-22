@@ -1,9 +1,4 @@
 {
-  "test/away-report-scaffold.journey.test.ts": {
-    "tier": 0,
-    "seconds": 1,
-    "claim": "Scaffolding: a plot away report narrates material plot events in its window"
-  },
   "test/bellwater.journey.test.ts": {
     "tier": 0,
     "seconds": 2,
@@ -277,5 +272,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "A real household day reports deterministic diversity and a model-free week passes long-run invariants"
+  },
+  "test/wickerfold.journey.test.ts": {
+    "tier": 0,
+    "seconds": 17,
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
   }
 }
