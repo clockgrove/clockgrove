@@ -60,4 +60,5 @@ The screen cannot be turned off. It needs no model and works with models off.
 
 ## Not yet
 
-Phone numbers, email addresses, postal addresses and real names are a later Objective.
+Phone numbers, emails, home addresses and real names are judged by a model in
+[personal details](personal-details.md). This screen still needs no model.
