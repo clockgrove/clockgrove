@@ -46,6 +46,7 @@ async function join(shared: SharedPlay, resume?: string) {
 
 defineSharedTool({
   name: "shared_join",
+  commands: ["visitor.join"],
   description:
     "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, eventIds and either text or quoted speech (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
   properties: { token: text },

@@ -100,17 +100,19 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 
 - `start_game {}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening).
-- `look` (twin `view_state`) extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
+- `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
+  (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
+- `view_perceptions`: app-only `wait_for_perceptions`.
+- `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
   (visitor/inhabitant). Reachable things retain unique ids and `carried` in darkness. Actions ignore assists.
+- `view_state`: app-only `look`.
 - `act {action}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
   Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
   and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
-  Twin `view_act` forwards only exact current actions (else `unlisted-action`).
-- `wait_for_perceptions {after,waitMs?}` (twin `view_perceptions`) resumes the [feed](private-games.md#characters) from `after`
-  (0, then last journal position). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
+- `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?}` accepts one-based `event` (perceived `chain`, selected first) or `topic`
   (`refusal` by default, latest only, or `score` with causes).
 - `recap` returns `{place,carried,score,maximumScore?,goals,answers}`. Answers include positions.

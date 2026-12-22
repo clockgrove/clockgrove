@@ -363,6 +363,11 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
+const retryable = new Set<string>();
+
+/** The command types the defined `shared_*` tools build, and so the only ones `shared_retry` resubmits. */
+export const retryableCommands: ReadonlySet<string> = retryable;
+
 /** Defines one `shared_*` tool: its refusals answered as the tool's error, its result as structured content. */
 export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly name: string;
@@ -371,8 +376,19 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly run: (shared: SharedPlay, args: Args) => Promise<Fields>;
   readonly optional?: readonly string[];
   readonly readOnly?: boolean;
+  /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
+  readonly commands?: readonly string[];
 }): GuestTool {
-  const { name, description, properties, run, optional = [], readOnly = false } = spec;
+  const {
+    name,
+    description,
+    properties,
+    run,
+    optional = [],
+    readOnly = false,
+    commands = [],
+  } = spec;
+  for (const type of commands) retryable.add(type);
   return defineGuestTool({
     names: [name],
     register: ({ server, fail, shared }) =>

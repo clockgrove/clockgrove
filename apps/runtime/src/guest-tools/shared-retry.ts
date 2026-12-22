@@ -6,27 +6,19 @@ import {
   defineSharedTool,
   encoder,
   RETRY_TYPE,
+  retryableCommands,
   retrySubject,
   type SharedPlay,
   SharedRefusal,
 } from "./shared-play.js";
 
-/** The commands a guest's tools build, and so the only ones `shared_retry` resubmits. */
-const RETRYABLE = new Set([
-  "visitor.join",
-  "visitor.move",
-  "visitor.say",
-  "visitor.whisper",
-  "visitor.emote",
-  "visitor.referee",
-]);
 const SCOPE_KEYS = ["tenantId", "worldId", "timelineId", "spaceId"] as const;
 const INVALID_RETRY = { ok: false, status: 422, error: "invalid-retry" };
 
 /**
  * Resubmits a pending command's exact bytes; the runtime answers a decided one from its receipt.
  * Only a command one of these tools builds, for this guest in its own shared space, is resent:
- * any other bytes (another visitor's, another scope's, a command type no tool sends) are refused.
+ * any other bytes (another visitor's, another scope's, a command type no tool declares in `commands`) are refused.
  */
 async function retry(shared: SharedPlay, token: string, retry: string) {
   const scope = await shared.scopeOf(token);
@@ -58,7 +50,7 @@ async function retry(shared: SharedPlay, token: string, retry: string) {
     envelope?.requireVisitorIdentity !== true ||
     SCOPE_KEYS.some((key) => envelope[key] !== scope[key]) ||
     (sent?.type === "visitor.whisper" && !listener) ||
-    !RETRYABLE.has(String(sent?.type)) ||
+    !retryableCommands.has(String(sent?.type)) ||
     target?.worldId !== scope.worldId ||
     attribution?.personaId !== context.personaId ||
     attribution?.effectiveActorId !== context.personaId ||

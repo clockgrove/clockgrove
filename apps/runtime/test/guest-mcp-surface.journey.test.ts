@@ -3,6 +3,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { retryableCommands } from "../src/guest-tools/shared-play.js";
 
 const WORLD = "https://world.example";
 const GOLDEN = new URL("goldens/guest-mcp-surface.json", import.meta.url);
@@ -54,4 +55,15 @@ it("tells a guest the same instructions, tools, schemas and events in the same o
   const seen = { current: await surface("2026-07-28"), legacy: await surface("2025-11-25") };
   // Byte for byte, key order included: the golden is what main served.
   expect(JSON.stringify(seen)).toBe(JSON.stringify(golden));
+});
+
+it("lets shared_retry resend exactly the commands the shared tools declare, as main's allowlist did", () => {
+  expect([...retryableCommands].sort()).toEqual([
+    "visitor.emote",
+    "visitor.join",
+    "visitor.move",
+    "visitor.referee",
+    "visitor.say",
+    "visitor.whisper",
+  ]);
 });
