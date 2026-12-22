@@ -1812,6 +1812,11 @@
     "seconds": 20,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
   },
+  "test/branch-media-settings.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "A branch member's Settings read reports media entitlements under its own branch membership without routing, materializing or recording anything on the untouched branch"
+  },
   "test/media-entitlements.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 8,
