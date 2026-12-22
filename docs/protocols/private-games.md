@@ -392,6 +392,11 @@ The game stores it with the action in the same transaction. Reuse in the same ga
 returns 409 `duplicate-action`. The guest MCP reads a stored `actionId`'s first answer, and
 keeps shared-play action keys for the guest token's 365 days, through internal routes no public
 router forwards. A stored answer read so restarts the owner's inactivity interval.
+Only one call with a shared key runs at a time: the first lookup claims the key, and a repeat that
+finds it claimed waits up to 30 seconds (the perceptions wait limit) for the first answer, else
+answers `pending` code `action-running`. A claim ends when its answer is kept, when the call ends
+without one, or after five minutes, the `shared_retry` window of a pending command; the next call
+then takes it over and resubmits any command bytes the lost holder kept.
 If the response is lost, the player can submit
 `POST /calls/{actionId}/complete` once in place of the sequence form. The server
 resolves the original sequence within that game before writing the receipt, returning

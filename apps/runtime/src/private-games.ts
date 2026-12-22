@@ -31,7 +31,13 @@ import {
 import { guestRecap, guestWhy, previewHint } from "./guest-game-reads.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
-import { type GameStore, jsonAnswer, microdollars } from "./private-game-store.js";
+import {
+  type GameStore,
+  GUEST_RETRY_MS,
+  type GuestActionStep,
+  jsonAnswer,
+  microdollars,
+} from "./private-game-store.js";
 import {
   gameJournal,
   playerAnswer,
@@ -100,6 +106,8 @@ const MAX_BODY = 8 * 1024;
 export const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
 const MAX_COMPLETION = 1024 * 1024;
+// A kept tool answer holds a whole observation (look, perceptions, speech), not one small action.
+const MAX_ANSWER = 1024 * 1024;
 async function body(request: Request, limit = MAX_BODY) {
   const reader = request.body?.getReader();
   if (!reader) return "";
@@ -334,6 +342,12 @@ export function openPrivateGames(options: {
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;
   environment: string;
+  /**
+   * Test journeys only: awaited at each step of a keyed shared action (after a claim is granted,
+   * after its bytes are kept, before its answer is kept, before a repeat waits), so a journey can
+   * hold one call there and force another to overlap it.
+   */
+  onGuestAction?: (step: "claim" | "bytes" | "answer" | "wait", key: string) => unknown;
 }) {
   const pending = new Set<Promise<unknown>>();
   // Acts in flight by game and action ID, each settling once the store recorded or refused it,
@@ -567,7 +581,7 @@ export function openPrivateGames(options: {
       if (!store.peek(gameId, owner)) return denied();
       let value: unknown;
       try {
-        value = JSON.parse((await body(request)) ?? "");
+        value = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
       } catch {}
       const { request: asked, answer } = (value ?? {}) as Record<string, unknown>;
       if (typeof asked !== "string" || (answer !== undefined && typeof answer !== "string"))
@@ -591,38 +605,61 @@ export function openPrivateGames(options: {
       if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
         return json({ error: "invalid-token" }, 401);
       const owner = await viewerId(verified);
-      let value: unknown;
+      let value: Record<string, unknown> = {};
       try {
-        value = JSON.parse((await body(request)) ?? "");
-      } catch {
-        value = undefined;
-      }
-      const field = (name: string) =>
-        value && typeof value === "object" && name in value
-          ? (value as Record<string, unknown>)[name]
-          : undefined;
-      const [key, asked, bytes, listener, answer] = [
-        "key",
-        "request",
-        "bytes",
-        "listener",
-        "answer",
-      ].map(field);
+        const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
+        if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
+      } catch {}
+      const { key, request: asked, step, holder, bytes, listener, answer } = value;
       if (
         typeof key !== "string" ||
         key.length < 1 ||
         key.length > 64 ||
         typeof asked !== "string" ||
-        [bytes, listener, answer].some((kept) => kept !== undefined && typeof kept !== "string")
+        [holder, bytes, listener, answer].some(
+          (kept) => kept !== undefined && typeof kept !== "string",
+        )
       )
         return json({ error: "invalid-body" }, 400);
-      return json(
-        store.guestAction(owner, key, asked, {
-          ...(bytes !== undefined && { bytes: bytes as string }),
-          ...(listener !== undefined && { listener: listener as string }),
-          ...(answer !== undefined && { answer: answer as string }),
-        }) ?? {},
-      );
+      const at = (step: GuestActionStep) => store.guestAction(owner, key, asked, step);
+      const wake = `guest-action\n${owner}\n${key}`;
+      const hook = options.onGuestAction ?? (() => undefined);
+      if (step === "claim") {
+        const claim = crypto.randomUUID();
+        const state = at({ claim, ms: GUEST_RETRY_MS });
+        if (state.state !== "run") return json(state);
+        await hook("claim", key);
+        return json({ ...state, holder: claim });
+      }
+      if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
+        const state = at({ holder, bytes, ...(typeof listener === "string" && { listener }) });
+        await hook("bytes", key);
+        return json(state);
+      }
+      if (step === "answer" && typeof answer === "string") {
+        await hook("answer", key);
+        const state = at({ answer });
+        notify(wake);
+        return json(state);
+      }
+      if (step === "release" && typeof holder === "string") {
+        const state = at({ release: holder });
+        notify(wake);
+        return json(state);
+      }
+      if (step === "wait") {
+        // Another call runs the key: wait for its answer, up to the longest perceptions wait.
+        await hook("wait", key);
+        const deadline = now() + MAX_WAIT_MS;
+        for (;;) {
+          const state = at({});
+          const left = deadline - now();
+          if (state.state !== "running" || left <= 0 || closing) return json(state);
+          // Woken when this handler keeps or releases it; a claim kept elsewhere is checked often.
+          await nextPerception(wake, Math.min(left, 250));
+        }
+      }
+      return json({ error: "invalid-body" }, 400);
     }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
     if (request.method === "GET" && path === "/internal/guest-narrator")

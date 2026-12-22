@@ -124,3 +124,106 @@ it("answers a shared guest's keyed say and attempt once, heard once, and refuses
   const unkeyed = await call("shared_attempt", { token: a.token, text: sharedOnce });
   expect(unkeyed.value.outcome).toMatchObject({ status: "committed", ruling: none });
 });
+
+it("runs one shared keyed call at a time: an overlapping repeat waits for its answer, a paused world's refusal is kept, and a lost holder's key is taken over", {
+  timeout: 180_000,
+}, async ({ onTestFinished }) => {
+  // Each step of a keyed shared action can be held once, so an overlap is forced, not timed.
+  const gates = new Map<
+    string,
+    { reached: PromiseWithResolvers<void>; held?: Promise<void> | undefined }
+  >();
+  const point = (step: string, key: string) => {
+    let gate = gates.get(`${step} ${key}`);
+    if (!gate) gates.set(`${step} ${key}`, (gate = { reached: Promise.withResolvers() }));
+    return gate;
+  };
+  const reached = (step: string, key: string) => point(step, key).reached.promise;
+  const hold = (step: string, key: string) => {
+    const release = Promise.withResolvers<void>();
+    point(step, key).held = release.promise;
+    return release.resolve;
+  };
+  let skew = 0;
+  const start = await guestWorlds(onTestFinished);
+  const { call, world } = await start("overlap", true, undefined, {
+    onGuestAction: async (step, key) => {
+      const gate = point(step, key);
+      const { held } = gate;
+      gate.held = undefined;
+      gate.reached.resolve();
+      await held;
+    },
+    privateGameNow: () => Date.now() + skew,
+  });
+  const [a, b, c] = [
+    (await call("shared_join")).value,
+    (await call("shared_join")).value,
+    (await call("shared_join")).value,
+  ];
+  const heard = async (token: string) => (await call("shared_wait", { token })).value.speech;
+
+  // Two overlapping calls: the second waits for the first's answer, observing nothing itself.
+  const once = { token: a.token, text: "Once only.", key: "once-1" };
+  const claimed = hold("claim", "once-1");
+  const answering = hold("answer", "once-1");
+  const first = call("shared_say", once);
+  await reached("claim", "once-1");
+  const second = call("shared_say", once);
+  await reached("wait", "once-1");
+  claimed();
+  // The first has observed and not yet kept its answer: a third guest speaks now.
+  await reached("answer", "once-1");
+  await call("shared_say", { token: c.token, text: "Newer." });
+  answering();
+  const [one, two] = await Promise.all([first, second]);
+  expect(one.value.outcome).toMatchObject({ status: "committed", text: "You said: Once only." });
+  expect(two).toEqual(one);
+  expect(await heard(b.token)).toEqual([
+    line(a.personaId, "Once only."),
+    line(c.personaId, "Newer."),
+  ]);
+  expect(await heard(a.token)).toEqual([line(c.personaId, "Newer.")]);
+
+  // Refused while the world is paused: the overlapping repeat answers that refusal, and once the
+  // world resumes the key still never speaks.
+  const mode = (mode: string) =>
+    fetch(`${world.origin}/v1/runtime/world-mode`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${world.owner.credential}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ version: 1, ...world.scope, mode, reason: null }),
+    });
+  expect((await mode("paused")).status).toBe(200);
+  const later = { token: a.token, text: "Not now.", key: "paused-1" };
+  const pausedClaim = hold("claim", "paused-1");
+  const refused = call("shared_say", later);
+  await reached("claim", "paused-1");
+  const overlapping = call("shared_say", later);
+  await reached("wait", "paused-1");
+  pausedClaim();
+  const [no, again] = await Promise.all([refused, overlapping]);
+  expect(no.value.outcome).toMatchObject({ status: "refused", code: "world_mode_refused" });
+  expect(again).toEqual(no);
+  expect((await mode("active")).status).toBe(200);
+  expect(await call("shared_say", later)).toEqual(no);
+  expect(await heard(b.token)).toEqual([]);
+
+  // A holder lost after keeping its command: once its claim expires the next call takes it over,
+  // resubmitting those bytes, and the world hears the line once.
+  const found = { token: a.token, text: "Lost and found.", key: "lost-1" };
+  const lost = hold("bytes", "lost-1");
+  const stuck = call("shared_say", found);
+  await reached("bytes", "lost-1");
+  skew = 5 * 60_000 + 1_000;
+  const taken = await call("shared_say", found);
+  expect(taken.value.outcome).toMatchObject({
+    status: "committed",
+    text: "You said: Lost and found.",
+  });
+  lost();
+  expect(await stuck).toEqual(taken);
+  expect(await heard(b.token)).toEqual([line(a.personaId, "Lost and found.")]);
+});

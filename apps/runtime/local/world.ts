@@ -124,6 +124,8 @@ export interface LocalWorldOptions {
   readonly refereeScript?: RefereeScript;
   /** A cave pack serves a private game per visitor by default, or one board shared by members. */
   readonly caveMode?: "private" | "shared";
+  /** Test journeys: awaited at each step of a guest's keyed shared action, to force an overlap. */
+  readonly onGuestAction?: (step: "claim" | "bytes" | "answer" | "wait", key: string) => unknown;
   /** Wall time in milliseconds for private game retention, independent of simulated turns. */
   readonly privateGameNow?: () => number;
   /** Restrict owner inspection even when membership permits conversation. */
@@ -451,7 +453,14 @@ export async function runLocalWorld(
         board = openCaveBoard(settings);
       } else {
         const { openPrivateGames } = await import("./private-games.js");
-        games = openPrivateGames({ ...settings, scope, spaces, telemetry, worldId: scope.worldId });
+        games = openPrivateGames({
+          ...settings,
+          scope,
+          spaces,
+          telemetry,
+          worldId: scope.worldId,
+          ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
+        });
       }
       break;
     }

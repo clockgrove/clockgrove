@@ -6,6 +6,7 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
@@ -44,7 +45,7 @@ export const NOT_SHARED = {
 const COMMAND_ATTEMPTS = 3;
 export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
-const RETRY_SECONDS = 5 * 60;
+const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
 export const encoder = new TextEncoder();
 export const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
 const GUEST_ACTIONS = "/internal/guest-actions";
@@ -54,6 +55,21 @@ export type Claim = (
   bytes: string,
   listener?: string,
 ) => Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
+
+/** A keyed action's claim taken over by another call while this one was away. */
+class Superseded extends Error {
+  constructor(readonly state: Fields) {
+    super("keyed action superseded");
+  }
+}
+
+/** A keyed action another call is still running: the same key and action again is safe. */
+const RUNNING = {
+  status: "pending",
+  code: "action-running",
+  reason:
+    "Another call with this key is still running this action. Send the same key and action again for its answer.",
+};
 
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
@@ -349,13 +365,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   /**
-   * Runs one keyed action at most once and answers every repeat with its first answer. The exchange
-   * is charged before the lookup. A kept answer is replayed as it was, consuming nothing again.
-   * Kept bytes with no answer (the first call still running, lost, or left pending) are resubmitted
-   * unchanged, which the runtime answers from its one receipt. Otherwise `run` acts with a claim
-   * that stores the bytes first and submits whichever bytes the store kept. Every answer but a
-   * pending one, and every refusal of the request itself, is kept under the key; a concurrent
-   * repeat that finishes second answers with the one the store kept.
+   * Runs one keyed action at most once and answers every repeat with its first answer, charging the
+   * exchange before the lookup. Only one call with a key runs at a time: the store's claim answers a
+   * kept answer (replayed as it was, consuming nothing again), `running` (this call neither submits
+   * nor observes: it waits for that call's answer, else answers pending), or this call's to run,
+   * with the command bytes a lost holder kept, which are resubmitted unchanged and answered from
+   * their one receipt. Every answer but a pending one, and every refusal of the request itself, is
+   * kept under the key; a pending answer or a failure releases the claim.
    */
   async function keyed(
     token: string,
@@ -364,26 +380,27 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     run: (claim: Claim) => Promise<Fields>,
   ) {
     await charge(token);
-    const stored = await required("games", GUEST_ACTIONS, token, { key, request });
-    if (stored.request !== undefined && stored.request !== request)
-      throw new SharedRefusal(KEY_REUSED);
-    if (typeof stored.answer === "string") return replay(stored.answer);
-    const keep = async (answer: Fields) => {
-      const row = await required("games", GUEST_ACTIONS, token, {
-        key,
-        request,
-        answer: JSON.stringify(answer),
-      });
-      if (row.request !== request) throw new SharedRefusal(KEY_REUSED);
-      return typeof row.answer === "string" ? replay(row.answer) : replay(JSON.stringify(answer));
+    const step = (fields: Fields) =>
+      required("games", GUEST_ACTIONS, token, { key, request, ...fields });
+    const settled = async (state: Fields): Promise<Fields> => {
+      if (state.state === "running") state = await step({ step: "wait" });
+      if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
+      if (state.state === "answer") return replay(String(state.answer));
+      // The other call is still running (or left the key unanswered): ask again with this key.
+      return { outcome: RUNNING };
     };
+    const claimed = await step({ step: "claim" });
+    if (claimed.state !== "run") return settled(claimed);
+    const holder = String(claimed.holder);
+    const keep = async (answer: Fields) =>
+      settled(await step({ step: "answer", answer: JSON.stringify(answer) }));
     let result: Fields;
     try {
-      if (typeof stored.bytes === "string") {
-        const listener = typeof stored.listener === "string" ? stored.listener : undefined;
-        const sent = message(decodeCanonicalNode(message(JSON.parse(stored.bytes))?.command));
+      if (typeof claimed.bytes === "string") {
+        const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
+        const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
         const scope = await scopeOf(token);
-        const outcome = await submit(token, stored.bytes, listener);
+        const outcome = await submit(token, claimed.bytes, listener);
         result = await observed(
           token,
           scope,
@@ -394,31 +411,37 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run(async (bytes, listener) => {
-          const row = await required("games", GUEST_ACTIONS, token, {
-            key,
-            request,
+          const row = await step({
+            step: "bytes",
+            holder,
             bytes,
             ...(listener !== undefined && { listener }),
           });
-          if (row.request !== request) throw new SharedRefusal(KEY_REUSED);
+          if (row.state !== "run") throw new Superseded(row);
           return {
             bytes: typeof row.bytes === "string" ? row.bytes : bytes,
             listener: typeof row.listener === "string" ? row.listener : undefined,
           };
         });
     } catch (error) {
+      // Another call took the claim over (this one was lost) or answered: answer as it did.
+      if (error instanceof Superseded) return settled(error.state);
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
-      // rate and outage refusals decided nothing, so the key stays free.
+      // rate and outage refusals decided nothing, so the key is released.
       if (
         error instanceof SharedRefusal &&
         error.body !== KEY_REUSED &&
         (error.body.status === 400 || error.body.status === 422)
       )
         return keep({ refusal: error.body });
+      await step({ step: "release", holder }).catch(() => undefined);
       throw error;
     }
     // A pending outcome is not yet answered: its repeat resubmits the kept bytes.
-    if (message(result.outcome)?.status === "pending") return result;
+    if (message(result.outcome)?.status === "pending") {
+      await step({ step: "release", holder }).catch(() => undefined);
+      return result;
+    }
     return keep({ result });
   }
 

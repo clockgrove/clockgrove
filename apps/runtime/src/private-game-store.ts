@@ -42,6 +42,24 @@ export interface RecordState {
 
 export type SqlValue = string | number | null;
 
+/**
+ * How long a pending shared command's `retry` stays valid: five minutes for a client to recover a
+ * timed-out answer. A keyed shared action's claim lasts as long, so a lost holder's key is free then.
+ */
+export const GUEST_RETRY_MS = 5 * 60 * 1000;
+
+/** One step of a keyed shared-play action; see `guestAction`. */
+export type GuestActionStep =
+  | Record<string, never>
+  | { claim: string; ms: number }
+  | { holder: string; bytes: string; listener?: string }
+  | { answer: string }
+  | { release: string };
+export type GuestActionState =
+  | { state: "reused" | "running" | "free" }
+  | { state: "answer"; answer: string }
+  | { state: "run"; bytes?: string; listener?: string };
+
 const bodies = new WeakMap<Response, string>();
 
 /** A no-store JSON response whose body text a keyed act can keep as its answer. */
@@ -123,7 +141,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS guest_actions (
       owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
-      listener TEXT, answer TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (owner, key)
+      listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
+      PRIMARY KEY (owner, key)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
@@ -257,16 +276,24 @@ export function openGameStore(db: GameSql, now: () => number) {
     return response;
   }
   const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
-  const keepGuestAction = statement(
-    "INSERT OR IGNORE INTO guest_actions VALUES (?, ?, ?, ?, ?, NULL, ?)",
+  const claimGuestAction = statement(`
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+    ON CONFLICT (owner, key) DO UPDATE SET holder = excluded.holder,
+      claimed_until = excluded.claimed_until
+  `);
+  const keepGuestBytes = statement(
+    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND bytes IS NULL",
   );
   const answerGuestAction = statement(`
-    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, ?)
-    ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer
-    WHERE answer IS NULL AND request = excluded.request
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)
+    ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer, holder = NULL,
+      claimed_until = NULL
   `);
+  const releaseGuestAction = statement(
+    "UPDATE guest_actions SET holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
+  );
   const guestAction = first(
-    "SELECT request, bytes, listener, answer FROM guest_actions WHERE owner = ? AND key = ?",
+    "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
   );
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
@@ -396,30 +423,51 @@ export function openGameStore(db: GameSql, now: () => number) {
       });
     },
     /**
-     * The shared-play action the owner first kept under `key`, keeping `bytes` (and `listener`)
-     * when none is kept yet, and its first `answer` when it has none yet.
+     * One step of the shared-play action the owner keys `key` (pendulum issue 1876), in one
+     * transaction: only one call with a key runs at a time. A key bound to another request is
+     * `reused`; a kept answer is `answer`, whatever the step. `claim` makes `holder` the one call
+     * that runs it for `ms` (`run`, with the command bytes kept so far), unless another holds
+     * an unexpired claim (`running`). `bytes` keeps the holder's command bytes unless some are kept
+     * and answers the kept ones, or `running` once another call took the claim over. `answer` keeps
+     * the first answer and ends the claim; `release` ends the holder's claim with none. With no
+     * step, the key is `running` while claimed, else `free`.
      */
-    guestAction(
-      owner: string,
-      key: string,
-      request: string,
-      kept: { bytes?: string; listener?: string; answer?: string } = {},
-    ): { request: string; bytes?: string; listener?: string; answer?: string } | undefined {
-      return db.transaction(() => {
+    guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
+      return db.transaction((): GuestActionState => {
         const time = now();
         // A key binds for the guest token's whole 365-day lifetime, so it never acts twice.
         forgetGuestActions(time - 365 * DAY_MS);
-        if (kept.bytes !== undefined)
-          keepGuestAction(owner, key, request, kept.bytes, kept.listener ?? null, time);
-        if (kept.answer !== undefined) answerGuestAction(owner, key, request, kept.answer, time);
         const row = guestAction(owner, key);
-        if (!row) return undefined;
-        return {
-          request: String(row.request),
-          ...(row.bytes !== null && { bytes: String(row.bytes) }),
-          ...(row.listener !== null && { listener: String(row.listener) }),
-          ...(row.answer !== null && { answer: String(row.answer) }),
+        if (row && String(row.request) !== request) return { state: "reused" };
+        if (row && row.answer !== null) return { state: "answer", answer: String(row.answer) };
+        if ("answer" in step) {
+          answerGuestAction(owner, key, request, step.answer, time);
+          return { state: "answer", answer: step.answer };
+        }
+        const holder = row?.holder === null ? undefined : row?.holder;
+        const running = holder !== undefined && Number(row?.claimed_until) > time;
+        const kept = () => {
+          const latest = guestAction(owner, key);
+          return {
+            ...(latest?.bytes != null && { bytes: String(latest.bytes) }),
+            ...(latest?.listener != null && { listener: String(latest.listener) }),
+          };
         };
+        if ("claim" in step) {
+          if (running) return { state: "running" };
+          claimGuestAction(owner, key, request, step.claim, time + step.ms, time);
+          return { state: "run", ...kept() };
+        }
+        if ("bytes" in step) {
+          if (holder !== step.holder) return { state: "running" };
+          keepGuestBytes(step.bytes, step.listener ?? null, owner, key);
+          return { state: "run", ...kept() };
+        }
+        if ("release" in step && holder === step.release) {
+          releaseGuestAction(owner, key, step.release);
+          return { state: "free" };
+        }
+        return { state: running ? "running" : "free" };
       });
     },
     /** Whether the game already committed an action under this ID. */

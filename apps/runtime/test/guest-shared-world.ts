@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 import type { GuestFixture } from "./guest-background.js";
 
@@ -95,7 +95,12 @@ export async function startWorld(
   workerScript: Promise<string>,
   sharedGuests: boolean,
   plain?: string,
-  extra: { policy?: Record<string, unknown>; dayLengthMs?: bigint } = {},
+  extra: {
+    policy?: Record<string, unknown>;
+    dayLengthMs?: bigint;
+    onGuestAction?: LocalWorldOptions["onGuestAction"];
+    privateGameNow?: () => number;
+  } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
@@ -146,6 +151,8 @@ export async function startWorld(
       reuseSessions: true,
       port: 0,
       privateGameDirectory: state,
+      ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
+      ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests && {
         refereeScript: {
