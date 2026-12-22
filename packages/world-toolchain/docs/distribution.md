@@ -420,7 +420,9 @@ per player `player`, `transcript` and per item `A`, `B`, `C` (null when not aske
 and `final`, then `kappa`, `costs` (one total per judge id) and `flawsCaught`. It also adds to
 the set's `report.json` a `judges` array with one total per judge in the order A, B, C, in the
 shape of a run record's `costs.judges`. Both files are written beside their places first and then
-replaced; when either fails, the earlier `judgement.json` and `report.json` are kept. Before its
+replaced; when either fails, the earlier `judgement.json` and `report.json` are kept. An
+interruption while they are replaced waits until both are replaced or both are put back, then exits
+130. Before its
 first gateway request the command creates the set's `.judgement.lock` and removes it when it ends
 or is interrupted; when that file already exists it refuses with no gateway request, naming the
 file to delete if no other judge command is running on that set. A command killed outright leaves

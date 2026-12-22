@@ -94,6 +94,13 @@ async function gatewayJudge(apiKey, totals) {
 }
 
 /**
+ * Whether the paired save is under way, and whether an interruption arrived during it: an
+ * interruption then waits until the save completes or rolls back, so it never leaves one file
+ * replaced and its pair not.
+ */
+const interruption = { saving: false, pending: false };
+
+/**
  * Replaces each file with its new text, all or none: each is staged beside its file first, and
  * when any staging or replacement fails, every file already replaced gets its previous text back.
  * @param {[string, string][]} files @returns {Promise<boolean>} whether all were replaced
@@ -106,6 +113,7 @@ async function replaceTogether(files) {
   }));
   /** @type {{path: string, previous: string|null}[]} */
   const replaced = [];
+  interruption.saving = true;
   try {
     for (const { temporary, text } of staged)
       await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
@@ -127,6 +135,7 @@ async function replaceTogether(files) {
     return false;
   } finally {
     for (const { temporary } of staged) await rm(temporary, { force: true }).catch(() => {});
+    interruption.saving = false;
   }
 }
 
@@ -134,6 +143,7 @@ async function replaceTogether(files) {
  * Runs judge while this process alone holds the set's `.judgement.lock`, created exclusively
  * before any gateway request and removed when judge ends or the command is interrupted, so two
  * judge commands on one set never run at once. When the lock already exists, judge never runs.
+ * An interruption during the paired save waits for it to complete or roll back, then exits 130.
  * @param {string} directory @param {() => Promise<number>} judge @returns {Promise<number>}
  */
 async function locked(directory, judge) {
@@ -152,17 +162,30 @@ async function locked(directory, judge) {
   }
   const signals = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
   const interrupted = () => {
+    if (interruption.saving) {
+      interruption.pending = true;
+      return;
+    }
     rmSync(lock, { force: true });
     console.error("Interrupted; the judgement was not saved.");
     process.exit(130);
   };
   for (const signal of signals) process.on(signal, interrupted);
+  let code = 1;
   try {
-    return await judge();
+    code = await judge();
   } finally {
     for (const signal of signals) process.off(signal, interrupted);
     await rm(lock, { force: true }).catch(() => {});
   }
+  if (!interruption.pending) return code;
+  interruption.pending = false;
+  console.error(
+    code === 0
+      ? "Interrupted after the judgement was saved."
+      : "Interrupted; the judgement was not saved.",
+  );
+  return 130;
 }
 
 /** @param {string} path */
