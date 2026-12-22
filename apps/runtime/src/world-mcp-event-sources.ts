@@ -1,7 +1,8 @@
 import { z } from "@clockgrove/model-gateway";
-import { EventsError, type EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { deliveryPosition } from "./model-calls.js";
 import { readWorldMcpTool, type WorldMcpReadApplication } from "./world-mcp-reads.js";
+import type { WorldEvents } from "./world-mcp-subscriptions.js";
 
 const id = z.string().min(1).max(1024);
 const scope = z.strictObject({ tenantId: id, worldId: id, timelineId: id, spaceId: id });
@@ -60,9 +61,9 @@ function failed(call: Call) {
 }
 
 export function registerModelEvents(
-  extension: EventsExtension,
+  extension: WorldEvents,
   application: WorldMcpReadApplication,
-  credential: string,
+  credential: () => string,
 ) {
   async function check(
     args: z.infer<typeof scope>,
@@ -81,7 +82,7 @@ export function registerModelEvents(
           eventAfter: state?.after ?? "head",
         },
       },
-      credential,
+      credential(),
     );
     if (!result.ok)
       throw new EventsError(result.status === 429 ? "resourceExhausted" : "forbidden", result.code);
@@ -121,19 +122,17 @@ export function registerModelEvents(
       cursor: JSON.stringify(state),
     };
   }
-  extension.registerEvent("model.failed", {
+  extension.registerCheck("model.failed", {
     description: "Failed or refused model calls, including failed attempts recovered by fallback.",
     inputSchema: scope,
     payloadSchema: reference,
-    delivery: { webhook: false },
     check: ({ maxEvents }, args, cursor) => check(args, cursor, maxEvents),
   });
-  extension.registerEvent("spend.crossed", {
+  extension.registerCheck("spend.crossed", {
     description:
       "Visible model spend reaches the requested fraction of capMicrousd since subscription.",
     inputSchema: spend,
     payloadSchema: reference,
-    delivery: { webhook: false },
     check: ({ maxEvents }, { capMicrousd, fraction, ...args }, cursor) =>
       check(args, cursor, maxEvents, spendThreshold(capMicrousd, fraction)),
   });

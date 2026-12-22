@@ -35,6 +35,7 @@ import {
   parseSafetyRules,
   type RuntimeLogger,
   releaseRuntimeLogger,
+  remoteMcpUrl,
   runtimeLogRecord,
   type SafetyRuleName,
   SELF_CAPABILITIES,
@@ -59,6 +60,7 @@ import {
   type RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
@@ -309,6 +311,9 @@ import {
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
+import { worldMcpEvents } from "./world-mcp-events.js";
+import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
+import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -1783,9 +1788,11 @@ export interface RuntimeEnvironment {
   >;
   /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
   readonly PRIVATE_GAME_DO?: DurableObjectNamespace<Pick<PrivateGameDO, "fetch">>;
+  /** Exact deployment-approved HTTPS callback for owner Events. */
+  readonly MCP_EVENT_WEBHOOK_URL?: string;
   /** Retained credential owner; never exposed as a public route. */
   readonly MCP_OPERATOR_DO?: DurableObjectNamespace<
-    Pick<McpOperatorDO, "execute" | "read" | "close">
+    Pick<McpOperatorDO, "execute" | "read" | "close" | "manageWebhook">
   >;
   readonly ACTOR_AGENT_DO: DurableObjectNamespace<
     Pick<
@@ -1984,6 +1991,32 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
   );
 }
 
+function mcpAdmission(
+  env: RuntimeEnvironment,
+  authentication: Pick<RuntimeAuthenticationDependencies, "mapping" | "provider">,
+) {
+  const connection = env.HYPERDRIVE?.connectionString ?? "";
+  return new WorldMcpAdmission({
+    provider: authentication.provider,
+    mapping: authentication.mapping,
+    store: {
+      reserve: (principalId, phase, work) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
+        ),
+    },
+  });
+}
+
+function webhookEndpoint(env: RuntimeEnvironment) {
+  if (!env.MCP_OPERATOR_DO || !env.MCP_EVENT_WEBHOOK_URL) return undefined;
+  try {
+    return remoteMcpUrl(env.MCP_EVENT_WEBHOOK_URL).href;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
  * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
@@ -1995,17 +2028,7 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
     bodyBytes: number,
   ): Promise<{ readonly status: number; readonly error: string } | undefined> => {
     const { authentication } = composeRuntime(env);
-    const connection = env.HYPERDRIVE?.connectionString ?? "";
-    const admission = new WorldMcpAdmission({
-      provider: authentication.provider,
-      mapping: authentication.mapping,
-      store: {
-        reserve: (principalId, phase, work) =>
-          withHyperdrivePostgreSqlClient(connection, (client) =>
-            new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
-          ),
-      },
-    });
+    const admission = mcpAdmission(env, authentication);
     try {
       await admission.chargeBody(await admission.begin(token), bodyBytes);
     } catch (error) {
@@ -2332,7 +2355,59 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
 
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */
 class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
+  protected readonly webhookCheckIntervalMs: number = 15_000;
   private operator: Promise<ReturnType<typeof composeOwnedMcpOperator>> | undefined;
+
+  // The SDK owns the timers and volatile leases. Eviction discards the credential with them.
+  private events?: ReturnType<typeof worldMcpEvents>;
+
+  async manageWebhook(request: Request, principalId: PrincipalId): Promise<Response> {
+    const env = this.environment;
+    const endpoint = webhookEndpoint(env);
+    if (!endpoint) return new Response(null, { status: 503 });
+    const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (!credential) return new Response(null, { status: 401 });
+    if (!this.events) {
+      const dependencies = composeRuntime(env);
+      const admission = mcpAdmission(env, dependencies.authentication);
+      const authorize = (fetch: (request: Request) => Promise<Response>) => ({
+        async fetch(input: Request) {
+          // A changed identity link cannot transfer an existing lease to a new principal.
+          try {
+            if ((await admission.begin(webhookCredential())) !== principalId)
+              return new Response(null, { status: 403 });
+          } catch (error) {
+            return new Response(null, {
+              status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
+            });
+          }
+          return fetch(input);
+        },
+      });
+      const games = dependencies.worldMcpGames;
+      const application = {
+        ...authorize((input) =>
+          withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env)),
+        ),
+        ...(games && { games: authorize((input) => games.fetch(input)) }),
+      };
+      this.events = worldMcpEvents(application, webhookCredential, {
+        principal: principalId,
+        checkIntervalMs: this.webhookCheckIntervalMs,
+        send: worldWebhookSender(endpoint),
+      });
+    }
+    const events = this.events;
+    const body = await request.text();
+    return webhookCredentials.run(credential, () =>
+      answerStatelessMcp(request, body, () => {}, {
+        name: "clockgrove-world",
+        instructions: "",
+        events: () => events,
+        webhook: true,
+      }),
+    );
+  }
 
   private async openOperator() {
     const env = this.environment;
@@ -3503,23 +3578,26 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     if (resourceURL === undefined)
       return Response.json({ error: "mcp_unavailable" }, { status: 503 });
     const authentication = dependencies.authentication.provider;
+    const owners = env.MCP_OPERATOR_DO;
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,
       authorizationServers: oidcIssuers(env),
       clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
       admission: (verified) =>
-        new WorldMcpAdmission({
-          provider: verified,
-          mapping: dependencies.authentication.mapping,
-          store: {
-            reserve: (principalId, phase, work) =>
-              withHyperdrivePostgreSqlClient(connection, (client) =>
-                new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
-              ),
-          },
-        }),
+        mcpAdmission(env, { provider: verified, mapping: dependencies.authentication.mapping }),
       application: (clientId) => ({
+        ...(owners &&
+          webhookEndpoint(env) && {
+            manageWebhook(input: Request, principalId: PrincipalId) {
+              // SDK lease identity follows the verified principal across bearer rotation.
+              const key = sha256Hex(new TextEncoder().encode(principalId));
+              return durableObject(env, owners, `world-events-${key}`).manageWebhook(
+                input,
+                principalId,
+              );
+            },
+          }),
         visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
         retainWebhookLease: waitUntil,
         fetch: (input: Request) => worker.fetch(input),

@@ -14,16 +14,15 @@ Stateless versions share tools, grants, envelopes. `2026-07-28` returns finite J
 except [owner](#owner-events), [visitor](#visitor-events) and [game](#guest-play) push streams.
 `2025-11-25` returns one JSON message without `mcp-session-id`, refusing server-to-client requests and GET streaming.
 
-- `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
-- `world_status`, `entity_inspect` observe and inspect authorized tenant/world/timeline/space scopes.
-- `command_receipt` requires `runtime:world-inspect` under causal inspector privacy limits.
-- `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
+- `world_directory` lists members’ observable world/timeline/space scopes (`runtime:world-observe`).
+- `world_status`, `entity_inspect` inspect authorized tenant/world/timeline/space scopes.
+- `command_receipt` requires `runtime:world-inspect` and causal inspector privacy.
+- `model_call_search` audits [Talk/background searches](runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
-- `world_journal` and `runtime_state` require `runtime:world-inspect` and `operator_evidence`.
-  Journal enforces audit and rate limits, state redaction and RLS.
+- `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.
 - `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
-- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`. Audit and operator limits apply.
 - `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
 Only successful single-world reads include owner-only same-origin `debugger` paths under
@@ -39,36 +38,42 @@ Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
 ### Owner events
 
-Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415) support
-`events/list`, `events/stream` (push) and `events/poll`. Start at head or resume identical inputs
-with the cursor. Polls and stream checks repeat audited authorization
-(`runtime:world-inspect`, `operator_evidence`). Stream checks and recommended polls use 15-second intervals.
+Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415)
+support `events/list`, `events/stream` (push), `events/poll`. Start live or resume
+with identical inputs and cursor. Polls, stream checks, subscriptions, renewals and
+deliveries repeat audited reads (`runtime:world-inspect`, `operator_evidence`).
+Streams/webhooks check every 15s (recommended poll interval).
+
+Webhooks require `MCP_OPERATOR_DO` and `MCP_EVENT_WEBHOOK_URL` (approved HTTPS receiver). No credentials/query/fragment, redirects or retries.
+The SDK verifies destinations and signs POSTs. Renew via `events/subscribe` before
+`refreshBefore` (≤1h). Cancel via `events/unsubscribe`.
+Per-principal objects retain timers/leases/secrets in memory.
+Renewal replaces that lease's credential. Resubscribe after expiry/restart.
 
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
 and entry scope `{tenantId,worldId,timelineId,spaceId}` (`runtime_state`).
 Checks spend principal quota scanning 100 retained-game transitions.
 
-Other events enforce scope and tool limits.
+Other events enforce scope/tool limits.
 
-- `world.journal` scans 100 consecutive `world_journal` positions per check for exact
-  `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
+- `world.journal` scans 100 consecutive `world_journal` positions/check for exact
+  `kind`, returning only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
 - `runtime.intervention` tracks `runtime_state`’s 20 oldest unresolved reactions
-  with `public_scene` visibility. After opening, new/returning interventions and changed actions,
+  (`public_scene`). After opening, new/returning interventions or changed actions,
   attempts, overdue deadlines or dead-letter times emit scope, `messageId`, `action`.
   Failed publications suggest `repair-publication`, dead-lettered deliveries
-  `replay-message`, pending/leased publications ≥5 minutes past due/lease expiry
-  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`, which
-  requires `runtime:world-operate`.
-- `model.failed` reports failures and refusals once per invocation, including failed
-  attempts recovered by fallback.
-- `spend.crossed` reports the first call bringing visible spend since subscription
-  to ≥ `capMicrousd` (positive safe integer) × `fraction` (0 < fraction ≤ 1).
+  `replay-message`, pending/leased publications ≥5min past due/lease expiry
+  `reconcile-publication`. Recheck `runtime_state` before `runtime_action`
+  (requires `runtime:world-operate`).
+- `model.failed` reports failures/refusals once per invocation, even when fallback succeeds.
+- `spend.crossed` reports the first call bringing visible post-subscription spend
+  to ≥`capMicrousd` (positive safe integer) × `fraction` (`0<fraction≤1`).
   Reservations substitute for unknown costs.
 
 Model events read one `model_call_search` page/check in settlement order via `eventAfter`
-(`head` or previous decimal `deliveryPosition`). Results contain scope, `callId`, `traceId`
-(trace search), nullable `runId` (`run_receipt`) and nullable `commandId` (`command_receipt`).
+(`head` or previous decimal `deliveryPosition`). Payloads include scope, `callId`, `traceId`
+(trace search), nullable `runId` (`run_receipt`), nullable `commandId` (`command_receipt`).
 
 ### Command attribution and receipts
 
@@ -76,10 +81,9 @@ Model events read one `model_call_search` page/check in settlement order via `ev
 receipt (committed, kernel-refused or denied) or fixed boundary error.
 Hosted `command_receipt` includes `receipt.traceId`.
 
-`<issuer>#<client>` combines verifying issuer and token `azp` (fallback `client_id`, 1–128
-printable characters). The command owner seals `channel: mcp:<clientIdentity>` and the required
-world persona as initiator and effective actor. Headers and initialization metadata cannot
-override either. Why shows the channel.
+The command owner seals `channel: mcp:<clientIdentity>` (verifying `<issuer>#<client>`,
+token `azp` or fallback `client_id`, 1–128 printable characters) and required world persona
+(initiator/effective actor). Headers/initialization cannot override either. Why shows channel.
 
 ### Input and principal limits
 
