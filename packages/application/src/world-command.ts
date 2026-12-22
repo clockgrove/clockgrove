@@ -403,7 +403,11 @@ export interface WorldPerceptionSource {
 
 type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
 type RefereeAnswer =
-  | { readonly ok: false; readonly reason: string }
+  | {
+      readonly ok: false;
+      readonly code?: "referee-off" | "referee-budget" | "referee-unavailable";
+      readonly reason: string;
+    }
   | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
 export class RefereePrepared extends Error {
   constructor(
@@ -1573,7 +1577,12 @@ function runKernel(
           throw new RefereePrepared(prepared, result.spaceId);
         }
         const { prepared, answer } = visit.decision;
-        if (!answer.ok) return refuse("unavailable", answer.reason);
+        if (!answer.ok)
+          return {
+            ...refuse(answer.code ?? "unavailable", answer.reason),
+            // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
+            visitorDenial: "unavailable",
+          };
         const settled = settleVisitorReferee(context, prepared, answer.reply, eventId);
         const transition = settled.effect.transition;
         if (transition) {
