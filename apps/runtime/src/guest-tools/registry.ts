@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { GuestEdition } from "../gazette.js";
 import type { PrivateAnswers } from "./private-play.js";
 import type { SharedPlay } from "./shared-play.js";
 
@@ -9,6 +10,8 @@ export interface GuestToolContext extends PrivateAnswers {
   /** One `/v1/private-games` request on this world, as the guest `token`. */
   readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
   readonly shared: SharedPlay;
+  /** The world's edition for a finished in-world day; undefined where the world serves no paper. */
+  readonly gazette: (day: bigint) => Promise<GuestEdition | undefined>;
 }
 
 export interface GuestTool {

@@ -25,6 +25,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  guestGazette,
   guestMcpCharge,
   injectRuntimeComposition,
   ActorAgentDO as ProductionActorAgentDO,
@@ -336,6 +337,7 @@ export default {
               runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
               retrySecret: env.RUNTIME_SIGNING_SECRET,
               charge: guestMcpCharge(runtimeEnv),
+              gazette: guestGazette(runtimeEnv),
             }),
             ownOrigin: origin,
             clientOrigins: origins,

@@ -568,6 +568,8 @@ export function openPrivateGames(options: {
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
     if (request.method === "GET" && path === "/internal/guest-narrator")
       return json({ narrator: narrator ?? null });
+    if (request.method === "GET" && path === "/internal/guest-scope")
+      return json({ scope: guestScope() });
     if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
     // after an empty wake measures the time left against it.

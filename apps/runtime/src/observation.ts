@@ -608,7 +608,7 @@ export class PostgreSqlWorldStatusReader {
   async read(scope: BrowserScope, context: TrustedExecutionContext): Promise<WorldStatus> {
     const { stored, clock, time, dayLength, feed } = await this.rankedFeed(
       scope,
-      context,
+      () => this.observed(scope, context),
       (history, authorization, partition, stored, _dayLength, shown) =>
         history.readTypes(
           authorization,
@@ -653,7 +653,7 @@ export class PostgreSqlWorldStatusReader {
   ): Promise<WorldDayFeed> {
     const { stored, dayLength, feed } = await this.rankedFeed(
       scope,
-      context,
+      () => this.observed(scope, context),
       (history, authorization, partition, stored, dayLength, shown, time) => {
         if (dayLength === undefined) throw new DayFeedRefusedError("no_day_length");
         if (day > time / dayLength + 1n) throw new DayFeedRefusedError("day_not_reached");
@@ -683,9 +683,56 @@ export class PostgreSqlWorldStatusReader {
     };
   }
 
+  /**
+   * A finished in-world day's ranked public feed, read under the world's own system principal so
+   * it is the same for every visitor; with the ids each item's sentences named and the visitor
+   * policy. A day not yet finished, or a world without days, is refused.
+   */
+  async readFinishedDay(scope: BrowserScope, day: bigint) {
+    const authorization = {
+      tenantId: scope.tenantId,
+      principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+    };
+    const { dayLength, feed, named, policies } = await this.rankedFeed(
+      scope,
+      async () => {
+        if (!(await this.reader.isReady(authorization, scope)))
+          throw new JournalRouteNotFoundError(scope.spaceId);
+        return { stored: await this.reader.hydrate(authorization, scope), authorization };
+      },
+      (history, authorization, partition, stored, dayLength, shown, time) => {
+        if (dayLength === undefined) throw new DayFeedRefusedError("no_day_length");
+        if (day * dayLength > time)
+          throw new DayFeedRefusedError("day_not_finished", time / dayLength + 1n);
+        return history.readWindow(
+          authorization,
+          partition,
+          stored.coveredHeadSequence,
+          (day - 1n) * dayLength,
+          day * dayLength,
+          WORLD_FEED_EVENT_TYPES,
+          100,
+          shown,
+        );
+      },
+    );
+    const policy = visitorPolicyOf(
+      policies.filter((r) => r.kind === "policies").map((r) => decodeResource(r.content, r.path)),
+    );
+    return { day, dayLengthMs: dayLength as bigint, feed, named, policy };
+  }
+
+  private observed(scope: BrowserScope, context: TrustedExecutionContext) {
+    return new PostgreSqlLivingSceneReader(this.reader).hydrateObserved(scope, context);
+  }
+
   private async rankedFeed(
     scope: BrowserScope,
-    context: TrustedExecutionContext,
+    authorize: () => Promise<{
+      stored: HydratedWorldOwner;
+      authorization: RuntimeAuthorizationContext;
+    }>,
     fetch: (
       history: PostgreSqlObjectHistoryReader,
       authorization: RuntimeAuthorizationContext,
@@ -697,9 +744,7 @@ export class PostgreSqlWorldStatusReader {
     ) => Promise<readonly StoredEvent[]>,
   ) {
     const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
-    const { stored, authorization } = await new PostgreSqlLivingSceneReader(
-      owner.reader,
-    ).hydrateObserved(scope, context);
+    const { stored, authorization } = await authorize();
     const clock = stored.clockPolicy;
     if (clock === undefined) throw new PartitionStateIntegrityError("malformed-document");
     const { policy } = await owner.behavior(authorization, scope);
@@ -712,7 +757,16 @@ export class PostgreSqlWorldStatusReader {
         entity.presentation.label,
       ]),
     );
-    const nameOf = (objectId: string): string => labels.get(objectId) ?? objectId;
+    // The ids each event's sentence named, so an item can carry names for them.
+    const namedBy = new Map<string, string[]>();
+    const namingFor =
+      (eventId: string) =>
+      (objectId: string): string => {
+        const ids = namedBy.get(eventId) ?? [];
+        ids.push(objectId);
+        namedBy.set(eventId, ids);
+        return labels.get(objectId) ?? objectId;
+      };
     // The feed is the newest 100 shown material events in the bounded scan below the covered head,
     // so routine events of many busy actors, and weather integrations that moved no water, cannot
     // crowd them out: the read continues past every refused event. Privacy-hidden ones are absent.
@@ -742,9 +796,9 @@ export class PostgreSqlWorldStatusReader {
       shown,
       time,
     );
-    const materiality = installedMaterialityPolicy(
-      (await this.reader.installedResources(authorization, scope, "policies")).resources,
-    );
+    const policies = (await this.reader.installedResources(authorization, scope, "policies"))
+      .resources;
+    const materiality = installedMaterialityPolicy(policies);
     const ranked = rankMaterialFeed(
       recent.flatMap((event) => {
         const category = worldEventFeedCategory(event.type);
@@ -761,7 +815,7 @@ export class PostgreSqlWorldStatusReader {
               event.type,
               kernelPayloadOf(event),
               FEED_FALLBACKS[category],
-              nameOf,
+              namingFor(event.eventId),
             ),
             signals: {
               semanticImportance: 1,
@@ -787,13 +841,25 @@ export class PostgreSqlWorldStatusReader {
       category: item.category,
       objectId: item.objectId,
     }));
-    return { stored, clock, time, dayLength, feed };
+    const named: ReadonlyMap<string, readonly string[]> = new Map(
+      ranked.map((item) => [
+        item.id,
+        [...new Set(item.sourceEventIds.flatMap((id) => namedBy.get(id) ?? []))],
+      ]),
+    );
+    return { stored, clock, time, dayLength, feed, named, policies };
   }
 }
 
-/** A day feed the world cannot answer: no day length in its pack, or a day not yet reached. */
+/**
+ * A day feed the world cannot answer: no day length in its pack, or a day not yet reached (or, for
+ * an edition, not yet finished; `currentDay` is then the world's day).
+ */
 export class DayFeedRefusedError extends Error {
-  constructor(readonly code: "day_not_reached" | "no_day_length") {
+  constructor(
+    readonly code: "day_not_reached" | "day_not_finished" | "no_day_length",
+    readonly currentDay?: bigint,
+  ) {
     super(code);
   }
 }
