@@ -40,6 +40,12 @@ it("skips an AI-ruled golden unless live and counts the scripted repeats that ma
           input: { gameId: "g", token: "t", action: { kind: "attempt", text: agentText, ...pair } },
           answer: { outcome: "playing", ruling: { changed: true, mark: 1 }, ...state },
         },
+        // The last played answer sets the record's result, as the recorder reads it.
+        {
+          name: "look",
+          input: { gameId: "g", token: "t" },
+          answer: { outcome: "won", ...state },
+        },
       ],
     }),
   );

@@ -137,8 +137,8 @@ it("saves a won cave playtest as a golden, replays it and names the step a broke
 type Action = Record<string, unknown>;
 // The toolchain's sources are untyped JavaScript, so the test names what it uses.
 const golden: {
-  goldenSteps: (record: unknown) => { action: Action }[];
-  resolve: (action: Action, look: unknown, player: string) => { action?: Action };
+  goldenSteps: (record: unknown) => { action: Action }[] | null;
+  resolve: (action: Action, look: unknown, player: string) => { action?: Action; problem?: string };
   replayGoldens: (args: string[]) => Promise<number>;
 } = await import(new URL("../src/golden.mjs", import.meta.url).href);
 const { goldenSteps, replayGoldens, resolve } = golden;
@@ -174,7 +174,7 @@ it("keeps only the winning game's actions, without the agent's words", () => {
       act("b", { kind: "wait" }, { outcome: "won" }),
     ],
   });
-  expect(steps.map((step) => step.action)).toEqual([
+  expect(steps!.map((step) => step.action)).toEqual([
     { kind: "attempt" },
     { kind: "talk", characterId: "c9" },
     { kind: "wait" },
@@ -200,7 +200,7 @@ it("saves the player as itself and tells apart same-named things by description 
       act("g", { kind: "drop", objectId: "o2" }, { outcome: "won" }),
     ],
   });
-  expect(steps.map((step) => step.action)).toEqual([
+  expect(steps!.map((step) => step.action)).toEqual([
     { kind: "status", characterId: { self: true } },
     { kind: "pickup", objectId: { name: "key", description: "an iron key" } },
     { kind: "drop", objectId: { name: "key", description: "an iron key", carried: true } },
@@ -217,10 +217,60 @@ it("saves the player as itself and tells apart same-named things by description 
     ],
     people: [{ id: "you-2", name: "you" }],
   };
-  const [status, pickup, drop] = steps.map((step) => resolve(step.action, look, "you-2").action);
+  const [status, pickup, drop] = steps!.map((step) => resolve(step.action, look, "you-2").action);
   expect(status).toEqual({ kind: "status", characterId: "you-2" });
   expect(pickup).toEqual({ kind: "pickup", objectId: "n3" });
   expect(drop).toEqual({ kind: "drop", objectId: "n2" });
+});
+
+it("saves the later of two won games, and no game when the last answer did not win", () => {
+  const start = (gameId: string) => ({
+    name: "start_game",
+    answer: { gameId, answer: { outcome: "playing", guestId: "me" } },
+  });
+  const calls = [
+    start("a"),
+    act("a", { kind: "move", exit: "north" }, { outcome: "won" }),
+    start("b"),
+    act("b", { kind: "move", exit: "south" }, { outcome: "won" }),
+  ];
+  expect(goldenSteps({ won: true, calls })?.map((step) => step.action)).toEqual([
+    { kind: "move", exit: "south" },
+  ]);
+  expect(goldenSteps({ won: true, calls: [...calls, start("c")] })).toBeNull();
+});
+
+it("merges what each answer says of an id and fails a reference that matches two things", () => {
+  const brass = { id: "o1", name: "key", description: "a brass key" };
+  const iron = { id: "o2", name: "key", description: "an iron key" };
+  const steps = goldenSteps({
+    won: true,
+    calls: [
+      {
+        name: "start_game",
+        answer: { gameId: "g", answer: { outcome: "playing", look: { entities: [brass, iron] } } },
+      },
+      act("g", { kind: "look" }, { found: [{ id: "o2", name: "key" }] }),
+      act("g", { kind: "pickup", objectId: "o2" }, { inventory: [{ id: "o2", name: "key" }] }),
+      act("g", { kind: "wait" }, { outcome: "won", inventory: [] }),
+    ],
+  });
+  expect(steps?.[1]?.action).toEqual({
+    kind: "pickup",
+    objectId: { name: "key", description: "an iron key" },
+  });
+  const look = {
+    things: [
+      { id: "n1", name: "key", description: "a brass key" },
+      { id: "n2", name: "key", description: "an iron key" },
+    ],
+  };
+  const pickup = steps![1]!.action;
+  expect(resolve(pickup, look, "me").action).toEqual({ kind: "pickup", objectId: "n2" });
+  const twins = { things: [look.things[1], { ...look.things[1], id: "n3" }] };
+  expect(resolve(pickup, twins, "me")).toEqual({
+    problem: '2 things match "key"; cannot tell which to act on',
+  });
 });
 
 it("fails the replay when one golden cannot be read", async () => {

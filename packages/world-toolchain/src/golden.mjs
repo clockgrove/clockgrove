@@ -50,17 +50,17 @@ function observe(answer) {
 }
 
 /**
- * Lists every `{id, name}` entry in an answer as the reference a replay can find it by: its
- * name, description, whether it is carried and whether it is a person.
- * @param {unknown} value @returns {Map<string, Reference>}
+ * Merges every `{id, name}` entry in an answer into `known`, the reference a replay can find it
+ * by. A later entry for an id updates only what it states: its name, a description, whether it is
+ * carried. An answer that lists the inventory settles `carried` for every known id: listed there
+ * (or stated carried) means carried, absent means not. Once listed among people, an id stays a person.
+ * @param {unknown} value @param {Map<string, Reference>} [known] @returns {Map<string, Reference>}
  */
-function entities(value) {
-  /** @type {Set<string>} */
-  const carried = new Set();
-  /** @type {Set<string>} */
-  const people = new Set();
-  /** @type {{id: string, name: string, description?: unknown}[]} */
-  const found = [];
+function learn(value, known = new Map()) {
+  /** @type {Set<string>|undefined} */
+  let inventory;
+  /** @type {Map<string, boolean>} */
+  const stated = new Map();
   /** @param {unknown} node @param {string} [parent] */
   const walk = (node, parent) => {
     if (Array.isArray(node)) {
@@ -70,24 +70,28 @@ function entities(value) {
     if (!node || typeof node !== "object") return;
     const { id, name, description, carried: held } = /** @type {any} */ (node);
     if (typeof id === "string" && typeof name === "string") {
-      found.push({ id, name, description });
-      if (parent === "people" || parent === "speakers") people.add(id);
-      if (parent === "inventory" || held === true) carried.add(id);
+      const reference = known.get(id) ?? { name };
+      reference.name = name;
+      if (typeof description === "string") reference.description = description;
+      if (parent === "people" || parent === "speakers") reference.person = true;
+      known.set(id, reference);
+      if (parent === "inventory") inventory?.add(id);
+      if (typeof held === "boolean") stated.set(id, held || stated.get(id) === true);
     }
-    for (const [key, entry] of Object.entries(node)) walk(entry, key);
+    for (const [key, entry] of Object.entries(node)) {
+      if (key === "inventory" && Array.isArray(entry)) inventory ??= new Set();
+      walk(entry, key);
+    }
   };
   walk(value);
-  /** @type {Map<string, Reference>} */
-  const references = new Map();
-  for (const { id, name, description } of found) {
-    references.set(id, {
-      name,
-      ...(typeof description === "string" && { description }),
-      ...(carried.has(id) && { carried: true }),
-      ...(people.has(id) && { person: true }),
-    });
+  for (const [id, reference] of known) {
+    const carried = inventory
+      ? inventory.has(id) || stated.get(id) === true
+      : (stated.get(id) ?? reference.carried === true);
+    if (carried) reference.carried = true;
+    else delete reference.carried;
   }
-  return references;
+  return known;
 }
 
 /** @param {any} answer @returns {string|undefined} the player's own id in a game answer */
@@ -101,16 +105,18 @@ function self(answer) {
 const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
 
 /**
- * The steps of the record's winning game: each `act` with its operands as references and the
- * agent's own words left out.
- * @param {any} record @returns {Step[]}
+ * The steps of the game that set the record's result: each `act` with its operands as references
+ * and the agent's own words left out. Like the recorder, the result is the last call whose answer
+ * is `playing` or `won`; a record whose last such answer did not win has no golden (null).
+ * @param {any} record @returns {Step[]|null}
  */
 export function goldenSteps(record) {
   const calls = Array.isArray(record.calls) ? record.calls : [];
-  const winning = calls.find(
-    (/** @type {any} */ call) => call?.name === "act" && played(call.answer)?.outcome === "won",
+  const last = calls.findLast((/** @type {any} */ call) =>
+    ["playing", "won"].includes(played(call?.answer)?.outcome),
   );
-  const game = gameOf(winning);
+  const game = gameOf(last);
+  if (played(last?.answer)?.outcome !== "won" || game === undefined) return null;
   /** @type {Map<string, Reference>} */
   const known = new Map();
   /** @type {string|undefined} */
@@ -118,7 +124,7 @@ export function goldenSteps(record) {
   /** @type {Step[]} */
   const steps = [];
   for (const call of calls) {
-    if (game !== undefined && gameOf(call) !== game) continue;
+    if (gameOf(call) !== game) continue;
     const answer = played(call?.answer);
     if (call?.name === "act" && answer && call.input?.action) {
       /** @type {Record<string, any>} */
@@ -127,7 +133,7 @@ export function goldenSteps(record) {
       for (const key of OPERANDS) {
         if (typeof action[key] !== "string") continue;
         if (action[key] === player) action[key] = { self: true };
-        else if (known.has(action[key])) action[key] = known.get(action[key]);
+        else if (known.has(action[key])) action[key] = { ...known.get(action[key]) };
       }
       const { outcome, state } = observe(answer);
       steps.push({
@@ -137,7 +143,7 @@ export function goldenSteps(record) {
         state,
       });
     }
-    for (const [id, reference] of entities(call?.answer)) known.set(id, reference);
+    learn(call?.answer, known);
     player = self(call?.answer) ?? player;
   }
   return steps;
@@ -198,6 +204,10 @@ export async function saveGolden(args) {
     return 1;
   }
   const steps = goldenSteps(record);
+  if (!steps) {
+    console.error(`${file} did not end in a win; only a win can be saved as a golden.`);
+    return 1;
+  }
   const wrong = word(steps, values.wording ?? []);
   if (wrong) {
     console.error(wrong);
@@ -254,12 +264,13 @@ async function tool(client, name, input) {
 
 /**
  * Finds each referenced operand in a fresh `look`: the player itself, or the one entity with
- * the reference's name, description, carried state and kind.
+ * the reference's name, description, carried state and kind. A reference that matches no entity,
+ * or more than one, is a problem: a replay never picks one of several.
  * @param {Record<string, any>} action @param {any} look @param {string|undefined} player
  */
 export function resolve(action, look, player) {
-  const here = [...entities({ things: look?.things, inventory: look?.answer?.inventory })];
-  const people = [...entities({ people: look?.people })];
+  const here = [...learn({ things: look?.things, inventory: look?.answer?.inventory })];
+  const people = [...learn({ people: look?.people })];
   const resolved = { ...action };
   const field = WORDS[action.kind];
   if (field && resolved[field] === undefined && PLACEHOLDER[action.kind])
@@ -268,7 +279,7 @@ export function resolve(action, look, player) {
     const reference = action[key];
     if (!reference || typeof reference !== "object") continue;
     if (reference.self) {
-      if (!player) return { missing: "you" };
+      if (!player) return { problem: 'no "you" to act on' };
       resolved[key] = player;
       continue;
     }
@@ -278,7 +289,11 @@ export function resolve(action, look, player) {
         (reference.description === undefined || entity.description === reference.description) &&
         (reference.person || !entity.carried === !reference.carried),
     );
-    if (found.length === 0) return { missing: reference.name };
+    if (found.length === 0) return { problem: `no "${reference.name}" to act on` };
+    if (found.length > 1)
+      return {
+        problem: `${found.length} things match "${reference.name}"; cannot tell which to act on`,
+      };
     resolved[key] = found[0]?.[0];
   }
   return { action: resolved };
@@ -308,12 +323,12 @@ async function play(client, steps) {
   for (const [index, step] of steps.entries()) {
     const look = await tool(client, "look", { gameId, token });
     if (look.error) return fail(index, look.error);
-    const { action, missing } = resolve(
+    const { action, problem } = resolve(
       step.action,
       look.value,
       self(look.value) ?? self(start.value),
     );
-    if (!action) return fail(index, `no "${missing}" to act on`);
+    if (!action) return fail(index, problem ?? "nothing to act on");
     const acted = await tool(client, "act", { gameId, token, action });
     if (acted.error) return fail(index, acted.error);
     const answer = played(acted.value);
