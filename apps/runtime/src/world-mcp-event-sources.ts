@@ -63,7 +63,7 @@ function failed(call: Call) {
 export function registerModelEvents(
   extension: WorldEvents,
   application: WorldMcpReadApplication,
-  credential: string,
+  credential: () => string,
 ) {
   async function check(
     args: z.infer<typeof scope>,
@@ -82,7 +82,7 @@ export function registerModelEvents(
           eventAfter: state?.after ?? "head",
         },
       },
-      credential,
+      credential(),
     );
     if (!result.ok)
       throw new EventsError(result.status === 429 ? "resourceExhausted" : "forbidden", result.code);

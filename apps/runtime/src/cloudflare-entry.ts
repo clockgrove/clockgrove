@@ -310,10 +310,10 @@ import {
   type WorldCommandInput,
   worldAuthorization,
 } from "./world-commands.js";
-import { admitWorldMcpGames } from "./world-mcp-admission.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
+import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -2369,38 +2369,42 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
     if (!this.events) {
       const dependencies = composeRuntime(env);
       const admission = mcpAdmission(env, dependencies.authentication);
-      const application = admitWorldMcpGames(
-        {
-          async fetch(input) {
-            // A changed identity link cannot transfer an existing lease to a new principal.
-            try {
-              if ((await admission.begin(credential)) !== principalId)
-                return new Response(null, { status: 403 });
-            } catch (error) {
-              return new Response(null, {
-                status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
-              });
-            }
-            return withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env));
-          },
-          ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
+      const authorize = (fetch: (request: Request) => Promise<Response>) => ({
+        async fetch(input: Request) {
+          // A changed identity link cannot transfer an existing lease to a new principal.
+          try {
+            if ((await admission.begin(webhookCredential())) !== principalId)
+              return new Response(null, { status: 403 });
+          } catch (error) {
+            return new Response(null, {
+              status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
+            });
+          }
+          return fetch(input);
         },
-        admission,
-        credential,
-        principalId,
-      );
-      this.events = worldMcpEvents(application, credential, {
+      });
+      const games = dependencies.worldMcpGames;
+      const application = {
+        ...authorize((input) =>
+          withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env)),
+        ),
+        ...(games && { games: authorize((input) => games.fetch(input)) }),
+      };
+      this.events = worldMcpEvents(application, webhookCredential, {
         principal: principalId,
         send: worldWebhookSender(endpoint),
       });
     }
     const events = this.events;
-    return answerStatelessMcp(request, await request.text(), () => {}, {
-      name: "clockgrove-world",
-      instructions: "",
-      events: () => events,
-      webhook: true,
-    });
+    const body = await request.text();
+    return webhookCredentials.run(credential, () =>
+      answerStatelessMcp(request, body, () => {}, {
+        name: "clockgrove-world",
+        instructions: "",
+        events: () => events,
+        webhook: true,
+      }),
+    );
   }
 
   private async openOperator() {
@@ -3584,12 +3588,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ...(owners &&
           webhookEndpoint(env) && {
             manageWebhook(input: Request, principalId: PrincipalId) {
-              // Keep a new credential from inheriting timers or authority from another exchange.
-              const key = sha256Hex(
-                new TextEncoder().encode(
-                  JSON.stringify([principalId, input.headers.get("authorization")]),
-                ),
-              );
+              // SDK lease identity follows the verified principal across bearer rotation.
+              const key = sha256Hex(new TextEncoder().encode(principalId));
               return durableObject(env, owners, `world-events-${key}`).manageWebhook(
                 input,
                 principalId,

@@ -22,7 +22,7 @@ function resume(cursor: string, type: string, idleSeconds: number | null) {
 export function registerGameEvents(
   extension: WorldEvents,
   games: WorldMcpReadApplication,
-  credential: string,
+  credential: () => string,
 ) {
   async function check(
     type: GameEventQuery["type"],
@@ -31,7 +31,7 @@ export function registerGameEvents(
     idleSeconds: number | null = null,
   ) {
     const after = cursor === null ? null : resume(cursor, type, idleSeconds);
-    const result = await readGameEvents(games, credential, { type, idleSeconds, after });
+    const result = await readGameEvents(games, credential(), { type, idleSeconds, after });
     if (!result.ok)
       throw new EventsError(result.status === 429 ? "resourceExhausted" : "forbidden", result.code);
     const { scope, next, events } = gameEventPage.parse(result.value);

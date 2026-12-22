@@ -74,12 +74,12 @@ function registerVisitors(
 
 export function worldMcpEvents(
   application: WorldMcpApplication,
-  credential: string,
+  credential: string | (() => string),
   delivery?: WebhookDelivery,
   subscriber?: Subscriber,
   visitorEvent = false,
 ): EventsExtension {
-  if (visitorEvent) {
+  if (visitorEvent && typeof credential === "string") {
     const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
     const extension = new EventsExtension({
       checkIntervalMs: 1000,
@@ -96,7 +96,8 @@ export function worldMcpEvents(
           send: async () => ({ error: "connection_refused" }),
         })
       : new WorldEvents(delivery);
-  registerVisitors(extension, application, credential);
+  if (typeof credential === "string") registerVisitors(extension, application, credential);
+  const bearer = typeof credential === "string" ? () => credential : credential;
   extension.registerCheck("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
@@ -119,7 +120,7 @@ export function worldMcpEvents(
             ...(end === null || end + 1n >= 10n ** 19n ? {} : { beforeSequence: String(end + 1n) }),
           },
         },
-        credential,
+        bearer(),
       );
       if (!result.ok)
         throw new EventsError(
@@ -151,8 +152,8 @@ export function worldMcpEvents(
       };
     },
   });
-  registerModelEvents(extension, application, credential);
-  registerRuntimeEvents(extension, application, credential);
-  if (application.games) registerGameEvents(extension, application.games, credential);
+  registerModelEvents(extension, application, bearer);
+  registerRuntimeEvents(extension, application, bearer);
+  if (application.games) registerGameEvents(extension, application.games, bearer);
   return extension;
 }

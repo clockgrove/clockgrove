@@ -51,7 +51,7 @@ function intervention(
 export function registerRuntimeEvents(
   extension: WorldEvents,
   application: WorldMcpReadApplication,
-  credential: string,
+  credential: () => string,
 ) {
   extension.registerCheck("runtime.intervention", {
     description:
@@ -63,7 +63,7 @@ export function registerRuntimeEvents(
       const result = await operateWorldMcpTool(
         application,
         { name: "runtime_state", arguments: { schemaVersion: 1, ...args } },
-        credential,
+        credential(),
       );
       if (!result.ok)
         throw new EventsError(
