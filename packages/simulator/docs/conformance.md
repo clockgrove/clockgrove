@@ -113,6 +113,7 @@ run with, so it needs no kernel run of its own:
 | `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
 | `mirror-room` | `clockgrove.mirror-room@1.0.0` |
 | `playground` | `clockgrove.playground@1.1.0` |
+| `tallowmere` | `clockgrove.tallowmere@1.0.0` |
 
 ### Personality-free controls
 
