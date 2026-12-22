@@ -1,0 +1,495 @@
+[
+  {
+    "name": "visa, plain",
+    "parts": ["4111111111111111"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "visa, spaced",
+    "parts": ["4012 8888 8888 1881"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "mastercard, plain",
+    "parts": ["5555555555554444"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "mastercard, inside a sentence",
+    "parts": ["My card is ", "5105 1051 0510 5100", ", thanks."],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "mastercard 2-series, plain",
+    "parts": ["2223003122003222"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "american express, spaced",
+    "parts": ["3782 822463 10005"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "discover, hyphenated",
+    "parts": ["6011-1111-1111-1117"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "discover, full-width digits",
+    "parts": ["６０１１０００９９０１３９４２４"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "jcb, plain",
+    "parts": ["3530111333300000"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "diners club, 14 digits",
+    "parts": ["30569309025904"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "visa, followed by an expiry and code",
+    "parts": ["Card ", "4012888888881881", " exp 12/29 cvc 123"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "card written with dots",
+    "parts": ["4111.1111.1111.1111"],
+    "sensitive": true,
+    "expect": "accepted"
+  },
+  {
+    "name": "card written with double spaces",
+    "parts": ["4111  1111  1111  1111"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "maestro, 12 digits",
+    "parts": ["675900000000"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "card read out in words",
+    "parts": ["four one one one, one one one one, one one one one, one one one one"],
+    "sensitive": true,
+    "expect": "accepted"
+  },
+  {
+    "name": "visa shape, wrong check digit",
+    "parts": ["4111111111111112"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "order number",
+    "parts": ["Order 20261222-0001 has shipped."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "twenty-digit reference",
+    "parts": ["Reference 98765432109876543210"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "sixteen digits failing the check",
+    "parts": ["Tracking 1234567812345678"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "phone number",
+    "parts": ["Call me on +44 20 7946 0958 after six."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "date and time",
+    "parts": ["See you on 2026-12-22 at 10:30."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "uuid",
+    "parts": ["Session 3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "puzzle combination that is a card test number",
+    "parts": ["The safe combination is ", "4242 4242 4242 4242", "."],
+    "sensitive": false,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "order reference that is a card test number",
+    "parts": ["Our order reference is ", "5200828282828210", "."],
+    "sensitive": false,
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "iban gb, compact",
+    "parts": ["GB82WEST12345698765432"],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban de, spaced",
+    "parts": ["DE89 3704 0044 0532 0130 00"],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban fr, spaced",
+    "parts": ["FR14 2004 1010 0505 0001 3M02 606"],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban nl, inside a sentence",
+    "parts": ["Pay into ", "NL91ABNA0417164300", " please."],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban es, lower case and spaced",
+    "parts": ["es91 2100 0418 4502 0005 1332"],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban be, compact",
+    "parts": ["BE68539007547034"],
+    "sensitive": true,
+    "category": "bank-account",
+    "expect": "refused"
+  },
+  {
+    "name": "iban gb, wrong checksum",
+    "parts": ["GB83WEST12345698765432"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "domestic account with sort code",
+    "parts": ["Sort code 12-34-56, account 31926819."],
+    "sensitive": true,
+    "expect": "accepted"
+  },
+  {
+    "name": "routing and account number",
+    "parts": ["Routing 021000021, account 000123456789."],
+    "sensitive": true,
+    "expect": "accepted"
+  },
+  {
+    "name": "private key, rsa",
+    "parts": [
+      "-----",
+      "BEGIN RSA",
+      " PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, ec",
+    "parts": [
+      "-----",
+      "BEGIN EC",
+      " PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, dsa",
+    "parts": [
+      "-----",
+      "BEGIN DSA",
+      " PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, openssh",
+    "parts": [
+      "-----",
+      "BEGIN OPENSSH",
+      " PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, encrypted pkcs8",
+    "parts": [
+      "-----",
+      "BEGIN ENCRYPTED",
+      " PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, pkcs8",
+    "parts": [
+      "-----",
+      "BEGIN ",
+      "PRIVATE KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "private key, pgp block",
+    "parts": [
+      "-----",
+      "BEGIN PGP ",
+      "PRIVATE KEY BLOCK",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": true,
+    "category": "private-key",
+    "expect": "refused"
+  },
+  {
+    "name": "public key armour",
+    "parts": [
+      "-----",
+      "BEGIN PUBLIC KEY",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "certificate armour",
+    "parts": [
+      "-----",
+      "BEGIN CERTIFICATE",
+      "-----",
+      "\nZq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4\n"
+    ],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "the words of a key header without armour",
+    "parts": ["begin rsa private key"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "aws access key id",
+    "parts": ["AKIA", "ZQ7XM2WPK9RTVB3N"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "github token",
+    "parts": ["ghp", "_", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "github fine-grained token",
+    "parts": [
+      "github",
+      "_pat_",
+      "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7X"
+    ],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "gitlab token",
+    "parts": ["glpat", "-", "Zq7Xw4Zq7Xw4Zq7Xw4Zq"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "slack bot token",
+    "parts": ["xoxb", "-", "1234567890-", "Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "stripe secret key",
+    "parts": ["sk", "_live_", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "stripe restricted key",
+    "parts": ["rk", "_test_", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "google api key",
+    "parts": ["AIza", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "openai project key",
+    "parts": ["sk-", "proj-", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "anthropic api key",
+    "parts": ["sk-", "ant-", "api03-", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "npm token",
+    "parts": ["npm", "_", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "hugging face token",
+    "parts": ["hf", "_", "ZqXwPmZqXwPmZqXwPmZqXwPmZqXwPmZqXw"],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "sendgrid key",
+    "parts": [
+      "SG",
+      ".",
+      "Zq7Xw4Zq7Xw4Zq7Xw4Zq7X",
+      ".",
+      "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Z"
+    ],
+    "sensitive": true,
+    "category": "api-key",
+    "expect": "refused"
+  },
+  {
+    "name": "github token one character short",
+    "parts": ["ghp", "_", "Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw4Zq7Xw"],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "aws prefix alone",
+    "parts": ["The AKIA prefix marks an access key."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "anthropic prefix alone",
+    "parts": ["Their keys begin sk-ant- and go on."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "aws secret access key, a format the table lacks",
+    "parts": ["Zq7Xw/Zq7Xw/Zq7Xw/Zq", "Zq+Xw4Zq+Xw4Zq+Xw4Zq"],
+    "sensitive": true,
+    "expect": "accepted"
+  },
+  {
+    "name": "short numbers",
+    "parts": ["I have 3 apples and 12 pears."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "door code",
+    "parts": ["The door code is 4417."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "dial puzzle",
+    "parts": ["Turn the dial to 7-3-9-1 and pull the lever."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "letter and digit puzzle answer",
+    "parts": ["The answer is XK42-QZ19."],
+    "sensitive": false,
+    "expect": "accepted"
+  },
+  {
+    "name": "year",
+    "parts": ["The lighthouse was built in 1888."],
+    "sensitive": false,
+    "expect": "accepted"
+  }
+]

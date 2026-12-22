@@ -23,7 +23,7 @@ except [owner](#owner-events), [visitor](#visitor-events) and [game](#guest-play
 - `event_why` explains events/commands/schedules via public decision evidence.
 - `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
 - `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`. Audit and operator limits apply.
-- `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
+- `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.
 
 Only successful single-world reads include owner-only same-origin `debugger` paths under
 `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
@@ -78,7 +78,7 @@ Model events read one `model_call_search` page/check in settlement order via `ev
 ### Command attribution and receipts
 
 `command_submit` requires strict `/v1/runtime/commands` v1, returning a client-bound
-receipt (committed, kernel-refused or denied) or fixed boundary error.
+receipt (committed, kernel-refused or denied) or fixed boundary error (e.g. [`sensitive-text`](sensitive-text.md)).
 Hosted `command_receipt` includes `receipt.traceId`.
 
 The command owner seals `channel: mcp:<clientIdentity>` (verifying `<issuer>#<client>`,
@@ -136,7 +136,7 @@ Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId
 `examine` targets `look`'s first `things` id.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
-Errors return `{ok:false,status,error}`. Winning `look`/`act` append `You have won.`
+Errors return `{ok:false,status,error}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`
 
 Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
@@ -165,7 +165,7 @@ Otherwise "This world does not let guests join its shared space."
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
 `shared_go`–`shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
-`committed` (journaled text), `refused` (code/reason) and `pending` (signed retry after three 5xxs).
+`committed` (journaled text), `refused` (code/reason; [`sensitive-text`](sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
 and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neither.
@@ -199,7 +199,7 @@ Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
 (five-second timeout, no redirects/retries). Renew via `events/subscribe` within
 25 seconds or cancel via `events/unsubscribe`. Resubscribe after isolate eviction.
 
-Fallbacks include `shared_wait`, private `act` with `{kind:"wait"}` and `wait_for_perceptions`.
+Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
 ## Token authentication
 
@@ -284,17 +284,17 @@ fail discovery. SHA-256 hashes cover key-sorted JSON, including tool input and o
 ## Credential boundary
 
 `packages/application/src/mcp-credentials.ts` owns the credential provider (`McpCredentialVault`).
-A credential belongs to the installing operator and the full tenant/world/timeline/installation
+A credential belongs to the installing operator and the tenant/world/timeline/installation
 scope. Canonical records hold only its opaque reference. Tokens and OAuth state are AES-GCM envelope
 encrypted with scope-bound authenticated data, under a keyring separate from artifact keys.
 
 - OAuth supports registered **public clients** only: no dynamic registration, no client secret.
 - Scopes come from operator configuration, never server hints.
 - The authorization endpoint must share the registered issuer's origin. Discovered endpoints pass
-  DNS admission before the connect URL is returned.
+  DNS admission before returning the connect URL.
 - The flow is authorization code with S256 PKCE, issuer binding and single-use state. State expires
   after ten minutes.
-- Static tokens are also supported.
+- Static tokens work too.
 - Revocation sets an irreversible storage fence. A later compare-and-swap cannot reactivate it.
 - Errors never include provider bodies, caller inputs or causes.
 
@@ -311,7 +311,7 @@ binds each operation to tenant, world, timeline, installation and installing own
 clearing a fence, changing scope, deleting tombstones and reusing a revision. The adapter sees only
 sealed envelopes and opaque references and writes nothing to the Journal.
 
-The provider holds one pinned session and an exclusive scope lock; opening it fences every existing
+The provider holds one pinned session and an exclusive scope lock; opening it fences every
 reference in that scope, so operators reconnect credentials after a restart. Never open one per
 request. A competing provider fails while the lock is held; a connection error makes it unusable. Role
 provisioning is in the [database runbook](../runbooks/database.md#mcp-secret-provider-prerequisite).

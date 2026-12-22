@@ -1225,6 +1225,16 @@
     "seconds": 4.8,
     "claim": "A shared guest's attempt commits the referee's mark or no-effect ruling and is refused when the referee is over budget, unavailable or returns an invalid target"
   },
+  "test/sensitive-text.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.4,
+    "claim": "A card number, IBAN, private key or API key sent through any private-game, shared-space or member door with models off is refused with its category, spends no turn and is found in no answer, log, exported trace, game file or database row, while the pack's own code passes"
+  },
+  "test/sensitive-text-examples.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3.6,
+    "claim": "A made-up corpus of cards, IBANs, keys, API keys, near misses and ordinary speech said in a private game is caught, missed or wrongly refused exactly as hand-labelled"
+  },
   "test/gazette.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11,
