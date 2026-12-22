@@ -1,5 +1,6 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import type { PrincipalId } from "@clockgrove/contracts";
+import { SENSITIVE_TEXT_CODE, SENSITIVE_TEXT_STATUS } from "./sensitive-text.js";
 import type { VisitorLeaseOwner } from "./visitor-webhooks.js";
 import { decodeWorldCommandInput } from "./world-commands.js";
 import {
@@ -58,6 +59,12 @@ export async function submitWorldMcpCommand(
       }
     }
     const status = response.status;
+    if (status === SENSITIVE_TEXT_STATUS) {
+      const value: unknown = await response.json().catch(() => undefined);
+      const { error, category } = (value ?? {}) as { error?: unknown; category?: unknown };
+      if (error === SENSITIVE_TEXT_CODE && typeof category === "string")
+        return { ok: false, status, code: SENSITIVE_TEXT_CODE, category } as const;
+    }
     return {
       ok: false,
       status,

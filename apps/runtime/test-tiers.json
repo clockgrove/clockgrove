@@ -1225,6 +1225,16 @@
     "seconds": 4.8,
     "claim": "A shared guest's attempt commits the referee's mark or no-effect ruling and is refused when the referee is over budget, unavailable or returns an invalid target"
   },
+  "test/sensitive-text.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.4,
+    "claim": "A card number, IBAN, private key or API key sent through any private-game, shared-space or member door with models off is refused with its category, spends no turn and is found in no answer, log, exported trace, game file or database row, while the pack's own code passes"
+  },
+  "test/sensitive-text-examples.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 3.6,
+    "claim": "A made-up corpus of cards, IBANs, keys, API keys, near misses and ordinary speech said in a private game is caught, missed or wrongly refused exactly as hand-labelled"
+  },
   "test/gazette.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11,
@@ -1259,6 +1269,16 @@
     "tier": 0,
     "seconds": 1.4,
     "claim": "A guest plays a cave over /mcp where look and act agree: a light says whether it is lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions name only listed ids, authored listen refusals are offered, and take and put-out are not act verbs"
+  },
+  "test/guest-words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6.4,
+    "claim": "A guest plays a renamed cave and a points game over /mcp: start_game and recap give the pack's goal or a plain sentence on what earns points, refusals and explanations use the pack's names with no engine words, ids or hidden moves, and every thing look names can be examined"
+  },
+  "test/expedition-light.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5.3,
+    "claim": "A guest plays the expedition fixture over /mcp: every answer carries how much light is left, the low warning and the light going out are said, a dark treasure pickup is refused as too dark, refill is offered by the light and the source's name, and the stone is brought home."
   },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,

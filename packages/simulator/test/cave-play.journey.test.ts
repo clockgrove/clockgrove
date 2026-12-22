@@ -1,6 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { createPrivateGameWorld } from "../src/index.js";
+import { createPrivateGameWorld, type GameAction } from "../src/index.js";
 import { caveFixture } from "./cave-fixture.js";
 
 const { definition } = await caveFixture();
@@ -163,7 +163,7 @@ it("leaves the stone on a live pass and reconstructs that choice without the cho
     options: [
       {
         key: "exchange_0",
-        description: "Take cave.stone (hum) to cave.seep and leave cave.pin in cave.mouth.",
+        description: "Take the singing stone (hum) to the seep and leave the pin in the mouth.",
       },
       { key: "pass", description: "Leave everything in place." },
     ],
@@ -289,7 +289,7 @@ it("looks first at the third shared drop and explains the reconstructed round", 
   ]);
   expect(visitor.why(4)).toEqual([
     "cave.tinker walked to cave.mouth, the next stop on his patrol.",
-    "cave.tinker (Models off, using the fallback): Take cave.stone (hum) to cave.seep and leave cave.pin in cave.mouth.",
+    "cave.tinker (Models off, using the fallback): Take the singing stone (hum) to the seep and leave the pin in the mouth.",
   ]);
   expect(restored.journal()).toEqual(history);
   visitor.act("talk");
@@ -307,6 +307,62 @@ it("explains a pass and a corner response from their recorded choices", async ()
   await game.actLive("corner tinker", async () => "invented");
   expect(game.why()[0]).toBe(
     "cave.tinker (Invalid choice, using the fallback): The tinker slips past you and runs.",
+  );
+});
+
+it("tells a player only what acted in their room, in the pack's own names", () => {
+  const renamed = { "cave.tinker": "magpie", "cave.lantern": "lamp", "cave.seep": "Bell hall" };
+  const rename = <T extends { id: string; name: string }>(x: T) => ({
+    ...x,
+    name: renamed[x.id as keyof typeof renamed] ?? x.name,
+  });
+  const { policy } = definition;
+  const game = createPrivateGameWorld(
+    {
+      ...definition,
+      policy: {
+        ...policy,
+        entities: policy.entities.map(rename),
+        spaces: policy.spaces.map(rename),
+      },
+    },
+    issuer,
+  ).start(issuer);
+  const id = (name: string) => decodeOpaqueId(`cave.${name}`, "ObjectId");
+  const words: string[] = [];
+  const act = (action: GameAction) => {
+    const { sounds = [], speech = [], explanations = [], refusal } = game.act(action);
+    words.push(...sounds, ...speech.map((s) => s.text), ...explanations, refusal?.reason ?? "");
+    return [...sounds, ...explanations];
+  };
+  act({ kind: "pickup", objectId: id("lantern") });
+  expect(act({ kind: "light", target: id("lantern") })).toEqual(["Your lamp shines."]);
+  act({ kind: "pickup", objectId: id("key") });
+  // The magpie's walk to the seep and the stairs stays hidden; its arrival and trade do not.
+  expect(act({ kind: "move", exit: "mouth" })).toEqual([
+    "A cool draft slips through the cave mouth.",
+    "The magpie arrives, making the rounds.",
+    "The magpie takes the singing stone and leaves the pin.",
+  ]);
+  const listened = game.snapshot().journal.length + 1;
+  expect(act({ kind: "listen" })).toEqual([
+    "Sounds from the Bell hall grow louder toward seep.",
+    "The magpie moves on, making the rounds.",
+  ]);
+  expect(game.explanations!(listened, "operator")).toEqual([
+    "cave.tinker walked to cave.seep, the next stop on his patrol.",
+  ]);
+  for (const _ of [1, 2, 3]) act({ kind: "wait" });
+  expect(act({ kind: "talk", characterId: "cave.tinker" })).toContain(
+    "The magpie slips past you and runs.",
+  );
+  expect(act({ kind: "extinguish", target: id("lantern") })).toEqual(["Your lamp goes out."]);
+  act({ kind: "pickup", objectId: id("nothing") });
+  for (const entry of game.snapshot().journal)
+    if (entry.kind === "perception" && "text" in entry.perception)
+      words.push(entry.perception.text);
+  expect(words.join(" ")).not.toMatch(
+    /tinker|choir|lantern|referee|budget|model|fallback|cave[.]/iu,
   );
 });
 
@@ -337,17 +393,20 @@ it("keeps a shared board's common score, recall and renewal reasons in structure
   const taken = board
     .visitor("alice")
     .act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") });
-  const renewed =
-    "alice's first accepted command on turn 1 renewed the treasures and puzzles under the per-visitor rule.";
+  const renewed = "Your first turn renewed the treasures and puzzles for you.";
   expect(taken.explanations?.[0]).toBe(renewed);
   expect(board.visitor("alice").explanations(1)?.[0]).toBe(renewed);
+  expect(board.visitor("alice").explanations(1, "operator")?.[0]).toBe(
+    "alice's first accepted command on turn 1 renewed the treasures and puzzles under the per-visitor rule.",
+  );
   expect(board.visitor("alice").read().burningLanterns).toEqual([]);
 });
 
 it("explains fixed choices and rebinds recorded ones to a copy's guest", async () => {
   const talk = { kind: "talk", characterId: "cave.hermit" } as const;
   const fixed = world.start(issuer);
-  expect(fixed.act(talk).explanations).toEqual(
+  expect(fixed.act(talk).explanations).toEqual(["The hermit is not ready to confide in you."]);
+  expect(fixed.explanations!(2, "operator")).toEqual(
     expect.arrayContaining([expect.stringMatching(/^cave\.hermit \(Models off/u)]),
   );
   const original = world.start(issuer);

@@ -71,6 +71,76 @@ export function explain(record: Pick<CaveRecord, "events" | "decisions">) {
   return reasons;
 }
 
+/** Where one turn happened for its player, and the pack's readings of the characters. */
+export interface PlayerScope {
+  readonly actor: string;
+  /** The player's room after the turn. */
+  readonly here: string;
+  /** The collector's room before the turn, in the player's own state. */
+  readonly collectorWas: string;
+  /** Capitalized readings, such as "The tinker". */
+  readonly collector: string;
+  readonly hermit: string;
+  readonly thing: (id: string) => string;
+}
+
+/**
+ * The player's own reasons for one turn: only the choices and routines that acted in their
+ * room, in the pack's words. The collector's walk elsewhere and other rooms stay hidden.
+ */
+export function tell(record: Pick<CaveRecord, "events" | "decisions">, scope: PlayerScope) {
+  const { here, collector, hermit } = scope;
+  const lines: string[] = [];
+  const choice = (point: string) => record.decisions?.find((d) => d.pointId === point)?.choice;
+  const meaning = choice("visitor.meaning");
+  if (meaning)
+    lines.push(
+      meaning === "clarify"
+        ? "More than one thing here answers to that name, so you are asked which one."
+        : "More than one thing here answers to that name; the likeliest one was taken.",
+    );
+  const trust = { trust: "trusts you", doubt: "is not ready to confide in you" };
+  const secret = { share: "shares the secret with you", withhold: "keeps the secret for now" };
+  for (const event of record.events) {
+    switch (event.kind) {
+      case "renewal":
+        if (event.actor === scope.actor)
+          lines.push("Your first turn renewed the treasures and puzzles for you.");
+        break;
+      case "speech": {
+        const trusted = choice("hermit.trust") as keyof typeof trust | undefined;
+        const shared = choice("hermit.secret") as keyof typeof secret | undefined;
+        if (trusted && trust[trusted]) lines.push(`${hermit} ${trust[trusted]}.`);
+        if (shared && secret[shared]) lines.push(`${hermit} ${secret[shared]}.`);
+        break;
+      }
+      case "corner":
+        lines.push(event.message);
+        break;
+      case "inspect":
+        if (event.place === here)
+          lines.push(`${collector} looks here first, because visitors keep leaving things here.`);
+        break;
+      case "walk": {
+        const was = scope.collectorWas === here;
+        const is = event.place === here;
+        if (is && !was) lines.push(`${collector} arrives, making the rounds.`);
+        if (was && !is) lines.push(`${collector} moves on, making the rounds.`);
+        if (is && choice("tinker.collect") === "pass")
+          lines.push(`${collector} leaves everything in place.`);
+        break;
+      }
+      case "exchange":
+        if (event.place === here)
+          lines.push(
+            `${collector} takes ${scope.thing(event.itemId)} and leaves ${scope.thing(event.trinketId)}.`,
+          );
+        break;
+    }
+  }
+  return lines;
+}
+
 /** Only the trusted host may open a board or bind an authenticated subject. */
 export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer) {
   function board(gameId: string, guestId: string | null, history: readonly CaveRecord[]) {

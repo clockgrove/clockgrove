@@ -74,6 +74,8 @@ export type GameAction =
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
   | { readonly kind: "deposit"; readonly objectId: ObjectId }
+  /** In an expedition, refill a carried light from the fuel of the place named `from`. */
+  | { readonly kind: "refill"; readonly target: ObjectId; readonly from: string }
   | {
       readonly kind: "referee";
       readonly action: string;
@@ -261,6 +263,16 @@ export interface GameAnswer extends Guest {
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
+  /**
+   * In a game with limited light: the light, by the pack's id and name, and how much of its
+   * capacity is left.
+   */
+  readonly lightLeft?: {
+    readonly id: string;
+    readonly name: string;
+    readonly left: number;
+    readonly capacity: number;
+  };
   readonly changes?: readonly SoundExplanation[];
   readonly found?: readonly {
     readonly id: ObjectId;
@@ -301,8 +313,12 @@ export interface PrivateGameSession {
   accepts?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
-  /** The recorded choices behind the action at a journal position, when it recorded any. */
-  explanations?(position: number): readonly string[] | undefined;
+  /**
+   * The reasons behind the action at a journal position, when there are any. The player's view
+   * (the default) tells only what acted in their own room, in the pack's names; the operator's
+   * view names every choice and routine by id, with how each choice was made.
+   */
+  explanations?(position: number, view?: "player" | "operator"): readonly string[] | undefined;
   undo(): GameAnswer;
   startOver(): GameAnswer;
   why(): EarnedPoint[];
@@ -425,6 +441,7 @@ function playedScene(
       { kind: "deposit", objectId },
       { kind: "light", target: objectId },
       { kind: "extinguish", target: objectId },
+      { kind: "refill", target: objectId, from: look.name },
     );
     for (const { id: target } of things)
       candidates.push({
@@ -1051,6 +1068,12 @@ export function createPrivateGameWorld(
             ok: false,
             code: "policy-denied",
             reason: "Nothing here takes deposits.",
+          } as const;
+        case "refill":
+          return {
+            ok: false,
+            code: "policy-denied",
+            reason: "Nothing here is refilled.",
           } as const;
         case "say":
         case "wait":

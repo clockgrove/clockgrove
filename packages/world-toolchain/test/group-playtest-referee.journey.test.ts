@@ -123,7 +123,12 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   };
   expect(p.oddActions).toEqual([
     // The gateway's 500 ends the referee call; it is not allowed to fall back to another route.
-    refused(2, UNAVAILABLE, "budget_exceeded", "The referee could not decide this action."),
+    refused(
+      2,
+      UNAVAILABLE,
+      "budget_exceeded",
+      "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+    ),
     {
       call: 3,
       text: UNPRICED,
@@ -140,12 +145,18 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
       reply: "That action has no supported effect here.",
       ruled: true,
     },
-    refused(5, OVER, "referee-budget", "The referee has no budget left for this action."),
+    refused(
+      5,
+      OVER,
+      "referee-budget",
+      "That can't be tried right now. Try one of the actions look lists.",
+    ),
   ]);
   // The referee spent the $0.02 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
-  // call's whole $0.023128 reservation and the other's $0.0014 tariff estimate hold only against
-  // the world's cap. The players' $0.25 is not the referee's.
+  // call's whole $0.024060 reservation (its system text carries the personal details rule) and
+  // the other's $0.0014 tariff estimate hold only against the world's cap. The players' $0.25 is
+  // not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
   expect(report.referee).toEqual({
     capMicrousd: 80000,
@@ -153,11 +164,11 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     pricedCalls: 1,
     unpricedCalls: 2,
     refusedCalls: 0,
-    worldSpentMicrousd: 44528,
+    worldSpentMicrousd: 45460,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.080000 cap, 2 unpriced calls, 0 refused calls (world $0.044528 held against the cap)\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.080000 cap, 2 unpriced calls, 0 refused calls (world $0.045460 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");

@@ -141,7 +141,11 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
             characterId: "bellwater.hermit",
           });
           expect(talked.speech[0].text).toMatch(/^I trust you[.]/);
-          expect(talked.explanations).toEqual([
+          // The player hears only what acted in the hut; the owner reads every choice by id.
+          expect(talked.explanations).toEqual(["The hermit trusts you."]);
+          expect(
+            (await call(origin, `/${live[0]}/why?decisions=2`, owner.credential)).explanations,
+          ).toEqual([
             `bellwater.hermit (Model choice): Trust ${talked.guestId}. The fork is missing.`,
             "bellwater.tinker walked to bellwater.gallery, the next stop on his patrol.",
             "bellwater.tinker (Model choice): Leave everything in place.",
@@ -151,16 +155,18 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
           const second = await call(origin, "", undefined, {});
           rejected = [second.answer.gameId, second.token];
           const invalid = await call(origin, `/${rejected[0]}/act`, rejected[1], { kind: "wait" });
-          expect(invalid.explanations[1]).toBe(
-            "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+          // The exchange happens in the gallery, out of the waiting player's sight.
+          expect(invalid).not.toHaveProperty("explanations");
+          const decided = async (gameId: string) =>
+            (await call(origin, `/${gameId}/why?decisions=2`, owner.credential)).explanations;
+          expect((await decided(rejected[0]!))[1]).toBe(
+            "bellwater.tinker (Invalid choice, using the fallback): Take the tide bell (ring) to the Choir of cups and leave the pin in the Casting gallery.",
           );
           expect(JSON.stringify(invalid)).not.toContain("invented");
           const other = await call(origin, "", undefined, {});
-          const fallback = await call(origin, `/${other.answer.gameId}/act`, other.token, {
-            kind: "wait",
-          });
-          expect(fallback.explanations[1]).toMatch(
-            /^bellwater[.]tinker [(]Model unavailable, using the fallback[)]: Take bellwater[.]bell/u,
+          await call(origin, `/${other.answer.gameId}/act`, other.token, { kind: "wait" });
+          expect((await decided(other.answer.gameId))[1]).toMatch(
+            /^bellwater[.]tinker [(]Model unavailable, using the fallback[)]: Take the tide bell/u,
           );
           // A committed action ID is refused before the chooser asks again: the first wait of a
           // fresh game meets the tinker's choice, and its retry asks no one.
@@ -203,13 +209,17 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       async ({ origin, owner }) => {
         // The talk is the game's second journal entry, after its start.
         const resumed = await call(origin, `/${live[0]}/why?decisions=2`, live[1]);
-        expect(resumed.explanations[2]).toBe(
+        expect(resumed.explanations).toEqual(["The hermit trusts you."]);
+        const operator = await call(origin, `/${live[0]}/why?decisions=2`, owner.credential);
+        expect(operator.explanations[2]).toBe(
           "bellwater.tinker (Model choice): Leave everything in place.",
         );
+        // Nothing acted in the waiting player's room, so they have no reasons to read.
+        await call(origin, `/${rejected[0]}/why?decisions=2`, rejected[1], undefined, 404);
         expect(
-          (await call(origin, `/${rejected[0]}/why?decisions=2`, rejected[1])).explanations[1],
+          (await call(origin, `/${rejected[0]}/why?decisions=2`, owner.credential)).explanations[1],
         ).toBe(
-          "bellwater.tinker (Invalid choice, using the fallback): Take bellwater.bell (ring) to bellwater.choir and leave bellwater.pin in bellwater.gallery.",
+          "bellwater.tinker (Invalid choice, using the fallback): Take the tide bell (ring) to the Choir of cups and leave the pin in the Casting gallery.",
         );
         const start = await call(origin, "", undefined, {});
         guest = start.token;
@@ -327,7 +337,9 @@ it("isolates private caves and journals one signed-in winner of a shared treasur
       await call(origin, `/${board}/journal`, owner.credential, undefined, 404);
       await call(origin, `/${board}/why?decisions=1`, player.credential, undefined, 404);
       const why = await call(origin, `/${board}/why?decisions=1`, owner.credential);
-      expect(why.explanations[1]).toContain("Models off");
+      // The first turn is the owner's; the collector's models-off choice happened out of their
+      // sight, so they read no reasons and none of the operator's words.
+      expect(why).toEqual({ explanations: [] });
       const bell = { kind: "pickup", objectId: "bellwater.bell" };
       await call(
         origin,

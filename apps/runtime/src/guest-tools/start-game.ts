@@ -11,7 +11,7 @@ defineGuestTool({
       "start_game",
       {
         description:
-          "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, the first answer, howTo and playable suggestions.",
+          "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions.",
         inputSchema: fromJsonSchema(object({})),
         annotations: { readOnlyHint: false },
       },
@@ -29,6 +29,7 @@ defineGuestTool({
             narrator: message(body.answer)?.narrator ?? null,
             token: body.token,
             ...(body.opening !== undefined && { opening: body.opening }),
+            ...(body.goal !== undefined && { goal: body.goal }),
             answer: body.answer,
             ...firstMoves(body.answer as Parameters<typeof firstMoves>[0], lookThings(look ?? {})),
           };

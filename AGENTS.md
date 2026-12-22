@@ -6,7 +6,7 @@ Start from the Documentation map and read only the contract for the package or s
 
 - `packages/client`: [README](packages/client/README.md), [scene protocol specification](docs/protocols/scene-protocol.md), [realtime projection](docs/protocols/realtime-projection.md), [release runbook](docs/runbooks/release.md).
 - `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [consolidation](docs/protocols/consolidation.md), [compiled skills](docs/protocols/learning.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
-- `packages/application`: [capability registry and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md).
+- `packages/application`: [capabilities and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md), [personal-details](docs/protocols/personal-details.md).
 - `packages/domain`: [spatial](packages/domain/docs/spatial.md), [environment](packages/domain/docs/environment.md), [ecology](packages/domain/docs/ecology.md), [wellbeing](packages/domain/docs/wellbeing.md), [utility](packages/domain/docs/utility.md), [lifecycle](packages/domain/docs/lifecycle.md), [rules](packages/domain/docs/rules.md), [components](packages/domain/docs/components.md), [component catalog](packages/domain/docs/component-catalog.md), [component composition](packages/domain/docs/component-composition.md), [surfaces](packages/domain/docs/surfaces.md), [commons](packages/domain/docs/commons.md).
 - `packages/kernel`: [random streams](packages/kernel/docs/random-streams.md), [evidence](packages/kernel/docs/evidence.md), [executor](packages/kernel/docs/executor.md), [containment](packages/kernel/docs/containment.md), [spatial movement](packages/kernel/docs/spatial-movement.md), [perception](packages/kernel/docs/perception.md), [visitor senses](packages/kernel/docs/visitor-senses.md), [commons](packages/kernel/docs/commons.md), [salience](packages/kernel/docs/salience.md), [beliefs](packages/kernel/docs/beliefs.md), [relationships](packages/kernel/docs/relationships.md), [scheduler](packages/kernel/docs/scheduler.md), [environment](packages/kernel/docs/environment.md), [ecology](packages/kernel/docs/ecology.md), [wellbeing](packages/kernel/docs/wellbeing.md), [utility decisions](packages/kernel/docs/utility-decisions.md), [lifecycle](packages/kernel/docs/lifecycle.md), [rules](packages/kernel/docs/rules.md), [surfaces](packages/kernel/docs/surfaces.md).
 - `packages/model-gateway`: [model gateway](packages/model-gateway/docs/model-gateway.md).
@@ -16,7 +16,7 @@ Start from the Documentation map and read only the contract for the package or s
 - `packages/world-toolchain`: [README](packages/world-toolchain/README.md), [distribution](packages/world-toolchain/docs/distribution.md).
 - `packages/testkit`: [fixture soak qualification](packages/testkit/docs/soak.md).
 - `packages/world-pack-sdk`: [source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [ecology envelopes](packages/world-pack-sdk/docs/ecology-envelopes.md), [visitor policy](packages/world-pack-sdk/docs/visitors.md), [collections](packages/world-pack-sdk/docs/collections.md), [migrations](packages/world-pack-sdk/docs/migrations.md), [hashing and output](packages/world-pack-sdk/docs/hashing-and-output.md), [refusal codes](packages/world-pack-sdk/docs/refusal-codes.md), [fixtures](packages/world-pack-sdk/docs/fixtures.md), [decision points](packages/world-pack-sdk/docs/decision-points.md).
-- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on a live world](docs/protocols/rules.md).
+- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on a live world](docs/protocols/rules.md).
 - Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
@@ -28,7 +28,7 @@ Start from the Documentation map and read only the contract for the package or s
 
 - A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
 - A new subsystem document is linked from the package README's `Subsystem contracts` list and the Documentation map.
-- Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage changes.
+- Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
 
 ## Product and capability boundaries
@@ -43,7 +43,7 @@ Start from the Documentation map and read only the contract for the package or s
 
 ## Dependencies
 
-- **Use an existing SDK or library before writing your own.** For a protocol, file format, codec or provider API, look first for the official SDK, then for a maintained library with a compatible licence.
+- **Use an existing SDK or library before writing your own.** For a protocol, file format, codec or provider API, look first for the official SDK, then a maintained library with a compatible licence.
 - **Write it yourself only when nothing fits:** no library exists, its licence does not fit, it brings an unwanted install script or native binary, or the output must be byte-for-byte deterministic. Record the exception as an ADR in `docs/adr/`: what you looked at and why it did not fit.
 - **Name the choice in the pull request:** the SDK or library, or the recorded exception. Reviewers treat unrecorded hand-written protocol, format or codec code as a finding.
 

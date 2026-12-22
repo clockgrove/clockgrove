@@ -42,7 +42,7 @@ export const narrator = {
 export const scratch = "Scratch my name into the desk.";
 export const gold = "Turn the desk to gold.";
 export const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
-export const disclosure = { voiceMode: "interpreted", text: "AI referee decision" };
+export const disclosure = { voiceMode: "interpreted", text: "AI decision" };
 export const REFUSED = "This world does not let guests join its shared space.";
 export const mark = {
   changed: true,

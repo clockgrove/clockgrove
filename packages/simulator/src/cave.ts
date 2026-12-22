@@ -1,7 +1,15 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { LiveDecisionPoint } from "@clockgrove/kernel";
 import { answer, type Corner, collect, converse, corner, type Exchange } from "./cave-choices.js";
-import { choirHints, normalize, parseCommand, refusal } from "./cave-commands.js";
+import {
+  called,
+  capitalized,
+  choirHints,
+  normalize,
+  parseCommand,
+  refusal,
+  yours,
+} from "./cave-commands.js";
 import type { PrivateGameDefinition } from "./private-game.js";
 
 type Location = { room: string } | { holder: string } | { credit: string } | "hermit" | "tinker";
@@ -138,6 +146,15 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   )
     throw new Error("Cave commands must have distinct names");
   const hints = choirHints(policy.spaces, tinker.choir);
+  const reading = {
+    thing: (id: string) => called(entities.get(id)!),
+    room: (id: string) => called(rooms.get(id)!),
+  };
+  const choir = reading.room(tinker.choir);
+  const collector = capitalized(reading.thing(tinker.actorId));
+  const lamp = entities.get(lightId)!;
+  const darkness = `Light ${yours(lamp)} before entering the dark.`;
+  const cornering = `corner ${normalize(name(tinker.actorId))}`;
   const floor = (id: string): Location => ({ room: origin.get(id)! });
   function initial(): CaveState {
     return {
@@ -174,7 +191,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         moves.push({
           action: "listen",
           key: "listen",
-          message: hints.get(place) ?? "No choir is audible here.",
+          message: hints.get(place) ?? `You cannot hear ${choir} from here.`,
         });
       for (const exit of room.exits) {
         const i = guards.findIndex((g) => g.from === place && g.exit === exit.name);
@@ -183,7 +200,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           const target = rooms.get(exit.to)!;
           const reason =
             (guard && refusal(guard, held, load, s.opened, i)) ??
-            (target.dark && !lit ? "Light your lantern before entering the dark." : undefined);
+            (target.dark && !lit ? darkness : undefined);
           moves.push({
             action: `go ${exit.name}`,
             key: `go:${exit.name}`,
@@ -214,8 +231,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       if ((!shared || place === home) && held(lightId))
         moves.push(
           lit
-            ? { action: "extinguish", key: "extinguish", message: "Your lantern goes out." }
-            : { action: "light", key: "light", message: "Your lantern shines." },
+            ? {
+                action: "extinguish",
+                key: "extinguish",
+                message: `${capitalized(yours(lamp))} goes out.`,
+              }
+            : { action: "light", key: "light", message: `${capitalized(yours(lamp))} shines.` },
         );
       if (place === home) {
         for (const { id } of inventory) {
@@ -247,12 +268,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
               move: { actor: loc.holder, place: home },
               item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
               event: { kind: "recall", holder: loc.holder, itemId: id },
-              message: `The ${name(id)} returns to ${exchanged ? "the choir" : "its starting place"}. Its holder returns home.`,
+              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}. Its holder returns home.`,
             });
           });
       }
       if (!shared && place === tinker.route[s.phase])
-        moves.push({ action: "corner tinker", key: "corner", message: "" });
+        moves.push({ action: cornering, key: "corner", message: "" });
       if (place === hermitRoom) {
         if (!shared) {
           const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
@@ -328,6 +349,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       if (nearby.length)
         exchange = yield* collect(
           tinker,
+          reading,
           place,
           home,
           nearby.map(({ item }) => item),
@@ -402,8 +424,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
-    if (move.action === "corner tinker") {
-      const event = yield* corner(tinker.actorId, place);
+    if (move.key === "corner") {
+      const event = yield* corner(tinker.actorId, place, collector, choir);
       return yield* advance(state, { ...move, event, message: event.message });
     }
     if (move.event?.kind === "speech") {
@@ -516,6 +538,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   }
   return {
     renewal: rules.renewal,
+    /** The refusal for entering the dark without a burning light. */
+    darkness,
     initial,
     turn,
     steps,
