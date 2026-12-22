@@ -26,6 +26,7 @@ export { WorldPackError } from "./errors.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type { GameFact, PrivateGameRules } from "./game.js";
+export { PRIVATE_GAME_VISITORS_CEILING } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";
