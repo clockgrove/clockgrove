@@ -4,6 +4,16 @@
     "seconds": 25,
     "claim": "Installed playtest records wins and losses over guest cave MCP without retaining credentials"
   },
+  "test/playtest-failures.journey.test.ts": {
+    "tier": 0,
+    "seconds": 27,
+    "claim": "Installed playtest states not-installed, refused and timed-out agent runs with short reasons free of planted credentials, tokens and home paths"
+  },
+  "test/playtest-agent-errors.journey.test.ts": {
+    "tier": 0,
+    "seconds": 23,
+    "claim": "Installed playtest states a login refusal, an error result with exit 0 and a non-executable agent as distinct failures, and keeps home paths out of recorded calls"
+  },
   "test/playtest-compare.journey.test.ts": {
     "tier": 0,
     "seconds": 10,
