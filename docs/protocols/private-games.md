@@ -389,7 +389,9 @@ Sequences start at one and include reads and refusals. The trace id matches `tra
 
 The helper sends a fresh lowercase UUID v4 as `?actionId=` on each `POST /act`.
 The game stores it with the action in the same transaction. Reuse in the same game
-returns 409 `duplicate-action`. If the response is lost, the player can submit
+returns 409 `duplicate-action`. The guest MCP reads a stored `actionId`'s first answer, and
+keeps shared-play action keys for one day, through internal routes no public router forwards.
+If the response is lost, the player can submit
 `POST /calls/{actionId}/complete` once in place of the sequence form. The server
 resolves the original sequence within that game before writing the receipt, returning
 404 if no action committed. The helper propagates the transport failure after

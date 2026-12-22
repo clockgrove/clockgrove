@@ -42,6 +42,19 @@ export interface RecordState {
 
 export type SqlValue = string | number | null;
 
+const bodies = new WeakMap<Response, string>();
+
+/** A no-store JSON response whose body text a keyed act can keep as its answer. */
+export function jsonAnswer(value: unknown, status = 200): Response {
+  const text = JSON.stringify(value);
+  const response = new Response(text, {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+  bodies.set(response, text);
+  return response;
+}
+
 /**
  * The synchronous SQL the store needs: Node's `node:sqlite` and a Durable Object's storage both
  * provide it. `exec` runs unparameterized statements; `transaction` runs `run` atomically.
@@ -103,6 +116,15 @@ export function openGameStore(db: GameSql, now: () => number) {
       page_size INTEGER NOT NULL, conversation INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_call_audit_game ON game_call_audit(game_id);
+    CREATE TABLE IF NOT EXISTS game_action_answers (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      action_id TEXT NOT NULL, request TEXT NOT NULL, status INTEGER NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY (game_id, action_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS guest_actions (
+      owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT NOT NULL,
+      listener TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (owner, key)
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
   db.query(
@@ -200,13 +222,37 @@ export function openGameStore(db: GameSql, now: () => number) {
   const actionSequence = first(
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
   );
-  function log(id: string, call: Call, response?: Response, actionId: string | null = null) {
+  const keepAnswer = statement("INSERT INTO game_action_answers VALUES (?, ?, ?, ?, ?)");
+  const storedAnswer = first(`
+    SELECT request, game_action_answers.status, body FROM game_action_answers
+    JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND owner = ?
+  `);
+  function log(
+    id: string,
+    call: Call,
+    response?: Response,
+    actionId: string | null = null,
+    request: string | null = null,
+  ) {
     const sequence = append(id, JSON.stringify(call), actionId, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
-    response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
+    response ??= jsonAnswer({ sequence });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
+    if (actionId) {
+      const body = bodies.get(response);
+      if (body === undefined) throw new Error("Unrecorded act answer");
+      // An act whose body was no action keeps an empty request, which no repeat matches.
+      keepAnswer(id, actionId, request ?? "", response.status, body);
+    }
     return response;
   }
+  const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
+  const keepGuestAction = statement(
+    "INSERT OR IGNORE INTO guest_actions VALUES (?, ?, ?, ?, ?, ?)",
+  );
+  const guestAction = first(
+    "SELECT request, bytes, listener FROM guest_actions WHERE owner = ? AND key = ?",
+  );
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
   );
@@ -318,6 +364,39 @@ export function openGameStore(db: GameSql, now: () => number) {
       const state: RecordState = JSON.parse(prior);
       return state.journal;
     },
+    /** The first answer the owner's game stored under `actionId`, read without touching anything. */
+    actionAnswer(id: string, owner: string, actionId: string) {
+      const row = storedAnswer(id, actionId, owner);
+      return (
+        row && { request: String(row.request), status: Number(row.status), body: String(row.body) }
+      );
+    },
+    /**
+     * The shared-play action the owner first kept under `key`, keeping `bytes` (and `listener`)
+     * when none is kept yet.
+     */
+    guestAction(
+      owner: string,
+      key: string,
+      request: string,
+      bytes?: string,
+      listener?: string,
+    ): { request: string; bytes: string; listener?: string } | undefined {
+      return db.transaction(() => {
+        const time = now();
+        // Decision: a day is long enough for a guest to reconnect after its host crashes.
+        forgetGuestActions(time - DAY_MS);
+        if (bytes !== undefined)
+          keepGuestAction(owner, key, request, bytes, listener ?? null, time);
+        const row = guestAction(owner, key);
+        if (!row) return undefined;
+        return {
+          request: String(row.request),
+          bytes: String(row.bytes),
+          ...(row.listener !== null && { listener: String(row.listener) }),
+        };
+      });
+    },
     /** Whether the game already committed an action under this ID. */
     acted(id: string, actionId: string) {
       return actionSequence(id, actionId) !== undefined;
@@ -345,6 +424,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       owner: string,
       inspector: boolean,
       actionId: string | null,
+      request: string | null,
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
@@ -385,7 +465,7 @@ export function openGameStore(db: GameSql, now: () => number) {
             );
         }
         recordActivity(id, player.status);
-        return log(id, call, response, actionId);
+        return log(id, call, response, actionId, request);
       });
     },
     complete(
