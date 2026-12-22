@@ -265,10 +265,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     await charge(token);
     return scope;
   }
-  /** This exchange, charged to the guest's own principal. */
-  async function charge(token: string) {
-    const refused = await guest.charge?.(token, bodyBytes);
-    if (refused !== undefined) throw new SharedRefusal({ ok: false, ...refused });
+  // One exchange is one admission: a keyed lookup and the action after it share its charge.
+  let admission: Promise<void> | undefined;
+  /** This exchange, charged to the guest's own principal once. */
+  function charge(token: string) {
+    admission ??= (async () => {
+      const refused = await guest.charge?.(token, bodyBytes);
+      if (refused !== undefined) throw new SharedRefusal({ ok: false, ...refused });
+    })();
+    return admission;
   }
 
   /**
@@ -336,10 +341,21 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
   }
 
+  /** A kept first answer: the tool's result, or the refusal it answered with. */
+  function replay(answer: string): Fields {
+    const { result, refusal } = JSON.parse(answer) as { result?: Fields; refusal?: Fields };
+    if (refusal !== undefined) throw new SharedRefusal(refusal);
+    return result ?? {};
+  }
+
   /**
-   * Runs one keyed action at most once. A stored row for `key` is replayed by resubmitting its exact
-   * bytes, which the runtime answers from its receipt; otherwise `run` acts with a claim that stores
-   * the bytes first, and submits whichever bytes the store kept (a concurrent repeat's, if it won).
+   * Runs one keyed action at most once and answers every repeat with its first answer. The exchange
+   * is charged before the lookup. A kept answer is replayed as it was, consuming nothing again.
+   * Kept bytes with no answer (the first call still running, lost, or left pending) are resubmitted
+   * unchanged, which the runtime answers from its one receipt. Otherwise `run` acts with a claim
+   * that stores the bytes first and submits whichever bytes the store kept. Every answer but a
+   * pending one, and every refusal of the request itself, is kept under the key; a concurrent
+   * repeat that finishes second answers with the one the store kept.
    */
   async function keyed(
     token: string,
@@ -347,35 +363,67 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     request: string,
     run: (claim: Claim) => Promise<Fields>,
   ) {
+    await charge(token);
     const stored = await required("games", GUEST_ACTIONS, token, { key, request });
-    if (stored.request !== undefined) {
-      if (stored.request !== request || typeof stored.bytes !== "string")
-        throw new SharedRefusal(KEY_REUSED);
-      const listener = typeof stored.listener === "string" ? stored.listener : undefined;
-      const sent = message(decodeCanonicalNode(message(JSON.parse(stored.bytes))?.command));
-      const scope = await scopeOf(token);
-      const outcome = await submit(token, stored.bytes, listener);
-      return observed(token, scope, outcome, sent?.type, message(sent?.payload), listener);
-    }
-    return run(async (bytes, listener) => {
+    if (stored.request !== undefined && stored.request !== request)
+      throw new SharedRefusal(KEY_REUSED);
+    if (typeof stored.answer === "string") return replay(stored.answer);
+    const keep = async (answer: Fields) => {
       const row = await required("games", GUEST_ACTIONS, token, {
         key,
         request,
-        bytes,
-        ...(listener !== undefined && { listener }),
+        answer: JSON.stringify(answer),
       });
-      if (row.request !== request || typeof row.bytes !== "string")
-        throw new SharedRefusal(KEY_REUSED);
-      return {
-        bytes: row.bytes,
-        listener: typeof row.listener === "string" ? row.listener : undefined,
-      };
-    });
+      if (row.request !== request) throw new SharedRefusal(KEY_REUSED);
+      return typeof row.answer === "string" ? replay(row.answer) : replay(JSON.stringify(answer));
+    };
+    let result: Fields;
+    try {
+      if (typeof stored.bytes === "string") {
+        const listener = typeof stored.listener === "string" ? stored.listener : undefined;
+        const sent = message(decodeCanonicalNode(message(JSON.parse(stored.bytes))?.command));
+        const scope = await scopeOf(token);
+        const outcome = await submit(token, stored.bytes, listener);
+        result = await observed(
+          token,
+          scope,
+          outcome,
+          sent?.type,
+          message(sent?.payload),
+          listener,
+        );
+      } else
+        result = await run(async (bytes, listener) => {
+          const row = await required("games", GUEST_ACTIONS, token, {
+            key,
+            request,
+            bytes,
+            ...(listener !== undefined && { listener }),
+          });
+          if (row.request !== request) throw new SharedRefusal(KEY_REUSED);
+          return {
+            bytes: typeof row.bytes === "string" ? row.bytes : bytes,
+            listener: typeof row.listener === "string" ? row.listener : undefined,
+          };
+        });
+    } catch (error) {
+      // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
+      // rate and outage refusals decided nothing, so the key stays free.
+      if (
+        error instanceof SharedRefusal &&
+        error.body !== KEY_REUSED &&
+        (error.body.status === 400 || error.body.status === 422)
+      )
+        return keep({ refusal: error.body });
+      throw error;
+    }
+    // A pending outcome is not yet answered: its repeat resubmits the kept bytes.
+    if (message(result.outcome)?.status === "pending") return result;
+    return keep({ result });
   }
 
-  // One stateless exchange can keep checking the same stream. Share only its
-  // admission charge, never the guest authorization or the world scope.
-  let eventCharge: Promise<void> | undefined;
+  // One stateless exchange can keep checking the same stream. It shares only its admission
+  // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
     retrySecret: guest.retrySecret,
     required,
@@ -394,8 +442,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     async eventScope(token: string) {
       try {
         const scope = await authorizedScope(token);
-        eventCharge ??= charge(token);
-        await eventCharge;
+        await charge(token);
         return scope;
       } catch (error) {
         if (error instanceof SharedRefusal && error.body.status === 429)

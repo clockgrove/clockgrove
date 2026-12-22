@@ -29,6 +29,26 @@ it("answers a private game's keyed act once, across concurrent repeats and a res
     call("act", { gameId, token, action, ...(key !== undefined && { key }) });
   const recap = (call: typeof first.call) => call("recap", { gameId, token });
 
+  // Answers given before the game acts bind the key too: a read, an unknown id, an invalid action.
+  const examine = { kind: "examine", objectId: "beacon.desk" };
+  const looked = await act(first.call, examine, "desk-1");
+  expect(looked.error).toBeFalsy();
+  const missing = { kind: "pickup", objectId: "beacon.nothing" };
+  const unknown = await act(first.call, missing, "nothing-1");
+  expect(unknown).toMatchObject({ error: true, value: { error: "unknown-id" } });
+  expect(await act(first.call, missing, "nothing-1")).toEqual(unknown);
+  const long = { kind: "attempt", text: "x".repeat(513) };
+  const invalid = await act(first.call, long, "long-1");
+  expect(invalid).toMatchObject({ error: true });
+  expect(await act(first.call, long, "long-1")).toEqual(invalid);
+  const opening = (await recap(first.call)).value;
+  for (const used of ["nothing-1", "long-1"])
+    expect(await act(first.call, { kind: "wait" }, used)).toMatchObject({
+      error: true,
+      value: reused,
+    });
+  expect((await recap(first.call)).value).toEqual(opening);
+
   const attempt = { kind: "attempt", text: privateOnce };
   const [one, two] = await Promise.all([
     act(first.call, attempt, "notch"),
@@ -57,6 +77,7 @@ it("answers a private game's keyed act once, across concurrent repeats and a res
   const other = await act(second.call, { kind: "wait" }, "north-1");
   expect(other).toMatchObject({ error: true, value: reused });
   expect((await recap(second.call)).value).toEqual(after);
+  expect(await act(second.call, examine, "desk-1")).toEqual(looked);
 });
 
 it("answers a shared guest's keyed say and attempt once, heard once, and refuses its key for another action", {
@@ -74,11 +95,15 @@ it("answers a shared guest's keyed say and attempt once, heard once, and refuses
     placeId: "beacon.hall",
     text: "You said: Hello there.",
   });
-  const repeated = await call("shared_say", say);
-  expect(repeated.value.outcome).toEqual(said.value.outcome);
   expect((await call("shared_wait", { token: b.token })).value.speech).toEqual([
     line(a.personaId, "Hello there."),
   ]);
+  // The repeat is the first answer as it was, and leaves what a has not heard yet unread.
+  await call("shared_say", { token: b.token, text: "Hi back." });
+  expect(await call("shared_say", say)).toEqual(said);
+  expect((await call("shared_wait", { token: a.token })).value.speech).toContainEqual(
+    line(b.personaId, "Hi back."),
+  );
   for (const [tool, text] of [
     ["shared_emote", "waves."],
     ["shared_say", "Goodbye."],

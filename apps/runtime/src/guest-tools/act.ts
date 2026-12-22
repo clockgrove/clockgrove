@@ -122,6 +122,7 @@ defineGuestTool({
             action: Record<string, string>;
             key?: string;
           };
+          // Sorted keys: the same action sends the same body, which is the key's request.
           const body = JSON.stringify(
             action.kind === "attempt"
               ? {
@@ -130,35 +131,51 @@ defineGuestTool({
                   toolId: action.toolId,
                   targetId: action.targetId,
                 }
-              : action,
+              : Object.fromEntries(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))),
           );
           const id = key === undefined ? undefined : actionId(key);
+          type Result = {
+            content: { type: "text"; text: string }[];
+            structuredContent?: Fields;
+            isError?: boolean;
+          };
           // A repeat answers as the first call was answered; the world never acts on it again.
-          const repeated = async (id: string) => {
+          // With `kept`, an answer given before the game acted is stored under the key first.
+          const repeated = async (id: string, kept?: Result) => {
             let taken: Fields;
             try {
               taken = await shared.required(
                 "games",
                 `/internal/private-game-actions/${gameId}/${id}`,
                 token,
-                body,
+                { request: body, ...(kept && { answer: JSON.stringify(kept) }) },
               );
             } catch (error) {
               if (!(error instanceof SharedRefusal)) throw error;
               const status = Number(error.body.status);
               return answer(new Response(JSON.stringify(error.body), { status }), (body) => body);
             }
-            if (taken.taken !== true) return undefined;
+            if (taken.taken !== true) {
+              if (kept?.isError) fail(kept.content[0]?.text ?? "");
+              return kept;
+            }
             if (taken.same !== true) {
               const text = JSON.stringify(KEY_REUSED);
               fail(text);
               return { content: [{ type: "text" as const, text }], isError: true };
+            }
+            if (Number(taken.status) === 0) {
+              const first = taken.body as Result;
+              if (first.isError) fail(first.content[0]?.text ?? "");
+              return first;
             }
             const first = new Response(JSON.stringify(taken.body), {
               status: Number(taken.status),
             });
             return answer(first, (body) => body);
           };
+          const kept = async (result: Result) =>
+            id === undefined ? result : ((await repeated(id, result)) ?? result);
           if (id !== undefined) {
             const first = await repeated(id);
             if (first !== undefined) return first;
@@ -177,7 +194,7 @@ defineGuestTool({
           if (read) {
             const view = look.answer as Parameters<typeof observation>[0];
             const detail = observation(view, action, lookThings(look));
-            if (detail !== undefined) return success(look, { ...view, observation: detail });
+            if (detail !== undefined) return kept(success(look, { ...view, observation: detail }));
           }
           const unknown = read
             ? String(action.characterId ?? action.objectId)
@@ -189,8 +206,8 @@ defineGuestTool({
               error: "unknown-id",
               reason: `${unknown} is not an id the current look lists.`,
             });
-            fail(text);
-            return { content: [{ type: "text" as const, text }], isError: true };
+            if (id === undefined) fail(text);
+            return kept({ content: [{ type: "text" as const, text }], isError: true });
           }
           const response = await call(
             id === undefined ? `/${gameId}/act` : `/${gameId}/act?actionId=${id}`,

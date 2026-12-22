@@ -320,16 +320,6 @@ export type HintPort = (screen: HintScreen) => Promise<boolean | undefined>;
 
 const json = jsonAnswer;
 
-/** The act body as a keyed act stores it, or undefined when it names no action. */
-function actRequest(text: string) {
-  try {
-    const input = action(JSON.parse(text));
-    return input && JSON.stringify(input);
-  } catch {
-    return undefined;
-  }
-}
-
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
@@ -575,12 +565,19 @@ export function openPrivateGames(options: {
       const actionId = keyed[2]!;
       if (!ACTION_ID.test(actionId)) return json({ error: "invalid-action-id" }, 400);
       if (!store.peek(gameId, owner)) return denied();
-      const text = await body(request).catch(() => undefined);
+      let value: unknown;
+      try {
+        value = JSON.parse((await body(request)) ?? "");
+      } catch {}
+      const { request: asked, answer } = (value ?? {}) as Record<string, unknown>;
+      if (typeof asked !== "string" || (answer !== undefined && typeof answer !== "string"))
+        return json({ error: "invalid-body" }, 400);
       const key = `${gameId}/${actionId}`;
       for (let turn = acting.get(key); turn; turn = acting.get(key)) await turn;
-      const stored = store.actionAnswer(gameId, owner, actionId);
+      // No await from here to the store, so no act under the key starts between them.
+      const stored = store.actionAnswer(gameId, owner, actionId, asked, answer);
       if (!stored) return json({ taken: false });
-      if (!text || stored.request !== actRequest(text)) return json({ taken: true, same: false });
+      if (stored.request !== asked) return json({ taken: true, same: false });
       return json({
         taken: true,
         same: true,
@@ -604,24 +601,27 @@ export function openPrivateGames(options: {
         value && typeof value === "object" && name in value
           ? (value as Record<string, unknown>)[name]
           : undefined;
-      const [key, asked, bytes, listener] = ["key", "request", "bytes", "listener"].map(field);
+      const [key, asked, bytes, listener, answer] = [
+        "key",
+        "request",
+        "bytes",
+        "listener",
+        "answer",
+      ].map(field);
       if (
         typeof key !== "string" ||
         key.length < 1 ||
         key.length > 64 ||
         typeof asked !== "string" ||
-        (bytes !== undefined && typeof bytes !== "string") ||
-        (listener !== undefined && typeof listener !== "string")
+        [bytes, listener, answer].some((kept) => kept !== undefined && typeof kept !== "string")
       )
         return json({ error: "invalid-body" }, 400);
       return json(
-        store.guestAction(
-          owner,
-          key,
-          asked,
-          bytes as string | undefined,
-          listener as string | undefined,
-        ) ?? {},
+        store.guestAction(owner, key, asked, {
+          ...(bytes !== undefined && { bytes: bytes as string }),
+          ...(listener !== undefined && { listener: listener as string }),
+          ...(answer !== undefined && { answer: answer as string }),
+        }) ?? {},
       );
     }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
@@ -872,7 +872,8 @@ export function openPrivateGames(options: {
       return undefined;
     }
     const error = validate();
-    const asked = operation === "act" && input ? JSON.stringify(input) : null;
+    // A keyed act's request is its body as sent, so an identical repeat matches even when refused.
+    const asked = operation === "act" && typeof text === "string" ? text : null;
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     // Ask the referee before the store's transaction, then refuse to apply its ruling to a game
@@ -895,6 +896,9 @@ export function openPrivateGames(options: {
     // A malformed action ID is refused before any referee or character choice is paid for.
     if (id && !copy && actionId !== null && !ACTION_ID.test(actionId))
       return json({ error: "invalid-action-id" }, 400);
+    // Any act under an ID still in flight is refused before dispatch, whatever action it is.
+    if (id && !copy && actionId !== null && acting.has(`${id}/${actionId}`))
+      return json({ error: "duplicate-action" }, 409);
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);

@@ -122,8 +122,8 @@ export function openGameStore(db: GameSql, now: () => number) {
       PRIMARY KEY (game_id, action_id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS guest_actions (
-      owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT NOT NULL,
-      listener TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (owner, key)
+      owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
+      listener TEXT, answer TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (owner, key)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
@@ -223,6 +223,16 @@ export function openGameStore(db: GameSql, now: () => number) {
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
   );
   const keepAnswer = statement("INSERT INTO game_action_answers VALUES (?, ?, ?, ?, ?)");
+  // Status 0 marks an answer the MCP gave before the game acted: a read or a refused id.
+  const keepToolAnswer = statement(`
+    INSERT OR IGNORE INTO game_action_answers
+    SELECT id, ?, ?, 0, ? FROM games WHERE id = ? AND owner = ?
+  `);
+  const answered = first(
+    "SELECT 1 AS hit FROM game_action_answers WHERE game_id = ? AND action_id = ?",
+  );
+  const taken = (id: string, actionId: string) =>
+    !!actionSequence(id, actionId) || !!answered(id, actionId);
   const storedAnswer = first(`
     SELECT request, game_action_answers.status, body FROM game_action_answers
     JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND owner = ?
@@ -241,17 +251,22 @@ export function openGameStore(db: GameSql, now: () => number) {
     if (actionId) {
       const body = bodies.get(response);
       if (body === undefined) throw new Error("Unrecorded act answer");
-      // An act whose body was no action keeps an empty request, which no repeat matches.
+      // An act with no readable body keeps an empty request, which no repeat matches.
       keepAnswer(id, actionId, request ?? "", response.status, body);
     }
     return response;
   }
   const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
   const keepGuestAction = statement(
-    "INSERT OR IGNORE INTO guest_actions VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO guest_actions VALUES (?, ?, ?, ?, ?, NULL, ?)",
   );
+  const answerGuestAction = statement(`
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, ?)
+    ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer
+    WHERE answer IS NULL AND request = excluded.request
+  `);
   const guestAction = first(
-    "SELECT request, bytes, listener FROM guest_actions WHERE owner = ? AND key = ?",
+    "SELECT request, bytes, listener, answer FROM guest_actions WHERE owner = ? AND key = ?",
   );
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
@@ -356,7 +371,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** Whether the game already stored a call under the action ID `actionId`. */
     actionTaken(id: string, actionId: string): boolean {
-      return access(() => !!actionSequence(id, actionId));
+      return access(() => taken(id, actionId));
     },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
@@ -364,42 +379,52 @@ export function openGameStore(db: GameSql, now: () => number) {
       const state: RecordState = JSON.parse(prior);
       return state.journal;
     },
-    /** The first answer the owner's game stored under `actionId`, read without touching anything. */
-    actionAnswer(id: string, owner: string, actionId: string) {
-      const row = storedAnswer(id, actionId, owner);
-      return (
-        row && { request: String(row.request), status: Number(row.status), body: String(row.body) }
-      );
+    /**
+     * The first answer the owner's game stored under `actionId`, keeping `answer` (status 0) for
+     * `request` when none is stored yet. A stored answer restarts the owner's inactivity interval,
+     * as reading it is the player's request.
+     */
+    actionAnswer(id: string, owner: string, actionId: string, request?: string, answer?: string) {
+      return access((time) => {
+        if (answer !== undefined && request !== undefined)
+          keepToolAnswer(actionId, request, answer, id, owner);
+        const row = storedAnswer(id, actionId, owner);
+        if (!row) return undefined;
+        const player = load(time, id, owner);
+        if (player) recordActivity(id, player.status);
+        return { request: String(row.request), status: Number(row.status), body: String(row.body) };
+      });
     },
     /**
      * The shared-play action the owner first kept under `key`, keeping `bytes` (and `listener`)
-     * when none is kept yet.
+     * when none is kept yet, and its first `answer` when it has none yet.
      */
     guestAction(
       owner: string,
       key: string,
       request: string,
-      bytes?: string,
-      listener?: string,
-    ): { request: string; bytes: string; listener?: string } | undefined {
+      kept: { bytes?: string; listener?: string; answer?: string } = {},
+    ): { request: string; bytes?: string; listener?: string; answer?: string } | undefined {
       return db.transaction(() => {
         const time = now();
-        // Decision: a day is long enough for a guest to reconnect after its host crashes.
-        forgetGuestActions(time - DAY_MS);
-        if (bytes !== undefined)
-          keepGuestAction(owner, key, request, bytes, listener ?? null, time);
+        // A key binds for the guest token's whole 365-day lifetime, so it never acts twice.
+        forgetGuestActions(time - 365 * DAY_MS);
+        if (kept.bytes !== undefined)
+          keepGuestAction(owner, key, request, kept.bytes, kept.listener ?? null, time);
+        if (kept.answer !== undefined) answerGuestAction(owner, key, request, kept.answer, time);
         const row = guestAction(owner, key);
         if (!row) return undefined;
         return {
           request: String(row.request),
-          bytes: String(row.bytes),
+          ...(row.bytes !== null && { bytes: String(row.bytes) }),
           ...(row.listener !== null && { listener: String(row.listener) }),
+          ...(row.answer !== null && { answer: String(row.answer) }),
         };
       });
     },
     /** Whether the game already committed an action under this ID. */
     acted(id: string, actionId: string) {
-      return actionSequence(id, actionId) !== undefined;
+      return taken(id, actionId);
     },
     /** The owner's saved journal, read without extending, recording or auditing anything. */
     peek(id: string, owner: string) {
@@ -435,7 +460,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         const player = load(time, id, owner);
         const prior = (player ?? (inspector ? inspectGame(id) : undefined))?.state;
         if (typeof prior !== "string") return;
-        if (actionId && actionSequence(id, actionId)) {
+        if (actionId && taken(id, actionId)) {
           if (player) recordActivity(id, player.status);
           return Response.json(
             { error: "duplicate-action" },
