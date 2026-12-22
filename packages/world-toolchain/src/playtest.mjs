@@ -7,27 +7,92 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { playClaude } from "./claude.mjs";
 
+/** @param {string} value */
+function positive(value) {
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 /** @param {string[]} args */
 function options(args) {
   try {
     const {
-      values: { app, pack, runs = "1" },
+      values: { app, pack, runs = "1", "time-limit": timeLimit = "600" },
     } = parseArgs({
       args,
-      options: { app: { type: "string" }, pack: { type: "string" }, runs: { type: "string" } },
+      options: {
+        app: { type: "string" },
+        pack: { type: "string" },
+        runs: { type: "string" },
+        "time-limit": { type: "string" },
+      },
     });
-    if (
-      app === "claude-code" &&
-      pack &&
-      /^[1-9]\d*$/.test(runs) &&
-      Number.isSafeInteger(Number(runs))
-    ) {
-      return { app, pack, runs: Number(runs) };
+    if (app === "claude-code" && pack && positive(runs) && positive(timeLimit)) {
+      return { app, pack, runs: Number(runs), limit: Number(timeLimit) * 1000 };
     }
     return undefined;
   } catch {
     return undefined;
   }
+}
+
+class WorldStartError extends Error {}
+
+/**
+ * @param {{won:boolean, exitCode:number|null, exitSignal:string|null, spawnError:string|null,
+ *   diagnostics:{reported:string, stderr:string}, detail:string}} agent
+ * @param {{interrupted:boolean, timedOut:boolean}} ending
+ */
+function classify(agent, { interrupted, timedOut }) {
+  if (agent.won) return { outcome: "won", failure: null };
+  const failed = (/** @type {string} */ reason) => ({
+    outcome: "failed",
+    failure: { reason, exitCode: agent.exitCode, detail: agent.detail },
+  });
+  if (interrupted) return failed("interrupted");
+  if (timedOut) return { outcome: "timed-out", failure: null };
+  const { reported, stderr } = agent.diagnostics;
+  const text = `${reported} ${stderr}`;
+  const abnormal = agent.exitCode !== 0 || agent.exitSignal !== null;
+  if (
+    agent.spawnError === "ENOENT" ||
+    agent.exitCode === 127 ||
+    (abnormal && /not installed|not found/i.test(text))
+  ) {
+    return failed("not-installed");
+  }
+  if (
+    (reported || abnormal) &&
+    /usage limit|rate limit|rate_limit|credit balance|log ?in|\/login|api key|oauth|authenticat|unauthori[sz]ed|forbidden/i.test(
+      text,
+    )
+  ) {
+    return failed("refused");
+  }
+  if (abnormal || agent.spawnError) return failed("exited");
+  return { outcome: "played", failure: null };
+}
+
+/** @param {{outcome:string, failure:{reason:string, exitCode:number|null, detail:string}|null}} result @param {string|null} [exitSignal] */
+function describe({ outcome, failure }, exitSignal) {
+  if (outcome === "won") return "won";
+  if (outcome === "played") return "played without winning";
+  if (outcome === "timed-out") return "ran out of time";
+  const reason = failure?.reason;
+  const words =
+    reason === "not-installed"
+      ? "not installed"
+      : reason === "refused"
+        ? "refused for login or usage"
+        : reason === "world-not-started"
+          ? "the world did not start"
+          : reason === "interrupted"
+            ? "interrupted"
+            : failure?.exitCode != null
+              ? `exited with code ${failure.exitCode}`
+              : exitSignal
+                ? `exited on ${exitSignal}`
+                : "exited";
+  return `agent failed (${words})${failure?.detail ? `: ${failure.detail}` : ""}`;
 }
 
 /**
@@ -49,8 +114,8 @@ async function gameTotal(ready, gameId, signal) {
   return costs && typeof costs === "object" && "total" in costs ? (costs.total ?? null) : null;
 }
 
-/** @param {string} pack @param {AbortSignal} signal */
-async function attempt(pack, signal) {
+/** @param {string} pack @param {AbortSignal} interrupt @param {number} limit */
+async function attempt(pack, interrupt, limit) {
   // world dev normally retains private games between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
@@ -69,39 +134,64 @@ async function attempt(pack, signal) {
     );
     const closed = new Promise((resolve) => world.once("close", resolve));
     const stop = () => !world.killed && world.kill("SIGTERM");
-    signal.addEventListener("abort", stop, { once: true });
+    const starting = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
+    starting.addEventListener("abort", stop, { once: true });
+    interrupt.addEventListener("abort", stop, { once: true });
     try {
-      signal.throwIfAborted();
-      const lines = createInterface({ input: world.stdout });
-      const line = await Promise.race([
-        lines[Symbol.asyncIterator]()
-          .next()
-          .then(({ value }) => value),
-        new Promise((_, reject) => world.once("error", reject)),
-      ]);
-      if (!line) throw new Error("World exited before ready");
-      const ready = JSON.parse(line);
-      const { agent, gameIds, ...result } = await playClaude({
-        url: ready.mcpUrl,
-        signal,
-        secrets: [ready.owner.credential, ready.player.credential, ready.author?.credential].filter(
-          Boolean,
-        ),
-      });
+      /** @type {any} */
+      let ready;
+      try {
+        starting.throwIfAborted();
+        const lines = createInterface({ input: world.stdout });
+        const line = await Promise.race([
+          lines[Symbol.asyncIterator]()
+            .next()
+            .then(({ value }) => value),
+          new Promise((_, reject) => world.once("error", reject)),
+        ]);
+        if (!line) throw new Error("World exited before ready");
+        ready = JSON.parse(line);
+        if (typeof ready?.mcpUrl !== "string") throw new Error("World ready line is incomplete");
+      } catch (error) {
+        throw new WorldStartError("World did not start", { cause: error });
+      } finally {
+        starting.removeEventListener("abort", stop);
+      }
+      const agentTimeout = AbortSignal.timeout(limit);
+      const { agent, gameIds, diagnostics, detail, exitSignal, spawnError, exitCode, ...result } =
+        await playClaude({
+          url: ready.mcpUrl,
+          signal: AbortSignal.any([interrupt, agentTimeout]),
+          secrets: [
+            ready.owner.credential,
+            ready.player.credential,
+            ready.author?.credential,
+          ].filter(Boolean),
+        });
+      const verdict = classify(
+        { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
+        { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
+      );
       const games = [];
       for (const gameId of gameIds) {
-        const total = await gameTotal(ready, gameId, signal).catch(() => null);
+        const costSignal = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
+        const total = await gameTotal(ready, gameId, costSignal).catch(() => null);
         games.push({ gameId, world: total });
       }
       return {
-        ...result,
-        gameId: games[0]?.gameId ?? null,
-        games,
-        costs: { agent, world: games[0]?.world ?? null, judges: [] },
-        pack: { id: ready.pack.id, version: ready.pack.version },
+        exitSignal,
+        result: {
+          ...result,
+          gameId: games[0]?.gameId ?? null,
+          games,
+          costs: { agent, world: games[0]?.world ?? null, judges: [] },
+          pack: { id: ready.pack.id, version: ready.pack.version },
+          ...verdict,
+        },
       };
     } finally {
-      signal.removeEventListener("abort", stop);
+      starting.removeEventListener("abort", stop);
+      interrupt.removeEventListener("abort", stop);
       stop();
       await closed;
     }
@@ -116,7 +206,7 @@ export async function playtest(args) {
   const config = options(args);
   if (!config) {
     console.error(
-      "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N]",
+      "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
     );
     return 2;
   }
@@ -133,22 +223,37 @@ export async function playtest(args) {
     const setId = randomUUID();
     let wins = 0;
     for (let run = 1; run <= config.runs && !interrupt.signal.aborted; run++) {
-      // Limit unattended model spend on a small adventure to ten minutes per attempt.
-      const signal = AbortSignal.any([interrupt.signal, AbortSignal.timeout(10 * 60_000)]);
-      const result = await attempt(config.pack, signal).catch(() => {
-        console.error("Could not complete playtest. Check world dev and Claude Code setup.");
+      const { result, exitSignal } = await attempt(
+        config.pack,
+        interrupt.signal,
+        config.limit,
+      ).catch((error) => {
+        const started = !(error instanceof WorldStartError);
+        if (started && !interrupt.signal.aborted) {
+          console.error("The playtest stopped unexpectedly after the world started.");
+        }
+        const reason = interrupt.signal.aborted
+          ? "interrupted"
+          : started
+            ? "exited"
+            : "world-not-started";
         return {
-          pack: { id, version },
-          model: null,
-          gameId: null,
-          games: [],
-          costs: { agent: null, world: null, judges: [] },
-          calls: [],
-          harnessCompleted: false,
-          won: false,
-          score: null,
-          maximumScore: null,
-          actions: 0,
+          exitSignal: null,
+          result: {
+            pack: { id, version },
+            model: null,
+            gameId: null,
+            games: [],
+            costs: { agent: null, world: null, judges: [] },
+            calls: [],
+            harnessCompleted: false,
+            won: false,
+            score: null,
+            maximumScore: null,
+            actions: 0,
+            outcome: "failed",
+            failure: { reason, exitCode: null, detail: "" },
+          },
         };
       });
       const runId = randomUUID();
@@ -159,7 +264,7 @@ export async function playtest(args) {
       });
       if (result.won) wins++;
       process.stdout.write(
-        `Run ${run}: ${result.won ? "won" : "not won"}, score ${result.score ?? "?"}/${result.maximumScore ?? "?"}, ${result.actions} action calls\n`,
+        `Run ${run}: ${describe(result, exitSignal)}, score ${result.score ?? "?"}/${result.maximumScore ?? "?"}, ${result.actions} action calls\n`,
       );
     }
     return wins && !interrupt.signal.aborted ? 0 : 1;
