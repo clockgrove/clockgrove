@@ -3200,19 +3200,20 @@ function runWorld(
           fits = false;
           break;
         }
-        if (lifecycleChanged || shelterChanged) {
-          rebuildAt = group.time;
-          break;
-        }
         // Food that an arrival ate, spoiled (held or on the plant) or evaporated leaves other actors'
-        // selections impossible.
-        if (
+        // selections impossible. This runs before a lifecycle rebuild, which would otherwise skip it
+        // when a death or birth falls in the same group.
+        const redecided =
           (arrivedActors.length > 0 ||
             group.spoiled.length > 0 ||
             cropSpoiled ||
             group.water.length > 0) &&
-          redecideImpossible(group.time)
-        ) {
+          redecideImpossible(group.time);
+        if (lifecycleChanged || shelterChanged) {
+          rebuildAt = group.time;
+          break;
+        }
+        if (redecided) {
           restartAt = group.time;
           break;
         }

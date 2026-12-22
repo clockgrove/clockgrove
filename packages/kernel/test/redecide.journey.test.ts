@@ -28,6 +28,7 @@ import {
   runChain,
   runLive,
 } from "./environment.scenario.js";
+import { applyLifecycle, BASE_LIFECYCLE, lifecycleRandom } from "./lifecycle.scenario.js";
 import { scenarioInput } from "./weather-needs.scenario.js";
 
 it("re-decides at the instant the food its actor walks toward is eaten, not a decision interval later", async () => {
@@ -126,6 +127,99 @@ it("re-decides at the instant a crop its actor walks toward spoils, not at arriv
   expect(journal).toEqual([
     [0n, "routine.selected", "a-weather", "seek-food"],
     [1000n, "growth.stage-changed", "bin", undefined],
+    [1000n, "routine.selected", "a-weather", "stay"],
+    [1000n, "movement.interrupted", "a-weather", undefined],
+  ]);
+});
+
+it("re-decides at the instant a crop spoils even when another actor dies at that instant", async () => {
+  // b-weather reaches its 100000 ms lifespan at 1000 ms, the instant the bin spoils.
+  const spec = WITH({
+    intervalMs: 10000,
+    actors: [
+      ["a-weather", null],
+      ["b-weather", null],
+    ],
+    starts: [
+      [0, 0],
+      [0, 9000],
+    ],
+    items: [food("bin", [2900, 0], 3)],
+  });
+  const base = await utilityWorld(spec);
+  const sample = applyLifecycle(
+    utilitySample(spec),
+    {
+      lifecycle: {
+        ...BASE_LIFECYCLE,
+        stages: [
+          ["adult", 0],
+          ["elder", 50000],
+        ],
+        lifespanMs: 100000,
+        deathHealth: 0,
+        conceptionChance: 0,
+        successorRule: null,
+      },
+      founderBornAt: { "b-weather": -99000 },
+    },
+    ["a-weather", "b-weather"],
+  );
+  const plant = ecologySample(
+    baseSpec({
+      plants: [
+        {
+          objectId: "bin",
+          bands: ["all"],
+          stages: [
+            ["ripe", 0],
+            ["spoiled", 1000],
+          ],
+          protection: null,
+          initialWetness: 10000,
+        },
+      ],
+    }),
+  );
+  const ecology = plant.pack.policy.ecology as { plants: { stages: Record<string, unknown>[] }[] };
+  ecology.plants[0]!.stages[1]!.spoils = true;
+  sample.pack.policy.ecology = ecology as never;
+  sample.initialState.ecology = plant.initialState.ecology;
+  const decoded = decodeWorldScenario(sample, base.template.pack.pack.contentHash);
+  const state = {
+    ...base.state,
+    ecology: decoded.initialState.ecology!,
+    lifecycle: decoded.initialState.lifecycle!,
+    entities: base.state.entities.map((entity) =>
+      entity.needs === undefined ? entity : { ...entity, lifecycle: { status: "active" as const } },
+    ),
+  };
+  const template = await scenarioInput(undefined, 0, 32, lifecycleRandom(), 32, {
+    pack: decoded.pack,
+    initialState: state,
+  });
+  const run = runChain({ ...base, state, template }, "spoiling-crop-death", 3000n);
+  const journal = run.events
+    .filter((event) =>
+      [
+        "routine.selected",
+        "growth.stage-changed",
+        "lifecycle.died",
+        "movement.completed",
+        "movement.interrupted",
+      ].includes(event.type),
+    )
+    .map((event) => [
+      event.simulationTime,
+      event.type,
+      (event.payload as { objectId: string }).objectId,
+      (event.payload as { action?: { kind: string } }).action?.kind,
+    ]);
+  expect(journal).toEqual([
+    [0n, "routine.selected", "a-weather", "seek-food"],
+    [0n, "routine.selected", "b-weather", "stay"],
+    [1000n, "growth.stage-changed", "bin", undefined],
+    [1000n, "lifecycle.died", "b-weather", undefined],
     [1000n, "routine.selected", "a-weather", "stay"],
     [1000n, "movement.interrupted", "a-weather", undefined],
   ]);
