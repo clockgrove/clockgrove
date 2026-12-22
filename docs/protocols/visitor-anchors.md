@@ -42,6 +42,33 @@ The feed checks all three on live delivery and replay. The command response and 
 inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
+## Found media
+
+After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
+play a recording, view a photograph or watch a film the pack declares
+([`media`](../../packages/world-pack-sdk/docs/visitors.md#found-media)). The target
+follows the speech text rules and names an object within reach, like `light`.
+Each refusal is a visitor denial with no event and no state change: `not-joined`,
+`unknown-target` (out of reach or unknown), `not-media`, `unplayable` (broken or
+consumed), `no-player` (no working declared player within reach) and `too-dark`
+(the medium needs light and the room is dark for this visitor).
+
+An accepted command records one public `visitor.media` event at the locked anchor
+without changing the physical revision. Its payload holds `objectId`, `spaceId`,
+`kind` (`recording`, `photograph` or `film`), `text` (the transcript or description,
+nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. The engine
+never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
+missing or unplayable asset changes nothing in the world. The command receipt exposes
+only `kind`. The text reaches visitors through the
+[perception feed](perception-feed.md#found-media).
+
+Declared characters perceive the event like a visitor object use: a recording by
+sound, a photograph or film by sight, from the object's position. Each perceiving
+actor gets a `PerceptionRecorded` citing the event, and at full detail an
+`EpisodeRecorded` under `clockgrove-visitor-media-salience@1`. The drafts are
+computed live with the command and rebuilt from the journal identically, with no
+model call; what a character knows of the medium follows only from that perception.
+
 ## Shared visitor moderation
 
 Moderation starts off. A human world owner can call
