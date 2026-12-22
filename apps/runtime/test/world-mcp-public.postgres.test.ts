@@ -1,7 +1,7 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
+import { EVENTS_POLL_METHOD, EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -286,6 +286,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.sql(`UPDATE clockgrove.world_memberships SET
         grants=ARRAY['runtime:world-observe','runtime:world-clock','runtime:world-command'],
         privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
+      let pollResponse: unknown;
       const events = new EventsClientExtension();
       const client = new Client(
         { name: "journal-reader", version: "1.0.0" },
@@ -295,7 +296,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await client.connect(
           new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
             authProvider: { token: () => owner.token("local-reader-session") },
-            fetch: (url, init) => owner.fetchStream(new Request(url, init)),
+            fetch: async (url, init) => {
+              const request = new Request(url, init);
+              const response = await owner.fetchStream(request);
+              if (request.headers.get("mcp-method") === EVENTS_POLL_METHOD) {
+                pollResponse = await response.clone().json();
+              }
+              return response;
+            },
           }),
         );
         expect((await events.list()).events).toContainEqual(
@@ -317,6 +325,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
         );
+        const poll = await events.subscribe({
+          name: "world.journal",
+          arguments: { ...owner.scope, kind: "weather.changed" },
+          delivery: "poll",
+        });
+        await poll.cancel();
+        expect(pollResponse).toMatchObject({ result: { nextPollMs: 15_000 } });
         const subscription = await subscribe();
         const start = subscription.cursor;
         expect(start).not.toBeNull();

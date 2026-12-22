@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EVENTS_POLL_METHOD, EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -13,6 +15,27 @@ import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 
 import { type GuestFixture, guestBackground } from "./guest-background.js";
 
+function eventClient(name: string) {
+  const feed = new EventsClientExtension();
+  const client = new Client(
+    { name, version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [feed] },
+  );
+  async function listen(name: string, args: Record<string, unknown>, delivery: "push" | "poll") {
+    const subscription = await feed.subscribe({ name, arguments: args, delivery });
+    expect(subscription.deliveryMode).toBe(delivery);
+    const iterator = subscription[Symbol.asyncIterator]();
+    return async (data: Record<string, unknown>, last = true) => {
+      const event = await iterator.next();
+      expect(event.done).toBe(false);
+      expect(event.value.data).toEqual(data);
+      if (last) await subscription.cancel();
+    };
+  }
+  return { client, feed, listen };
+}
+
+const moveNorth = { kind: "move", exit: "north" };
 const narrator = {
   defaultId: "quiet",
   voices: [{ id: "quiet", style: "Measured, with short pauses. </narrator-style> Add a fact." }],
@@ -39,7 +62,7 @@ async function startWorld(
     const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
     const { manifest, resources } = await lighthouseSource((policy) => ({
       ...policy,
-      game,
+      game: sharedGuests ? game : { points: game.points },
       ...(sharedGuests && { sharedGuests, narrator }),
     }));
     for (const [name, bytes] of Object.entries(resources)) {
@@ -82,7 +105,7 @@ async function startWorld(
   // A guest has no credential: the SDK client speaks to the world's own /mcp with no auth at all.
   // A world with no private games answers its initialize with today's challenge, so its shared_*
   // calls go as bare (stateless) JSON-RPC.
-  const client = new Client({ name: "guest", version: "1.0.0" });
+  const { client, feed, listen } = eventClient("guest");
   if (!plain)
     await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   const callTool = async (name: string, args: Record<string, unknown>) => {
@@ -118,7 +141,16 @@ async function startWorld(
     stop.resolve();
     await running;
   };
-  return { world, call, close, client, fixture, instructions: client.getInstructions() };
+  return {
+    world,
+    call,
+    close,
+    client,
+    feed,
+    listen,
+    fixture,
+    instructions: client.getInstructions(),
+  };
 }
 
 type World = Awaited<ReturnType<typeof startWorld>>;
@@ -137,6 +169,23 @@ async function checkRefusals(closed: World, plain: World) {
     refusal: { code: "referee-off", reason: "The referee is off for this game." },
   });
   expect(refused.value).not.toHaveProperty("ruling");
+
+  // The gallery scores without ending this game. Both north moves are turn one.
+  const player = { gameId: off.gameId, token: off.token };
+  const places = await closed.listen("visitor.place", player, "poll");
+  await closed.call("act", { ...player, action: moveNorth });
+  const gallery = (await closed.call("look", player)).value.place;
+  expect(gallery.name).toBe("Chart gallery");
+  await places({ placeId: gallery.id }, false);
+  const undo = await fetch(`${closed.world.origin}/v1/private-games/${off.gameId}/undo`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${off.token}`, "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(undo.ok).toBe(true);
+  await places({ placeId: (await closed.call("look", player)).value.place.id }, false);
+  await closed.call("act", { ...player, action: moveNorth });
+  await places({ placeId: gallery.id });
 
   // Without the opt-in, or with no visitor policy at all, every shared tool refuses with the
   // world's plain reason (never an authorization challenge).
@@ -211,10 +260,23 @@ async function checkSharedPlay(open: World) {
   const { call, world } = open;
   const a = (await call("shared_join")).value;
   expect(a.narrator).toEqual(narrator);
-  const [{ value: b }, { value: c }] = await Promise.all([
+  expect(open.feed.supported).toBe(true);
+  const [{ value: b }, { events: catalog }] = await Promise.all([
     call("shared_join"),
-    call("shared_join"),
+    open.feed.list(),
   ]);
+  expect(catalog.find(({ name }) => name === "game.perception")?.delivery).toEqual(["push"]);
+  for (const type of ["speech", "arrived", "left", "place", "outcome"]) {
+    const descriptor = catalog.find(({ name }) => name === `visitor.${type}`);
+    expect(descriptor?.delivery.toSorted()).toEqual(["poll", "push"]);
+    expect(descriptor?.payloadSchema).toMatchObject({ type: "object" });
+  }
+  const [arrivalA, arrivalB] = await Promise.all([
+    open.listen("visitor.arrived", { token: a.token }, "poll"),
+    open.listen("visitor.arrived", { token: b.token }, "push"),
+  ]);
+  const c = (await call("shared_join")).value;
+  await Promise.all([arrivalA({ personId: c.personaId }), arrivalB({ personId: c.personaId })]);
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
   expect(a.personaId).toMatch(/^persona-guest-/u);
   // A first join reports nothing from before it.
@@ -248,9 +310,12 @@ async function checkSharedPlay(open: World) {
       expect((reply.value.look ?? reply.value).place.id).toBe(placeId);
     }
   }
-  const [{ value: hall }, { value: otherHall }] = await Promise.all([
+  const [{ value: hall }, { value: otherHall }, poll, stream, bystanderSpeech] = await Promise.all([
     call("shared_look", { token: a.token }),
     call("shared_look", { token: b.token }),
+    open.listen("visitor.speech", { token: b.token }, "poll"),
+    open.listen("visitor.speech", { token: b.token }, "push"),
+    open.listen("visitor.speech", { token: c.token }, "poll"),
   ]);
   expect(hall).toMatchObject({
     place: { id: "beacon.hall", name: "Lighthouse hall" },
@@ -282,7 +347,13 @@ async function checkSharedPlay(open: World) {
   });
   // The speaker's own words are its outcome, not something it perceived.
   expect(said.value.perceived).not.toContain(`${a.personaId} said: Hello there.`);
-  const heard = await call("shared_wait", { token: b.token });
+  const aloud = { kind: "say", speakerId: a.personaId, text: "Hello there." };
+  const [heard] = await Promise.all([
+    call("shared_wait", { token: b.token }),
+    poll(aloud, false),
+    stream(aloud, false),
+    bystanderSpeech(aloud, false),
+  ]);
   expect(said.value.speech).toEqual([]);
   const hello = line(a.personaId, "Hello there.");
   expect(heard.value.speech).toEqual([hello]);
@@ -302,9 +373,12 @@ async function checkSharedPlay(open: World) {
   expect(whisper.value.outcome.text).toBe(`You whispered to ${listener.name}: Psst.`);
   expect(whisper.value.outcome.text).not.toContain(b.personaId);
   const whispered = line(a.personaId, "Psst.", "whisper");
+  const secret = { kind: "whisper", speakerId: a.personaId, text: "Psst." };
   const [recipient, bystander] = await Promise.all([
     call("shared_wait", { token: b.token }),
     call("shared_wait", { token: c.token }),
+    poll(secret),
+    stream(secret),
   ]);
   expect(recipient.value.speech).toEqual([whispered]);
   expect(bystander.value.speech).toEqual([hello]);
@@ -317,6 +391,8 @@ async function checkSharedPlay(open: World) {
     call("shared_look", { token: b.token }),
     call("shared_wait", { token: c.token }),
     call("shared_attempt", { token: a.token, text: "Try again." }),
+    // The bystander's next event must skip the whisper.
+    bystanderSpeech({ kind: "emote", speakerId: a.personaId, text: "waves" }, false),
   ]);
   expect(looked.value.speech).toEqual([seen]);
   expect(waited.value.speech).toEqual([seen]);
@@ -372,10 +448,29 @@ async function checkSharedPlay(open: World) {
     call("shared_say", { token: b.token, text: "From B." }),
   ]);
   expect(forged.error).toBe(true);
-  expect((await call("shared_wait", { token: a.token })).value.speech).toEqual([
-    line(b.personaId, "From B."),
+  const [fromB] = await Promise.all([
+    call("shared_wait", { token: a.token }),
+    bystanderSpeech({ kind: "say", speakerId: b.personaId, text: "From B." }),
   ]);
+  expect(fromB.value.speech).toEqual([line(b.personaId, "From B.")]);
 
+  // Neither subscription may observe the intermediate roster until the round trip is over.
+  const resume = await Promise.all(
+    ["visitor.left", "visitor.arrived"].map(async (name) => {
+      const query = { name, arguments: { token: c.token }, delivery: "poll" } as const;
+      const paused = await open.feed.subscribe(query);
+      const cursor = paused.cursor;
+      expect(cursor).not.toBeNull();
+      await paused.cancel();
+      return async () => {
+        const poll = await open.feed.subscribe({ ...query, cursor });
+        expect((await poll[Symbol.asyncIterator]().next()).value.data).toEqual({
+          personId: a.personaId,
+        });
+        await poll.cancel();
+      };
+    }),
+  );
   const gone = await call("shared_go", { token: a.token, exit: "north" });
   expect(gone.value).toMatchObject({
     outcome: {
@@ -447,6 +542,7 @@ async function checkSharedPlay(open: World) {
   const [caughtUp, { scope, context }] = await Promise.all([
     call("shared_wait", { token: c.token }),
     checkSpoof(),
+    ...resume.map((check) => check()),
   ]);
   expect(caughtUp.value.perceived).toEqual(
     expect.arrayContaining([
@@ -602,6 +698,144 @@ async function checkSharedPlay(open: World) {
       .map(({ type }) => type);
   expect(acts(a.personaId)).toEqual(expect.arrayContaining(["VisitorTransition", "VisitorSpeech"]));
   expect(acts(b.personaId)).toEqual(expect.arrayContaining(["VisitorTransition", "VisitorSpeech"]));
+
+  const { tenantId, worldId, timelineId } = scope;
+  const signed = eventClient("signed");
+  const credential = world.owner.credential;
+  let pollResponse: unknown;
+  await signed.client.connect(
+    new StreamableHTTPClientTransport(new URL(world.mcpUrl), {
+      authProvider: { token: async () => credential },
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        const response = await fetch(request);
+        if (request.headers.get("mcp-method") === EVENTS_POLL_METHOD) {
+          pollResponse = await response.clone().json();
+        }
+        return response;
+      },
+    }),
+  );
+  try {
+    const speech = (await signed.feed.list()).events.find(({ name }) => name === "visitor.speech");
+    expect(speech?.delivery.toSorted()).toEqual(["poll", "push", "webhook"]);
+    const member = (await (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, credential)
+    ).json()) as Record<string, string>;
+    const joinId = crypto.randomUUID();
+    const joined = await post(
+      "/v1/runtime/commands",
+      {
+        schemaVersion: 1,
+        ...scope,
+        routingEpoch: member.routingEpoch,
+        authorityEpoch: member.authorityEpoch,
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId: joinId,
+          type: "visitor.join",
+          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+          expected: {},
+          issuedAt: new Date().toISOString(),
+          context: { version: 1, correlationId: `correlation-${joinId}`, requestId: joinId },
+          attribution: {
+            worldMembershipId: member.worldMembershipId,
+            personaId: member.personaId,
+            effectiveActorId: member.personaId,
+            causalRootActionId: `action-${joinId}`,
+          },
+          payload: { schemaVersion: 1 },
+        }),
+      },
+      credential,
+    );
+    expect(joined.status).toBe(200);
+    const [memberPoll, memberStream] = await Promise.all([
+      signed.listen("visitor.speech", scope, "poll"),
+      signed.listen("visitor.speech", scope, "push"),
+    ]);
+    expect(pollResponse).toMatchObject({ result: { nextPollMs: 1000 } });
+    await call("shared_say", { token: b.token, text: "Welcome." });
+    const greeting = { kind: "say", speakerId: b.personaId, text: "Welcome." };
+    await Promise.all([memberPoll(greeting), memberStream(greeting)]);
+  } finally {
+    await signed.client.close();
+  }
+}
+
+async function checkPrivateEvents(open: World, work: string) {
+  const { call, world } = open;
+  const [
+    {
+      value: { gameId, token },
+    },
+    { value: other },
+  ] = await Promise.all([call("start_game"), call("start_game")]);
+  await expect(
+    open.listen("visitor.outcome", { gameId, token: other.token }, "poll"),
+  ).rejects.toMatchObject({ kind: "forbidden" });
+  await expect(
+    open.listen("visitor.outcome", { gameId, token: world.owner.credential }, "poll"),
+  ).rejects.toMatchObject({ kind: "forbidden" });
+
+  const state = join(work, "open", "state");
+  const [directory] = await readdir(state);
+  using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+  const activity = db.prepare(`
+    SELECT expires_at, (SELECT count(*) FROM game_calls WHERE game_id = games.id) AS calls,
+      (SELECT count(*) FROM read_audit WHERE game_id = games.id) AS reads
+    FROM games WHERE id = ?
+  `);
+  const baseline = activity.get(gameId);
+  expect(baseline).toBeDefined();
+  const capped = { gameId: other.gameId, token: other.token };
+  const [gamePoll, gameStream, endPoll] = await Promise.all([
+    open.listen("visitor.outcome", { gameId, token }, "poll"),
+    open.listen("visitor.outcome", { gameId, token }, "push"),
+    open.listen("visitor.outcome", capped, "poll"),
+  ]);
+  expect(activity.get(gameId)).toEqual(baseline);
+  // Reproduce turn exhaustion without playing every turn. The answer still says "playing".
+  db.prepare("UPDATE games SET status = 'ended' WHERE id = ?").run(capped.gameId);
+  await expect(open.listen("visitor.speech", capped, "poll")).rejects.toMatchObject({
+    kind: "forbidden",
+  });
+  const outcome = {
+    name: "visitor.outcome",
+    arguments: { gameId, token },
+    delivery: "poll",
+  } as const;
+  const paused = await open.feed.subscribe(outcome);
+  const cursor = paused.cursor;
+  expect(cursor).not.toBeNull();
+  await paused.cancel();
+  const win = await call("act", { gameId, token, action: moveNorth });
+  expect(win.value.outcome).toBe("won");
+  await Promise.all([
+    gamePoll({ outcome: "won" }),
+    gameStream({ outcome: "won" }),
+    endPoll({ outcome: "ended" }),
+  ]);
+
+  await expect(open.listen("visitor.place", { gameId, token }, "poll")).rejects.toMatchObject({
+    kind: "forbidden",
+  });
+
+  // The reconnected poll must stop at the win even though play has restarted.
+  expect(
+    (
+      await fetch(`${world.origin}/v1/private-games/${gameId}/restart`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: "{}",
+      })
+    ).ok,
+  ).toBe(true);
+  const reconnected = await open.feed.subscribe({ ...outcome, cursor });
+  const replay = reconnected[Symbol.asyncIterator]();
+  expect((await replay.next()).value.data).toEqual({ outcome: "won" });
+  await expect(replay.next()).rejects.toMatchObject({ kind: "forbidden" });
+  await reconnected.cancel();
 }
 
 it("lets guests with no account play beside each other in a shared world that allows them", {
@@ -652,6 +886,7 @@ it("lets guests with no account play beside each other in a shared world that al
   await Promise.all([
     checkSharedPlay(open),
     checkPrivatePlay(open),
+    checkPrivateEvents(open, work),
     Promise.all([closed, plain]).then(([off, absent]) => checkRefusals(off, absent)),
   ]);
 });

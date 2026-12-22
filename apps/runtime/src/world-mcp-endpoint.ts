@@ -106,6 +106,7 @@ export async function handleWorldMcpEndpoint(
     endpoint.application(clientId),
     endpoint.admission(authentication),
     request,
+    endpoint.clientOrigins,
   );
   if (response.status === 401) return challenge();
   const headers = new Headers(response.headers);

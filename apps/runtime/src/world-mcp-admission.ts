@@ -3,6 +3,7 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
+import { isGuestPrincipal } from "./guest-shared.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import {
   boundedWorldMcpBody,
@@ -26,6 +27,7 @@ export async function handleAdmittedWorldMcpRequest(
   application: WorldMcpApplication,
   admission: WorldMcpAdmission,
   request: Request,
+  clientOrigins?: ReadonlySet<string>,
 ): Promise<Response> {
   try {
     const credential =
@@ -79,6 +81,7 @@ export async function handleAdmittedWorldMcpRequest(
         body: body.text,
         signal: request.signal,
       }),
+      isGuestPrincipal(principalId) ? undefined : { principalId, clientOrigins },
     );
   } catch (error) {
     return admissionFailure(error);
