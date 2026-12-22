@@ -123,6 +123,12 @@ it("tells a guest how much light is left, warns low and out, and offers the refi
   await walk("mouth", "seep");
   const low = await act({ kind: "wait" }, 2);
   expect(low.sounds).toContain("The lantern is burning low: 2 of 6 left.");
+  // The recap replays that answer with its warning and its structured reading.
+  const { answers } = await call("recap");
+  expect(answers.at(-1)).toMatchObject({
+    sounds: expect.arrayContaining(["The lantern is burning low: 2 of 6 left."]),
+    lightLeft: { ...LANTERN, left: 2 },
+  });
   expect((await act({ kind: "wait" }, 1)).sounds ?? []).not.toContain("The lantern goes out.");
   // Entry 2: the answer on the burn that empties the lantern says it went out.
   expect((await act({ kind: "wait" }, 0)).sounds).toContain("The lantern goes out.");
