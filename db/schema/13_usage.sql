@@ -72,6 +72,61 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
+CREATE FUNCTION clockgrove.usage_budget_refusal(f clockgrove.conversation_turn_fibers, sp text, cat text, src text) RETURNS text
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  t text := f.tenant_id;
+  sess text := f.session_id;
+  b record;
+  y clockgrove.usage_tallies%ROWTYPE;
+  used bigint;
+  unknown_at timestamptz;
+  held bigint;
+  subject text;
+  why text;
+BEGIN
+  FOR b IN
+    SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
+      FROM clockgrove.usage_budgets u
+     WHERE u.tenant_id = t AND u.world_id = f.world_id AND u.timeline_id = f.timeline_id
+       AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
+     ORDER BY u.scope, u.quantity, u.period
+  LOOP
+    subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
+    used := 0;
+    unknown_at := NULL;
+    SELECT * INTO y FROM clockgrove.usage_tallies x
+     WHERE x.tenant_id = t AND x.world_id = f.world_id AND x.scope = b.scope
+       AND x.subject_id = subject AND x.category = cat AND x.period = b.period
+       AND x.period_start = CASE b.period WHEN 'day'
+         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END;
+    IF FOUND THEN
+      used := CASE b.quantity WHEN 'calls' THEN y.calls WHEN 'inputTokens' THEN y.input_tokens
+        ELSE y.output_tokens END;
+      unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
+        WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
+    END IF;
+    IF unknown_at > b.acknowledged_at THEN
+      why := 'usage_budget_unknown';
+      EXIT;
+    END IF;
+    held := 0;
+    IF b.quantity = 'calls' THEN
+      SELECT count(*) INTO held FROM clockgrove.usage_reservations v
+       WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = cat
+         AND v.expires_at > statement_timestamp()
+         AND NOT (v.session_id = sess AND v.source = src)
+         AND CASE b.scope WHEN 'world' THEN true
+           WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
+    END IF;
+    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
+  END LOOP;
+  RETURN why;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.usage_budget_refusal(clockgrove.conversation_turn_fibers,text,text,text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -80,12 +135,6 @@ CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, re
 DECLARE
   f clockgrove.conversation_turn_fibers%ROWTYPE;
   sp text;
-  b record;
-  y clockgrove.usage_tallies%ROWTYPE;
-  used bigint;
-  unknown_at timestamptz;
-  held bigint;
-  subject text;
   why text := NULL;
   hook clockgrove.usage_admission_hooks%ROWTYPE;
   qualified boolean;
@@ -107,6 +156,15 @@ BEGIN
   END IF;
   SELECT c.space_id INTO STRICT sp FROM clockgrove.conversation_sessions c
    WHERE c.tenant_id = t AND c.session_id = sess;
+  -- Serialize the selector's admission with cancellation, including before the external hook.
+  IF res='memory.selection' AND cat='model_call' AND src='run_step' THEN
+    SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+      WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg FOR UPDATE;
+    IF NOT FOUND OR f.phase<>'accepted' OR f.memory_selection IS NULL
+       OR f.memory_selection ?| ARRAY['selected','dispatched'] THEN
+      RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
+    END IF;
+  END IF;
   IF res IS NULL AND cat = 'model_call' AND src = 'run_step' THEN
     SELECT r.model INTO res FROM clockgrove.agent_runs r
      WHERE r.tenant_id = t AND r.run_id = f.run_id;
@@ -187,43 +245,9 @@ BEGIN
   END IF;
   budget_snapshots := CASE WHEN why IS NULL
     THEN clockgrove.usage_budget_snapshots(t, f.world_id, cat) ELSE '[]'::jsonb END;
-  FOR b IN
-    SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
-      FROM clockgrove.usage_budgets u
-     WHERE u.tenant_id = t AND u.world_id = f.world_id AND u.timeline_id = f.timeline_id
-       AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
-       AND why IS NULL
-     ORDER BY u.scope, u.quantity, u.period
-  LOOP
-    subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
-    used := 0;
-    unknown_at := NULL;
-    SELECT * INTO y FROM clockgrove.usage_tallies x
-     WHERE x.tenant_id = t AND x.world_id = f.world_id AND x.scope = b.scope
-       AND x.subject_id = subject AND x.category = cat AND x.period = b.period
-       AND x.period_start = CASE b.period WHEN 'day'
-         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END;
-    IF FOUND THEN
-      used := CASE b.quantity WHEN 'calls' THEN y.calls WHEN 'inputTokens' THEN y.input_tokens
-        ELSE y.output_tokens END;
-      unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
-        WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
-    END IF;
-    IF unknown_at > b.acknowledged_at THEN
-      why := 'usage_budget_unknown';
-      EXIT;
-    END IF;
-    held := 0;
-    IF b.quantity = 'calls' THEN
-      SELECT count(*) INTO held FROM clockgrove.usage_reservations v
-       WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = cat
-         AND v.expires_at > statement_timestamp()
-         AND NOT (v.session_id = sess AND v.source = src)
-         AND CASE b.scope WHEN 'world' THEN true
-           WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
-    END IF;
-    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
-  END LOOP;
+  IF why IS NULL THEN
+    why := clockgrove.usage_budget_refusal(f,sp,cat,src);
+  END IF;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
      AND h.space_id = sp AND h.url IS NOT NULL

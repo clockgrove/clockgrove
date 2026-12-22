@@ -77,7 +77,7 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.episode_event_refs(text,text,text,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
- route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb) RETURNS jsonb
+ route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb,saved jsonb) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE lexical jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
  result jsonb; expand_search boolean;
@@ -91,16 +91,23 @@ BEGIN
  IF NOT FOUND OR clockgrove.actor_is_dead(t,session_row.world_id,session_row.timeline_id,session_row.actor_id)
   THEN RETURN '[]'::jsonb; END IF;
  IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
- lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
- -- A lexical recovery still applies event-reference disclosure, even without a projection.
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
-  expand_search := false;
+ IF saved IS NOT NULL THEN
+  -- Reauthorize a settled selection independently of the current ranking and route.
+  lexical := '[]'::jsonb;
+  expand_search := true;
   query_embedding := NULL;
  ELSE
-  -- Word buckets annotate the lexical fixture without changing its cached order.
-  SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
-  FROM clockgrove.embedding_routes
-  WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
+  lexical := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
+  -- A lexical recovery still applies event-reference disclosure, even without a projection.
+  IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
+   expand_search := false;
+   query_embedding := NULL;
+  ELSE
+   -- Word buckets annotate the lexical fixture without changing its cached order.
+   SELECT model<>'scripted/word-count-sha256-v1' INTO expand_search
+   FROM clockgrove.embedding_routes
+   WHERE tenant_id=t AND world_id=session_row.world_id AND alias=route_alias AND version=route_version;
+  END IF;
  END IF;
 
  WITH authorized AS MATERIALIZED (
@@ -130,7 +137,11 @@ BEGIN
            'relationship',0),
          i.timeline_id,NULL::bigint
   FROM authorized i
-  WHERE NOT EXISTS (SELECT 1 FROM cached c
+  WHERE (saved IS NULL OR (saved->>'scope'=scope_name AND saved->>'kind'=i.source_kind
+    AND saved->>'sourceId'=i.source_id AND saved->>'revision'=i.revision::text
+    AND saved->>'sourceHash'=i.source_hash
+    AND saved->>'chunkOrdinal' IS NOT DISTINCT FROM i.chunk_ordinal::text))
+   AND NOT EXISTS (SELECT 1 FROM cached c
     WHERE c.origin_timeline=i.timeline_id AND c.candidate->>'source_kind'=i.source_kind
      AND c.candidate->>'source_id'=i.source_id AND (c.candidate->>'revision')::integer=i.revision
      AND (c.candidate->>'chunk_ordinal')::integer IS NOT DISTINCT FROM i.chunk_ordinal)
@@ -170,7 +181,7 @@ BEGIN
          OR rule->'about' ?| regexp_split_to_array(candidate->>'disclosure_text','\s+'))
    ORDER BY n LIMIT 1
   ) policy ON true
-  WHERE ordinal IS NOT NULL OR distance IS NOT NULL
+  WHERE saved IS NOT NULL OR ordinal IS NOT NULL OR distance IS NOT NULL
  ), nearest AS (
   -- Fill the menu first, then retain exclusion evidence in spare manifest slots.
   SELECT * FROM ranked ORDER BY rule_id IS NOT NULL,position LIMIT 20
@@ -182,6 +193,14 @@ BEGIN
  INTO result FROM nearest;
  RETURN result;
 END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb,jsonb) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
+ route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb) RETURNS jsonb
+ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.turn_vector_candidates(t,sid,scope_name,q,route_alias,route_version,query_embedding,rules,NULL)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector,jsonb) TO clockgrove_runtime;
@@ -330,7 +349,7 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
   ) policy ON true
   WHERE i.world_id=s.world_id AND CASE i.source_kind
     WHEN 'episode' THEN c.payload->'participants' ?| entities.ids
-      OR c.payload #>> '{place,spaceId}'=ANY(entities.ids) OR event_refs.ids && entities.ids
+      OR c.payload #>> '{place,spaceId}'=ANY(entities.ids)
     WHEN 'belief' THEN c.payload #>> '{proposition,subject}'=ANY(entities.ids)
       OR c.payload #>> '{proposition,object}'=ANY(entities.ids)
     ELSE false END
