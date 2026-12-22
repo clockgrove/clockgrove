@@ -35,7 +35,7 @@ function options(args) {
   }
 }
 
-class WorldStartError extends Error {}
+export class WorldStartError extends Error {}
 
 /**
  * @param {{won:boolean, exitCode:number|null, exitSignal:string|null, spawnError:string|null,
@@ -125,8 +125,15 @@ async function gameTotal(ready, gameId, signal) {
 
 const WORLD_START_LIMIT = 10 * 60_000;
 
-/** @param {string} pack @param {AbortSignal} interrupt @param {number} limit */
-async function attempt(pack, interrupt, limit) {
+/**
+ * Starts `world dev` for `pack` with its own state, without the agent's or the gateway's keys
+ * unless `env` puts one back. `close` stops it and removes the state.
+ * @param {string} pack
+ * @param {AbortSignal} interrupt stops the world when aborted
+ * @param {{args?: string[], env?: NodeJS.ProcessEnv}} [options] extra world dev flags and environment
+ * @returns {Promise<{ready: any, close: () => Promise<void>}>}
+ */
+export async function openWorld(pack, interrupt, { args = [], env: extra = {} } = {}) {
   // world dev normally retains private games between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
@@ -134,90 +141,95 @@ async function attempt(pack, interrupt, limit) {
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   delete env.ANTHROPIC_API_KEY;
   delete env.VERCEL_AI_GATEWAY_API_KEY;
-  try {
-    const world = spawn(
-      process.execPath,
-      [process.argv[1], "world", "dev", "--pack", pack, "--port", "0"],
-      {
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
-    const closed = new Promise((resolve) => world.once("close", resolve));
-    const stop = () => !world.killed && world.kill("SIGTERM");
-    // Start-up keeps the previous per-attempt bound; --time-limit bounds only the agent session.
-    const starting = AbortSignal.any([interrupt, AbortSignal.timeout(WORLD_START_LIMIT)]);
-    starting.addEventListener("abort", stop, { once: true });
-    interrupt.addEventListener("abort", stop, { once: true });
-    try {
-      /** @type {any} */
-      let ready;
-      try {
-        starting.throwIfAborted();
-        const lines = createInterface({ input: world.stdout });
-        const line = await Promise.race([
-          lines[Symbol.asyncIterator]()
-            .next()
-            .then(({ value }) => value),
-          new Promise((_, reject) => world.once("error", reject)),
-        ]);
-        if (!line) throw new Error("World exited before ready");
-        ready = JSON.parse(line);
-        if (typeof ready?.mcpUrl !== "string") throw new Error("World ready line is incomplete");
-      } catch (error) {
-        throw new WorldStartError("World did not start", { cause: error });
-      } finally {
-        starting.removeEventListener("abort", stop);
-      }
-      const agentTimeout = AbortSignal.timeout(limit);
-      const { agent, gameIds, diagnostics, detail, exitSignal, spawnError, exitCode, ...result } =
-        await playClaude({
-          url: ready.mcpUrl,
-          signal: AbortSignal.any([interrupt, agentTimeout]),
-          secrets: [
-            ready.owner.credential,
-            ready.player.credential,
-            ready.author?.credential,
-          ].filter(Boolean),
-        });
-      const verdict = classify(
-        { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
-        { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
-      );
-      const games = [];
-      for (const gameId of gameIds) {
-        const costSignal = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
-        const total = await gameTotal(ready, gameId, costSignal).catch(() => null);
-        games.push({ gameId, world: total });
-      }
-      return {
-        result: {
-          ...result,
-          gameId: games[0]?.gameId ?? null,
-          games,
-          costs: { agent, world: games[0]?.world ?? null, judges: [] },
-          pack: { id: ready.pack.id, version: ready.pack.version },
-          ...verdict,
-        },
-      };
-    } finally {
-      starting.removeEventListener("abort", stop);
-      interrupt.removeEventListener("abort", stop);
-      stop();
-      await closed;
-    }
-  } finally {
+  const world = spawn(
+    process.execPath,
+    [process.argv[1], "world", "dev", "--pack", pack, "--port", "0", ...args],
+    { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = new Promise((resolve) => world.once("close", resolve));
+  const stop = () => !world.killed && world.kill("SIGTERM");
+  const close = async () => {
+    interrupt.removeEventListener("abort", stop);
+    stop();
+    await closed;
     await rm(state, { recursive: true, force: true });
+  };
+  // Start-up keeps the previous per-attempt bound; --time-limit bounds only the agent session.
+  const starting = AbortSignal.any([interrupt, AbortSignal.timeout(WORLD_START_LIMIT)]);
+  starting.addEventListener("abort", stop, { once: true });
+  interrupt.addEventListener("abort", stop, { once: true });
+  try {
+    starting.throwIfAborted();
+    const lines = createInterface({ input: world.stdout });
+    const line = await Promise.race([
+      lines[Symbol.asyncIterator]()
+        .next()
+        .then(({ value }) => value),
+      new Promise((_, reject) => world.once("error", reject)),
+    ]);
+    if (!line) throw new Error("World exited before ready");
+    const ready = JSON.parse(line);
+    if (typeof ready?.mcpUrl !== "string") throw new Error("World ready line is incomplete");
+    return { ready, close };
+  } catch (error) {
+    await close();
+    throw new WorldStartError("World did not start", { cause: error });
+  } finally {
+    starting.removeEventListener("abort", stop);
+  }
+}
+
+/** @param {string} pack @param {AbortSignal} interrupt @param {number} limit */
+async function attempt(pack, interrupt, limit) {
+  const { ready, close } = await openWorld(pack, interrupt);
+  try {
+    const agentTimeout = AbortSignal.timeout(limit);
+    const { agent, gameIds, diagnostics, detail, exitSignal, spawnError, exitCode, ...result } =
+      await playClaude({
+        url: ready.mcpUrl,
+        signal: AbortSignal.any([interrupt, agentTimeout]),
+        secrets: [ready.owner.credential, ready.player.credential, ready.author?.credential].filter(
+          Boolean,
+        ),
+      });
+    const verdict = classify(
+      { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
+      { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
+    );
+    const games = [];
+    for (const gameId of gameIds) {
+      const costSignal = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
+      const total = await gameTotal(ready, gameId, costSignal).catch(() => null);
+      games.push({ gameId, world: total });
+    }
+    return {
+      result: {
+        ...result,
+        gameId: games[0]?.gameId ?? null,
+        games,
+        costs: { agent, world: games[0]?.world ?? null, judges: [] },
+        pack: { id: ready.pack.id, version: ready.pack.version },
+        ...verdict,
+      },
+    };
+  } finally {
+    await close();
   }
 }
 
 /** @param {string[]} args */
 export async function playtest(args) {
   if (args[0] === "cost") return (await import("./playtest-cost.mjs")).playtestCost(args.slice(1));
+  if (args[0] === "save") return (await import("./golden.mjs")).saveGolden(args.slice(1));
+  if (args[0] === "replay") return (await import("./golden.mjs")).replayGoldens(args.slice(1));
   const config = options(args);
   if (!config) {
     console.error(
-      "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
+      [
+        "Usage: clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]",
+        "       clockgrove world playtest save --pack <directory> --record <file> [--name <name>]",
+        "       clockgrove world playtest replay --pack <directory> [--live --repeats N]",
+      ].join("\n"),
     );
     return 2;
   }
