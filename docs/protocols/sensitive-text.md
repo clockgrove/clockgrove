@@ -19,7 +19,9 @@ Text is normalised with NFKC first, so full-width digits count.
 - **Payment card** (`payment-card`): digit groups joined by spaces or tabs, or by one hyphen.
   Any run of whole groups with as many digits as some card type in `card-validator` takes (12
   to 19) that passes it (issuer range, length and Luhn checksum) is a hit. A card number followed by an expiry date still hits; a
-  single 30-digit number does not.
+  single 30-digit number does not. The chain must stand apart: one joined to a letter, digit or
+  underscore, directly or by a hyphen, is part of an id (a random UUID can hold a valid run) and
+  is not a card.
 - **Bank account** (`bank-account`): an IBAN, compact or in groups separated by spaces, in any
   letter case, that passes `ibantools` (country length and mod-97 checksum).
 - **Private key** (`private-key`): a PEM armour header for a private key (plain, RSA, EC, DSA,

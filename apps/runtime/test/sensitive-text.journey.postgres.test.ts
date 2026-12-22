@@ -362,6 +362,21 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   // The installed pack is read as decoded strings, so a code after a line break is the author's too.
   const keySaid = await tool("shared_say", { token: a.token, text: `Try ${authoredKey}.` });
   expect(keySaid.value.outcome).toMatchObject({ status: "committed" });
+  // A random command ID can hold a card-valid digit run; joined to the rest of the ID it is not a
+  // card number, so the command goes ahead.
+  const { body: idSay } = visitorRequest(scope as never, await contextOf(a.token, scope), {
+    kind: "say",
+    text: "Hello again.",
+  });
+  const idCommand = decodeCanonicalNode(idSay.command) as Record<string, unknown>;
+  idCommand.commandId = "ebda37f3-1942-7b81-9d44-688465031443";
+  expect(
+    await send("/v1/runtime/commands", {
+      method: "POST",
+      headers: bearer(a.token),
+      body: JSON.stringify({ ...idSay, command: encodeCanonicalNode(idCommand as never) }),
+    }),
+  ).toMatchObject({ status: 200 });
 
   // The detail is nowhere: not in any answer, anything printed, the private game files or the database.
   const files = await filesUnder(state);
