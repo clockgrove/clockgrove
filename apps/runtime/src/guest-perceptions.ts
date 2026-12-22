@@ -30,7 +30,10 @@ interface GuestSpeech {
   readonly text: string;
 }
 
-type Perception = { category: string } & ({ text: string } | { speech: GuestSpeech });
+type Perception = { category: string } & (
+  | { text: string; personId?: string; placeId?: string }
+  | { speech: GuestSpeech }
+);
 type PerceivedEvent = Perception & { eventId: string };
 
 interface Evidence {
@@ -104,7 +107,7 @@ export async function readGuestPerceptions(
           joined(sequence) {
             if (sequence <= consumed) admitted = true;
           },
-          perceived(frame, sequence, source, category) {
+          perceived(frame, sequence, source, category, subject) {
             if (!admitted || (eventIds && sequence > consumed)) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = speech
@@ -116,7 +119,7 @@ export async function readGuestPerceptions(
                     text: speech.text,
                   },
                 }
-              : { category, text: frame.description };
+              : { category, text: frame.description, ...subject };
             const { eventId, causationId } = source;
             if (eventIds) {
               evidence.set(eventId, {

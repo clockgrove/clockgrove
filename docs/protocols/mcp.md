@@ -163,7 +163,9 @@ Otherwise "This world does not let guests join its shared space."
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
 and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused commands consume neither.
-`items` preserves engine order (`{category,text|speech,eventIds}`). Rejoining hosts cite eventIds,
+`items` preserves engine order (`{category,text|speech,eventIds}`; a visitor's join or movement
+item adds `personId`,`placeId`). Descriptions name people and places as `people` and `place` do,
+never by id. Rejoining hosts cite eventIds,
 prioritizing player interests. No engine ranking or model calls.
 
 [Guest tokens](private-games.md#hosted) identify distinct journal/Why principals

@@ -38,6 +38,32 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     },
     look: { place: { id: "beacon.gallery", name: "Chart gallery" }, people: [] },
   });
+  // Descriptions name people and places as look does; the ids travel only as structured fields.
+  const guest = (personaId: string) =>
+    `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
+  const named = (category: string, personId: string, text: string) => ({
+    category,
+    text,
+    personId,
+    placeId: "beacon.hall",
+  });
+  const withoutIds = (reply: { perceived: string[]; items: { text?: string }[] }) => {
+    const texts = [...reply.perceived, ...reply.items.flatMap(({ text }) => text ?? [])];
+    for (const id of [a.personaId, b.personaId, c.personaId, "beacon.", "Chart gallery"])
+      expect(texts.filter((text) => text.includes(id))).toEqual([]);
+  };
+  const joins = [
+    `${guest(b.personaId)} joined Lighthouse hall.`,
+    `${guest(c.personaId)} joined Lighthouse hall.`,
+  ];
+  expect(gone.value.perceived).toEqual(expect.arrayContaining(joins));
+  expect(gone.value.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining(named("join", b.personaId, joins[0]!)),
+      expect.objectContaining(named("join", c.personaId, joins[1]!)),
+    ]),
+  );
+  withoutIds(gone.value);
   const checkStaleSuggestions = async () => {
     for (const { kind, placeId } of a.suggestions) {
       expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
@@ -97,10 +123,15 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     checkSpoof(),
     ...resume.map((check) => check()),
   ]);
-  expect(caughtUp.value.perceived).toEqual(
-    expect.arrayContaining([
-      `${a.personaId} left beacon.hall.`,
-      `${a.personaId} moved into beacon.hall.`,
-    ]),
+  const roundTrip = [
+    `${guest(a.personaId)} left Lighthouse hall.`,
+    `${guest(a.personaId)} moved into Lighthouse hall.`,
+  ];
+  expect(caughtUp.value.perceived).toEqual(expect.arrayContaining(roundTrip));
+  expect(caughtUp.value.items).toEqual(
+    expect.arrayContaining(
+      roundTrip.map((text) => expect.objectContaining(named("movement", a.personaId, text))),
+    ),
   );
+  withoutIds(caughtUp.value);
 });

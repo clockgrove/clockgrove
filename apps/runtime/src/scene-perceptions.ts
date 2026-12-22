@@ -58,7 +58,7 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import { sceneHistory, sceneSenses } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { usesVisitorSenses } from "./visitors.js";
-import { assertWorldCommandContext } from "./world-commands.js";
+import { assertWorldCommandContext, publicVisitor } from "./world-commands.js";
 
 export type { SceneFeedStart } from "./scene-perception-history.js";
 
@@ -257,6 +257,12 @@ function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
   };
 }
 
+/** The visitor and place a join or movement perception is about. */
+export interface TransitionSubject {
+  readonly personId: string;
+  readonly placeId: string;
+}
+
 type SceneVisitor = VisitorObserver & { readonly policy: VisitorPolicy };
 
 // The resolver returns public handles. Phrase those against the same labels as look.
@@ -360,6 +366,7 @@ export async function readScenePerceptions(
         sequence: bigint,
         source: { eventId: string; causationId?: string },
         category: string,
+        subject?: TransitionSubject,
       ): void;
     };
   },
@@ -553,9 +560,10 @@ export async function readScenePerceptions(
     source: { eventId: string; causationId?: string },
     category: string,
     frame: ScenePerception,
+    subject?: TransitionSubject,
   ) {
     frames.push(frame);
-    request.guestEvidence?.perceived(frame, sequence, source, category);
+    request.guestEvidence?.perceived(frame, sequence, source, category, subject);
   }
   const finish = (spaceId: SpaceId) => ({
     cursor,
@@ -721,18 +729,29 @@ export async function readScenePerceptions(
             action !== "left",
           );
           if (request.after === undefined) continue;
-          emit(event.partitionSequence, event, visit.kind === "joined" ? "join" : "movement", {
-            protocolVersion: 1,
-            type: "perception",
-            cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-transition@1",
-            reasonCode: "space-contents",
-            modality: "sight",
-            simulationTime: event.simulationTime,
-            spaceId,
-            detailLevel: "full",
-            description: `${event.attribution.personaId} ${action} ${spaceId}.`,
-          });
+          // Named as look names people and places; the ids travel only as the subject.
+          const person = publicVisitor(event.attribution.personaId).name;
+          const place = visitors?.spaces.find(({ id }) => id === spaceId)?.name;
+          const placeless = { joined: "joined", "moved into": "arrived", left: "left" }[action];
+          const subject = { personId: event.attribution.personaId, placeId: spaceId };
+          emit(
+            event.partitionSequence,
+            event,
+            visit.kind === "joined" ? "join" : "movement",
+            {
+              protocolVersion: 1,
+              type: "perception",
+              cursor: position(event.partitionSequence),
+              resolverVersion: "visitor-transition@1",
+              reasonCode: "space-contents",
+              modality: "sight",
+              simulationTime: event.simulationTime,
+              spaceId,
+              detailLevel: "full",
+              description: place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`,
+            },
+            subject,
+          );
         }
       }
       continue;
