@@ -98,7 +98,7 @@ long run, copies its `summary.eventBlocks` ([Scenarios](scenarios.md)) with `sum
 names the first differing event or block by index, in `golden-match` and in `qualify:wave1:long-runs`.
 
 `parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
-run with, so it needs no kernel run of its own:
+run with, needing no kernel run:
 
 - `events`: `<count>:<sha256>` of the run's kernel events in order, each without the record's `call`,
   `reducer`, `ruleFiringId` and `attribution.authorityDecisionId`;
