@@ -1,0 +1,55 @@
+import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import { text } from "./schema.js";
+import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
+
+/**
+ * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
+ * carries the token, so the same guest (and its one place in the world's guest cap) can try again.
+ */
+async function join(shared: SharedPlay, resume?: string) {
+  const { required, charge, command, lookAt, perceptions, placeActions } = shared;
+  const identity =
+    resume === undefined
+      ? await required("games", GUEST_PATH, undefined, {})
+      : await required("games", GUEST_PATH, resume);
+  const token = resume ?? String(identity.token);
+  const scope = sharedScope(identity.scope);
+  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+  try {
+    await charge(token);
+    const joined = await command(token, scope, "join", {});
+    if (joined.status !== "committed")
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: joined.code,
+        reason: joined.reason,
+        ...(joined.retry !== undefined && { retry: joined.retry }),
+      });
+    const look = await lookAt(token, scope);
+    const unread = await perceptions(token, scope);
+    return {
+      token,
+      personaId: admitted.personaId,
+      narrator: identity.narrator ?? null,
+      howTo:
+        "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit.",
+      suggestions: placeActions(look.place.id),
+      look,
+      ...unread,
+    };
+  } catch (error) {
+    if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
+    throw error;
+  }
+}
+
+defineSharedTool({
+  name: "shared_join",
+  commands: ["visitor.join"],
+  description:
+    "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, eventIds and either text or quoted speech (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+  properties: { token: text },
+  run: (shared, { token }) => join(shared, token),
+  optional: ["token"],
+});
