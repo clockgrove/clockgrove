@@ -479,6 +479,24 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     expect(() => decodePrivateGameAnswer({ ...base, light, inventory: [] })).toThrow(
       ContractDecodeError,
     );
+  const lamp = { ...hammer, id: "lamp", lit: true };
+  const lamps = {
+    ...lit,
+    look: { ...look, entities: [{ ...lamp, lit: false }] },
+    inventory: [lamp],
+  };
+  const unchanged = { code: "light-unchanged", reason: "The lamp is already lit." };
+  const lamped = decodePrivateGameAnswer({ ...lamps, refusal: unchanged });
+  expect([lamped.inventory, lamped.look]).toMatchObject([[lamp], { entities: [{ lit: false }] }]);
+  expect(lamped.refusal).toEqual(unchanged);
+  expect(() => decodePrivateGameAnswer({ ...lit, inventory: [{ ...lamp, lit: "yes" }] })).toThrow(
+    ContractDecodeError,
+  );
+  for (const action of [
+    { kind: "take", objectId: "lamp" },
+    { kind: "put-out", target: "lamp" },
+  ])
+    expect(() => decodePrivateGameAction(action)).toThrow(ContractDecodeError);
 });
 
 it("decodes how each name reads: proper, with an article, or undeclared", () => {
