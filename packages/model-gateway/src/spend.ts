@@ -22,13 +22,23 @@ export function sdkFetch(call: LocalDispatch, fallback?: typeof globalThis.fetch
   return fallback;
 }
 
-export async function reserveLocal(model: string, input: number, output: number, host = service) {
+export async function reserveLocal(
+  model: string,
+  input: number,
+  output: number,
+  host = service,
+  spendFor?: string,
+) {
   if (!host) return undefined;
   const post = (path: string, data: object) =>
     host.fetch(
       new Request(`https://spend/${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          // The host keeps a marked caller's costs apart from its total, too.
+          ...(spendFor && { "x-clockgrove-spend-for": spendFor }),
+        },
         body: JSON.stringify(data),
       }),
     );
@@ -44,6 +54,9 @@ export async function reserveLocal(model: string, input: number, output: number,
       request.headers.set("x-clockgrove-reservation", id);
       return host.fetch(request);
     };
+    // The cost the gateway itself reported, apart from one calculated from the tariff: the host
+    // settles its cap with either, but reports only the gateway's figure as a provider price.
+    let reportedMicrousd: number | null = null;
     return {
       [dispatch]: send,
       cost(usage: {
@@ -51,13 +64,19 @@ export async function reserveLocal(model: string, input: number, output: number,
         inputTokens: number | null;
         outputTokens: number | null;
       }) {
-        if (usage.reportedCostUsd !== null) return Math.ceil(usage.reportedCostUsd * 1_000_000);
+        if (usage.reportedCostUsd !== null)
+          return (reportedMicrousd = Math.ceil(usage.reportedCostUsd * 1_000_000));
         if (usage.inputTokens === null || usage.outputTokens === null) return null;
         return Math.ceil(usage.inputTokens * price.input + usage.outputTokens * price.output);
       },
       settle: (costMicrousd: number | null) =>
         // A lost settlement leaves the ceiling spent. Never retry a billed attempt for it.
-        post("settle", { id, costMicrousd }).catch(() => undefined),
+        post("settle", {
+          id,
+          costMicrousd,
+          reportedMicrousd:
+            costMicrousd !== null && costMicrousd === reportedMicrousd ? costMicrousd : null,
+        }).catch(() => undefined),
     };
   } catch {
     return null;

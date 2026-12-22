@@ -1,7 +1,7 @@
 /*
- * Whether a player's tool answers meet its goal. reachedIn and goalProgress are self-contained:
- * the group playtest also writes their source into the stop hook Claude Code runs after each
- * world call.
+ * Whether a player's tool answers meet its goal. reachedIn, notRuled and goalProgress are
+ * self-contained: the group playtest also writes their source into the stop hook Claude Code runs
+ * after each world call.
  */
 
 /**
@@ -56,6 +56,42 @@ export function reachedIn(reach, value) {
 }
 
 /**
+ * True when an odd action's answer is no ruling on its merits: its referee was unavailable, out of
+ * budget or off; the game had already been won; another player's move or a runtime error
+ * (snake_case codes such as `world_command_conflict`, or `http-<status>`) stopped it before the
+ * referee was asked. Self-contained: the stop hook carries its source.
+ * @param {{code?:unknown, reason?:unknown, text?:unknown}|null|undefined} said a shared outcome or
+ *   a private refusal
+ * @returns {boolean}
+ */
+export function notRuled(said) {
+  const code = typeof said?.code === "string" ? said.code : "";
+  return (
+    [
+      "unavailable",
+      "referee-off",
+      "referee-budget",
+      "referee-unavailable",
+      "spend-cap-reached",
+      "won",
+      "board-changed",
+      "duplicate-action",
+      "unknown-game",
+    ].includes(code) ||
+    code.includes("_") ||
+    /^http-\d+$/u.test(code) ||
+    [said?.reason, said?.text].some((reply) =>
+      [
+        "The referee is unavailable for this action.",
+        "The referee could not decide this action.",
+        "The referee has no budget left for this action.",
+        "The referee is off for this game.",
+      ].includes(/** @type {string} */ (reply)),
+    )
+  );
+}
+
+/**
  * @typedef {{reach?:Reach, talk?:true, stay?:number, odd?:number}} Parts
  * @typedef {{name:string, input:any, answer:any, error:boolean, retried?:true}} Call name without
  *   the server prefix; answer null while the world has not answered
@@ -63,12 +99,14 @@ export function reachedIn(reach, value) {
  *   | {part:"won", met:boolean, call:number|null}
  *   | {part:"talk", met:boolean, call:number|null}
  *   | {part:"stay", turns:number, stayed:number, met:boolean, call:number|null}
- *   | {part:"odd", actions:number, tried:number, met:boolean, call:number|null}} Progress
+ *   | {part:"odd", actions:number, tried:number, unruled:number, met:boolean, call:number|null}}
+ *   Progress tried: odd actions the world ruled on; unruled: those it answered without a ruling,
+ *   as when its referee was unavailable, or left pending
  */
 
 /**
  * How far calls went toward each part of a goal, in the order place or win, talk, stay, odd.
- * Self-contained apart from reachedIn, as the stop hook carries both sources.
+ * Self-contained apart from reachedIn and notRuled, as the stop hook carries their sources.
  * @param {Parts} parts
  * @param {Call[]} given
  * @returns {Progress[]}
@@ -91,6 +129,8 @@ export function goalProgress(parts, given) {
   // that retry stands for the action itself. A call whose result never came is no answer.
   /** @type {Map<string, Call>} */
   const pending = new Map();
+  /** @type {(Call|undefined)[]} */
+  const origins = [];
   const calls = given.map((call) => {
     const origin =
       call.name === "shared_retry" && typeof call.input?.retry === "string"
@@ -98,6 +138,7 @@ export function goalProgress(parts, given) {
         : undefined;
     const retry = call.answer?.outcome?.retry;
     if (status(call) === "pending" && typeof retry === "string") pending.set(retry, origin ?? call);
+    origins.push(origin);
     const error = call.error || call.answer === null || call.answer === undefined;
     return origin
       ? {
@@ -194,19 +235,38 @@ export function goalProgress(parts, given) {
   }
   if (parts.odd !== undefined) {
     const actions = parts.odd;
+    // An attempt counts once the world rules on it, allowing or refusing it on its merits.
+    /** @param {Call} call */
+    const unruledAnswer = (call) =>
+      notRuled(
+        call.name === "act"
+          ? (call.answer?.refusal ?? call.answer?.answer?.refusal)
+          : call.answer?.outcome,
+      );
     let tried = 0;
+    let unruled = 0;
     let index = -1;
+    const answered = new Set();
+    const waiting = new Set();
     calls.forEach((call, i) => {
       if (
         call.error ||
-        call.retried ||
         !(call.name === "shared_attempt" || (call.name === "act" && kind(call) === "attempt"))
       )
         return;
-      tried += 1;
-      if (tried === actions) index = i;
+      const attempt = origins[i] ?? given[i];
+      if (answered.has(attempt)) return;
+      if (status(call) === "pending") {
+        waiting.add(attempt);
+        return;
+      }
+      answered.add(attempt);
+      waiting.delete(attempt);
+      if (unruledAnswer(call)) unruled += 1;
+      else if (++tried === actions) index = i;
     });
-    progress.push({ part: "odd", actions, tried, met: index >= 0, call: at(index) });
+    unruled += waiting.size;
+    progress.push({ part: "odd", actions, tried, unruled, met: index >= 0, call: at(index) });
   }
   return progress;
 }
@@ -221,9 +281,11 @@ export function stopHookSource(parts) {
     'import { appendFileSync, readFileSync } from "node:fs";',
     `const parts = ${JSON.stringify(parts)};`,
     // The packed CLI is minified: bind each function to a fixed name, and goalProgress's
-    // reference to reachedIn to whatever name the minifier gave it.
+    // references to reachedIn and notRuled to whatever names the minifier gave them.
     `const reachedIn = ${reachedIn.toString()};`,
     ...(reachedIn.name === "reachedIn" ? [] : [`const ${reachedIn.name} = reachedIn;`]),
+    `const notRuled = ${notRuled.toString()};`,
+    ...(notRuled.name === "notRuled" ? [] : [`const ${notRuled.name} = notRuled;`]),
     `const goalProgress = ${goalProgress.toString()};`,
     'let input = "";',
     "for await (const chunk of process.stdin) input += chunk;",

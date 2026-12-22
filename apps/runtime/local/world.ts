@@ -520,12 +520,14 @@ export async function runLocalWorld(
             [
               "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
               localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
-              // Same one-dollar allowance as referee.journey.postgres.test.ts. Even a free
-              // scripted call reserves the owner's minimum of one microdollar.
-              ...(recorded
+              // A scripted referee gets the same one-dollar allowance as
+              // referee.journey.postgres.test.ts; even a free scripted call reserves the owner's
+              // minimum of one microdollar. A keyed run opens the shared referee within its
+              // spending cap; the spend host still settles each call at the gateway's reported cost.
+              ...(recorded || (key && cap !== undefined)
                 ? [
                     `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
-                    VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},true,1000000);`,
+                    VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},true,${recorded ? 1000000 : cap});`,
                   ]
                 : []),
               grant?.sql,
