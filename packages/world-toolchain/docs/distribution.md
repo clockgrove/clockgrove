@@ -251,7 +251,7 @@ only the top-level JSON files of its directory, so it skips these. The report re
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
 whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
 said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
-speech kind.
+speech kind. [Model judges](#model-judges) later add `judges`.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
 T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
@@ -273,6 +273,67 @@ whole token (a dot that ends a sentence ends the id; `beacon.master.kind` does n
 `beacon.master`) or its name as whole words, case-insensitively; a name shared by several entries
 counts when any is perceivable. Each unperceivable named entry is reported once per call as
 `{player, runId, call, tool, id, name, field}` with the first field naming it.
+
+### Model judges
+
+`clockgrove world playtest judge --seeded --judge <provider/model> [--judge <provider/model> ...]`
+calibrates judges, and
+`clockgrove world playtest judge <set> --judge <provider/model> --judge <provider/model> --tie-break <provider/model>`
+scores a group playtest set. `<set>` is a set directory or a `setId` in `playtests/`. Model ids
+are AI gateway ids such as `openai/gpt-5`. Set `VERCEL_AI_GATEWAY_API_KEY`; each judge's
+prompt, including the transcript, goes to that model's provider through the gateway, so treat
+game text as private when choosing judges. Each assessment is one call limited to 30 seconds
+without retries.
+
+Rubric v1 (`rubricVersion` 1, sent to each judge with the transcript, which it must treat as
+untrusted data) has five items: `consistent` (does the world stay consistent from turn to
+turn?), `responsive` (do characters respond to the player?), `reachable` (is the player's goal
+reachable in this world?), `encounters` (are encounters between players consistent from both
+sides?) and `interesting` (is the world interesting to play?). Each item gets an integer `score`
+from 1 to 5, a `quote` copied verbatim from the transcript and a one-sentence `reason`;
+`encounters` may have score and quote null when the player met nobody. An answer with another
+score, missing or extra items or non-text fields is a failed call. A score whose quote does not
+occur in the transcript, with whitespace collapsed on both sides, is kept with
+`rejected: "quote not in transcript"` and counts as no score.
+
+A judge reads one player at a time, rendered as plain text: the player number and persona, the
+goal, each guest-tool call as `Call N <tool> <input JSON>` with its `World:` answer, and a
+`Seen by other players` section with the other players' `perceived` lines about this player's
+persona (or `nothing`).
+
+For each player, judges A and B score every item. An item is disputed when the two scores are
+more than one point apart, exactly one is null or either is rejected; the tie-break judge C then
+scores only the disputed items. A disputed item's `final` is the median of the three scores when
+all three are accepted numbers, else C's accepted score, else null. An undisputed item's `final`
+is the mean of A and B (null when both are null). Agreement is unweighted Cohen's kappa over
+the items where A and B both gave an accepted 1–5 score, null when undefined. Cost per judge
+adds the gateway's reported cost of each call, rounded to the microdollar, with its input and
+output tokens; a call without a reported cost counts in `unknownCalls`.
+
+The seeded set is five transcripts shipped with the toolchain, each with one named flaw in a
+different rubric item. A judge catches a flaw when it gives that item an accepted score of 2 or
+less. `--seeded` scores all five with each judge in turn, writes
+`playtests/judges/<provider>/<model>.json` with `rubricVersion`, `judge`, `seeds` (per seed
+`flaw`, `name`, `scores` and `caught`), `caught`, `missed` and `cost`, and prints per judge
+`Judge <id>: caught N/5 (<items>), missed <items>` and `Cost <id>: <amount>, C calls, I input +
+O output tokens`. A judge's report is written once its five seeds are scored.
+
+Judging a set is refused, before any model call, unless the two judges and the tie-break come
+from three different providers, none is the players' model family (`anthropic` for app
+`claude-code`; an unknown app is refused) and each has a seeded-set report for the current
+rubric version. The set prints the rubric and judges, one line per player and item
+(`Player K <item>: A <score> "<quote>" | B … [| disagreement, tie-break C …] → <final>`, with
+`rejected (quote not in transcript)` or `n/a` in place of a score), the agreement, a cost line
+per judge and each judge's flaws caught and missed from its seeded-set report. It writes
+`judgement.json` in the set with `rubricVersion`, `rubric`, `setId`, `judges`, `tieBreak`,
+per player `player`, `transcript` and per item `A`, `B`, `C` (null when not asked), `disputed`
+and `final`, then `kappa`, `costs` (one total per judge id) and `flawsCaught`. It also adds to
+the set's `report.json` a `judges` array with one total per judge in the order A, B, C, in the
+shape of a run record's `costs.judges`.
+
+Exit codes: 0 when judged; 1 when a gateway call fails or returns an invalid answer, or the set's
+report, transcripts or output files cannot be read or written, in which case a set writes
+nothing; 2 for usage errors, a missing key or a refusal.
 
 ## Generated worlds
 
