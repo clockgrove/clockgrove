@@ -176,17 +176,19 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   const cost = { tokens: { input: 15, output: 4 }, costMicrousd: 250000, model: "scripted-player" };
   const gallery = { place: "beacon.gallery" };
   const expected = [
-    { goal: goals[0].goal, reach: gallery, outcome: "reached", reached: true },
-    { goal: goals[1].goal, reach: gallery, outcome: "reached", reached: true },
-    { goal: goals[2].goal, reach: null, outcome: "stopped", reached: null },
+    { goal: goals[0]!.goal, reach: gallery, outcome: "reached", reached: true },
+    { goal: goals[1]!.goal, reach: gallery, outcome: "reached", reached: true },
+    { goal: goals[2]!.goal, reach: null, outcome: "stopped", reached: null },
   ];
   const players = together.report.players;
-  players.forEach((p: { player: number; timeMs: number; personaId: string }, i: number) => {
-    expect(p).toMatchObject({ player: i + 1, odd: i === 0, ...expected[i % 3], ...cost });
-    expect(p.failure).toBeNull();
-    expect(p.personaId).toMatch(/^persona-guest-/u);
-    expect(p.timeMs).toEqual(expect.any(Number));
-  });
+  players.forEach(
+    (p: { player: number; timeMs: number; personaId: string; failure: unknown }, i: number) => {
+      expect(p).toMatchObject({ player: i + 1, odd: i === 0, ...expected[i % 3], ...cost });
+      expect(p.failure).toBeNull();
+      expect(p.personaId).toMatch(/^persona-guest-/u);
+      expect(p.timeMs).toEqual(expect.any(Number));
+    },
+  );
   expect(players.map((p: { toolCalls: number }) => p.toolCalls)).toEqual([6, 4, 4, 4, 4, 4]);
   expect(players.map((p: { toolErrors: number }) => p.toolErrors)).toEqual([1, 0, 0, 0, 0, 0]);
   const attempt = players[0];
