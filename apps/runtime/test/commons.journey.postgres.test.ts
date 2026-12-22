@@ -1,0 +1,222 @@
+import { fileURLToPath } from "node:url";
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
+import { withClientTransaction } from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+import { guestWorlds, visitor } from "./guest-shared-world.js";
+
+const tallowmere = fileURLToPath(new URL("../../../worlds/tallowmere", import.meta.url));
+const workshop = {
+  name: "Potter's Workshop",
+  description: "A low room of shelves and a cold kiln, smelling of wet clay.",
+};
+const loom = {
+  name: "Willow Loom Room",
+  description: "A narrow room where reed is soaked in tubs and woven on a frame.",
+};
+const loft = {
+  name: "Drying Loft",
+  description: "Slatted boards under the eaves, where pots and baskets dry in the draught.",
+};
+const lamp = {
+  name: "Nightwatch Lamp",
+  description: "A squat clay lamp thumbed with a crescent, its tallow wick trimmed short.",
+};
+
+it("lets two guests in Tallowmere build connected rooms, make and name a lamp and vote the market's hours, all replayed to the head", {
+  timeout: 240_000,
+}, async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call, world, fixture } = await start("tallowmere", true, tallowmere);
+  const a = (await call("shared_join")).value;
+  const b = (await call("shared_join")).value;
+  expect(a.look.place.id).toBe("tallowmere.square");
+  const go = async (token: string, exit: string) => {
+    const { value } = await call("shared_go", { token, exit });
+    expect(value.outcome.status).toBe("committed");
+    return value;
+  };
+  const commons = async (token: string, args: Record<string, unknown>) =>
+    (await call("shared_commons", { token, ...args })).value;
+  const done = (placeId: string) => ({ status: "committed", placeId, text: "Done." });
+
+  await go(a.token, "yard");
+  await go(a.token, "east plot");
+  expect((await commons(a.token, { kind: "claim" })).outcome).toEqual(done("tallowmere.east-plot"));
+  const built = await commons(a.token, {
+    kind: "build",
+    exit: "workshop door",
+    returnExit: "out",
+    ...workshop,
+  });
+  expect(built.outcome).toEqual(done("tallowmere.east-plot"));
+  expect(built.look.exits).toContainEqual({
+    id: "workshop door",
+    name: workshop.name,
+    to: "tallowmere.lot-1",
+  });
+  await commons(a.token, {
+    kind: "access",
+    spaceId: "tallowmere.lot-1",
+    entry: "invited",
+    admit: [b.personaId],
+  });
+
+  await go(b.token, "yard");
+  await go(b.token, "west plot");
+  expect((await commons(b.token, { kind: "claim" })).outcome).toEqual(done("tallowmere.west-plot"));
+  const willow = await commons(b.token, {
+    kind: "build",
+    exit: "willow gate",
+    returnExit: "out",
+    ...loom,
+  });
+  expect(willow.look.exits).toContainEqual({
+    id: "willow gate",
+    name: loom.name,
+    to: "tallowmere.lot-2",
+  });
+  await go(b.token, "willow gate");
+  await go(b.token, "out");
+  await go(b.token, "yard");
+  await go(b.token, "east plot");
+
+  // A shares her workshop; B, admitted, walks in and builds a loft onward from it.
+  expect(
+    (await commons(a.token, { kind: "share", spaceId: "tallowmere.lot-1", personaId: b.personaId }))
+      .outcome,
+  ).toEqual(done("tallowmere.east-plot"));
+  const inside = await go(b.token, "workshop door");
+  expect(inside.look.place).toEqual({ id: "tallowmere.lot-1", ...workshop });
+  expect(inside.look.exits).toContainEqual({
+    id: "out",
+    name: "the east plot",
+    to: "tallowmere.east-plot",
+  });
+  const lofted = await commons(b.token, {
+    kind: "build",
+    exit: "loft ladder",
+    returnExit: "down",
+    ...loft,
+  });
+  expect(lofted.outcome).toEqual(done("tallowmere.lot-1"));
+  await go(b.token, "loft ladder");
+  await go(a.token, "workshop door");
+  const up = await go(a.token, "loft ladder");
+  expect(up.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
+  expect(up.look.exits).toEqual([{ id: "down", name: workshop.name, to: "tallowmere.lot-1" }]);
+  expect(up.look.people).toEqual([visitor(b.personaId)]);
+  // B resumes inside the loft, a lot the pack still declares unbuilt, and perceives A arrive.
+  const resumed = (await call("shared_join", { token: b.token })).value;
+  expect(resumed.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
+  expect(resumed.perceived).toEqual([`${visitor(a.personaId).name} moved into ${loft.name}.`]);
+
+  // A makes a lamp from the market's stores and names it.
+  expect((await commons(a.token, { kind: "make", recipeId: "lamp" })).outcome).toEqual(
+    done("tallowmere.lot-3"),
+  );
+  await commons(a.token, { kind: "name", objectId: "made-1", ...lamp });
+  const seen = (await call("shared_look", { token: b.token })).value;
+  expect(seen.made).toEqual([{ id: "made-1", ...lamp }]);
+
+  // A proposes evening hours (her vote counts yes); B's yes passes it.
+  const proposed = await commons(a.token, {
+    kind: "propose",
+    settingId: "tallowmere.market-hours",
+    optionId: "evening",
+  });
+  const open = { settingId: "tallowmere.market-hours", optionId: "evening", yes: 1, no: 0 };
+  expect(proposed.look.proposals).toEqual([{ id: expect.any(String), ...open }]);
+  // B learns the proposal's id from a look, as any resident would.
+  const [proposal] = (await call("shared_look", { token: b.token })).value.proposals;
+  expect(proposal).toEqual(proposed.look.proposals[0]);
+  const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
+  expect(voted.look.proposals).toBeUndefined();
+  expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
+
+  const { tenantId, worldId, timelineId } = world.scope;
+  const authorization: RuntimeAuthorizationContext = {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(world.owner.principalId, "PrincipalId"),
+    privacyCeiling: decodePrivacyCeiling({
+      version: 1,
+      allowedCategories: [...PRIVACY_CATEGORIES],
+    }),
+  };
+  const client = fixture!.runtime;
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT payload->'fact' AS fact FROM clockgrove.events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='visitor.commons'
+          ORDER BY journal_position`,
+      [tenantId, worldId, timelineId],
+    ),
+  );
+  const facts = (rows as { fact: Record<string, unknown> }[]).map(({ fact }) => fact);
+  expect(facts.map(({ action }) => action)).toEqual([
+    "claim",
+    "build",
+    "access",
+    "claim",
+    "build",
+    "share",
+    "build",
+    "make",
+    "name",
+    "propose",
+    "vote",
+  ]);
+  expect(facts[7]).toEqual({
+    action: "make",
+    personaId: a.personaId,
+    objectId: "made-1",
+    recipeId: "lamp",
+    spaceId: "tallowmere.lot-3",
+    name: "clay lamp",
+    description: "A palm-sized clay lamp with a tallow wick, warm to hold once lit.",
+    consumed: [
+      { material: "clay", quantity: 2 },
+      { material: "tallow", quantity: 1 },
+    ],
+  });
+  expect(facts[10]).toEqual({
+    action: "vote",
+    personaId: b.personaId,
+    proposalId: proposal.id,
+    choice: "yes",
+    outcome: "passed",
+    settingId: "tallowmere.market-hours",
+    optionId: "evening",
+  });
+
+  // Replay from birth through every commons event reproduces the committed head's state hash.
+  const journal = (body: Record<string, unknown>) =>
+    fetch(`${world.origin}/v1/runtime/journal`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${world.owner.credential}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ schemaVersion: 1, ...world.scope, ...body }),
+    }).then((response) => response.json() as Promise<Record<string, unknown>>);
+  const { journalHead } = await journal({});
+  const { replay } = await journal({ replayTo: journalHead });
+  expect(replay).toMatchObject({
+    status: "replayed",
+    start: "birth",
+    eventsApplied: 11,
+    revision: "11",
+    matchesLive: true,
+  });
+
+  // A builder may build only from a space they own; B holds no share of A's plot.
+  await go(b.token, "down");
+  await go(b.token, "out");
+  expect(
+    (await commons(b.token, { kind: "build", exit: "shed", returnExit: "out", ...loft })).outcome,
+  ).toMatchObject({
+    status: "refused",
+    code: "not-owner",
+    reason: "The east plot belongs to someone else; its owner may share it with you.",
+  });
+});

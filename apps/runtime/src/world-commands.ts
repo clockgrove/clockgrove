@@ -59,7 +59,7 @@ import {
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { SimTimeMs } from "@clockgrove/contracts";
+import type { MediaKind, SimTimeMs } from "@clockgrove/contracts";
 import {
   type CommandEnvelope,
   type CommandId,
@@ -86,6 +86,7 @@ import {
 import {
   audibleStandingSounds,
   burningSpaces,
+  commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -139,6 +140,7 @@ import {
 } from "./types.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
+  allowedMediaOf,
   installedVisitors,
   usesVisitorSenses,
   VISITOR_DENIED,
@@ -154,6 +156,16 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
   readonly enterable?: readonly string[];
+  /** In a world with commons: the objects visitors made in this space, by id. */
+  readonly made?: readonly { id: string; name: string; description: string }[];
+  /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
+  readonly proposals?: readonly {
+    id: string;
+    settingId: string;
+    optionId: string;
+    yes: number;
+    no: number;
+  }[];
 };
 
 export interface WorldCommandInput {
@@ -482,6 +494,23 @@ export class PostgreSqlCommandOwner {
     };
   }
 
+  async allowedMedia(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<readonly MediaKind[]> {
+    // Every installed pack has spaces (provisioning refuses NO_SPACES), so a pack without policies
+    // reads as declaring nothing while a world that is not installed is still refused.
+    const installed = await this.reader.installedResources(worldAuthorization(context), scope, [
+      "policies",
+      "spaces",
+    ]);
+    return allowedMediaOf(
+      installed.resources
+        .filter(({ kind }) => kind === "policies")
+        .map(({ content, path }) => decodeResource(content, path)),
+    );
+  }
+
   async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
@@ -514,7 +543,8 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    const { policy } = installed;
+    const { commons, simulationTime } = state.document.state;
+    const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
     const history = policy.spaces.some((room) => room.dark && route.has(room.id))
       ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
       : undefined;
@@ -550,7 +580,15 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    const { policy } = installed;
+    const { commons, simulationTime } = state.document.state;
+    // Built rooms, their exits and closures, as this persona's moves read them.
+    const policy = commonsVisitorMap(
+      installed.policy,
+      commons,
+      personaId,
+      simulationTime,
+      anchor ?? undefined,
+    );
     const history =
       anchor !== null && usesVisitorSenses(policy)
         ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
@@ -587,10 +625,30 @@ export class PostgreSqlCommandOwner {
           )
           .map(({ name }) => name)
       : undefined;
+    // Made objects are local things: the dark hides them as it hides the room's entities.
+    const made =
+      policy.commons && !visitorDark(policy, view.spaceId, state.document.state, observer.senses)
+        ? (commons?.objects ?? [])
+            .filter(({ spaceId }) => spaceId === view.spaceId)
+            .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        : [];
+    // Proposals are the town's business, open to every resident wherever they stand.
+    const proposals = policy.commons
+      ? (commons?.proposals ?? []).map(({ proposalId, settingId, optionId, yes, no }) => ({
+          id: proposalId,
+          settingId,
+          optionId,
+          yes: yes.length,
+          no: no.length,
+        }))
+      : [];
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(enterable && { enterable }),
+      ...(made.length > 0 && { made }),
+      ...(proposals.length > 0 && { proposals }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,

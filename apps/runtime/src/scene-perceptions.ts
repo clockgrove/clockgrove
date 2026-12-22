@@ -23,6 +23,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
+  commonsVisitorMap,
   lookAsVisitor,
   mediaModality,
   PERCEIVABLE_EVENT_TYPES,
@@ -483,7 +484,10 @@ export async function readScenePerceptions(
         return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     }
     const state = historical ?? stored.document.state;
-    const map = visitors ?? sceneLabels(state, spaceId);
+    // Built rooms read as the visitor's own look and moves read them, not as the pack's lots.
+    const map = visitors
+      ? commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId)
+      : sceneLabels(state, spaceId);
     const place = map.spaces.find((entry) => entry.id === spaceId);
     if (!place || place.denyEntry !== undefined) return { frames: [] };
     const visitor = (await readObserver(through))(through);
@@ -543,10 +547,12 @@ export async function readScenePerceptions(
         ).policy
       : undefined;
     const visitor = (await readObserver(head))(head);
+    const spaceId = await anchorAt(head);
     const room = describeRoom(
       state,
-      await anchorAt(head),
-      visitors,
+      spaceId,
+      visitors &&
+        commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
       possessions,
       behavior,
       visitor,
@@ -777,7 +783,10 @@ export async function readScenePerceptions(
           if (request.after === undefined) continue;
           // Named as look names people and places; the ids travel only as the subject.
           const person = publicVisitor(event.attribution.personaId).name;
-          const place = visitors?.spaces.find(({ id }) => id === spaceId)?.name;
+          const place = (
+            visitors &&
+            commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId)
+          )?.spaces.find(({ id }) => id === spaceId)?.name;
           const placeless = { joined: "joined", "moved into": "arrived", left: "left" }[action];
           const subject = { personId: event.attribution.personaId, placeId: spaceId };
           emit(

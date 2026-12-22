@@ -87,3 +87,21 @@ built from is closed to them, so the return exits always lead back.
 - A setting's space is closed with the setting's `closedReason` unless `simulationTime` modulo
   `dayLengthMs` falls in `[opensAtMs, closesAtMs)` for the current option.
 - Unbuilt lots stay as declared. Without a `commons` policy, the input map is returned unchanged.
+
+## On a live world
+
+A joined visitor sends the runtime command `visitor.commons` with `{ schemaVersion: 1, action }`.
+`action` is a `CommonsAction` with exactly its declared fields; any other payload is a decode
+error. The application decides it under the partition lock from the visitor's anchor, roles and
+`state.simulationTime`. An unjoined visitor is refused `not-joined`. A refusal answers the code and
+reason above, journals no event and records its authority decision as `policy-denied`. Success
+commits one public-scene `visitor.commons` event `{ revision, simulationTime, fact }` and advances
+the partition revision by one. Every reader that folds visitor physical events (partition replay,
+perception, rule replay, forks, branches, scene history) applies the fact with `applyCommonsFact`
+and rejects a revision gap or an earlier time.
+
+`visitor.join`, `visitor.move`, the visitor look and the scene feed read `commonsVisitorMap` at
+the visitor's anchor. The look lists the made objects in its space as
+`made: [{ id, name, description }]` and the open proposals as
+`proposals: [{ id, settingId, optionId, yes, no }]`. Guests use the MCP tool `shared_commons`
+([MCP](../../../docs/protocols/mcp.md)).

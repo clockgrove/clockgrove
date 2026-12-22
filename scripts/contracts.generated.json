@@ -12,7 +12,7 @@
 
     "browser-protocol.ts": "ad7076cbf37a216d866d0e242c9634072485745615f4e0e21b1ac5492b62238c",
 
-    "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
+    "caller.ts": "842007d3985610462ba69069dc5ac5ce2ec26375255775eecf407118d75c0730",
 
     "canonical-node.ts": "0651d3b70d2861eb97b2afb542802ab212d1f14cd040782e0526e51ead61e56b",
 
@@ -56,7 +56,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "dcec078f03b9ae1ece44b0de6e74c8cd4cecca222bd983db0915007a695e6076",
+    "index.ts": "9ebabc543d745512a47371b928d2e9bc7f71d395c871c49f63afcb0730f56941",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -64,13 +64,13 @@
 
     "learning.ts": "b32275a7e62f8a73a302980947d4a1d108673dfb52a4f48999e52ce7582b58ce",
 
+    "media.ts": "2d810454ccafa6511fa359e54cc4ee970a2f63e54ebcaf4796397f6b7069647d",
+
     "narrator.ts": "697dac82a4da523b716e1cdc6e45404376ede965fb7d030bc8fc317e384ca877",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 
     "owner-controls.ts": "f0b6dd6852133a77c386abb645b9f0aff41584101e1e52b84137140ee7e187c2",
-
-    "perception-description.ts": "a5a2064d9234726259619c1bf3552a6a945d49b4beb1f66700ffa55928d36aed",
 
     "privacy.ts": "eee0e6d1cc4846816e590b3d4a59c46e35909831e303249b54c326e7b9bd9c28",
 
@@ -104,7 +104,7 @@
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-    "settings.ts": "26aebc631671386d32cac2c434b3b9a458fa4fcd2b0ce275be44b65fbe1b68ae",
+    "settings.ts": "70622386f9c087107fdd15656a8b7e43c74b0ed57dc3868b6c6c0bb8d4bc94a9",
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 

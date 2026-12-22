@@ -22,9 +22,7 @@ export function isShallowCheckout() {
   return git("rev-parse", "--is-shallow-repository").toString().trim() === "true";
 }
 
-function releaseTree(version) {
-  const base = baseCommit(repositoryRoot);
-  assert(base, "missing schema comparison base");
+function findReleaseTree(base, version) {
   // Only first-parent history of the accepted base represents shipped releases.
   const commits = git("log", "--first-parent", "--format=%H", base, "--", registry)
     .toString()
@@ -39,20 +37,49 @@ function releaseTree(version) {
       return { tree: `${commit}:db/schema`, baseline };
     }
   }
-  // In shallow infra checkouts release 3 survives as the exact prefix before
-  // the tracking schema. The digest check below still covers every original byte.
-  if (version === 3 && isShallowCheckout())
-    return { tree: `${base}:db/schema`, baseline: releases[version].baseline, prefix: true };
-  throw new Error("previous schema release unavailable, db:verify needs full Git history");
+  return undefined;
+}
+
+// A pull request's checks share checks out only its merge commit's parents (quality.yml), so an
+// older release's commit is missing there: deepen the base's history from origin, without
+// credentials as hosted-qualification.mjs fetches, until it is present. The digest check in
+// installReleasedSchema still covers every byte of the release.
+function releaseTree(version) {
+  const base = baseCommit(repositoryRoot);
+  assert(base, "missing schema comparison base");
+  for (let depth = 64; ; depth *= 2) {
+    const found = findReleaseTree(base, version);
+    if (found) return found;
+    if (!isShallowCheckout() || depth > 8192)
+      throw new Error("previous schema release unavailable, db:verify needs full Git history");
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "credential.helper=",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        `--depth=${depth}`,
+        "origin",
+        base,
+      ],
+      {
+        cwd: repositoryRoot,
+        stdio: ["ignore", "ignore", "inherit"],
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
+  }
 }
 
 export async function installReleasedSchema(tools, environment, version = 0) {
-  const { tree, baseline, prefix = false } = releaseTree(version);
+  const { tree, baseline } = releaseTree(version);
   const hash = createHash("sha256");
   const files = git("ls-tree", "-z", "--name-only", tree)
     .toString()
     .split("\0")
-    .filter((name) => name && (!prefix || name < "23_releases.sql"))
+    .filter(Boolean)
     .sort();
   const statements = files.map((name) => {
     const sql = git("show", `${tree}/${name}`);

@@ -1,6 +1,7 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import type { DeliveryConsent } from "./deliveries.js";
 import { decodeOpaqueId } from "./ids.js";
+import { decodeMediaEntitlements, type MediaEntitlements } from "./media.js";
 import { decodePrivacyCeiling, type PrivacyCeiling } from "./privacy.js";
 import {
   array,
@@ -32,6 +33,7 @@ export interface SettingsView extends SettingsRequest {
           readonly claim: "ageVerified";
         };
   };
+  readonly media: MediaEntitlements;
 }
 export interface DeliveryConsentView extends SettingsTargetRequest {
   readonly consent: DeliveryConsent | null;
@@ -76,7 +78,7 @@ export function decodeSettingsTargetRequest(value: unknown): SettingsTargetReque
 }
 export function decodeSettingsView(value: unknown): SettingsView {
   const v = record(value, "settings");
-  exactKeys(v, [...scopeKeys, "privacyCeiling", "safety"], [], "settings");
+  exactKeys(v, [...scopeKeys, "privacyCeiling", "safety", "media"], [], "settings");
   const safety = record(v.safety, "settings.safety");
   exactKeys(safety, ["rules", "freeText"], [], "settings.safety");
   const rules =
@@ -111,6 +113,7 @@ export function decodeSettingsView(value: unknown): SettingsView {
     ...scope(v),
     privacyCeiling: decodePrivacyCeiling(v.privacyCeiling),
     safety: { rules, freeText },
+    media: decodeMediaEntitlements(v.media, "settings.media"),
   };
 }
 export function decodeDeliveryConsentView(value: unknown): DeliveryConsentView {

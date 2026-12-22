@@ -1,4 +1,10 @@
-import { ContractDecodeError, decodeNarrator, type Narrator } from "@clockgrove/contracts";
+import {
+  ContractDecodeError,
+  decodeNarrator,
+  MEDIA_KINDS,
+  type MediaKind,
+  type Narrator,
+} from "@clockgrove/contracts";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
 import { type PrivateGameRules, parseGame, uses } from "./game.js";
@@ -131,6 +137,8 @@ export interface VisitorPolicy {
     readonly voice: string;
     readonly media: readonly ("text" | "image" | "audio")[];
   };
+  /** Media kinds the world allows visitors; absent allows none. */
+  readonly allowedMedia?: readonly MediaKind[];
   readonly game?: PrivateGameRules;
   readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
@@ -156,6 +164,16 @@ function presentation(value: unknown, path: string): NonNullable<VisitorPolicy["
   });
   if (!allowed.includes("text")) fail("INVALID_POLICY", `${path}.media`, "text is required");
   return { voice, media: allowed };
+}
+
+function allowedMedia(value: unknown, path: string): readonly MediaKind[] {
+  const kinds = list(value, path).map((item, i) => {
+    if (!MEDIA_KINDS.includes(item as MediaKind))
+      fail("INVALID_POLICY", `${path}[${i}]`, `expected one of ${MEDIA_KINDS.join(", ")}`);
+    return item as MediaKind;
+  });
+  if (new Set(kinds).size !== kinds.length) fail("INVALID_POLICY", path, "duplicate media kind");
+  return kinds;
 }
 
 function unique(value: unknown, path: string, seen: Set<string>): string {
@@ -386,6 +404,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "presentation",
       "narrator",
       "gazette",
+      "allowedMedia",
     ],
     path,
     "INVALID_POLICY",
@@ -554,6 +573,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entities,
     ...(Object.hasOwn(policy, "presentation")
       ? { presentation: presentation(policy.presentation, `${path}.presentation`) }
+      : {}),
+    ...(Object.hasOwn(policy, "allowedMedia")
+      ? { allowedMedia: allowedMedia(policy.allowedMedia, `${path}.allowedMedia`) }
       : {}),
     ...(standingSounds && { standingSounds }),
     ...(Object.hasOwn(policy, "narrator")

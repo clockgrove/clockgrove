@@ -197,6 +197,14 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
       ...scope,
       privacyCeiling: { version: 1, allowedCategories: ["public_scene", "conversation"] },
       safety: { rules: [], freeText: { status: "allowed" } },
+      media: {
+        picture: { allowed: false, reason: "world_disallows" },
+        ambient_sound: { allowed: false, reason: "world_disallows" },
+        voice: { allowed: false, reason: "world_disallows" },
+        comic_strip: { allowed: false, reason: "world_disallows" },
+        gazette: { allowed: false, reason: "world_disallows" },
+        video: { allowed: false, reason: "world_disallows" },
+      },
     });
     expect(printed.join("")).not.toContain(player.credential);
     expect(printed.join("")).not.toContain(owner.credential);

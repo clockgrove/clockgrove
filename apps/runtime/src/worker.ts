@@ -149,6 +149,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  type MediaKind,
+  mediaEntitlements,
   type PairedPreviewAdvanceRequest,
   type PairedPreviewAdvanceResult,
   type PreviewActivityReceipt,
@@ -385,6 +387,11 @@ export interface RuntimeOwnerBindings {
   readonly connectionTickets?: { readonly secret: string };
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
+  /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
+  readonly allowedMedia?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+  ) => Promise<readonly MediaKind[]>;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
@@ -2318,6 +2325,10 @@ export class RuntimeWorker {
                   ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                   : { status: "allowed" },
           },
+          media: mediaEntitlements(
+            (await this.bindings.allowedMedia?.(input, context)) ?? [],
+            context.facts.media,
+          ),
         };
       } else {
         const target = input as SettingsTargetRequest;
