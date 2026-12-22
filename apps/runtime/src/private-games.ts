@@ -28,7 +28,7 @@ import {
   engineSpan,
   observePrivateCalls,
 } from "./engine-telemetry.js";
-import { guestRecap, guestWhy, previewHint } from "./guest-game-reads.js";
+import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
 import { type GameStore, microdollars } from "./private-game-store.js";
@@ -882,6 +882,7 @@ export function openPrivateGames(options: {
     const play = () => {
       const world = createPrivateGameWorld(options.definition, issuer);
       const { opening } = options.definition.policy;
+      const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
         if (!note || error) return invalid();
         const game = world.start(issuer);
@@ -906,6 +907,7 @@ export function openPrivateGames(options: {
             callRecord(note, "started", 0, journal),
             json({
               ...(!copy && opening && { opening }),
+              ...(!copy && goal && { goal }),
               answer: playerAnswer(answer, narrator),
               identity,
               token,
@@ -1078,7 +1080,7 @@ export function openPrivateGames(options: {
             const offset = Number(index) - 1;
             const missing = () => result({ error: "unknown-event" }, 404, "unknown-event");
             if (searchParams.has("decisions")) {
-              const explanations = game.explanations?.(offset + 1);
+              const explanations = game.explanations?.(offset + 1, inspect ? "operator" : "player");
               return explanations ? result({ explanations }) : missing();
             }
             if (searchParams.has("refusal")) {

@@ -86,6 +86,10 @@ export function notRuled(said) {
         "The referee could not decide this action.",
         "The referee has no budget left for this action.",
         "The referee is off for this game.",
+        // A guest's answer words the same refusals for a player.
+        "That isn't something this world can work out. Try one of the actions look lists.",
+        "That can't be tried right now. Try one of the actions look lists.",
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
       ].includes(/** @type {string} */ (reply)),
     )
   );

@@ -119,7 +119,8 @@ defineGuestTool({
               ok: false,
               status: 422,
               error: "unknown-id",
-              reason: `${unknown} is not an id the current look lists.`,
+              reason:
+                "That is not something the current look lists. Look again and use one of its ids.",
             });
             fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };

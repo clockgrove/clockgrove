@@ -39,7 +39,8 @@ refused, failed or invalid answer falls back to the fixed choice. The turn's jou
 every choice, so resume and replay never call a model. An answer adds `explanations`, one line
 per choice and routine behind the turn, live or fixed, such as
 `bellwater.tinker (Model choice): Leave everything in place.` or, with models off,
-`bellwater.hermit (Models off, using the fallback): …`. Send `GET /why?decisions=N` for the
+`bellwater.hermit (Models off, using the fallback): …`. That is the operator's view, which an
+inspecting owner keeps; a player's lines name characters and say only what they perceived. Send `GET /why?decisions=N` for the
 `{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
 nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
 one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
@@ -118,7 +119,8 @@ default. Use the voice only for presentation. All facts come from the rest of th
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
 (with `issuer` and `subject`) and a guest bearer `token`. It also has `opening` when the
-visitor policy gives one; show it before the first place. Save both `answer.gameId` and the
+visitor policy gives one; show it before the first place. A cave or expedition adds its stated
+`goal` in words (a copy has neither). Save both `answer.gameId` and the
 token. The world's dedicated guest issuer signs it for 365 days so a local campaign can span
 sessions. Treat it as a secret. It grants no shared-world membership.
 
@@ -353,7 +355,7 @@ and strikes that require confirmation. An empty menu refuses `no-effect` without
 The referee picks `none` or one offered effect. Only the runtime supplies that choice.
 Each valid ruling takes one turn, even when nothing changed. The answer carries
 `ruling: {changed, reason, mark?, toolId?, targetId?, disclosure}`. An inferred mark records
-both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI referee decision"}`.
+both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
 The journal entry and `/why?event=N` show the original action and that ruling. Undo,
 replay and copies reuse the recorded ruling without a model.
 
@@ -369,6 +371,9 @@ and on the hosted Worker, the action is refused `referee-off`. A spent cap refus
 or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
 returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.
+A player reads these three codes in plain words that point back to look's actions (for
+`referee-off`, "That isn't something this world can work out. Try one of the actions look
+lists."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
 

@@ -6,6 +6,7 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { refereeWord } from "../private-game-view.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, list, message, object } from "./schema.js";
@@ -39,6 +40,16 @@ export const NOT_SHARED = {
   error: "guests-not-shared",
   reason: "This world does not let guests join its shared space.",
 };
+
+/** A player reads the world's words, never how it rules (a referee, its model or budget). */
+function plain(code: unknown, reason: unknown) {
+  return (
+    refereeWord(code) ??
+    (typeof reason === "string" && /\b(referee|budget|model)s?\b/iu.test(reason)
+      ? refereeWord("referee-unavailable")
+      : reason)
+  );
+}
 
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
 const COMMAND_ATTEMPTS = 3;
@@ -173,18 +184,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (value?.status === "committed") {
       const event = list(result?.events).find(({ type }) => type === "visitor.referee");
       const ruling = message(message(event?.payload)?.outcome);
-      if (ruling?.code) return { status: "refused", code: ruling.code, reason: ruling.reason };
+      if (ruling?.code)
+        return { status: "refused", code: ruling.code, reason: plain(ruling.code, ruling.reason) };
+      const reason = ruling && plain(ruling.code, ruling.reason);
       return {
         status: "committed",
         placeId: value.visitorSpaceId,
-        ...(ruling && { ruling, text: ruling.reason }),
+        ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
       } as Fields;
     }
     const refusal = message(value?.refusal);
     if (value?.status === "refused" && refusal)
-      return { status: "refused", code: refusal.code, reason: refusal.reason };
+      return { status: "refused", code: refusal.code, reason: plain(refusal.code, refusal.reason) };
     if (value?.status === "denied")
-      return { status: "refused", code: value.reasonCode, reason: value.reason };
+      return {
+        status: "refused",
+        code: value.reasonCode,
+        reason: plain(value.reasonCode, value.reason),
+      };
     const error = message(body);
     if (status >= 500)
       return {
@@ -201,7 +218,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
-      ...(error?.reason !== undefined && { reason: error.reason }),
+      ...(error?.reason !== undefined && { reason: plain(error.error, error.reason) }),
     };
   }
 

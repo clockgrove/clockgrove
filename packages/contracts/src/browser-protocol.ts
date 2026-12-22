@@ -1631,7 +1631,7 @@ const discoveryReason = "You discovered something.";
 export type PublicVisitorReferee = {
   readonly eventId: EventId;
   readonly reason: string;
-  readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI referee decision" };
+  readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI decision" };
 } & (
   | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] }
   | {
@@ -1659,7 +1659,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
     reason: string(v.reason, `${path}.reason`),
     disclosure: {
       voiceMode: literal(disclosure.voiceMode, ["interpreted"], `${path}.disclosure.voiceMode`),
-      text: literal(disclosure.text, ["AI referee decision"], `${path}.disclosure.text`),
+      text: literal(disclosure.text, ["AI decision"], `${path}.disclosure.text`),
     },
   };
   if (v.changed === false)

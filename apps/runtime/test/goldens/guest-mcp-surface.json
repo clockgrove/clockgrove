@@ -27,7 +27,7 @@
       "tools": [
         {
           "name": "start_game",
-          "description": "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, the first answer, howTo and playable suggestions.",
+          "description": "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions.",
           "inputSchema": {
             "type": "object",
             "properties": {},
@@ -1492,7 +1492,7 @@
       "tools": [
         {
           "name": "start_game",
-          "description": "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening when it has one, the first answer, howTo and playable suggestions.",
+          "description": "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions.",
           "inputSchema": {
             "type": "object",
             "properties": {},

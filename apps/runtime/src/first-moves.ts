@@ -32,7 +32,9 @@ export function observation(
   things: readonly Thing[],
 ) {
   if (action.kind === "examine")
-    return things.find(({ id }) => id === action.objectId)?.description;
+    return [things, answer.look.ok ? answer.look.entities : [], answer.inventory].flatMap(
+      (listed) => listed.find(({ id }) => id === action.objectId) ?? [],
+    )[0]?.description;
   if (action.characterId !== answer.guestId) return undefined;
   if (action.kind === "status")
     return `Turn ${answer.turn}. Score ${answer.score}. Light: ${answer.light}.`;

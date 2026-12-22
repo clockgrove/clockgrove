@@ -322,7 +322,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       ok: false,
       status: 422,
       error: "unknown-id",
-      reason: "Hammer is not an id the current look lists.",
+      reason: "That is not something the current look lists. Look again and use one of its ids.",
     },
   ]);
   expect((await a.look()).value.answer.turn).toBe(1);
@@ -546,9 +546,9 @@ it("recaps the sense required to win without naming unseen things", async () => 
     const world = await start(sense, true, undefined, await pack(source));
     const player = await guest(world, "2026-07-28");
     const { gameId, token } = player;
-    expect((await player.call("recap", { gameId, token })).value.goals).toEqual([
-      { kind: "sensed", sense },
-    ]);
+    expect((await player.call("recap", { gameId, token })).value.goal).toBe(
+      `You win by ${sense === "listen" ? "listening" : "touching what is around you"}.`,
+    );
     await player.client.close();
   }
 });
@@ -572,13 +572,15 @@ it("explains only perceived cave events and previews escalating hints without wr
   const world = await start("read-cave", true, undefined, sealedCave);
   const cave = await guest(world, "2026-07-28");
   const session = { gameId: cave.gameId, token: cave.token };
+  expect(cave.started.goal).toBe("Bring the singing stone home.");
   const talk = { kind: "talk", characterId: "cave.hermit" };
   await cave.act(talk);
-  expect(await record(world, cave, "why?decisions=2")).toMatchObject({
-    explanations: expect.arrayContaining([
-      "cave.tinker walked to cave.seep, the next stop on his patrol.",
-    ]),
+  // The player's explanations keep only what they perceived, by name.
+  const decisions = await record(world, cave, "why?decisions=2");
+  expect(decisions).toMatchObject({
+    explanations: expect.arrayContaining(["The hermit is not ready to confide in you."]),
   });
+  expect(JSON.stringify(decisions)).not.toMatch(/tinker|cave[.]/i);
   const before = await record(world, cave);
   const why = (await cave.call("why", { ...session, event: 3 })).value;
   const recap = (await cave.call("recap", session)).value;
@@ -594,10 +596,12 @@ it("explains only perceived cave events and previews escalating hints without wr
     place: (await cave.look()).value.place,
     carried: [],
     score: 0,
-    goals: [{ kind: "deposit", count: 1 }],
+    goal: "Bring the singing stone home.",
     answers: [{ position: 1 }, { ...action, turn: 1 }, heard],
   });
-  expect(JSON.stringify([why, recap])).not.toMatch(/tinker|cave[.]seep|singing stone/i);
+  // Only the pack's stated goal names the stone.
+  const { goal: _stated, ...rest } = recap;
+  expect(JSON.stringify([why, rest])).not.toMatch(/tinker|cave[.]seep|singing stone/i);
   expect(await record(world, cave)).toEqual(before);
   const darkWorld = await start("read-dark");
   const dark = await guest(darkWorld, "2025-11-25");
