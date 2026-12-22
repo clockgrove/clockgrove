@@ -164,10 +164,23 @@ it("recreates a database holding an older schema for an environment marked dispo
       await plan(unmarked);
       expect(applied).toEqual(["apply", "apply"]);
       await writeFile(manifest, JSON.stringify(changed));
+      const unknown = `clockgrove baseline sha256:${"f".repeat(64)}`;
       await psql(
         tools,
         environment,
-        `COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier';
+        `COMMENT ON SCHEMA clockgrove IS '${unknown}';
+         ALTER TABLE clockgrove_birth.provisioning_cases RENAME TO retired_cases;`,
+      );
+      await expect(plan(unmarked)).rejects.toMatchObject({
+        name: "AssertionError",
+        message: `the database already holds another clockgrove schema: ${unknown}`,
+      });
+      expect(applied).toEqual(["apply", "apply"]);
+      await psql(
+        tools,
+        environment,
+        `ALTER TABLE clockgrove_birth.retired_cases RENAME TO provisioning_cases;
+         COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier';
          CREATE SCHEMA clockgrove_retired AUTHORIZATION clockgrove_migrator;`,
       );
       expect(await state()).toBe(`1|1|${world.id}`);

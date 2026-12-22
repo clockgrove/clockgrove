@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
@@ -52,6 +53,13 @@ let sealedCave: Pack;
 let bellwater: Pack;
 const running = new Set<World>();
 
+const pack = async (from: unknown): Promise<Pack> => {
+  const published = await privateGameDefinition(from as never);
+  if (!published) throw new Error("the pack defines no private game");
+  const definition = serializePrivateGameDefinition(published.definition);
+  return { definition, digest: createHash("sha256").update(definition).digest("hex") };
+};
+
 beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "guest-mcp-"));
   // The cave: a dark hall whose hammer, found by touch, is a light. Three points win it: touching
@@ -64,6 +72,18 @@ beforeAll(async () => {
       item.id === "beacon.hammer" ? { ...item, discoverBy: "touch", light: true } : item,
     ),
     game: {
+      hints: {
+        policy: "authored",
+        cost: 1,
+        points: [
+          {
+            point: "felt",
+            nudge: "Try another sense.",
+            pointer: "What can you feel?",
+            answer: "Touch.",
+          },
+        ],
+      },
       points: [
         { id: "felt", when: { kind: "sensed", sense: "touch" } },
         { id: "hammer", when: { kind: "pickup", objectId: "beacon.hammer" } },
@@ -72,12 +92,6 @@ beforeAll(async () => {
       win: { points: ["felt", "hammer", "charts"] },
     },
   }));
-  const pack = async (from: unknown): Promise<Pack> => {
-    const published = await privateGameDefinition(from as never);
-    if (!published) throw new Error("the pack defines no private game");
-    const definition = serializePrivateGameDefinition(published.definition);
-    return { definition, digest: createHash("sha256").update(definition).digest("hex") };
-  };
   [script, lighthouse, sealedCave, bellwater] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
     pack(source),
@@ -236,10 +250,15 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
+      "hint",
       "look",
-      ...["go", "join", "look", "retry", "say", "wait", "whisper"].map((tool) => `shared_${tool}`),
+      "recap",
+      ...["attempt", "emote", "go", "join", "look", "open", "retry", "say", "wait", "whisper"].map(
+        (tool) => `shared_${tool}`,
+      ),
       "start_game",
       "wait_for_perceptions",
+      "why",
     ]);
     expect(player.started).toMatchObject({
       opening: "You wake in a dark cave.",
@@ -413,6 +432,9 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   // With one request left in the caller's budget, the owner call spends it once and still gets
   // today's answer, not a 429 from charging the same request twice.
   const last = await start("last", true, 1);
+  // Miniflare resets the budget on the wall-clock minute. Leave both calls in one window.
+  const untilReset = 60_000 - (Date.now() % 60_000);
+  if (untilReset < 2_000) await delay(untilReset + 1);
   expect(await ownerCall(last)).toEqual(served);
   expect((await ownerCall(last)).status).toBe(429);
 }, 60_000);
@@ -499,6 +521,103 @@ it("waits without taking a turn and streams only this game's perceptions", async
     await subscription.cancel();
     await player.client.close();
   }
+});
+
+const record = async (world: World, player: Guest, path = "journal", body?: object) => {
+  const response = await world.dispatchFetch(
+    `${ORIGIN}/v1/private-games/${player.gameId}/${path}`,
+    {
+      headers: { authorization: `Bearer ${player.token}` },
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+    },
+  );
+  expect(response.status).toBe(200);
+  return response.json();
+};
+
+it("recaps the sense required to win without naming unseen things", async () => {
+  for (const sense of ["listen", "touch"]) {
+    const source = await lighthouseSource((policy) => ({
+      ...policy,
+      game: { win: { kind: "sensed", sense } },
+    }));
+    const world = await start(sense, true, undefined, await pack(source));
+    const player = await guest(world, "2026-07-28");
+    const { gameId, token } = player;
+    expect((await player.call("recap", { gameId, token })).value.goals).toEqual([
+      { kind: "sensed", sense },
+    ]);
+    await player.client.close();
+  }
+});
+
+it("previews the next pointer after a committed nudge without changing the journal", async () => {
+  const world = await start("resumed-hints");
+  const player = await guest(world, "2026-07-28");
+  const { gameId, token } = player;
+  await record(world, player, "assists", { enabled: true });
+  expect(await record(world, player, "hint", {})).toMatchObject({ hint: { level: "nudge" } });
+  const before = await record(world, player);
+  expect((await player.call("hint", { gameId, token })).value).toEqual({
+    assists: true,
+    hint: { level: "pointer", text: "What can you feel?" },
+  });
+  expect(await record(world, player)).toEqual(before);
+  await player.client.close();
+});
+
+it("explains only perceived cave events and previews escalating hints without writing a turn", async () => {
+  const world = await start("read-cave", true, undefined, sealedCave);
+  const cave = await guest(world, "2026-07-28");
+  const session = { gameId: cave.gameId, token: cave.token };
+  const talk = { kind: "talk", characterId: "cave.hermit" };
+  await cave.act(talk);
+  expect(await record(world, cave, "why?decisions=2")).toMatchObject({
+    explanations: expect.arrayContaining([
+      "cave.tinker walked to cave.seep, the next stop on his patrol.",
+    ]),
+  });
+  const before = await record(world, cave);
+  const why = (await cave.call("why", { ...session, event: 3 })).value;
+  const recap = (await cave.call("recap", session)).value;
+  const action = { position: 2, kind: "action", action: talk };
+  const heard = {
+    position: 3,
+    kind: "perception",
+    cause: 2,
+    perception: { kind: "speech", speaker: { id: "cave.hermit" } },
+  };
+  expect(why.chain).toMatchObject([heard, action]);
+  expect(recap).toMatchObject({
+    place: (await cave.look()).value.place,
+    carried: [],
+    score: 0,
+    goals: [{ kind: "deposit", count: 1 }],
+    answers: [{ position: 1 }, { ...action, turn: 1 }, heard],
+  });
+  expect(JSON.stringify([why, recap])).not.toMatch(/tinker|cave[.]seep|singing stone/i);
+  expect(await record(world, cave)).toEqual(before);
+  const darkWorld = await start("read-dark");
+  const dark = await guest(darkWorld, "2025-11-25");
+  const game = { gameId: dark.gameId, token: dark.token };
+  await dark.act({ kind: "move", exit: "north" });
+  const original = await record(darkWorld, dark);
+  expect((await dark.call("why", { ...game, topic: "refusal" })).value).toEqual({
+    refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+  });
+  for (const [level, text] of [
+    ["nudge", "Try another sense."],
+    ["pointer", "What can you feel?"],
+    ["answer", "Touch."],
+  ])
+    expect((await dark.call("hint", { ...game, level })).value).toEqual({ hint: { level, text } });
+  expect(await record(darkWorld, dark)).toEqual(original);
+  expect((await dark.look()).value.answer).toMatchObject({ turn: 0, score: 0 });
+  await dark.act({ kind: "touch" });
+  expect((await dark.call("why", { ...game, topic: "score" })).value.points).toMatchObject([
+    { cause: 2, chain: [{ position: 2, action: { kind: "touch" } }] },
+  ]);
+  await Promise.all([cave.client.close(), dark.client.close()]);
 });
 
 it("wins a sealed cave over /mcp by the ids look lists, banking its treasure with deposit", async () => {
@@ -649,6 +768,7 @@ function sharedWorld(commands: number[], observations: number[], speech: string[
           name: "Lighthouse hall",
           exits: [],
           enterable: ["south"],
+          people: [{ id: "persona-guest-abcdef", name: "Guest Robin" }],
         });
       const acted = unread;
       unread = [];
@@ -743,7 +863,7 @@ it("resubmits only the guest's own visitor command in its own space, within the 
   }
   const forged = [
     envelope,
-    // A command no guest tool sends, such as a referee's, which would spend the world's budget.
+    // An unsigned change from speech to a referee command could spend the world’s budget.
     { ...envelope, command: encodeCanonicalNode({ ...command, type: "visitor.referee" }) },
     // Another visitor's command.
     {
@@ -779,6 +899,18 @@ it("returns a command's outcome even when the observation after it fails", async
   const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
   expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
   expect(done.unobserved).toMatchObject({ status: 503 });
+
+  const whisper = await sharedWorld([200], [200, 503]).call("shared_whisper", {
+    token: "guest-token",
+    personId: "persona-guest-abcdef",
+    text: "Psst.",
+  });
+  expect(whisper.outcome).toEqual({
+    status: "committed",
+    placeId: "beacon.hall",
+    text: "You whispered to Guest Robin: Psst.",
+  });
+  expect(whisper.unobserved).toMatchObject({ status: 503 });
 });
 
 it("preserves unread speech when a resumed guest's look fails", async () => {

@@ -211,16 +211,16 @@ and actor. It holds:
 beside the event it indexes, in the same transaction, with exactly that event's fields. No row is
 updated or deleted.
 
-A reader needs a `private_cognition` ceiling, or participation in a session that addresses the actor.
-`clockgrove.actor_memory_candidates(tenant, session, query)` is a turn's search. Its scope
-(`clockgrove.actor_memory_scope`) is the session actor's own rows on the session's timeline and its
-fork ancestry. An ancestor's rows count only up to the actor's head in the child's fork manifest
-(`cognitiveHeads`, [timelines](timelines.md#the-manifest)). A sibling branch is never read. Only a
-belief's latest revision and only `direct` episodes are kept.
+Readers need `private_cognition` or participation in a session addressing the actor.
+`clockgrove.actor_memory_candidates(tenant, session, query)` searches the session actor's timeline
+and ancestors through each fork's recorded actor head
+(`clockgrove.actor_memory_scope`, [cognitiveHeads](timelines.md#the-manifest)). Sibling branches are excluded.
+Lexical search keeps latest beliefs and accessible `direct` episodes. Semantic search additionally
+admits accessible `social.told` hearsay, checking subject disclosure. Other hearsay stays excluded.
 
-`clockgrove.actor_memory_matches` applies the scope and the lexeme match in one indexed WHERE clause.
-It reads past RLS and returns event IDs only. The search then reads each match by key under RLS and
-ranks them (`ts_rank`, in millionths), at most 20.
+`clockgrove.actor_memory_matches` combines scope and lexeme predicates in one indexed WHERE clause.
+It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
+(`ts_rank`, in millionths).
 
 ### Pass failure and timing
 

@@ -9,17 +9,30 @@ import {
 import {
   type PostgreSqlClient,
   type RefereeVisitor,
-  reserveRefereeModelCall,
+  reserveRefereeModelCallResult,
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 
+interface ScriptedRefusal {
+  readonly code: "referee-off" | "referee-budget" | "referee-unavailable";
+  readonly reason: string;
+}
+
 interface RefereeModel {
-  readonly gateway: ModelGateway;
+  readonly gateway: ModelGateway | ((action: string) => ModelGateway | ScriptedRefusal | undefined);
   readonly alias: ModelAliasDefinition;
 }
 
+let localReferee: RefereeModel | undefined;
+
+/** Installed only by the local worker entry, before it starts handling calls. */
+export function installLocalReferee(model: RefereeModel) {
+  localReferee = model;
+}
+
 export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
+  if (localReferee) return localReferee;
   const gateway = actorGateway(keys);
   if (!gateway) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
@@ -68,11 +81,19 @@ export async function dispatchVisitorReferee(
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;
-  const call = model && planVisitorRefereeCall(model.gateway, model.alias, request);
+  const gateway =
+    typeof model?.gateway === "function" ? model.gateway(request.action) : model?.gateway;
+  if (gateway && "code" in gateway) return { ok: false, ...gateway } as const;
+  const call = model && gateway && planVisitorRefereeCall(gateway, model.alias, request);
   if (!call) return { ok: false, reason: "The referee is unavailable for this action." } as const;
   // As for actor steps, count even a free route against the owner's limit.
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
-  if (!(await reserveRefereeModelCall(client, authorization, visitor, ceiling)))
-    return { ok: false, reason: "The referee is off or has no budget for this action." } as const;
+  const code = await reserveRefereeModelCallResult(client, authorization, visitor, ceiling);
+  if (code === "referee-off")
+    return { ok: false, code, reason: "The referee is off for this game." } as const;
+  if (code === "referee-budget")
+    return { ok: false, code, reason: "The referee has no budget left for this action." } as const;
+  if (code !== "admitted")
+    return { ok: false, reason: "The referee is unavailable for this action." } as const;
   return { ok: true, reply: await call.send(signal) } as const;
 }

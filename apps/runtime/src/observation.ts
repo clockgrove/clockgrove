@@ -30,6 +30,7 @@ import {
   type LivingScene,
   type LivingSpatialFrame,
   type ObjectId,
+  type PerceptionRecordedPayload,
   PRIVACY_CATEGORIES,
   type PrincipalId,
   SCENE_CLIENT_VERSION,
@@ -74,6 +75,7 @@ import {
 } from "@clockgrove/persistence";
 import {
   decodeResource,
+  describePerception,
   ECOLOGY_ENVELOPE_POLICY_TYPE,
   parseEcologyEnvelopePolicy,
 } from "@clockgrove/world-pack-sdk";
@@ -535,6 +537,32 @@ export function feedSentence(
     }
   })();
   return sentence ?? fallback;
+}
+
+/** A feed miss may have an authored description at the actor's recorded detail level. */
+export function embeddingSentence(
+  type: string,
+  payload: object | undefined,
+  fallback: string,
+  nameOf: (id: string) => string,
+  installed: unknown,
+  perception: PerceptionRecordedPayload | null,
+): string {
+  if (!perception?.perceived || perception.detailLevel === "none")
+    return feedSentence(type, payload, fallback, nameOf);
+  const { detailLevel, modality, perceived } = perception;
+  if (detailLevel === "full") {
+    const feed = feedSentence(type, payload, fallback, nameOf);
+    if (feed !== fallback) return feed;
+  }
+  const policy = visitorPolicyOf([installed]);
+  return describePerception(
+    policy && {
+      ...policy,
+      entities: policy.entities.filter((item) => !item.group && !item.discoverBy),
+    },
+    { ...perceived, type, detailLevel, modality },
+  );
 }
 
 /** A transfer concerns its receiving holder; other events name their actor, object or portal. */
