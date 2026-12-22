@@ -64,6 +64,8 @@ let limited = false;
 if (run.tools[0] === "mcp__world__shared_join") {
   const {token} = await call("shared_join", {});
   writeFileSync(new URL(run.tag + "/token-" + process.pid, import.meta.url), token);
+  // A guest perceives only what happens after it joined: everyone joins before anyone speaks.
+  await meet("joined", run.players);
   if (odd) {
     await call("shared_attempt", {token, text:${JSON.stringify(ODD)}});
     await call("shared_look", {token:"forged"});

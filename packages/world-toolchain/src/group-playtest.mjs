@@ -402,6 +402,11 @@ function seen(other, calls) {
       if (key === "perceived" && Array.isArray(value))
         for (const line of value)
           if (typeof line === "string" && line.includes(personaId)) perceived.push(line);
+      // The world quotes what others said apart from its descriptions, under its speaker.
+      if (key === "speech" && Array.isArray(value))
+        for (const said of value)
+          if (said?.speaker?.id === personaId && typeof said.text === "string")
+            perceived.push(`${personaId} said: ${said.text}`);
     });
     if (listed) seenInCalls.push(index + 1);
   });
