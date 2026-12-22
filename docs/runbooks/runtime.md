@@ -1315,8 +1315,7 @@ and redirects dropped. Each judgement gives a log record, counter points and a s
 Counters also reach `METRICS` per tenant and world. World block rate divides
 `moderation_judgements` `inbound_block` by all `inbound_*` points. Injection rate divides
 `moderation_injections` `detected` by all its points. `*_unanswered` counts low-confidence,
-`cant_tell`, failed and skipped judgements. `personal_details_unadmitted` counts personal-details
-judge calls usage admission refused or could not answer, by cause.
+`cant_tell`, failed and skipped judgements.
 
 ### Moderation category evaluation
 
