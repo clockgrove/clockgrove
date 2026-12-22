@@ -215,6 +215,10 @@ without an answered call); they change no route.
 `cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
 removes and locks nothing; disabling the point, credential or model changes nothing.
 
+The same call can also answer six [personal-detail](personal-details.md) questions. For those
+questions the judge blocks: a hit is confirmed or refused by a fixed rule. The moderation
+disposition and harm codes stay shadow.
+
 `message.moderationShadow` may attach the judgement; full records stay session-scoped and [go with it](#retention). The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment, granting no session participation. Retries and replay reuse stored evidence (no
 projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block. Owners'
