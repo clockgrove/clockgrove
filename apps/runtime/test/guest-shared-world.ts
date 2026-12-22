@@ -41,6 +41,10 @@ export const narrator = {
 };
 export const scratch = "Scratch my name into the desk.";
 export const gold = "Turn the desk to gold.";
+/** Each answered by a mark, then no effect, then a budget refusal: a third ruling shows a second consultation. */
+export const privateOnce = "Carve a notch in the desk.";
+export const sharedOnce = "Chip the desk's corner.";
+const budget = { refused: "referee-budget" } as const;
 export const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
 export const disclosure = { voiceMode: "interpreted", text: "AI referee decision" };
 export const REFUSED = "This world does not let guests join its shared space.";
@@ -149,6 +153,8 @@ export async function startWorld(
           "Mark the moon.": { kind: "mark", grade: 1, ...pair, targetId: "beacon.moon" },
           [gold]: { kind: "none" },
           "Try again.": { refused: "referee-budget" },
+          [privateOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
+          [sharedOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
         },
       }),
     },
