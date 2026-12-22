@@ -75,6 +75,19 @@ it("judges a message for real personal details in the moderation judge's one cal
   expect(request.options).toBe(MODERATION_DECISION_QUESTION.options);
   expect(request.withholdEvidence).toBe(true);
 
+  // A world that opted out of the confirmable kinds is asked only about passwords and ids, and a
+  // stray answer about another kind is not read.
+  const optedOut = await judgePersonalDetails({
+    text,
+    world: PERSONAL_DETAILS_WORLD,
+    policy,
+    decider,
+    callId: "c2",
+    kinds: ["password", "government_id"],
+  });
+  expect([optedOut.status, optedOut.kinds]).toEqual(["judged", []]);
+  expect(Object.keys(requests[1]?.questions ?? {}).slice(5)).toEqual(["password", "government_id"]);
+
   const failed: ShadowModelOutcome = { status: "failed", code: "timeout", usage, ...call };
   const timedOut = await judge(text, { pick: async () => failed });
   expect([timedOut.status, timedOut.kinds, timedOut.detail]).toEqual(["unjudged", [], "timeout"]);

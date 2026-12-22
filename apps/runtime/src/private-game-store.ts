@@ -298,7 +298,8 @@ export function openGameStore(db: GameSql, now: () => number) {
       claimed_until = excluded.claimed_until
   `);
   const keepGuestBytes = statement(
-    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND bytes IS NULL",
+    // Bytes are kept once; a withheld marker ('') gives way to the bytes once their text is cleared.
+    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND (bytes IS NULL OR bytes = '')",
   );
   const answerGuestAction = statement(`
     INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)

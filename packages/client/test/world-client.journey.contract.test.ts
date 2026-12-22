@@ -148,6 +148,74 @@ it("a safety rule's refusal carries the rule and the missing claim to the game",
   });
 });
 
+it("a personal-details answer carries its tickets, and Say and Talk resend the same text with one", async () => {
+  const challenge = {
+    outcome: "confirm",
+    kinds: ["phone_number"],
+    reason: "Send it again to confirm.",
+    confirmation: "confirm.ticket",
+    correction: "correct.ticket",
+  };
+  const held = () => Response.json({ error: "personal-details", ...challenge }, { status: 422 });
+  const { client, sent } = world(held(), held());
+  const access: WorldAccess = { credential: observer, scope };
+  expect(await client.say(access, "a" as ObjectId, "Call me")).toEqual({
+    refused: "personal-details",
+    personalDetails: challenge,
+  });
+  await client.say(access, "a" as ObjectId, "Call me", { personalDetailsTicket: "confirm.ticket" });
+  expect(
+    sent.map(({ init }) => new Headers(init.headers).get("x-clockgrove-personal-details")),
+  ).toEqual([null, "confirm.ticket"]);
+  const talk = world(held(), Response.json({ error: "conversation_unavailable" }, { status: 503 }));
+  const talking = new ConversationTurns(talk.client, () => access, memoryTurnStore());
+  expect(await talking.talk("s1", "Call me")).toEqual({
+    refused: "personal-details",
+    personalDetails: challenge,
+  });
+  await talking.talk("s1", "Call me", {}, { personalDetailsTicket: "correct.ticket" });
+  expect(
+    talk.sent.map(({ init }) => new Headers(init.headers).get("x-clockgrove-personal-details")),
+  ).toEqual([null, "correct.ticket"]);
+});
+
+it("a visitor's speech held for personal details returns its tickets and resends with one", async () => {
+  const challenge = {
+    outcome: "refused",
+    kinds: ["password"],
+    reason: "That looks like a real password.",
+    correction: "correct.ticket",
+  };
+  const context = () =>
+    Response.json({
+      version: 1,
+      ...scope,
+      worldMembershipId: "membership-1",
+      personaId: "persona-1",
+      partitionRevision: "3",
+      routingEpoch: "1",
+      authorityEpoch: "1",
+    });
+  const held = () => Response.json({ error: "personal-details", ...challenge }, { status: 422 });
+  const { client, sent } = world(context(), held(), context(), held(), context(), held());
+  const access: WorldAccess = { credential: observer, scope };
+  expect(await client.sayVisitor(access, "hunter2")).toEqual({
+    status: "refused",
+    refusal: { code: "personal-details", reason: challenge.reason },
+    personalDetails: challenge,
+  });
+  await client.emoteVisitor(access, "hunter2", undefined, {
+    personalDetailsTicket: "correct.ticket",
+  });
+  await client.whisperVisitor(access, "persona-2", "hunter2", undefined, {
+    personalDetailsTicket: "correct.ticket",
+  });
+  // The ticket goes only with the command, never with the context read before it.
+  expect(
+    sent.map(({ init }) => new Headers(init.headers).get("x-clockgrove-personal-details")),
+  ).toEqual([null, null, null, "correct.ticket", null, "correct.ticket"]);
+});
+
 it("sends the donor only to gift and returns its rejected receipt", async () => {
   const intentId = "00000000-0000-4000-8000-000000000001";
   vi.spyOn(crypto, "randomUUID").mockReturnValue(intentId);

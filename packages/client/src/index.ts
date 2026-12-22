@@ -60,9 +60,11 @@ export {
   CLIENT_RESULT_CODES,
   type MoveObjectWithinSpaceInput,
   type MoveObjectWithinSpaceResult,
+  type PersonalDetailsChallenge,
   type Refused,
   type RuntimeAnswer,
   type SafetyRefusal,
+  type SendTextOptions,
   type WorldAccess,
   WorldClient,
 } from "./world-client.js";

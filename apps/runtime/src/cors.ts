@@ -9,7 +9,7 @@ export const CORS_MAX_AGE_SECONDS = 600;
 const ALLOWED_METHODS = "GET, POST, OPTIONS";
 // The MCP Streamable HTTP transport's request headers are allowed for a browser MCP client.
 const ALLOWED_HEADERS =
-  "authorization, content-type, x-correlation-id, traceparent, mcp-protocol-version, mcp-session-id, last-event-id";
+  "authorization, content-type, x-correlation-id, traceparent, mcp-protocol-version, mcp-session-id, last-event-id, x-clockgrove-personal-details";
 const EXPOSED_HEADERS = "retry-after, www-authenticate, mcp-session-id, traceresponse";
 
 /**

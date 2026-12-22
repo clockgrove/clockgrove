@@ -302,6 +302,13 @@ import {
   storedNoOpOutcome,
 } from "./owners.js";
 import {
+  PERSONAL_DETAILS_HEADER,
+  type PersonalDetailsPort,
+  personalDetailsDoor,
+  personalDetailsJudged,
+  personalDetailsSeen,
+} from "./personal-details.js";
+import {
   decodePolicyBindingRetireRequest,
   decodePolicyBindingsRequest,
   PolicyBindingNotFoundError,
@@ -351,6 +358,7 @@ import { VISITOR_DENIED } from "./visitors.js";
 import {
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
+  generatedId,
   isBranchPhysicalCommand,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
@@ -359,6 +367,7 @@ import {
   runtimeFailureClass,
   runtimeFailureDetail,
   unplacedDenial,
+  visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerFailedError,
@@ -392,6 +401,8 @@ export interface RuntimeOwnerBindings {
   readonly identityLinking?: IdentityLinkPort | undefined;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
   readonly connectionTickets?: { readonly secret: string };
+  /** Holds heard text with real personal details (issue 1889); absent, nothing is judged. */
+  readonly personalDetails?: PersonalDetailsPort;
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
@@ -668,10 +679,14 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 }
 
 /** What one request learned on its way, for its one answered record. Closed values only. */
-/** A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail. */
-function loggableIds(ids: RuntimeLogIds): RuntimeLogIds {
+/**
+ * A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail
+ * and, for a visitor's command (`callerIds`), any command, correlation or request ID not in the
+ * generated form: the record is written whether the command went ahead or was refused.
+ */
+function loggableIds(ids: RuntimeLogIds, callerIds = false): RuntimeLogIds {
   return Object.fromEntries(
-    Object.entries(ids).filter(
+    Object.entries(callerIds ? visitorLogIds(ids) : ids).filter(
       ([, value]) => typeof value !== "string" || findSensitiveText(value).length === 0,
     ),
   ) as RuntimeLogIds;
@@ -687,6 +702,8 @@ interface RequestNote {
   failureClass?: RuntimeFailureClass;
   /** The authorized caller holds `runtime:world-operate`: a server failure's body names its detail. */
   operator?: boolean;
+  /** A visitor's command: its caller-made IDs are logged only in the generated form. */
+  callerIds?: boolean;
 }
 
 /** The outcome each stable error code stands for, when no command outcome was set. */
@@ -1462,7 +1479,7 @@ export class RuntimeWorker {
     const response = await handle(note);
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
-        ...loggableIds(note.ids),
+        ...loggableIds(note.ids, note.callerIds),
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
@@ -1586,7 +1603,7 @@ export class RuntimeWorker {
             "error",
             "noop_command_failed",
             {
-              ...loggableIds(note.ids),
+              ...loggableIds(note.ids, note.callerIds),
               traceId: currentTrace()?.traceId,
               failureClass: note.failureClass,
             },
@@ -1682,19 +1699,43 @@ export class RuntimeWorker {
       async () => {
         const input = decodeWorldCommandInput(await request.json());
         let sensitive: readonly string[] | undefined;
+        let heard: readonly string[] | undefined;
+        let seen: readonly string[] | undefined;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
-          // The caller's own metadata is screened too: it reaches the request log and receipts.
+          // The caller's own metadata is screened too: it reaches the request log and receipts,
+          // and the command ID names the events others are delivered.
+          // The attribution's causal IDs are the caller's own too, and the journal keeps them.
+          const { causalRootActionId, immediateCauseId } = input.command.attribution;
+          const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
           const texts = [
             ...stringLeaves(input.command.payload),
             ...stringLeaves(input.command.context),
             input.command.commandId,
+            ...causes,
           ];
+          // The caller's IDs are kept out of the request log unless they are generated ones.
+          note.callerIds = true;
+          // A referee attempt and a sense are answered to their sender alone; other text is heard.
+          // Metadata is judged unless it is a generated ID, and is always heard: the command ID
+          // names the events, and the cause of a sound, that others are delivered.
+          const payload = stringLeaves(input.command.payload);
+          const metadata = [
+            ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
+            input.command.commandId,
+            ...causes,
+          ].filter((id) => !generatedId(id));
+          if (senderOnlyVisitorCommand(input.command.type)) {
+            seen = payload;
+            if (metadata.length > 0) heard = metadata;
+          } else heard = [...payload, ...metadata];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
         }
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
+          ...(heard === undefined ? {} : { heard }),
+          ...(seen === undefined ? {} : { seen }),
         };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
@@ -1849,6 +1890,10 @@ export class RuntimeWorker {
           readonly refused?: "purchase_not_granted";
           /** A visitor's texts holding a sensitive-looking detail; screened once the caller is authorized. */
           readonly sensitive?: readonly string[];
+          /** A visitor's texts others will hear; judged for personal details once authorized. */
+          readonly heard?: readonly string[];
+          /** A visitor's texts only its sender sees; judged in the background, never held. */
+          readonly seen?: readonly string[];
         }
       | {
           readonly resourceError:
@@ -1947,8 +1992,13 @@ export class RuntimeWorker {
           error.denial !== undefined &&
           !privateRetry &&
           options.recordDenial !== false &&
-          // A denied receipt would keep the sensitive text; such a caller gets the plain refusal.
-          decoded.sensitive === undefined
+          // A denied receipt would keep the sensitive text, or text the personal-details judge has
+          // not seen (heard or only the sender's); such a caller gets the plain refusal.
+          decoded.sensitive === undefined &&
+          !personalDetailsJudged(this.bindings.personalDetails, input.scope, [
+            ...(decoded.heard ?? []),
+            ...(decoded.seen ?? []),
+          ])
         ) {
           note.authorization = "denied";
           let result: WorldCommandResult;
@@ -2001,6 +2051,18 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
       }
+      // A stored command was judged when it was first sent; its replay answers without a new call.
+      if (decoded.heard !== undefined) {
+        const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
+        if (held !== undefined) return held;
+      }
+      if (decoded.seen !== undefined)
+        personalDetailsSeen({
+          port: this.bindings.personalDetails,
+          texts: decoded.seen,
+          scope: input.scope,
+          context,
+        });
       const submission = input;
       const result = await withTrace(
         {
@@ -2091,7 +2153,7 @@ export class RuntimeWorker {
           "error",
           "world_command_failed",
           {
-            ...loggableIds(note.ids),
+            ...loggableIds(note.ids, note.callerIds),
             traceId: currentTrace()?.traceId,
             failureClass: note.failureClass,
           },
@@ -2599,6 +2661,32 @@ export class RuntimeWorker {
         note,
       );
       if (sensitive !== undefined) return sensitive;
+      const participant = {
+        ...context,
+        personaId,
+        sourceIdentityAssertion: {
+          kind: "authenticated_session" as const,
+          subject: identified.identity.externalIdentityId,
+        },
+      };
+      // A retry of a Talk message already accepted joins or resumes its turn: it was judged when
+      // first sent, so it is not judged again (docs/protocols/conversations.md).
+      const held = (await this.acceptedTalk(route, body, call.scope, participant))
+        ? undefined
+        : await this.personalDetails(
+            conversationHeard(route, body),
+            call.scope,
+            context,
+            note,
+            request,
+          );
+      if (held !== undefined) return held;
+      personalDetailsSeen({
+        port: this.bindings.personalDetails,
+        texts: conversationTitle(route, body),
+        scope: call.scope,
+        context,
+      });
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -2627,14 +2715,6 @@ export class RuntimeWorker {
           await this.bindings.prepareConversationPartition(observer, call.scope);
         }
       }
-      const participant = {
-        ...context,
-        personaId,
-        sourceIdentityAssertion: {
-          kind: "authenticated_session" as const,
-          subject: identified.identity.externalIdentityId,
-        },
-      };
       resolveInboundSourceIdentity(participant, call.ingress);
       if (call.owner !== undefined)
         return await this.turn(request, note, call.scope, call.owner, participant, context);
@@ -2724,6 +2804,8 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const sensitive = await this.sensitiveText([say.text], say.scope, context, note);
       if (sensitive !== undefined) return sensitive;
+      const held = await this.personalDetails([say.text], say.scope, context, note, request);
+      if (held !== undefined) return held;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -2788,6 +2870,54 @@ export class RuntimeWorker {
     if (category === undefined) return undefined;
     note.outcome = "refused";
     return jsonResponse(sensitiveTextRefusal(category), SENSITIVE_TEXT_STATUS);
+  }
+
+  /**
+   * Whether a Talk names a message its session already accepted as a turn. The store refuses the
+   * same message ID with other text (`message_id_reused`), so only an exact retry skips the judge.
+   */
+  private async acceptedTalk(
+    route: ConversationRoute,
+    body: unknown,
+    scope: BrowserScope,
+    participant: Parameters<NonNullable<ConversationCall["run"]>>[1],
+  ): Promise<boolean> {
+    const stores = this.bindings.conversations;
+    if (route !== "/v1/runtime/talk" || stores === undefined) return false;
+    const { sessionId, messageId } = (typeof body === "object" && body !== null ? body : {}) as {
+      sessionId?: unknown;
+      messageId?: unknown;
+    };
+    if (typeof sessionId !== "string" || typeof messageId !== "string") return false;
+    try {
+      await stores((store) => store.turnStatus(participant, { scope, sessionId, messageId }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Holds text others will hear until the personal-details judge answers (issue 1889): the
+   * refusal, the confirmation request or the unavailable answer; none when it goes ahead.
+   */
+  private async personalDetails(
+    texts: readonly string[],
+    scope: RuntimeScope,
+    context: TrustedContext,
+    note: RequestNote,
+    request: Request,
+  ): Promise<Response | undefined> {
+    const answer = await personalDetailsDoor({
+      port: this.bindings.personalDetails,
+      texts,
+      scope,
+      context,
+      ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+    });
+    if (answer === undefined) return undefined;
+    note.outcome = answer.status === 503 ? "unavailable" : "refused";
+    return jsonResponse(answer.body, answer.status);
   }
 
   /**
@@ -2951,7 +3081,7 @@ export class RuntimeWorker {
         "error",
         "scene_observation_failed",
         {
-          ...loggableIds(note.ids),
+          ...loggableIds(note.ids, note.callerIds),
           traceId: currentTrace()?.traceId,
           failureClass: note.failureClass,
         },
@@ -3730,7 +3860,7 @@ export class RuntimeWorker {
           "error",
           event,
           {
-            ...loggableIds(note.ids),
+            ...loggableIds(note.ids, note.callerIds),
             traceId: currentTrace()?.traceId,
             failureClass: note.failureClass,
           },
@@ -3837,6 +3967,29 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   if (typeof body !== "object" || body === null) return [];
   const { text, title } = body as { text?: unknown; title?: unknown };
   return [text, title].filter((value): value is string => typeof value === "string");
+}
+
+/** A command context's own field names, which its string leaves include. */
+const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
+
+/** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
+function senderOnlyVisitorCommand(type: string): boolean {
+  return type === VISITOR_REFEREE || type === VISITOR_SENSE;
+}
+
+/** The conversation text the actor will hear: Talk's message, or the one a new chat opens with. */
+function conversationHeard(route: ConversationRoute, body: unknown): string[] {
+  if (route !== "/v1/runtime/conversations/create" && route !== "/v1/runtime/talk") return [];
+  const { text } = (typeof body === "object" && body !== null ? body : {}) as { text?: unknown };
+  return typeof text === "string" ? [text] : [];
+}
+
+/** A conversation's title, which only its sender sees. */
+function conversationTitle(route: ConversationRoute, body: unknown): string[] {
+  if (route !== "/v1/runtime/conversations/create" && route !== "/v1/runtime/conversations/title")
+    return [];
+  const { title } = (typeof body === "object" && body !== null ? body : {}) as { title?: unknown };
+  return typeof title === "string" ? [title] : [];
 }
 
 /** A refusal answered with its stable code. */
