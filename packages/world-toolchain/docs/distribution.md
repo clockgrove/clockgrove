@@ -398,8 +398,19 @@ calibrates judges, and
 scores a group playtest set. `<set>` is a set directory or a `setId` in `playtests/`. Model ids
 are AI gateway ids such as `openai/gpt-5`. Set `VERCEL_AI_GATEWAY_API_KEY`; each judge's
 prompt, including the transcript, goes to that model's provider through the gateway, so treat
-game text as private when choosing judges. Each assessment is one call limited to 30 seconds
-without retries.
+game text as private when choosing judges. Each assessment call is limited to 30 seconds and
+tried up to 3 times (waits of 1 s, then 2 s), unless the gateway answers with a 4xx status other
+than 408, 409 or 429. Timeouts, network errors, 408/409/429/5xx and an answer that fails the
+schema or answer check are tried again.
+
+Every try is appended as it ends to a call ledger: `<set>/judge-calls.jsonl` for a set,
+`playtests/judges/<provider>/<model>.calls.jsonl` for `--seeded`. Each try is one JSON line
+with `rubricVersion`, `judge`, `transcript` (SHA-256 of the rendered transcript), `items`,
+`costMicrousd` (null when not reported), `inputTokens`, `outputTokens`, and the accepted answer
+as `output` or the failure as `error`. Rerunning the command reuses a saved answer with the same
+rubric version, judge, transcript and items (its quotes checked again) instead of asking; when
+it reused any it prints `Reused N saved answers.` as its last line. A ledger that cannot be
+appended stops the command with `Could not save the judgement.`.
 
 Rubric v1 (`rubricVersion` 1, sent to each judge with the transcript, which it must treat as
 untrusted data) has five items: `consistent` (does the world stay consistent from turn to
@@ -426,8 +437,10 @@ scores only the disputed items. A disputed item's `final` is the median of the t
 all three are accepted numbers, else C's accepted score, else null. An undisputed item's `final`
 is the mean of A and B (null when both are null). Agreement is unweighted Cohen's kappa over
 the items where A and B both gave an accepted 1–5 score, null when undefined. Cost per judge
-adds the gateway's reported cost of each call, rounded to the microdollar, with its input and
-output tokens; a call without a reported cost counts in `unknownCalls`.
+adds the gateway's reported cost of every try in the ledger for that judge on the current rubric
+and transcripts, this run's and earlier runs', failed and repeated tries included, rounded to the
+microdollar, with their input and output tokens; a try without a reported cost (a timeout among
+them) counts in `unknownCalls`.
 
 The seeded set is five transcripts shipped with the toolchain, each with one named flaw in a
 different rubric item. A judge catches a flaw when it gives that item an accepted score of 2 or
@@ -435,12 +448,18 @@ less. `--seeded` scores all five with each judge in turn, writes
 `playtests/judges/<provider>/<model>.json` with `rubricVersion`, `judge`, `seeds` (per seed
 `flaw`, `name`, `scores` and `caught`), `caught`, `missed` and `cost`, and prints per judge
 `Judge <id>: caught N/5 (<items>), missed <items>` and `Cost <id>: <amount>, C calls, I input +
-O output tokens`. A judge's report is written once its five seeds are scored.
+O output tokens`. A seed whose call still fails after its tries is left out of that judge's
+`seeds` and listed in the report's `failures` (`flaw`, `reason`); the report is still written,
+its line ends `, missing <items> (not admitted)`, stderr says
+`Judge <id> failed on the <flaw> seed after N tries: <reason>`, the other judges go on and the
+command exits 1. Such a report lacks a seed, so it admits that judge to no set until a rerun
+scores the seed.
 
 Judging a set is refused, before any model call, unless the two judges and the tie-break come
 from three different providers, none is the players' model family (`anthropic` for app
 `claude-code`; an unknown app is refused) and each has its own seeded-set report for the current
-rubric version: one whose `judge` is that id, with one result for each seed, each holding
+rubric version: one whose `judge` is that id, with one result for each seed (so not one with
+`failures`), each holding
 the whole `scores` calibration writes (each item exactly what the answer check makes of its
 score, quote and reason on that seed, its rejection included) and a boolean `caught` that follows from them by the
 calibration rule (accepted, and 2 or less on the flaw's item), and whose `caught` and `missed`
@@ -450,7 +469,8 @@ agree with those results. The set prints the rubric and judges, one line per pla
 per judge and each judge's flaws caught and missed from its seeded-set report. It writes
 `judgement.json` in the set with `rubricVersion`, `rubric`, `setId`, `judges`, `tieBreak`,
 per player `player`, `transcript` and per item `A`, `B`, `C` (null when not asked), `disputed`
-and `final`, then `kappa`, `costs` (one total per judge id) and `flawsCaught`. It also adds to
+and `final`, then `kappa`, `costs` (one total per judge id), `flawsCaught` and `failures`
+(`judge`, `player`, `transcript`, `reason` each; empty when none). It also adds to
 the set's `report.json` a `judges` array with one total per judge in the order A, B, C, in the
 shape of a run record's `costs.judges`. Both files are written beside their places first and then
 replaced; when either fails, the earlier `judgement.json` and `report.json` are kept. An
@@ -461,9 +481,19 @@ or is interrupted; when that file already exists it refuses with no gateway requ
 file to delete if no other judge command is running on that set. A command killed outright leaves
 the file behind.
 
-Exit codes: 0 when judged; 1 when a gateway call fails or returns an invalid answer, or the set's
-report, transcripts or output files cannot be read or written, in which case a set writes
-nothing; 2 for usage errors, a missing key or a refusal.
+When a set's call still fails after its tries, judges A and B are still asked on every player and
+C only when A and B both answered. The command finishes the other players, writes
+`judgement.json` and `report.json` as usual, prints
+`Judge <id> failed on player K (player-K.jsonl) after N tries: <reason>` on stderr (a timeout
+reads `timed out after 30 s`) and exits 1. An item whose final needs a failed judge (every item
+when A or B failed, the disputed ones when C failed) has `final` null with `missing: true` and
+the failed judge's field null; its line reads `A missing` (or `B missing`, or
+`tie-break C missing`) and `→ missing`. Agreement uses only items both A and B scored.
+
+Exit codes: 0 when judged; 1 when a gateway call still fails after its tries, once the rest is
+finished and written, or when the set's report, transcripts, ledger or output files cannot be
+read or written, in which case nothing is written; 2 for usage errors, a missing key or a
+refusal.
 
 ## Generated worlds
 
