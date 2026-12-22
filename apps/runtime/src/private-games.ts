@@ -334,7 +334,12 @@ function jsonLeaves(text: string): string[] {
 }
 
 /** Every text a player sent: body strings, the call note's strings and query values but the action ID. */
-function sentTexts(request: Request, text: string | undefined | null, params: URLSearchParams) {
+/** Every text a visitor sent: the body's JSON strings, the call note's and each query value but the action ID. */
+export function sentTexts(
+  request: Request,
+  text: string | undefined | null,
+  params: URLSearchParams,
+) {
   const texts = text ? jsonLeaves(text) : [];
   const header = request.headers.get("Clockgrove-Call");
   if (header !== null) {

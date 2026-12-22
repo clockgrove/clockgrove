@@ -67,5 +67,5 @@ it("reports which made-up sensitive and ordinary lines a private game's say catc
     caught: report.caught.length,
     missed: report.missed.length,
     wronglyRefused: report.wronglyRefused.length,
-  }).toEqual({ caught: 37, missed: 6, wronglyRefused: 2 });
+  }).toEqual({ caught: 39, missed: 5, wronglyRefused: 2 });
 });

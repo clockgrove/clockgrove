@@ -86,7 +86,15 @@
     "name": "card written with double spaces",
     "parts": ["4111  1111  1111  1111"],
     "sensitive": true,
-    "expect": "accepted"
+    "category": "payment-card",
+    "expect": "refused"
+  },
+  {
+    "name": "maestro, 12 digits",
+    "parts": ["675900000000"],
+    "sensitive": true,
+    "category": "payment-card",
+    "expect": "refused"
   },
   {
     "name": "card read out in words",

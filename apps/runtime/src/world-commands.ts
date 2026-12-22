@@ -1961,7 +1961,16 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
   ): Promise<ReadonlySet<string>> {
     const installed = await this.reader.installedResources(authorization, scope);
-    return authoredSensitiveValues(installed.resources.map((resource) => resource.content));
+    // The authored strings, decoded as the pack reader decodes them, so an escape never joins a value.
+    return authoredSensitiveValues(
+      installed.resources.map((resource) => {
+        try {
+          return decodeResource(resource.content, resource.path);
+        } catch {
+          return resource.content;
+        }
+      }),
+    );
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);

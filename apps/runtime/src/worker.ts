@@ -661,6 +661,15 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 }
 
 /** What one request learned on its way, for its one answered record. Closed values only. */
+/** A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail. */
+function loggableIds(ids: RuntimeLogIds): RuntimeLogIds {
+  return Object.fromEntries(
+    Object.entries(ids).filter(
+      ([, value]) => typeof value !== "string" || findSensitiveText(value).length === 0,
+    ),
+  ) as RuntimeLogIds;
+}
+
 interface RequestNote {
   ids: RuntimeLogIds;
   authorization: RuntimeAuthorizationResult;
@@ -1446,7 +1455,7 @@ export class RuntimeWorker {
     const response = await handle(note);
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
-        ...note.ids,
+        ...loggableIds(note.ids),
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
@@ -1569,7 +1578,11 @@ export class RuntimeWorker {
           runtimeLogRecord(
             "error",
             "noop_command_failed",
-            { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+            {
+              ...loggableIds(note.ids),
+              traceId: currentTrace()?.traceId,
+              failureClass: note.failureClass,
+            },
             error,
           ),
         );
@@ -1664,7 +1677,12 @@ export class RuntimeWorker {
         let sensitive: readonly string[] | undefined;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
-          const texts = stringLeaves(input.command.payload);
+          // The caller's own metadata is screened too: it reaches the request log and receipts.
+          const texts = [
+            ...stringLeaves(input.command.payload),
+            ...stringLeaves(input.command.context),
+            input.command.commandId,
+          ];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
         }
         return {
@@ -2065,7 +2083,11 @@ export class RuntimeWorker {
         runtimeLogRecord(
           "error",
           "world_command_failed",
-          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+          {
+            ...loggableIds(note.ids),
+            traceId: currentTrace()?.traceId,
+            failureClass: note.failureClass,
+          },
           error,
         ),
       );
@@ -2917,7 +2939,11 @@ export class RuntimeWorker {
       runtimeLogRecord(
         "error",
         "scene_observation_failed",
-        { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+        {
+          ...loggableIds(note.ids),
+          traceId: currentTrace()?.traceId,
+          failureClass: note.failureClass,
+        },
         error,
       ),
     );
@@ -3692,7 +3718,11 @@ export class RuntimeWorker {
         runtimeLogRecord(
           "error",
           event,
-          { ...note.ids, traceId: currentTrace()?.traceId, failureClass: note.failureClass },
+          {
+            ...loggableIds(note.ids),
+            traceId: currentTrace()?.traceId,
+            failureClass: note.failureClass,
+          },
           error,
         ),
       );

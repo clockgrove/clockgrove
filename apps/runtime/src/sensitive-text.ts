@@ -31,14 +31,17 @@ interface PositionedHit extends SensitiveHit {
   readonly index: number;
 }
 
-const CARD_MIN_DIGITS = 13;
-const CARD_MAX_DIGITS = 19;
+// The lengths card-validator accepts across its card types (Maestro from 12, UnionPay to 19).
+const CARD_LENGTHS = Object.values(cardValidator.creditCardType.types).flatMap(
+  (type) => cardValidator.creditCardType.getTypeInfo(type)?.lengths ?? [],
+);
+const CARD_MIN_DIGITS = Math.min(...CARD_LENGTHS);
+const CARD_MAX_DIGITS = Math.max(...CARD_LENGTHS);
 const IBAN_MIN_LENGTH = 15;
 const IBAN_MAX_LENGTH = 34;
-const PRIVATE_KEY_TAIL = 64;
 
-// Digit groups joined by exactly one space or one hyphen.
-const DIGIT_CHAIN = /\d+(?:[ -]\d+)*/g;
+// Digit groups joined by spaces or tabs, or by one hyphen.
+const DIGIT_CHAIN = /\d+(?:(?:[ \t]+|-)\d+)*/g;
 
 function findPaymentCards(text: string, hits: PositionedHit[]): void {
   for (const chain of text.matchAll(DIGIT_CHAIN)) {
@@ -104,11 +107,19 @@ const PRIVATE_KEY_HEADER = new RegExp(
   "g",
 );
 
+const PRIVATE_KEY_FOOTER = new RegExp(`${DASHES}END [A-Z ]*PRIVATE KEY(?: BLOCK)?${DASHES}`);
+
+/** The value is the whole block, whitespace removed: the header through its footer, or to the text's end. */
 function findPrivateKeys(text: string, hits: PositionedHit[]): void {
   for (const header of text.matchAll(PRIVATE_KEY_HEADER)) {
     const after = text.slice(header.index + header[0].length);
-    const tail = after.replace(/\s+/g, "").slice(0, PRIVATE_KEY_TAIL);
-    hits.push({ category: "private-key", value: header[0] + tail, index: header.index });
+    const footer = PRIVATE_KEY_FOOTER.exec(after);
+    const block = footer === null ? after : after.slice(0, footer.index + footer[0].length);
+    hits.push({
+      category: "private-key",
+      value: header[0] + block.replace(/\s+/g, ""),
+      index: header.index,
+    });
   }
 }
 

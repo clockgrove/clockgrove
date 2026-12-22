@@ -6,9 +6,18 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, list, message, object } from "./schema.js";
+
+function holdsSensitiveText(bytes: string) {
+  let leaves: string[] = [];
+  try {
+    leaves = stringLeaves(JSON.parse(bytes));
+  } catch {}
+  return [bytes, ...leaves].some((text) => findSensitiveText(text).length > 0);
+}
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
@@ -187,6 +196,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (value?.status === "denied")
       return { status: "refused", code: value.reasonCode, reason: value.reason };
     const error = message(body);
+    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    if (status >= 500 && holdsSensitiveText(bytes))
+      return {
+        status: "pending",
+        code: error?.error ?? `http-${status}`,
+        reason:
+          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+      };
     if (status >= 500)
       return {
         status: "pending",

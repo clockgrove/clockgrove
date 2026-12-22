@@ -16,14 +16,15 @@ HTTP doors.
 
 Text is normalised with NFKC first, so full-width digits count.
 
-- **Payment card** (`payment-card`): digit groups joined by exactly one space or one hyphen.
-  Any run of whole groups with 13 to 19 digits that passes `card-validator` (issuer range,
-  length and Luhn checksum) is a hit. A card number followed by an expiry date still hits; a
+- **Payment card** (`payment-card`): digit groups joined by spaces or tabs, or by one hyphen.
+  Any run of whole groups with as many digits as some card type in `card-validator` takes (12
+  to 19) that passes it (issuer range, length and Luhn checksum) is a hit. A card number followed by an expiry date still hits; a
   single 30-digit number does not.
 - **Bank account** (`bank-account`): an IBAN, compact or in groups separated by spaces, in any
   letter case, that passes `ibantools` (country length and mod-97 checksum).
 - **Private key** (`private-key`): a PEM armour header for a private key (plain, RSA, EC, DSA,
-  OpenSSH or encrypted) or for a PGP private key block.
+  OpenSSH or encrypted) or for a PGP private key block. Its value is the whole block, whitespace
+  removed: the header through its footer, or to the end of the text.
 - **API key** (`api-key`): a published provider shape with a fixed prefix and length, standing as
   a whole word. For example, `AKIA` followed by 16 upper-case letters or digits for an AWS access
   key ID. The table covers AWS, GitHub, GitLab, Slack, Stripe, Google, OpenAI, Anthropic, npm,
@@ -45,10 +46,15 @@ Nothing is stored, logged or sent to a model, and the detail is never echoed bac
 ## Pack exemption
 
 Text the author wrote into the pack never counts. A hit is ignored when the same recognisers
-find the same normalised value in any string of the world's installed pack, or of the private
-game's definition. A code that belongs to a puzzle works.
+find the same normalised value in any string of the world's installed pack (each resource
+decoded as the pack reader decodes it), or of the private game's definition. A code that
+belongs to a puzzle works.
 
 ## No switch and no model
+
+The screen covers the private-game door, the shared cave board and the member doors. A
+request's caller-sent ids that hold a hit are left out of its log record, and a shared command
+that holds a hit is never put in a retry token.
 
 The screen cannot be turned off. It needs no model and works with models off.
 

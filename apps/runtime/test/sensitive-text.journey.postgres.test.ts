@@ -1,10 +1,18 @@
+import { mkdtempDisposableSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { clientEnvironment, sharedServerVariable } from "../../../scripts/database/lib.mjs";
+import { openCaveBoard } from "../local/cave-boards.js";
+import { createTestIssuer } from "../local/test-issuer.js";
+import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { adminSql } from "./admin-sql.js";
 import { eventClient, guestScope, guestWorlds, narrator } from "./guest-shared-world.js";
 
@@ -21,6 +29,8 @@ const keyBody = "Zq7Xw4".repeat(8);
 const privateKey = `${keyHeader}\n${keyBody}\n${dashes}END OPENSSH PRIVATE KEY${dashes}`;
 /** The pack author's puzzle code: a published Mastercard test number, written into the narrator voice. */
 const authored = "5555555555554444";
+/** A second puzzle code, API-key shaped, written at the start of a line of the same voice. */
+const authoredKey = ["glpat", "-", "Vq3Rt8".repeat(3), "Vq"].join("");
 
 const secrets = [
   cardDigits.join(""),
@@ -104,8 +114,30 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     for (const undo of restore) undo();
   });
 
+  // Every trace and metric the world exports over OTLP, to a local collector.
+  const exported: string[] = [];
+  const collector = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    exported.push(`${request.url} ${body}`);
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((ready) => collector.listen(0, "127.0.0.1", ready));
+  onTestFinished(() => {
+    collector.close();
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv(
+    "TELEMETRY_OTLP_ENDPOINT",
+    `http://127.0.0.1:${(collector.address() as AddressInfo).port}`,
+  );
+  vi.stubEnv("TELEMETRY_OTLP_HEADERS", undefined);
+
   const start = await guestWorlds(onTestFinished);
-  const voice = { id: "quiet", style: `Measured. The vault opens to ${authored}.` };
+  const voice = {
+    id: "quiet",
+    style: `Measured. The vault opens to ${authored}.\n${authoredKey} opens the gate.`,
+  };
   const open = await start("open", true, undefined, {
     policy: { narrator: { ...narrator, voices: [voice] } },
   });
@@ -222,6 +254,20 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
       body: JSON.stringify(guestSay),
     }),
   ).toEqual({ status: 422, body: refusal("payment-card") });
+  // A detail in the caller's own request ID refuses the command too, and reaches no log.
+  const { body: plainSay } = visitorRequest(scope as never, guestContext, {
+    kind: "say",
+    text: "Hello there.",
+  });
+  const command = decodeCanonicalNode(plainSay.command) as { context: Record<string, unknown> };
+  command.context = { ...command.context, requestId: otherIban.join("") };
+  expect(
+    await send("/v1/runtime/commands", {
+      method: "POST",
+      headers: bearer(a.token),
+      body: JSON.stringify({ ...plainSay, command: encodeCanonicalNode(command) }),
+    }),
+  ).toEqual({ status: 422, body: refusal("bank-account") });
 
   // A member's conversations and Say over HTTP, and its command over the member /mcp.
   const member = (path: string, fields: object) =>
@@ -313,6 +359,9 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   expect((await read(`${game}/journal`)).refusals).toEqual([...before.journal.refusals, unheard]);
   const sharedSaid = await tool("shared_say", { token: a.token, text: `Try ${authored}.` });
   expect(sharedSaid.value.outcome).toMatchObject({ status: "committed" });
+  // The installed pack is read as decoded strings, so a code after a line break is the author's too.
+  const keySaid = await tool("shared_say", { token: a.token, text: `Try ${authoredKey}.` });
+  expect(keySaid.value.outcome).toMatchObject({ status: "committed" });
 
   // The detail is nowhere: not in any answer, anything printed, the private game files or the database.
   const files = await filesUnder(state);
@@ -348,7 +397,10 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
       `clockgrove_birth.pack_artifact_resources|${Buffer.from(authored).toString("hex")}`,
     ]),
   );
+  // The search reaches the exported traces: the turns the world played were traced.
+  expect(exported.some((body) => body.startsWith("/v1/traces "))).toBe(true);
   const leaks = {
+    traces: secrets.filter((secret) => exported.some((text) => text.includes(secret))),
     answered: secrets.filter((secret) => answered.some((text) => text.includes(secret))),
     printed: secrets.filter((secret) => printed.some((text) => text.includes(secret))),
     files: files.flatMap(({ path, bytes }) =>
@@ -356,5 +408,51 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     ),
     database: await inDatabase(secrets),
   };
-  expect(leaks).toEqual({ answered: [], printed: [], files: [], database: [] });
+  expect(leaks).toEqual({ traces: [], answered: [], printed: [], files: [], database: [] });
+});
+
+it("refuses a card number in a talk topic on the shared cave board before the board or a turn sees it", async () => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-sensitive-"));
+  const source = await localWorldSource(
+    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  );
+  const issuer = await createTestIssuer();
+  const board = openCaveBoard({
+    directory: directory.path,
+    definition: (await privateGameDefinition(source))!.definition,
+    now: Date.now,
+    issuers: [issuer.setting],
+    keys: {},
+  });
+  try {
+    const handle = board.bind(
+      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
+      async () => "principal-runtime",
+    );
+    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
+    const opened = await handle(
+      new Request("http://localhost/v1/private-games", { method: "POST", headers }),
+    );
+    const root = `http://localhost/v1/private-games/${((await opened.json()) as { answer: { gameId: string } }).answer.gameId}`;
+    const read = async () => (await handle(new Request(root, { headers }))).text();
+    const before = await read();
+    const talked = await handle(
+      new Request(`${root}/act`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind: "talk", characterId: "bellwater.hermit", topic: card }),
+      }),
+    );
+    expect({ status: talked.status, body: await talked.json() }).toEqual({
+      status: 422,
+      body: refusal("payment-card"),
+    });
+    expect(await read()).toBe(before);
+    const kept = await filesUnder(directory.path);
+    expect(kept.filter(({ bytes }) => secrets.some((secret) => bytes.includes(secret)))).toEqual(
+      [],
+    );
+  } finally {
+    board.close();
+  }
 });
