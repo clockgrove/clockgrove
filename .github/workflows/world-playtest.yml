@@ -27,6 +27,14 @@ on:
         description: Time limit in seconds
         type: string
         default: '600'
+      judges:
+        description: Two judge models as provider/model ids, space separated, neither Anthropic and from different providers; empty skips judging
+        type: string
+        default: ''
+      tie-break:
+        description: The tie-break judge as a provider/model id from a third provider
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -39,8 +47,8 @@ jobs:
   play:
     runs-on: ubuntu-26.04
     # Allow the ten-minute default time limit, up to ten minutes for the world to start,
-    # and ten more for setup and upload.
-    timeout-minutes: 30
+    # ten more for setup and upload, and ten for the judges.
+    timeout-minutes: 40
     steps:
       - name: Check out the dispatched toolchain
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +94,28 @@ jobs:
           clockgrove world playtest --pack "$GITHUB_WORKSPACE/$PACK" --app claude-code \
             --goals "$RUNNER_TEMP/goals.json" --players "$PLAYERS" --steps "$STEPS" \
             --time-limit "$TIME_LIMIT" "${extra[@]}"
+
+      - name: Calibrate the judges on the seeded set and judge the played set
+        if: ${{ inputs.judges != '' }}
+        working-directory: ${{ runner.temp }}/player
+        env:
+          # The organization secret keeps its name; the code reads VERCEL_AI_GATEWAY_API_KEY (#1046).
+          VERCEL_AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          JUDGES: ${{ inputs.judges }}
+          TIE_BREAK: ${{ inputs.tie-break }}
+        run: |
+          test -n "$VERCEL_AI_GATEWAY_API_KEY"
+          read -r -a judges <<< "$JUDGES"
+          test "${#judges[@]}" -eq 2
+          test -n "$TIE_BREAK"
+          flags=()
+          for id in "${judges[@]}" "$TIE_BREAK"; do flags+=(--judge "$id"); done
+          clockgrove world playtest judge --seeded "${flags[@]}"
+          sets=()
+          for report in playtests/*/report.json; do sets+=("$(dirname "$report")"); done
+          test "${#sets[@]}" -eq 1
+          clockgrove world playtest judge "${sets[0]}" --judge "${judges[0]}" --judge "${judges[1]}" \
+            --tie-break "$TIE_BREAK"
 
       - name: Save the playtest record even on a failure
         if: ${{ !cancelled() }}
