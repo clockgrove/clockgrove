@@ -226,6 +226,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
 
 export class McpOperatorDO extends ProductionMcpOperatorDO {
   declare protected env: LocalEnvironment;
+  override async manageWebhook(...args: Parameters<ProductionMcpOperatorDO["manageWebhook"]>) {
+    await compose(this.env);
+    return super.manageWebhook(...args);
+  }
   override async execute(...args: Parameters<ProductionMcpOperatorDO["execute"]>) {
     await compose(this.env);
     return super.execute(...args);

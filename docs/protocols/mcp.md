@@ -44,6 +44,20 @@ with the returned cursor. Each poll and stream check repeats audited authorizati
 (`runtime:world-inspect`, `operator_evidence`). Streams check every 15 seconds, polls recommend
 the same interval.
 
+To offer webhook delivery on these same event types, bind `MCP_OPERATOR_DO` and set
+`MCP_EVENT_WEBHOOK_URL` to one deployment-approved public HTTPS receiver URL without
+credentials, query or fragment. Only that exact URL receives SDK verification and signed
+POSTs. Redirects are refused. Mount the SDK client's webhook handler there and use the same
+owner credential for `events/subscribe` and `events/unsubscribe`. Renew with `events/subscribe`
+before `refreshBefore` (one hour maximum). The SDK client handles renewal while connected.
+Each new subscription, refresh and periodic check repeats the authorized read. Failed
+deliveries are not retried against stale authority. Use the last received cursor to resume.
+
+A separate MCP operator object per credential holds the SDK extension and timers in memory
+across HTTP requests. Expiry or cancellation ends the lease. Object restart loses leases
+and secrets. Resubscribe after restart or credential rotation. No subscription or bearer
+is written to durable storage.
+
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
 and entry scope (`runtime_state`): `tenantId`, `worldId`, `timelineId`, `spaceId`.

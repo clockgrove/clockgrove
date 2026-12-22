@@ -1,9 +1,12 @@
-import { MAX_RUN_SEARCH_PAGE, RUN_STATUSES } from "@clockgrove/contracts";
+import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
 import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
 import {
   EVENTS_LIST_METHOD,
   EVENTS_POLL_METHOD,
   EVENTS_STREAM_METHOD,
+  EVENTS_SUBSCRIBE_METHOD,
+  EVENTS_UNSUBSCRIBE_METHOD,
+  type WebhookSender,
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
@@ -188,7 +191,7 @@ function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
 export async function boundedWorldMcpBody(
-  request: Request,
+  request: Pick<Request, "body">,
 ): Promise<{ readonly text: string; readonly byteLength: number }> {
   const reader = request.body?.getReader();
   if (!reader) return { text: "", byteLength: 0 };
@@ -220,6 +223,7 @@ export async function boundedWorldMcpBody(
 export async function handleWorldMcpRequest(
   application: WorldMcpApplication,
   request: Request,
+  principalId?: PrincipalId,
 ): Promise<Response> {
   const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
   const authentication = await readWorldMcpTool(
@@ -235,6 +239,9 @@ export async function handleWorldMcpRequest(
   } catch {
     return refusal(413, "invalid_request_body");
   }
+  const manage = application.manageWebhook;
+  const webhook =
+    manage && principalId ? (request: Request) => manage(request, principalId) : undefined;
   return answerStatelessMcp(
     request,
     body,
@@ -329,7 +336,19 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: () => worldMcpEvents(application, credential),
+      events: () =>
+        worldMcpEvents(
+          application,
+          credential,
+          webhook && principalId
+            ? {
+                principal: principalId,
+                // Discovery only. Subscription exchanges are forwarded to the credential's object.
+                send: async () => ({ error: "connection_refused" }),
+              }
+            : undefined,
+        ),
+      ...(webhook && { webhook }),
       poll: true,
       instructions:
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
@@ -351,6 +370,7 @@ export async function answerStatelessMcp(
     readonly name: string;
     readonly instructions: string;
     readonly poll?: boolean;
+    readonly webhook?: true | ((request: Request) => Promise<Response>);
     readonly events?: () => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
@@ -359,6 +379,13 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
+    const subscription =
+      "method" in input &&
+      (input.method === EVENTS_SUBSCRIBE_METHOD || input.method === EVENTS_UNSUBSCRIBE_METHOD);
+    if (subscription && typeof info.webhook === "function")
+      return info.webhook(
+        new Request(request.url, { method: "POST", headers: request.headers, body }),
+      );
     if (
       !("method" in input) ||
       ![
@@ -370,11 +397,13 @@ export async function answerStatelessMcp(
         "ping",
         ...(info.events ? [EVENTS_LIST_METHOD, EVENTS_STREAM_METHOD] : []),
         ...(info.events && info.poll ? [EVENTS_POLL_METHOD] : []),
+        ...(info.webhook === true ? [EVENTS_SUBSCRIBE_METHOD, EVENTS_UNSUBSCRIBE_METHOD] : []),
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
     const events =
+      subscription ||
       stream ||
       input.method === EVENTS_POLL_METHOD ||
       input.method === EVENTS_LIST_METHOD ||
@@ -466,4 +495,29 @@ export async function answerStatelessMcp(
   } catch {
     return refusal(400, "mcp_request_refused");
   }
+}
+
+// The callback is deployment-owned. The subscriber can never choose another destination.
+export function worldWebhookSender(endpoint: string): WebhookSender {
+  return async ({ url, body, headers, signal }) => {
+    if (url !== endpoint) return { error: "connection_refused" };
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        body,
+        headers,
+        redirect: "manual",
+        // Same deadline as usage-webhooks.ts. Bound the verification answer like an MCP body.
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      return { status: response.status, body: (await boundedWorldMcpBody(response)).text };
+    } catch (error) {
+      return {
+        error:
+          error instanceof Error && error.name === "TimeoutError"
+            ? "timeout"
+            : "connection_refused",
+      };
+    }
+  };
 }

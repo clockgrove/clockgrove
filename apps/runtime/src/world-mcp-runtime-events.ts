@@ -2,9 +2,10 @@ import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { z } from "@clockgrove/model-gateway";
 import { UNCONSUMED_PAGE } from "@clockgrove/persistence";
-import { EventsError, type EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { operateWorldMcpTool } from "./world-mcp-operations.js";
 import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
+import type { WorldEvents } from "./world-mcp-subscriptions.js";
 
 const id = z.string().min(1).max(1024);
 const scope = z.strictObject({ tenantId: id, worldId: id, timelineId: id, spaceId: id });
@@ -48,16 +49,15 @@ function intervention(
 
 /** Report newly actionable reactions visible through the caller's runtime_state inspection. */
 export function registerRuntimeEvents(
-  extension: EventsExtension,
+  extension: WorldEvents,
   application: WorldMcpReadApplication,
   credential: string,
 ) {
-  extension.registerEvent("runtime.intervention", {
+  extension.registerCheck("runtime.intervention", {
     description:
       "Newly visible runtime_state interventions. Follow up with runtime_state before acting.",
     inputSchema: scope,
     payloadSchema: payload,
-    delivery: { webhook: false },
     async check({ maxEvents }, args, cursor) {
       const previous = cursor === null ? null : resume(cursor);
       const result = await operateWorldMcpTool(

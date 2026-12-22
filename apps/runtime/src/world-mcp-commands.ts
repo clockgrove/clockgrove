@@ -8,6 +8,7 @@ import {
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly owner?: PrincipalId;
+  manageWebhook?(request: Request, principalId: PrincipalId): Promise<Response>;
   readonly games?: WorldMcpReadApplication;
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */
   submitCommand?(request: Request): Promise<Response>;

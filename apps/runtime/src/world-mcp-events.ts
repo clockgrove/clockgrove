@@ -1,12 +1,13 @@
 import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { registerGameEvents } from "./world-mcp-game-events.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
+import { type WebhookDelivery, WorldEvents } from "./world-mcp-subscriptions.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
   return fromJsonSchema<T>({
@@ -32,15 +33,14 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
 export function worldMcpEvents(
   application: WorldMcpApplication,
   credential: string,
-): EventsExtension {
-  // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
-  const extension = new EventsExtension({ checkIntervalMs: 15_000, defaultNextPollMs: 15_000 });
-  extension.registerEvent("world.journal", {
+  delivery?: WebhookDelivery,
+): WorldEvents {
+  const extension = new WorldEvents(delivery);
+  extension.registerCheck("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
     inputSchema: journalFilter,
     payloadSchema: journalReference,
-    delivery: { webhook: false },
     // The SDK awaits the first check before acknowledging a new or resumed stream.
     async check({ maxEvents }, { kind, ...scope }, cursor) {
       if (cursor !== null && !/^(0|[1-9][0-9]{0,18})$/u.test(cursor))
