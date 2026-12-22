@@ -16,6 +16,7 @@ import {
   type GameEvent,
   type HintScreen,
   type HintVerdict,
+  ownJournal,
   type PrivateGameDefinition,
   type RefereeMenu,
   type RefereeRuling,
@@ -684,10 +685,18 @@ export function openPrivateGames(options: {
       if (!player || player.callerKind === "service") return denied();
       const owner = await viewerId(player);
       const after = searchParams.has("after") ? Number(searchParams.get("after")) : null;
-      const saved = store.observe(observation[1]!, owner, after);
+      // Cursors count the caller's own journal: another visitor's turns never move them.
+      const whole = store.observe(observation[1]!, owner, null);
+      if (!whole) return denied();
+      const shared =
+        after === null || after <= 0
+          ? after
+          : (ownJournal(whole.journal, owner).entries[after - 1]?.shared ?? whole.journal.length);
+      const saved = after === null ? whole : store.observe(observation[1]!, owner, shared);
       if (!saved) return denied();
       const { status, journal } = saved;
-      const position = journal.length;
+      const mine = ownJournal(journal, owner).entries;
+      const position = mine.length;
       if (searchParams.has("place")) {
         const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
         const resumed = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
@@ -696,9 +705,9 @@ export function openPrivateGames(options: {
         return json({ status, position, place, exits, light: game.read().light });
       }
       if (after === null || !searchParams.has("perceptions")) return json({ status, position });
-      const perceptions = journal.flatMap((entry, index) =>
-        entry.kind === "perception" && index + 1 > after
-          ? [{ position: index + 1, perception: entry.perception }]
+      const perceptions = mine.flatMap(({ entry, position }) =>
+        entry.kind === "perception" && position > after
+          ? [{ position, perception: entry.perception }]
           : [],
       );
       return json({ status, position, perceptions });
@@ -1132,9 +1141,11 @@ export function openPrivateGames(options: {
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     if ((operation === "invite" || operation === "withdraw") && id) {
       if (error) return invalid();
-      // Anyone outside the game learns no more than about an unknown game.
+      // Anyone outside the game learns no more than about an unknown game, with the same reason.
+      const notYours = () =>
+        refused({ code: "unknown-game", reason: "You are not playing a game with that id." }, 404);
       const member = store.membership(id, owner);
-      if (!member) return missing();
+      if (!member) return notYours();
       const notStarter = () =>
         refused(
           { code: "not-starter", reason: "Only the visitor who started the game can do that." },
@@ -1150,13 +1161,13 @@ export function openPrivateGames(options: {
             { code: result, reason: "That invitation is not waiting to be used." },
             404,
           );
-        return missing();
+        return notYours();
       }
       const seat = () => seatRefusal(store.peek(id, owner));
       const full = seat();
       if (full) return refused(full, 409);
       const result = await store.invite(id, owner, maximum);
-      if (result === undefined) return missing();
+      if (result === undefined) return notYours();
       if (result === "not-starter") return notStarter();
       if (typeof result === "string")
         return refused(seat() ?? { code: result, reason: invitationRefusals[result] }, 409);
@@ -1177,7 +1188,11 @@ export function openPrivateGames(options: {
           const { refusal } = joined;
           const named = refusal.code === "name-invalid" || refusal.code === "name-taken";
           return {
-            response: named ? refused(refusal, 400) : refusedInvitation(),
+            response: named
+              ? refused(refusal, 400)
+              : refusal.code === "game-finished"
+                ? refused(refusal, 409)
+                : refusedInvitation(),
             call: callRecord(joinNote, refusal.code),
           };
         }
@@ -1201,6 +1216,9 @@ export function openPrivateGames(options: {
         };
       });
       if (result === "invitation-refused") return refusedInvitation();
+      // A finished game says so, as an invitation to it does, at the turn limit as after a win.
+      if (result === "game-finished")
+        return refused({ code: result, reason: invitationRefusals[result] }, 409);
       if (result === "already-member")
         return refused({ code: result, reason: "You are already in this game." }, 409);
       return result;
@@ -1231,6 +1249,15 @@ export function openPrivateGames(options: {
     // Any act under an ID still in flight is refused before dispatch, whatever action it is.
     if (id && !copy && actionId !== null && acting.has(`${id}/${owner}/${actionId}`))
       return json({ error: "duplicate-action" }, 409);
+    // `contested=1` acts on a thing the caller's look no longer lists only when another visitor's
+    // turn since the caller's last took it, so the refusal can name that change. Otherwise it is
+    // unknown, and nothing is recorded: whether such a thing exists stays the caller's to find.
+    if (operation === "act" && id && !copy && !error && input && searchParams.has("contested")) {
+      const journal = store.peek(id, owner);
+      const world = createPrivateGameWorld(options.definition, issuer);
+      if (journal && !own(world.resume(issuer, journal)).contested?.(input))
+        return json({ error: "unknown-id" }, 422);
+    }
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);

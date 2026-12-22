@@ -153,7 +153,7 @@ and a name in a cave or expedition 409 `single-visitor`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the starter may invite: another member gets 403 `not-starter`
-  and anyone else 404 `unknown-game`. A full, won or one-visitor game answers 409 `game-full`,
+  and anyone else 404 `unknown-game` with a reason. A full, won or one-visitor game answers 409 `game-full`,
   `game-finished` or `single-visitor`. Outstanding invitations never exceed the open seats; a
   new one past that withdraws the oldest. The invitation is a secret, stored only as a digest.
 - `POST /v1/private-games/{gameId}/invitations/withdraw` with `{"invitation"}` answers
@@ -161,8 +161,9 @@ and a name in a cave or expedition 409 `single-visitor`.
 - `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
   (no credential returns a guest token) and answers what a start answers, for the joiner at
   the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
-  game with no room left, already won or out of turns, answers the same 403
-  `{"error":"invitation-refused","reason":"This invitation can't be used."}`. A member of the
+  game with no room left, answers the same 403
+  `{"error":"invitation-refused","reason":"This invitation can't be used."}`. A game already
+  won or out of turns answers 409 `game-finished`, as its invitations do. A member of the
   game answers 409 `already-member`, which keeps the game alive, and the invitation stays usable.
 
 Every refusal is `{error, reason}`. Any member's request keeps the game alive, and the game
@@ -172,6 +173,9 @@ positions, with their own refusals and assists. Once someone joined, the percept
 holds `{kind: "heard" | "won", text}`; undo, start-over and restart answer the current answer
 with refusal `shared-game`, recording nothing; and the owner's copy answers 409 `shared-game`.
 A referee ruling still applies when the game moved meanwhile if the caller's menu is unchanged.
+`POST /{gameId}/act?contested=1` acts only when another member's turn since the caller's last
+made the action impossible, so its refusal names that change; otherwise it answers 422
+`unknown-id` and records nothing. Event cursors count the caller's own journal.
 
 ## List retained games
 

@@ -18,7 +18,6 @@ const strike = {
   toolId: "beacon.hammer",
   targetId: "beacon.desk",
 };
-const refused = { error: "invitation-refused", reason: "This invitation can't be used." };
 const completion = { answerBytes: 1, elapsedMs: 1, modelCalls: [] };
 
 /** node:sqlite as a Durable Object's SQL storage, the hosted store's own port. */
@@ -100,7 +99,16 @@ async function world(maximum: number, onTestFinished: (cleanup: () => Promise<vo
   const later = (ms: number) => {
     shift += ms;
   };
-  return { call, pending, store, later };
+  /** The MCP adapter's internal event read for the caller, with its query. */
+  const observe = async (gameId: string, token: string, query: string) => {
+    const response = await fetch(
+      new Request(`${origin}/internal/private-game-events/${gameId}?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    );
+    return JSON.parse(await response.text());
+  };
+  return { call, pending, store, later, observe };
 }
 
 it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
@@ -204,15 +212,22 @@ it("counts only the game's active turns, as the simulator does, and ends the gam
     "turn-limit",
   );
 
-  // A finished game takes nobody more, with a plain reason, as it does after a win.
-  expect(await call("/join", undefined, { invitation: invitations[1] })).toEqual({
-    status: 403,
-    body: refused,
-  });
-  expect(await call(`${id}/invitations`, ada.token, {})).toEqual({
-    status: 409,
-    body: { error: "game-finished", reason: "This game is over." },
-  });
+  // A finished game takes nobody more, with a plain reason, as it does after a win: an invitation
+  // issued before the end says so too.
+  const finished = { status: 409, body: { error: "game-finished", reason: "This game is over." } };
+  expect(await call("/join", undefined, { invitation: invitations[1] })).toEqual(finished);
+  expect(await call(`${id}/invitations`, ada.token, {})).toEqual(finished);
+  // Someone outside the game is refused as about an unknown game, with a reason.
+  const stranger = (await call("", undefined, { name: "Cal" })).body;
+  const notYours = {
+    status: 404,
+    body: { error: "unknown-game", reason: "You are not playing a game with that id." },
+  };
+  expect(await call(`${id}/invitations`, stranger.token, {})).toEqual(notYours);
+  expect(await call(`/${crypto.randomUUID()}/invitations`, stranger.token, {})).toEqual(notYours);
+  expect(
+    await call(`${id}/invitations/withdraw`, stranger.token, { invitation: invitations[1] }),
+  ).toEqual(notYours);
 });
 
 it("refuses a pending ruling after any turn in a game nobody joined, as before", async ({
@@ -226,4 +241,40 @@ it("refuses a pending ruling after any turn in a game nobody joined, as before",
   strikes.rule({ kind: "none" });
   expect(await strikes.answer).toEqual({ status: 409, body: { error: "game-changed" } });
   expect((await call(id, ada.token)).body.turn).toBe(1);
+});
+
+it("tells a visitor who another visitor took a thing from, through a contested act, and keeps event cursors their own", async ({
+  onTestFinished,
+}) => {
+  const { call, store, observe } = await world(2, onTestFinished);
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const gameId = ada.answer.gameId as string;
+  const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
+  const bo = (await call("/join", undefined, { invitation, name: "Bo" })).body;
+  expect((await call(`${id}/act`, ada.token, { kind: "listen" })).status).toBe(200);
+  const place = await observe(gameId, ada.token, "place=1");
+  const outcome = await observe(gameId, ada.token, "");
+  const recorded = store.inspectJournal(gameId)!.length;
+
+  // Bo takes the hammer Ada saw: her strike, sent as contested, is refused naming Bo's turn.
+  const pickup = { kind: "pickup", objectId: "beacon.hammer" };
+  expect((await call(`${id}/act`, bo.token, pickup)).body.refusal).toBeUndefined();
+  const strike = { kind: "use", toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
+  const contested = await call(`${id}/act?contested=1`, ada.token, strike);
+  expect(contested.body.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  // A thing nobody took from her is unknown, and asking records nothing.
+  const after = store.inspectJournal(gameId)!.length;
+  for (const objectId of ["beacon.desk", "beacon.nothing"])
+    expect(
+      await call(`${id}/act?contested=1`, ada.token, { kind: "pickup", objectId }),
+    ).toEqual({ status: 422, body: { error: "unknown-id" } });
+  expect(store.inspectJournal(gameId)!.length).toBe(after);
+  expect(after).toBeGreaterThan(recorded);
+
+  // Bo's turn never moves Ada's event cursors: they count only her own journal.
+  expect(await observe(gameId, ada.token, "place=1")).toEqual(place);
+  expect(await observe(gameId, ada.token, "")).toEqual(outcome);
+  expect(await observe(gameId, ada.token, `after=${outcome.position}`)).toEqual(outcome);
+  expect((await observe(gameId, bo.token, "")).position).toBeLessThan(after);
 });

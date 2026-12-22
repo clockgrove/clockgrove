@@ -383,6 +383,11 @@ export interface PrivateGameSession {
   act(action: GameAction, decisions?: readonly LiveDecisionRecord[], rebind?: boolean): GameAnswer;
   /** Whether a cave or an expedition would take `action` now; an ordinary game answers its own. */
   accepts?(action: GameAction): boolean;
+  /**
+   * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
+   * refusal names that change; only a shared ordinary game answers, and it changes nothing.
+   */
+  contested?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -1710,6 +1715,10 @@ export function createPrivateGameWorld(
       read: () => read(),
       standing: () => standing(table),
       act,
+      contested(input) {
+        const result = decide(input);
+        return !result.ok && explained(input, result).reason !== result.reason;
+      },
       referee,
       undo,
       startOver,
