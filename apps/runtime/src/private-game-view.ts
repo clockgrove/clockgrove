@@ -29,9 +29,10 @@ export function refereeWord(code: unknown) {
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "ruling"
+    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling"
   >]: GameAnswer[K];
 } & {
+  lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   burningLanterns?: readonly string[];
@@ -104,6 +105,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     explanations: answer.explanations,
     ...(answer.credit === undefined ? {} : { credit: answer.credit }),
     ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
+    ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),

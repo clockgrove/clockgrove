@@ -1260,6 +1260,11 @@
     "seconds": 5.6,
     "claim": "A world without the shared-guest opt-in or a visitor policy refuses every shared tool with its plain reason, and its private game has no referee and scores the gallery without ending"
   },
+  "test/guest-action-keys.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14.2,
+    "claim": "A guest's keyed act and shared say and attempt repeated, concurrently or after a restart, answer as the first did with the world acting and the referee consulted once, and the key with another action is refused as reused; one shared keyed call runs at a time, a forced overlapping repeat waiting for its answer, a paused refusal kept, and a lost holder taken over"
+  },
   "test/guest-private-attempt.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.7,
@@ -1279,6 +1284,11 @@
     "tier": 0,
     "seconds": 6.4,
     "claim": "A guest plays a renamed cave and a points game over /mcp: start_game and recap give the pack's goal or a plain sentence on what earns points, refusals and explanations use the pack's names with no engine words, ids or hidden moves, and every thing look names can be examined"
+  },
+  "test/expedition-light.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5.3,
+    "claim": "A guest plays the expedition fixture over /mcp: every answer carries how much light is left, the low warning and the light going out are said, a dark treasure pickup is refused as too dark, refill is offered by the light and the source's name, and the stone is brought home."
   },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,

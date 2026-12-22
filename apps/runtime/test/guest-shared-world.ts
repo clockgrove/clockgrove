@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 import type { GuestFixture } from "./guest-background.js";
 
@@ -41,6 +41,10 @@ export const narrator = {
 };
 export const scratch = "Scratch my name into the desk.";
 export const gold = "Turn the desk to gold.";
+/** Each answered by a mark, then no effect, then a budget refusal: a third ruling shows a second consultation. */
+export const privateOnce = "Carve a notch in the desk.";
+export const sharedOnce = "Chip the desk's corner.";
+const budget = { refused: "referee-budget" } as const;
 export const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
 export const disclosure = { voiceMode: "interpreted", text: "AI decision" };
 export const REFUSED = "This world does not let guests join its shared space.";
@@ -91,7 +95,12 @@ export async function startWorld(
   workerScript: Promise<string>,
   sharedGuests: boolean,
   plain?: string,
-  extra: { policy?: Record<string, unknown>; dayLengthMs?: bigint } = {},
+  extra: {
+    policy?: Record<string, unknown>;
+    dayLengthMs?: bigint;
+    onGuestAction?: LocalWorldOptions["onGuestAction"];
+    privateGameNow?: () => number;
+  } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
@@ -142,6 +151,8 @@ export async function startWorld(
       reuseSessions: true,
       port: 0,
       privateGameDirectory: state,
+      ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
+      ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests && {
         refereeScript: {
@@ -149,6 +160,8 @@ export async function startWorld(
           "Mark the moon.": { kind: "mark", grade: 1, ...pair, targetId: "beacon.moon" },
           [gold]: { kind: "none" },
           "Try again.": { refused: "referee-budget" },
+          [privateOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
+          [sharedOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
         },
       }),
     },

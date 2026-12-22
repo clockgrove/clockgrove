@@ -6,7 +6,7 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
-import type { LiveDecisionRecord } from "@clockgrove/kernel";
+import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
@@ -31,7 +31,12 @@ import {
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
-import { type GameStore, microdollars } from "./private-game-store.js";
+import {
+  type GameStore,
+  type GuestActionStep,
+  jsonAnswer,
+  microdollars,
+} from "./private-game-store.js";
 import {
   gameJournal,
   playerAnswer,
@@ -107,6 +112,8 @@ const MAX_BODY = 8 * 1024;
 export const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
 const MAX_COMPLETION = 1024 * 1024;
+// A kept tool answer holds a whole observation (look, perceptions, speech), not one small action.
+const MAX_ANSWER = 1024 * 1024;
 async function body(request: Request, limit = MAX_BODY) {
   const reader = request.body?.getReader();
   if (!reader) return "";
@@ -141,6 +148,16 @@ export function action(value: unknown): GameAction | undefined {
     case "extinguish":
       if (fields === 2 && "target" in value)
         return { kind, target: decodeOpaqueId(value.target, "ObjectId") };
+      return;
+    case "refill":
+      if (
+        fields === 3 &&
+        "target" in value &&
+        "from" in value &&
+        typeof value.from === "string" &&
+        value.from
+      )
+        return { kind, target: decodeOpaqueId(value.target, "ObjectId"), from: value.from };
       return;
     case "pickup":
     case "drop":
@@ -298,6 +315,11 @@ async function viewerId({ issuer, subject }: IssuedToken) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** A keyed action's stored identity: a digest of its request, so no text a guest sent is kept. */
+function actionDigest(request: string) {
+  return sha256Hex(new TextEncoder().encode(request));
+}
+
 function listPage(params: URLSearchParams) {
   const cursors = params.getAll("cursor");
   if (cursors.length > 1 || params.has("after")) return;
@@ -355,9 +377,7 @@ export function sentTexts(
   return texts;
 }
 
-function json(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
-}
+const json = jsonAnswer;
 
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
@@ -373,6 +393,13 @@ export function openPrivateGames(options: {
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;
   environment: string;
+  /**
+   * Test journeys only: awaited at each step of a keyed shared action (after a claim is granted,
+   * after its bytes are kept, before the holder's check before observing, before its answer is
+   * kept, before a repeat waits), so a journey can
+   * hold one call there and force another to overlap it.
+   */
+  onGuestAction?: (step: "claim" | "bytes" | "check" | "answer" | "wait", key: string) => unknown;
 }) {
   const pending = new Set<Promise<unknown>>();
   let authored: ReadonlySet<string> | undefined;
@@ -380,8 +407,9 @@ export function openPrivateGames(options: {
     authored ??= authoredSensitiveValues(options.definition);
     return authored;
   };
-  // Referee calls in flight by game and action ID, so a retried action never pays twice.
-  const asking = new Set<string>();
+  // Acts in flight by game and action ID, each settling once the store recorded or refused it,
+  // so a retried action never pays twice and a reader of its stored answer waits for it.
+  const acting = new Map<string, Promise<void>>();
   // Hint decisions in flight by game; a later hint request on the game waits for its turn.
   const hinting = new Map<string, Promise<void>>();
   const host: EngineHost = {
@@ -394,8 +422,6 @@ export function openPrivateGames(options: {
   const { store } = options;
   const { narrator } = options.definition.policy;
   const waiters = new Map<string, Set<() => void>>();
-  // Action IDs of turns whose character choices are still being asked for.
-  const inflight = new Set<string>();
   let closing = false;
   function notify(gameId: string) {
     const wakes = waiters.get(gameId);
@@ -599,6 +625,105 @@ export function openPrivateGames(options: {
           : [],
       );
       return json({ status, position, perceptions });
+    }
+    const keyed = /^\/internal\/private-game-actions\/([a-f0-9-]{36})\/([^/]+)$/u.exec(path);
+    if (keyed && request.method === "POST") {
+      const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+      if (!player || player.callerKind === "service") return denied();
+      const owner = await viewerId(player);
+      const gameId = keyed[1]!;
+      const actionId = keyed[2]!;
+      if (!ACTION_ID.test(actionId)) return json({ error: "invalid-action-id" }, 400);
+      if (!store.peek(gameId, owner)) return denied();
+      let value: unknown;
+      try {
+        value = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
+      } catch {}
+      const { request: sent, answer } = (value ?? {}) as Record<string, unknown>;
+      if (typeof sent !== "string" || (answer !== undefined && typeof answer !== "string"))
+        return json({ error: "invalid-body" }, 400);
+      const asked = actionDigest(sent);
+      const key = `${gameId}/${actionId}`;
+      for (let turn = acting.get(key); turn; turn = acting.get(key)) await turn;
+      // No await from here to the store, so no act under the key starts between them.
+      const stored = store.actionAnswer(gameId, owner, actionId, asked, answer);
+      if (!stored) return json({ taken: false });
+      if (stored.request !== asked) return json({ taken: true, same: false });
+      return json({
+        taken: true,
+        same: true,
+        status: stored.status,
+        body: JSON.parse(stored.body),
+      });
+    }
+    if (path === "/internal/guest-actions" && request.method === "POST") {
+      const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+      if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
+        return json({ error: "invalid-token" }, 401);
+      const owner = await viewerId(verified);
+      let value: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
+        if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
+      } catch {}
+      const { key, request: sent, step, holder, bytes, listener, answer } = value;
+      if (
+        typeof key !== "string" ||
+        key.length < 1 ||
+        key.length > 64 ||
+        typeof sent !== "string" ||
+        [holder, bytes, listener, answer].some(
+          (kept) => kept !== undefined && typeof kept !== "string",
+        )
+      )
+        return json({ error: "invalid-body" }, 400);
+      const asked = actionDigest(sent);
+      const at = (step: GuestActionStep) => store.guestAction(owner, key, asked, step);
+      const wake = `guest-action\n${owner}\n${key}`;
+      const hook = options.onGuestAction ?? (() => undefined);
+      if (step === "claim") {
+        const claim = crypto.randomUUID();
+        const state = at({ claim });
+        if (state.state !== "run") return json(state);
+        await hook("claim", key);
+        return json({ ...state, holder: claim });
+      }
+      if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
+        const state = at({ holder, bytes, ...(typeof listener === "string" && { listener }) });
+        await hook("bytes", key);
+        return json(state);
+      }
+      if (step === "check" && typeof holder === "string") {
+        // Just before the holder observes: it reads nothing unless it still holds its claim.
+        await hook("check", key);
+        return json(at({ check: holder }));
+      }
+      if (step === "answer" && typeof answer === "string") {
+        await hook("answer", key);
+        const state = at({ answer });
+        notify(wake);
+        return json(state);
+      }
+      if (step === "release" && typeof holder === "string") {
+        const state = at({ release: holder });
+        notify(wake);
+        return json(state);
+      }
+      if (step === "wait") {
+        // Another call runs the key: wait for its answer, up to the longest perceptions wait.
+        await hook("wait", key);
+        const deadline = now() + MAX_WAIT_MS;
+        for (;;) {
+          const state = at({});
+          const left = deadline - now();
+          if (state.state !== "running" || left <= 0 || closing) return json(state);
+          // Woken when this handler keeps or releases it; a claim kept elsewhere is checked often.
+          await nextPerception(wake, Math.min(left, 250));
+        }
+      }
+      return json({ error: "invalid-body" }, 400);
     }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
     if (request.method === "GET" && path === "/internal/guest-narrator")
@@ -853,37 +978,54 @@ export function openPrivateGames(options: {
       return undefined;
     }
     const error = validate();
+    // A keyed act's request is its body as sent, so an identical repeat matches even when refused.
+    const asked = operation === "act" && typeof text === "string" ? actionDigest(text) : null;
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
     // Ask the referee before the store's transaction, then refuse to apply its ruling to a game
     // that moved meanwhile.
     let peeked: string | undefined;
+    // Settles this request's act reservation; it holds until the store recorded or refused the act.
+    let settle: (() => void) | undefined;
+    function hold(key: string) {
+      let done = () => {};
+      const turn = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      acting.set(key, turn);
+      settle = () => {
+        if (acting.get(key) === turn) acting.delete(key);
+        done();
+      };
+    }
     const actionId = operation === "act" ? searchParams.get("actionId") : null;
     // A malformed action ID is refused before any referee or character choice is paid for.
     if (id && !copy && actionId !== null && !ACTION_ID.test(actionId))
       return json({ error: "invalid-action-id" }, 400);
+    // Any act under an ID still in flight is refused before dispatch, whatever action it is.
+    if (id && !copy && actionId !== null && acting.has(`${id}/${actionId}`))
+      return json({ error: "duplicate-action" }, 409);
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
       const journal = store.peek(id, owner);
       if (journal) {
-        const key = actionId && `${id}/${actionId}`;
-        if (key && (asking.has(key) || store.acted(id, actionId)))
+        if (actionId && (acting.has(`${id}/${actionId}`) || store.acted(id, actionId)))
           return json({ error: "duplicate-action" }, 409);
         peeked = JSON.stringify(journal);
         const menu = createPrivateGameWorld(options.definition, issuer)
           .resume(issuer, journal)
           .referee(input);
         if (menu.ok) {
-          if (key) asking.add(key);
+          if (actionId) hold(`${id}/${actionId}`);
           try {
             const ruling: RefereeRuling = referee
               ? await referee(menu.request)
               : { refused: "referee-off" };
             input = { ...input, ruling };
-          } finally {
-            // The store records the action ID before the next await, so a later copy meets it there.
-            if (key) asking.delete(key);
+          } catch (error) {
+            settle?.();
+            throw error;
           }
         }
       }
@@ -964,7 +1106,7 @@ export function openPrivateGames(options: {
       }
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
-      const result = store.play(id, owner, inspect, actionId, (saved) => {
+      const result = store.play(id, owner, inspect, actionId, asked, (saved) => {
         if (error || !note)
           return {
             response: invalid(),
@@ -1215,7 +1357,6 @@ export function openPrivateGames(options: {
     }
     // Ask a cave's characters outside the store's transaction; never hold it over a model call.
     let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
-    let reserved: string | undefined;
     if (
       choose &&
       operation === "act" &&
@@ -1227,13 +1368,10 @@ export function openPrivateGames(options: {
       const saved = store.peek(id, owner);
       if (saved) {
         // A used or in-flight action ID is refused before any billable choice.
-        if (actionId !== null) {
-          reserved = `${id}\n${actionId}`;
-          if (inflight.has(reserved) || store.actionTaken(id, actionId)) {
-            reserved = undefined;
+        if (actionId !== null && !settle) {
+          if (acting.has(`${id}/${actionId}`) || store.actionTaken(id, actionId))
             return json({ error: "duplicate-action" }, 409);
-          }
-          inflight.add(reserved);
+          hold(`${id}/${actionId}`);
         }
         try {
           const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
@@ -1242,7 +1380,7 @@ export function openPrivateGames(options: {
             decisions: (await game.decide?.(input, choose(owner))) ?? [],
           };
         } catch (error) {
-          if (reserved) inflight.delete(reserved);
+          settle?.();
           throw error;
         }
       }
@@ -1250,7 +1388,7 @@ export function openPrivateGames(options: {
     try {
       return traced();
     } finally {
-      if (reserved) inflight.delete(reserved);
+      settle?.();
       release?.();
     }
 

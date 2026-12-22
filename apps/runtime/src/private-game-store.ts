@@ -43,6 +43,52 @@ export interface RecordState {
 export type SqlValue = string | number | null;
 
 /**
+ * How long a pending shared command's `retry` stays valid: five minutes for a client to recover a
+ * timed-out answer.
+ */
+export const GUEST_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * The longest a guest request may work under a keyed shared action's claim: the `shared_retry`
+ * window. The store enforces it: past it, the holder's bytes step and its check before observing
+ * are refused, so the holder neither submits nor reads perceptions again.
+ */
+export const GUEST_ACTION_REQUEST_MS = GUEST_RETRY_MS;
+/**
+ * A claim outlasts its holder's request by this margin, so a holder whose last check passed has
+ * finished that step before another call can take the key over.
+ */
+export const GUEST_ACTION_MARGIN_MS = 60 * 1000;
+/** How long a keyed shared action's claim lasts: its request lifetime and the margin. */
+export const GUEST_ACTION_CLAIM_MS = GUEST_ACTION_REQUEST_MS + GUEST_ACTION_MARGIN_MS;
+
+/** One step of a keyed shared-play action; see `guestAction`. */
+export type GuestActionStep =
+  | Record<string, never>
+  | { claim: string }
+  | { holder: string; bytes: string; listener?: string }
+  | { check: string }
+  | { answer: string }
+  | { release: string };
+export type GuestActionState =
+  | { state: "reused" | "running" | "free" }
+  | { state: "answer"; answer: string }
+  | { state: "run"; bytes?: string; listener?: string };
+
+const bodies = new WeakMap<Response, string>();
+
+/** A no-store JSON response whose body text a keyed act can keep as its answer. */
+export function jsonAnswer(value: unknown, status = 200): Response {
+  const text = JSON.stringify(value);
+  const response = new Response(text, {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+  bodies.set(response, text);
+  return response;
+}
+
+/**
  * The synchronous SQL the store needs: Node's `node:sqlite` and a Durable Object's storage both
  * provide it. `exec` runs unparameterized statements; `transaction` runs `run` atomically.
  */
@@ -103,6 +149,17 @@ export function openGameStore(db: GameSql, now: () => number) {
       page_size INTEGER NOT NULL, conversation INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_call_audit_game ON game_call_audit(game_id);
+    CREATE TABLE IF NOT EXISTS game_action_answers (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      action_id TEXT NOT NULL, request TEXT NOT NULL, status INTEGER NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY (game_id, action_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS guest_actions (
+      owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
+      listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
+      PRIMARY KEY (owner, key)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS guest_actions_created ON guest_actions(created_at);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
   `);
   db.query(
@@ -200,13 +257,60 @@ export function openGameStore(db: GameSql, now: () => number) {
   const actionSequence = first(
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
   );
-  function log(id: string, call: Call, response?: Response, actionId: string | null = null) {
+  const keepAnswer = statement("INSERT INTO game_action_answers VALUES (?, ?, ?, ?, ?)");
+  // Status 0 marks an answer the MCP gave before the game acted: a read or a refused id.
+  const keepToolAnswer = statement(`
+    INSERT OR IGNORE INTO game_action_answers
+    SELECT id, ?, ?, 0, ? FROM games WHERE id = ? AND owner = ?
+  `);
+  const answered = first(
+    "SELECT 1 AS hit FROM game_action_answers WHERE game_id = ? AND action_id = ?",
+  );
+  const taken = (id: string, actionId: string) =>
+    !!actionSequence(id, actionId) || !!answered(id, actionId);
+  const storedAnswer = first(`
+    SELECT request, game_action_answers.status, body FROM game_action_answers
+    JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND owner = ?
+  `);
+  function log(
+    id: string,
+    call: Call,
+    response?: Response,
+    actionId: string | null = null,
+    request: string | null = null,
+  ) {
     const sequence = append(id, JSON.stringify(call), actionId, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
-    response ??= Response.json({ sequence }, { headers: { "cache-control": "no-store" } });
+    response ??= jsonAnswer({ sequence });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
+    if (actionId) {
+      const body = bodies.get(response);
+      if (body === undefined) throw new Error("Unrecorded act answer");
+      // An act with no readable body keeps an empty request, which no repeat matches.
+      keepAnswer(id, actionId, request ?? "", response.status, body);
+    }
     return response;
   }
+  const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
+  const claimGuestAction = statement(`
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+    ON CONFLICT (owner, key) DO UPDATE SET holder = excluded.holder,
+      claimed_until = excluded.claimed_until
+  `);
+  const keepGuestBytes = statement(
+    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND bytes IS NULL",
+  );
+  const answerGuestAction = statement(`
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)
+    ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer, holder = NULL,
+      claimed_until = NULL
+  `);
+  const releaseGuestAction = statement(
+    "UPDATE guest_actions SET holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
+  );
+  const guestAction = first(
+    "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
+  );
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
   );
@@ -310,7 +414,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** Whether the game already stored a call under the action ID `actionId`. */
     actionTaken(id: string, actionId: string): boolean {
-      return access(() => !!actionSequence(id, actionId));
+      return access(() => taken(id, actionId));
     },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
@@ -318,9 +422,81 @@ export function openGameStore(db: GameSql, now: () => number) {
       const state: RecordState = JSON.parse(prior);
       return state.journal;
     },
+    /**
+     * The first answer the owner's game stored under `actionId`, keeping `answer` (status 0) for
+     * `request` when none is stored yet. A stored answer restarts the owner's inactivity interval,
+     * as reading it is the player's request.
+     */
+    actionAnswer(id: string, owner: string, actionId: string, request?: string, answer?: string) {
+      return access((time) => {
+        if (answer !== undefined && request !== undefined)
+          keepToolAnswer(actionId, request, answer, id, owner);
+        const row = storedAnswer(id, actionId, owner);
+        if (!row) return undefined;
+        const player = load(time, id, owner);
+        if (player) recordActivity(id, player.status);
+        return { request: String(row.request), status: Number(row.status), body: String(row.body) };
+      });
+    },
+    /**
+     * One step of the shared-play action the owner keys `key` (pendulum issue 1876), in one
+     * transaction: only one call with a key runs at a time. `request` is the action's identity (a
+     * digest, never its text). A key bound to another request is `reused`; a kept answer is
+     * `answer`, whatever the step. `claim` makes `holder` the one call that runs it for
+     * `GUEST_ACTION_CLAIM_MS` (`run`, with the command bytes kept so far), unless another holds an
+     * unexpired claim (`running`). The holder's own steps pass only within its request lifetime,
+     * `GUEST_ACTION_REQUEST_MS`: `bytes` keeps its command bytes unless some are kept and answers
+     * the kept ones, and `check` answers `run` while it may still observe; past that, or once
+     * another call took the claim over, either answers the key's state instead. `answer` keeps the
+     * first answer and ends the claim; `release` ends the holder's claim with none. With no step,
+     * the key is `running` while claimed, else `free`.
+     */
+    guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
+      return db.transaction((): GuestActionState => {
+        const time = now();
+        // A key binds for the guest token's whole 365-day lifetime, so it never acts twice.
+        forgetGuestActions(time - 365 * DAY_MS);
+        const row = guestAction(owner, key);
+        if (row && String(row.request) !== request) return { state: "reused" };
+        if (row && row.answer !== null) return { state: "answer", answer: String(row.answer) };
+        if ("answer" in step) {
+          answerGuestAction(owner, key, request, step.answer, time);
+          return { state: "answer", answer: step.answer };
+        }
+        const holder = row?.holder === null ? undefined : row?.holder;
+        const running = holder !== undefined && Number(row?.claimed_until) > time;
+        const kept = () => {
+          const latest = guestAction(owner, key);
+          return {
+            ...(latest?.bytes != null && { bytes: String(latest.bytes) }),
+            ...(latest?.listener != null && { listener: String(latest.listener) }),
+          };
+        };
+        if ("claim" in step) {
+          if (running) return { state: "running" };
+          claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time);
+          return { state: "run", ...kept() };
+        }
+        // The holder works only within its request lifetime, a margin before its claim expires.
+        const mine = (holding: string) =>
+          holder === holding && Number(row?.claimed_until) - GUEST_ACTION_MARGIN_MS > time;
+        if ("bytes" in step) {
+          if (!mine(step.holder)) return { state: running ? "running" : "free" };
+          keepGuestBytes(step.bytes, step.listener ?? null, owner, key);
+          return { state: "run", ...kept() };
+        }
+        if ("check" in step)
+          return mine(step.check) ? { state: "run" } : { state: running ? "running" : "free" };
+        if ("release" in step && holder === step.release) {
+          releaseGuestAction(owner, key, step.release);
+          return { state: "free" };
+        }
+        return { state: running ? "running" : "free" };
+      });
+    },
     /** Whether the game already committed an action under this ID. */
     acted(id: string, actionId: string) {
-      return actionSequence(id, actionId) !== undefined;
+      return taken(id, actionId);
     },
     /** The owner's saved journal, read without extending, recording or auditing anything. */
     peek(id: string, owner: string) {
@@ -345,6 +521,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       owner: string,
       inspector: boolean,
       actionId: string | null,
+      request: string | null,
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
@@ -355,7 +532,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         const player = load(time, id, owner);
         const prior = (player ?? (inspector ? inspectGame(id) : undefined))?.state;
         if (typeof prior !== "string") return;
-        if (actionId && actionSequence(id, actionId)) {
+        if (actionId && taken(id, actionId)) {
           if (player) recordActivity(id, player.status);
           return Response.json(
             { error: "duplicate-action" },
@@ -385,7 +562,7 @@ export function openGameStore(db: GameSql, now: () => number) {
             );
         }
         recordActivity(id, player.status);
-        return log(id, call, response, actionId);
+        return log(id, call, response, actionId, request);
       });
     },
     complete(
