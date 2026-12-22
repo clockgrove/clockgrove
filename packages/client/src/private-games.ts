@@ -27,6 +27,7 @@ const actions = [
   "use",
   "light",
   "extinguish",
+  "refill",
   "listen",
   "touch",
   "talk",
@@ -78,6 +79,9 @@ function normalizedAction(value: unknown, path: string) {
     case "light":
     case "extinguish":
       return fields({ kind: choice(kind), target: string })(value, path);
+    // In an expedition: refill the carried light from the place named `from`.
+    case "refill":
+      return fields({ kind: choice(kind), target: string, from: text })(value, path);
     case "listen":
     case "touch":
     case "wait":
@@ -365,6 +369,13 @@ export const decodePrivateGameAnswer = fields(
     credit: nonNegativeInteger,
     /** On a shared board under per-visitor renewal, the members whose own lanterns burn. */
     burningLanterns: list(string),
+    /** In a game with limited light: the light and how much of its capacity is left. */
+    lightLeft: fields({
+      id: string,
+      name: string,
+      left: nonNegativeInteger,
+      capacity: positiveInteger,
+    }),
     changes: list(
       fields({
         kind: sound,

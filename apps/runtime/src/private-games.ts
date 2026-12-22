@@ -142,6 +142,16 @@ export function action(value: unknown): GameAction | undefined {
       if (fields === 2 && "target" in value)
         return { kind, target: decodeOpaqueId(value.target, "ObjectId") };
       return;
+    case "refill":
+      if (
+        fields === 3 &&
+        "target" in value &&
+        "from" in value &&
+        typeof value.from === "string" &&
+        value.from
+      )
+        return { kind, target: decodeOpaqueId(value.target, "ObjectId"), from: value.from };
+      return;
     case "pickup":
     case "drop":
     case "deposit":
