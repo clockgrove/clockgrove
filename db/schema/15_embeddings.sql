@@ -334,9 +334,10 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
       AND e.attribution->'personaId'=to_jsonb(p.persona_id)
       AND jsonb_typeof(e.attribution->'worldMembershipId')='string'
       -- computePayloadHash over the exact three-field discovery record in canonical key order.
-      AND e.payload_hash='sha256:'||encode(sha256(convert_to(format(
-        '["clockgrove-canonical-v1",["record",[["kind",["string","discovered"]],["objectId",["string",%s]],["personaId",["string",%s]]]]]',
-        to_json(entity->>'id'),to_json(p.persona_id)),'UTF8')),'hex')
+      AND e.payload_hash='sha256:'||encode(sha256(convert_to(
+        '["clockgrove-canonical-v1",["record",[["kind",["string","discovered"]],["objectId",["string",'
+        ||to_jsonb(entity->>'id')::text||']],["personaId",["string",'||to_jsonb(p.persona_id)::text||']]]]]',
+        'UTF8')),'hex')
       AND e.payload=jsonb_build_object('kind','discovered','personaId',p.persona_id,'objectId',entity->>'id')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
         e.attribution->>'worldMembershipId',p.persona_id)
