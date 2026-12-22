@@ -2,27 +2,26 @@
 
 ## First-party server readiness
 
-`RUNTIME_ORIGIN/mcp` (503 `mcp_unavailable` without `RUNTIME_ORIGIN`) accepts
+`RUNTIME_ORIGIN/mcp` (unconfigured → 503 `mcp_unavailable`) accepts
 [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection) or
-[guest play](#guest-play) for private games. No MCP credentials, OAuth authorization or consent screens.
+[private guests](#guest-play). No MCP credentials, OAuth authorization or consent screens.
 
 `apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal capacity
-and dispatches to `RuntimeWorker`. Per-request `createMcpHandler` servers (`world-mcp-server.ts`)
-persist no sessions, credentials, subscriptions or actor memory.
+and dispatches to `RuntimeWorker`. Stateless `createMcpHandler` (`world-mcp-server.ts`)
+persists no credentials, subscriptions, sessions or actor memory.
 
-Stateless versions share tools, grants, envelopes and finite JSON responses except
-`2026-07-28` Events push. Legacy `2025-11-25` excludes `mcp-session-id`, server-to-client requests and GET streaming.
+Both versions share tools, grants, envelopes and finite JSON except `2026-07-28` Events push.
+Legacy `2025-11-25` excludes `mcp-session-id`, server-to-client requests and GET streaming.
 
-- `world_directory` lists observable world/timeline/space scopes for current members with `runtime:world-observe`.
-- `world_status`, `entity_inspect` observe and inspect authorized tenant/world/timeline/space scopes.
-- `command_receipt` requires `runtime:world-inspect` under causal inspector privacy limits.
-- `model_call_search` audits [Talk and background call searches](runs.md#inspector-api).
+- `world_directory` lists members’ observable world/timeline/space scopes (`runtime:world-observe`).
+- `world_status`, `entity_inspect` inspect authorized tenant/world/timeline/space scopes.
+- `command_receipt` requires `runtime:world-inspect` and causal inspector privacy.
+- `model_call_search` audits [Talk/background searches](runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](runs.md#inspector-api) with participant-only payloads.
-- `world_journal` and `runtime_state` require `runtime:world-inspect` and `operator_evidence`.
-  Journal enforces audit and rate limits, state redaction and RLS.
+- `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.
 - `command_submit` accepts typed [world commands](runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
-- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message` and `reconcile-publication`. Audit and operator limits apply.
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`. Audit and operator limits apply.
 - `changeset_prepare`, `changeset_apply` always return `changesets_unavailable_until_wave_7` without mutation.
 
 Only successful single-world reads include owner-only same-origin `debugger` paths under
@@ -39,24 +38,17 @@ Dispatch rechecks identity, membership, grants and privacy against untrusted sco
 ### Owner events
 
 Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415) support
-`events/list`, `events/stream` (push) and `events/poll`. Start at head or resume identical inputs
-with the returned cursor. Each poll and stream check repeats audited authorization
-(`runtime:world-inspect`, `operator_evidence`). Streams check every 15 seconds, polls recommend
-the same interval.
+`events/list`, `events/stream` (push), `events/poll`. Start live or resume identical inputs
+with the returned cursor. Subscription, renewal and delivery repeat audited reads
+(`runtime:world-inspect`, `operator_evidence`). Streams/webhooks check every 15 seconds,
+also recommended for polling.
 
-To offer webhook delivery on these same event types, bind `MCP_OPERATOR_DO` and set
-`MCP_EVENT_WEBHOOK_URL` to one deployment-approved public HTTPS receiver URL without
-credentials, query or fragment. Only that exact URL receives SDK verification and signed
-POSTs. Redirects are refused. Mount the SDK client's webhook handler there and use the same
-owner credential for `events/subscribe` and `events/unsubscribe`. Renew with `events/subscribe`
-before `refreshBefore` (one hour maximum). The SDK client handles renewal while connected.
-Each new subscription, refresh and periodic check repeats the authorized read. Failed
-deliveries are not retried against stale authority. Use the last received cursor to resume.
-
-A separate MCP operator object per credential holds the SDK extension and timers in memory
-across HTTP requests. Expiry or cancellation ends the lease. Object restart loses leases
-and secrets. Resubscribe after restart or credential rotation. No subscription or bearer
-is written to durable storage.
+Webhooks require `MCP_OPERATOR_DO` and `MCP_EVENT_WEBHOOK_URL` pointing exactly to the
+approved public HTTPS SDK receiver. No credentials/query/fragment, redirects or retries.
+The SDK verifies destinations, signs POSTs and renews via `events/subscribe` before
+`refreshBefore` (≤1 hour). Cancel via `events/unsubscribe` with the same credential.
+Per-credential objects retain timers, leases and secrets in memory only.
+Resubscribe after expiry, restart or credential rotation.
 
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
@@ -86,26 +78,22 @@ Model events read one `model_call_search` page/check in settlement order via `ev
 
 ### Command attribution and receipts
 
-`command_submit` takes the strict `/v1/runtime/commands` v1 envelope and returns its receipt
-(committed, kernel-refused or denied), bound to the submitting client; boundary errors have fixed
-categories. Hosted `command_receipt` returns `receipt.traceId`.
+`command_submit` accepts strict `/v1/runtime/commands` v1, returning client-bound receipts
+(committed, kernel-refused, denied) or fixed boundary errors. Hosted `command_receipt` includes `receipt.traceId`.
 
-`<issuer>#<client>` combines verifying issuer and token `azp` (fallback `client_id`, 1–128
-printable characters). The command owner seals `channel: mcp:<clientIdentity>` and the required
-world persona as initiator and effective actor. Headers and initialization metadata cannot
-override either. Why shows the channel.
+The command owner seals `channel: mcp:<clientIdentity>` (verifying `<issuer>#<client>`,
+token `azp` or fallback `client_id`, 1–128 printable characters) and required world persona
+(initiator/effective actor). Headers/initialization cannot override either. Why shows channel.
 
 ### Input and principal limits
 
-Tool arguments allow 64 KiB UTF-8 JSON. Raw requests allow 128 KiB
-(`WORLD_MCP_MAX_REQUEST_BYTES`, checked before parsing).
+UTF-8 JSON allows 64 KiB tool arguments and 128 KiB raw requests (`WORLD_MCP_MAX_REQUEST_BYTES`, pre-parse).
 
-Each principal has 60 exchanges and 240 input units per UTC database minute across
-credentials, worlds and connections. Before reading any authenticated body,
-`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges one unit per exchange
-plus one per started 4 KiB. Oversized or invalid bodies cost 32 units.
-Refusals count. No refunds. Storage failure denies. Errors use fixed categories.
-Tools never call models or billable actions.
+Each principal across credentials/worlds/connections gets per UTC database minute
+60 exchanges, 240 input units. `clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`)
+charges one unit before authenticated body reads plus one/started 4 KiB
+(32 for oversized/invalid bodies). Refusals count, no refunds. Storage failure denies.
+Fixed error categories. No models or billable actions.
 
 ## Guest play
 

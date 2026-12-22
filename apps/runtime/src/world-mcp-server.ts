@@ -6,6 +6,7 @@ import {
   EVENTS_STREAM_METHOD,
   EVENTS_SUBSCRIBE_METHOD,
   EVENTS_UNSUBSCRIBE_METHOD,
+  type EventsExtension,
   type WebhookSender,
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
@@ -371,7 +372,7 @@ export async function answerStatelessMcp(
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
-    readonly events?: () => ReturnType<typeof worldMcpEvents>;
+    readonly events?: () => EventsExtension;
   },
 ): Promise<Response> {
   try {

@@ -12,39 +12,43 @@ fixtureIt(
   async () => {
     const url = "https://receiver.example.test/events";
     const events = new EventsClientExtension({ webhook: { url } });
-    const receive = events.createWebhookHandler();
+    const renewal = new EventsClientExtension({ webhook: { url } });
+    let receive = events.createWebhookHandler();
     await withNativeWorldOwner(
       async (owner) => {
-        const client = new Client(
-          { name: "journal-receiver", version: "1.0.0" },
-          { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [events] },
-        );
+        const makeClient = (extension: EventsClientExtension) =>
+          new Client(
+            { name: "journal-receiver", version: "1.0.0" },
+            { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [extension] },
+          );
+        const client = makeClient(events);
+        const successor = makeClient(renewal);
         const token = await owner.token();
         const leases: { id: string; refreshBefore: string }[] = [];
+        const transport = () =>
+          new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
+            authProvider: { token: async () => token },
+            fetch: async (input, init) => {
+              const response = await owner.fetchStream(new Request(input, init));
+              if (response.headers.get("content-type")?.includes("application/json")) {
+                const { result } = (await response.clone().json()) as {
+                  result?: (typeof leases)[number];
+                };
+                if (result?.refreshBefore) leases.push(result);
+              }
+              return response;
+            },
+          });
         try {
-          await client.connect(
-            new StreamableHTTPClientTransport(new URL("https://runtime.example.test/mcp"), {
-              authProvider: { token: async () => token },
-              fetch: async (input, init) => {
-                const response = await owner.fetchStream(new Request(input, init));
-                if (response.headers.get("content-type")?.includes("application/json")) {
-                  const { result } = (await response.clone().json()) as {
-                    result?: (typeof leases)[number];
-                  };
-                  if (result?.refreshBefore) leases.push(result);
-                }
-                return response;
-              },
-            }),
-          );
+          await client.connect(transport());
           expect((await events.list()).events).toContainEqual(
             expect.objectContaining({
               name: "world.journal",
               delivery: expect.arrayContaining(["poll", "push", "webhook"]),
             }),
           );
-          const subscribe = () =>
-            events.subscribe({
+          const subscribe = (extension = events) =>
+            extension.subscribe({
               name: "world.journal",
               arguments: { ...owner.scope, kind: "weather.changed" },
               delivery: "webhook",
@@ -57,7 +61,10 @@ fixtureIt(
             "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
           );
           const original = await subscribe();
-          const renewed = await subscribe();
+          // A single SDK client coalesces identical subscriptions locally.
+          await successor.connect(transport());
+          receive = renewal.createWebhookHandler();
+          const renewed = await subscribe(renewal);
           expect(leases).toHaveLength(2);
           expect(leases[1]!.id).toBe(leases[0]!.id);
           expect(Date.parse(leases[1]!.refreshBefore)).toBeGreaterThan(
@@ -98,7 +105,7 @@ fixtureIt(
           await renewed.cancel();
           await original.cancel();
         } finally {
-          await client.close();
+          await Promise.all([client.close(), successor.close()]);
         }
       },
       {
