@@ -239,9 +239,10 @@ export class PostgreSqlObjectHistoryReader {
   }
 
   /**
-   * The newest visible events of the given types whose simulation time is in [fromTime, toTime),
-   * at or below `throughSequence`, newest first by (simulation time, partition sequence).
-   * Privacy-hidden rows are absent; rows `keep` refuses do not count toward `limit`.
+   * The newest visible public events of the given types whose simulation time is in
+   * [fromTime, toTime), at or below `throughSequence`, newest first by (simulation time, partition
+   * sequence). Only public_scene rows are read, the rows events_partition_simulation_time_idx
+   * holds; privacy-hidden rows are absent; rows `keep` refuses do not count toward `limit`.
    */
   async readWindow(
     authorization: RuntimeAuthorizationContext,
@@ -274,6 +275,7 @@ export class PostgreSqlObjectHistoryReader {
             WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
               AND partition_sequence BETWEEN $4::bigint AND $5::bigint
               AND simulation_time >= $6::bigint AND event_type = ANY($7::text[])
+              AND privacy_class = 'public_scene'
               AND (simulation_time, partition_sequence) < ($8::bigint, $9::bigint)
             ORDER BY simulation_time DESC, partition_sequence DESC LIMIT $10`,
               [

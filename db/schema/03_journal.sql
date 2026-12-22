@@ -1528,7 +1528,7 @@ CREATE INDEX events_correlation_idx ON clockgrove.events USING btree (tenant_id,
 
 CREATE INDEX events_object_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, object_id, simulation_time) WHERE (object_id IS NOT NULL);
 
-CREATE INDEX events_partition_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, simulation_time, partition_sequence);
+CREATE INDEX events_partition_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, simulation_time, partition_sequence) WHERE (privacy_class = 'public_scene'::text);
 
 CREATE INDEX events_privacy_idx ON clockgrove.events USING btree (tenant_id, privacy_class, recorded_at);
 
