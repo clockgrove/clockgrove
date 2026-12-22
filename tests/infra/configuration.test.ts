@@ -241,12 +241,17 @@ it("refuses a deployed world with models off for personal details unless it stat
   expect(environmentSchema.parse(local).environment).toBe("local");
 });
 
-it("publishes the personal-details setting always and the judge only when configured", async () => {
+it("publishes the personal-details setting always and clears a removed judge", async () => {
   const base = fixtureSchema.parse(await fixture());
   const kept = { PERSONAL_DETAILS: "opt-out", MODERATION_SHADOW_CONFIG: "{}" };
-  const off = workerVariables(base, { PERSONAL_DETAILS: "opt-out" });
+  // A Wrangler file with keep_vars keeps the earlier judge unless the deploy overwrites it.
+  const off = workerVariables(base, {
+    PERSONAL_DETAILS: "opt-out",
+    MODERATION_SHADOW_CONFIG: JSON.stringify(judge),
+  });
   expect(off.PERSONAL_DETAILS).toBe("opt-out");
-  expect(off).not.toHaveProperty("MODERATION_SHADOW_CONFIG");
+  expect(off.MODERATION_SHADOW_CONFIG).toBe("");
+  expect(moderationShadowPolicy(off.MODERATION_SHADOW_CONFIG)).toBeUndefined();
   const on = workerVariables(
     fixtureSchema.parse({
       ...base,

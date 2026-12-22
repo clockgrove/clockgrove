@@ -42,7 +42,8 @@ export function moderationShadowPolicy(
   source: string | undefined,
   defaultVersion = "moderation-shadow@3",
 ): ModerationShadowPolicy | undefined {
-  if (source === undefined) return undefined;
+  // Empty is how a deploy states that no judge is configured, so a kept earlier binding is cleared.
+  if (source === undefined || source === "") return undefined;
   // Opt-in defaults: the 65% threshold calibrated on logged fixture shadow data
   // (docs/protocols/shadow-calibration.md) and the gateway's $0.001 call ceiling. Model and alias are always supplied by the operator, never selected in code.
   return z

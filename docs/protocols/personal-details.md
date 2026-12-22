@@ -79,7 +79,8 @@ A space is open to strangers when the world's visitor policy sets `sharedGuests`
 players are invited. The policy's entity and space names are the world's own names and places.
 `PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
 passwords and government ids. With models off for this check (no gateway key, no judge configured
-in `MODERATION_SHADOW_CONFIG`, or a timeline whose stored kind is `branch`, whose live provider
+in `MODERATION_SHADOW_CONFIG`, which a deploy publishes empty when the world names none so a kept
+earlier judge is cleared, or a timeline whose stored kind is `branch`, whose live provider
 bindings are withheld) nothing is judged. With models on, a judge that cannot be reached holds
 heard text as unjudged.
 
