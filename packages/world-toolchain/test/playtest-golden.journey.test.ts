@@ -273,6 +273,35 @@ it("merges what each answer says of an id and fails a reference that matches two
   });
 });
 
+it("reads carrying only from an inventory list, never from an entry's own flag", () => {
+  const key = { id: "o1", name: "key", description: "a key" };
+  const steps = goldenSteps({
+    won: true,
+    calls: [
+      { name: "start_game", answer: { gameId: "g", answer: { outcome: "playing" } } },
+      act("g", { kind: "pickup", objectId: "o1" }, { inventory: [key] }),
+      act(
+        "g",
+        { kind: "look" },
+        { inventory: undefined, look: { entities: [{ ...key, carried: false }] } },
+      ),
+      act("g", { kind: "drop", objectId: "o1" }, { outcome: "won", inventory: [] }),
+    ],
+  });
+  expect(steps?.[2]?.action).toEqual({
+    kind: "drop",
+    objectId: { name: "key", description: "a key", carried: true },
+  });
+  const look = {
+    answer: { inventory: [{ id: "n2", name: "key", description: "a key" }] },
+    things: [
+      { id: "n1", name: "key", description: "a key", carried: true },
+      { id: "n2", name: "key", description: "a key", carried: false },
+    ],
+  };
+  expect(resolve(steps![2]!.action, look, "me").action).toEqual({ kind: "drop", objectId: "n2" });
+});
+
 it("fails the replay when one golden cannot be read", async () => {
   const pack = await mkdtemp(join(tmpdir(), "playtest-golden-record-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));

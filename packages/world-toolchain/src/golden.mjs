@@ -51,16 +51,15 @@ function observe(answer) {
 
 /**
  * Merges every `{id, name}` entry in an answer into `known`, the reference a replay can find it
- * by. A later entry for an id updates only what it states: its name, a description, whether it is
- * carried. An answer that lists the inventory settles `carried` for every known id: listed there
- * (or stated carried) means carried, absent means not. Once listed among people, an id stays a person.
+ * by. A later entry for an id updates only what it states: its name, a description. Only an
+ * answer's inventory list says what is carried: when an answer has one, every known id listed
+ * there is carried and every other is not; an entry's own `carried` flag is never read, and an
+ * answer with no inventory leaves `carried` as it was. Once listed among people, an id stays a person.
  * @param {unknown} value @param {Map<string, Reference>} [known] @returns {Map<string, Reference>}
  */
 function learn(value, known = new Map()) {
   /** @type {Set<string>|undefined} */
   let inventory;
-  /** @type {Map<string, boolean>} */
-  const stated = new Map();
   /** @param {unknown} node @param {string} [parent] */
   const walk = (node, parent) => {
     if (Array.isArray(node)) {
@@ -68,7 +67,7 @@ function learn(value, known = new Map()) {
       return;
     }
     if (!node || typeof node !== "object") return;
-    const { id, name, description, carried: held } = /** @type {any} */ (node);
+    const { id, name, description } = /** @type {any} */ (node);
     if (typeof id === "string" && typeof name === "string") {
       const reference = known.get(id) ?? { name };
       reference.name = name;
@@ -76,7 +75,6 @@ function learn(value, known = new Map()) {
       if (parent === "people" || parent === "speakers") reference.person = true;
       known.set(id, reference);
       if (parent === "inventory") inventory?.add(id);
-      if (typeof held === "boolean") stated.set(id, held || stated.get(id) === true);
     }
     for (const [key, entry] of Object.entries(node)) {
       if (key === "inventory" && Array.isArray(entry)) inventory ??= new Set();
@@ -84,11 +82,9 @@ function learn(value, known = new Map()) {
     }
   };
   walk(value);
+  if (!inventory) return known;
   for (const [id, reference] of known) {
-    const carried = inventory
-      ? inventory.has(id) || stated.get(id) === true
-      : (stated.get(id) ?? reference.carried === true);
-    if (carried) reference.carried = true;
+    if (inventory.has(id)) reference.carried = true;
     else delete reference.carried;
   }
   return known;
