@@ -163,8 +163,10 @@ Otherwise "This world does not let guests join its shared space."
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
+- `shared_commons {kind,...}` submits `visitor.commons` (claim/build/describe/share/access/make/name/propose/vote;
+  [actions, refusal codes](../../packages/kernel/docs/commons.md)). Looks show built rooms, closures and `made` objects.
 
-`shared_go`–`shared_wait` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_wait` and `shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
 `committed` (journaled text), `refused` (code/reason) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)

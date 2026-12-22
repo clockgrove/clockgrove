@@ -17,5 +17,6 @@ import "./shared-whisper.js";
 import "./shared-wait.js";
 import "./shared-retry.js";
 import "./shared-open.js";
+import "./shared-commons.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

@@ -86,6 +86,7 @@ import {
 import {
   audibleStandingSounds,
   burningSpaces,
+  commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -154,6 +155,8 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
   readonly enterable?: readonly string[];
+  /** In a world with commons: the objects visitors made in this space, by id. */
+  readonly made?: readonly { id: string; name: string; description: string }[];
 };
 
 export interface WorldCommandInput {
@@ -514,7 +517,8 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    const { policy } = installed;
+    const { commons, simulationTime } = state.document.state;
+    const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
     const history = policy.spaces.some((room) => room.dark && route.has(room.id))
       ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
       : undefined;
@@ -550,7 +554,15 @@ export class PostgreSqlCommandOwner {
       visitor,
       state.coveredHeadSequence,
     );
-    const { policy } = installed;
+    const { commons, simulationTime } = state.document.state;
+    // Built rooms, their exits and closures, as this persona's moves read them.
+    const policy = commonsVisitorMap(
+      installed.policy,
+      commons,
+      personaId,
+      simulationTime,
+      anchor ?? undefined,
+    );
     const history =
       anchor !== null && usesVisitorSenses(policy)
         ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
@@ -587,10 +599,17 @@ export class PostgreSqlCommandOwner {
           )
           .map(({ name }) => name)
       : undefined;
+    const made = policy.commons
+      ? (commons?.objects ?? [])
+          .filter(({ spaceId }) => spaceId === view.spaceId)
+          .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      : [];
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(enterable && { enterable }),
+      ...(made.length > 0 && { made }),
       ...(policy.mobility && {
         inventory: publicVisitorInventory(
           policy,
