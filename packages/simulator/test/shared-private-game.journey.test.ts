@@ -209,6 +209,11 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     reason: "The game is over: it was won.",
   });
   expect(ada.snapshot().journal).toEqual(journal);
+  // Won with every seat taken: the game is finished, not merely full.
+  expect(world.join(issuer, ada)).toEqual({
+    ok: false,
+    refusal: { code: "game-finished", reason: "This game is over." },
+  });
 
   expect(world.replay(journal)).toEqual(ada.snapshot());
   const resumed = world.resume(issuer, journal);

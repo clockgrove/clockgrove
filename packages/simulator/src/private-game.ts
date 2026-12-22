@@ -698,8 +698,9 @@ export function createPrivateGameWorld(
 
   function admission(table: Table, name: string | undefined): Refusal | undefined {
     if (maximum === 1) return refuse("single-visitor");
-    if (table.members.length >= maximum) return refuse("game-full");
+    // A finished game says so even when every seat is taken, as the store does.
     if (standing(table).finished) return refuse("game-finished");
+    if (table.members.length >= maximum) return refuse("game-full");
     return name === undefined ? undefined : nameRefusal(name, table.members);
   }
 
