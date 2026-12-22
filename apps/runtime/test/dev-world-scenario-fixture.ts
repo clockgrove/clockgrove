@@ -19,6 +19,7 @@ export async function withScenario<T>(
   scenario: string,
   use: (world: WorldClient, owner: WorldAccess, ready: Record<string, unknown>) => Promise<T>,
   aliasReference = false,
+  workerScript?: string,
 ): Promise<T> {
   const temporary = await mkdtemp(path.join(tmpdir(), `dev-world-${scenario}-`));
   const alias = path.join(temporary, "reference");
@@ -35,7 +36,11 @@ export async function withScenario<T>(
       scenario,
       ...(aliasReference ? ["--pack", alias] : []),
     ],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: temporary } },
+    {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, TMPDIR: temporary, CLOCKGROVE_TEST_LOCAL_WORKER: workerScript },
+    },
   );
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));

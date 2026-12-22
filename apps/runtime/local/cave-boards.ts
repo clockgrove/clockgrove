@@ -227,6 +227,8 @@ export function openCaveBoard(options: {
       async function serve(request: Request, deadline: number): Promise<Response> {
         const url = new URL(request.url);
         const path = url.pathname;
+        if (request.method === "GET" && path === "/internal/guest-narrator")
+          return reply({ narrator: narrator ?? null });
         const start = request.method === "POST" && path === "/v1/private-games";
         const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
         const operation = start ? "start" : (route?.[2] ?? "answer");

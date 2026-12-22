@@ -8,8 +8,9 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import {
   allTierEntries,
+  configTimeouts,
   OFF_RUNNER_TIMEOUT_FACTOR,
-  offRunnerTimeouts,
+  overrunFails,
   root,
   tierBudgetProblems,
   tierListDirectories,
@@ -43,7 +44,7 @@ it("holds every listed file within its tier's per-file budget and each tier with
   ]);
 });
 
-it("keeps each timeout on a GitHub runner and multiplies it by one factor elsewhere", () => {
+it("gives a time limit a tenth more on a GitHub runner and four times as much elsewhere", () => {
   const config = {
     testTimeout: 30_000,
     hookTimeout: 60_000,
@@ -52,19 +53,25 @@ it("keeps each timeout on a GitHub runner and multiplies it by one factor elsewh
   const runner = { CI: "true", GITHUB_ACTIONS: "true" };
   expect(OFF_RUNNER_TIMEOUT_FACTOR).toBe(4);
   expect(timeLimitsFail(runner)).toBe(true);
-  expect(timeLimit(30_000, runner)).toBe(30_000);
-  expect(offRunnerTimeouts(config, runner)).toBeUndefined();
+  expect(timeLimit(30_000, runner)).toBe(33_000);
+  expect(configTimeouts(config, runner)).toEqual({
+    testTimeout: 33_000,
+    hookTimeout: 66_000,
+    expect: { requireAssertions: true, poll: { interval: 50, timeout: 33_000 } },
+  });
+  expect([33, 33.1].map((seconds) => overrunFails(seconds, 30, runner))).toEqual([false, true]);
   // `CI` alone is local validation, not a GitHub runner.
   for (const environment of [{}, { CI: "true" }, { GITHUB_ACTIONS: "false" }]) {
     expect(timeLimitsFail(environment)).toBe(false);
+    expect(overrunFails(300, 30, environment)).toBe(false);
     expect(timeLimit(30_000, environment)).toBe(120_000);
-    expect(offRunnerTimeouts(config, environment)).toEqual({
+    expect(configTimeouts(config, environment)).toEqual({
       testTimeout: 120_000,
       hookTimeout: 240_000,
       expect: { requireAssertions: true, poll: { interval: 50, timeout: 120_000 } },
     });
   }
-  expect(offRunnerTimeouts({}, {})).toEqual({});
+  expect(configTimeouts({}, {})).toEqual({});
 });
 
 // The per-file budget at run time (scripts/test-file-limit.mjs): fixture files under their own tier
@@ -80,11 +87,12 @@ it("enforces tier defaults and allowances and assembles independently captured V
   const timings = path.join(directory, "timings");
   await initializeTimings(timings);
   const fixtures = {
-    "tier0-31s": [0, 31],
+    "tier0-32s": [0, 32],
+    "tier0-34s": [0, 34],
     "tier1-31s": [1, 31],
-    "tier1-61s": [1, 61],
+    "tier1-67s": [1, 67],
     "allowed-64s": [1, 64],
-    "allowed-66s": [1, 66],
+    "allowed-72s": [1, 72],
   };
   try {
     const scripts = path.join(directory, "scripts");
@@ -94,7 +102,7 @@ it("enforces tier defaults and allowances and assembles independently captured V
     const budgets = JSON.parse(
       readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"),
     );
-    budgets.fileSeconds = { "allowed-64s.fixture.mjs": 65, "allowed-66s.fixture.mjs": 65 };
+    budgets.fileSeconds = { "allowed-64s.fixture.mjs": 65, "allowed-72s.fixture.mjs": 65 };
     await writeFile(path.join(scripts, "test-file-limit.json"), JSON.stringify(budgets));
     const list = {};
     for (const [name, [tier, seconds]] of Object.entries(fixtures)) {
@@ -103,7 +111,7 @@ it("enforces tier defaults and allowances and assembles independently captured V
         path.join(directory, `${name}.fixture.mjs`),
         `import { expect, it } from "vitest";
 it("takes ${seconds} s by the limit's clock", ({ task }) => {
-  expect(task.timeout).toBe(process.env.GITHUB_ACTIONS === "true" ? 30000 : 120000);
+  expect(task.timeout).toBe(process.env.GITHUB_ACTIONS === "true" ? 33000 : 120000);
   const now = performance.now.bind(performance);
   performance.now = () => now() + ${seconds * 1000};
 });
@@ -144,13 +152,16 @@ export default class {
     const output = run.stdout + run.stderr;
     expect(run.status, output).toBe(1);
     expect(output).toMatch(
-      /tier0-31s\.fixture\.mjs took 31\.\d s, over the 30 s per-file budget of tier 0/u,
+      /Error: tier0-34s\.fixture\.mjs took 34\.\d s, over the 30 s per-file budget of tier 0/u,
     );
     expect(output).toMatch(
-      /tier1-61s\.fixture\.mjs took 61\.\d s, over the 60 s per-file budget of tier 1/u,
+      /Error: tier1-67s\.fixture\.mjs took 67\.\d s, over the 60 s per-file budget of tier 1/u,
     );
     expect(output).toMatch(
-      /allowed-66s\.fixture\.mjs took 66\.\d s, over the 65 s per-file budget/u,
+      /Error: allowed-72s\.fixture\.mjs took 72\.\d s, over the 65 s per-file budget/u,
+    );
+    expect(output).toMatch(
+      /tier0-32s\.fixture\.mjs took 32\.\d s, over the 30 s per-file budget of tier 0; reported, not failed: within the grace/u,
     );
     expect(output).not.toMatch(/allowed-64s\.fixture\.mjs took/u);
     expect(output).not.toMatch(/tier1-31s\.fixture\.mjs took/u);
@@ -187,10 +198,11 @@ export default class {
     expect(artifact.complete).toBe(true);
     expect(artifact.files.map(({ file, result }) => [path.basename(file), result])).toEqual([
       ["allowed-64s.fixture.mjs", "passed"],
-      ["allowed-66s.fixture.mjs", "failed"],
-      ["tier0-31s.fixture.mjs", "failed"],
+      ["allowed-72s.fixture.mjs", "failed"],
+      ["tier0-32s.fixture.mjs", "passed"],
+      ["tier0-34s.fixture.mjs", "failed"],
       ["tier1-31s.fixture.mjs", "passed"],
-      ["tier1-61s.fixture.mjs", "failed"],
+      ["tier1-67s.fixture.mjs", "failed"],
     ]);
     expect(artifact.files.every(({ seconds }) => Number.isFinite(seconds) && seconds >= 0)).toBe(
       true,
@@ -207,9 +219,9 @@ export default class {
     );
     const printed = reported.stdout + reported.stderr;
     for (const [name, seconds, budget] of [
-      ["tier0-31s", 31, "30 s per-file budget of tier 0"],
-      ["tier1-61s", 61, "60 s per-file budget of tier 1"],
-      ["allowed-66s", 66, "65 s per-file budget of tier 1"],
+      ["tier0-34s", 34, "30 s per-file budget of tier 0"],
+      ["tier1-67s", 67, "60 s per-file budget of tier 1"],
+      ["allowed-72s", 72, "65 s per-file budget of tier 1"],
     ])
       expect(printed).toMatch(
         new RegExp(
@@ -221,7 +233,7 @@ export default class {
     expect(printed).toMatch(/allowed-64s\.fixture\.mjs ran 64\.\d s of its 65 s per-file budget/u);
     expect(printed).toMatch(/tier1-31s\.fixture\.mjs ran 31\.\d s of its 60 s per-file budget/u);
     expect(printed).toMatch(/unlisted\.fixture\.mjs has no tier/u);
-    expect(printed).toMatch(/Test Files\s+1 failed \| 5 passed \(6\)/u);
+    expect(printed).toMatch(/Test Files\s+1 failed \| 6 passed \(7\)/u);
     expect(reported.status, printed).toBe(1);
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -1,11 +1,15 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, assert, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeAll, describe, expect, it } from "vitest";
 import type { WorldAccess, WorldClient } from "../../../packages/client/src/index.js";
 import { readScenario, runScenario, type Scenario, type ScenarioStep } from "../local/scenario.js";
 
-import { KEEPER, read, withScenario } from "./dev-world-scenario-fixture.js";
+import { bundleLocalWorker } from "../local/world.js";
+import { KEEPER, withScenario as launchScenario, read } from "./dev-world-scenario-fixture.js";
 
 /** The keeper's one conversation and each of its runs, by input message, with their steps. */
 async function conversation(world: WorldClient, owner: WorldAccess) {
@@ -41,6 +45,21 @@ async function conversation(world: WorldClient, owner: WorldAccess) {
 // Each fixture scenario starts through the command and is read back through @clockgrove/client.
 // The worlds run side by side, each with its own cluster and port.
 describe.concurrent("pnpm dev:world --scenario", () => {
+  let workerScript: string;
+  beforeAll(async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scenario-worker-"));
+    const cleanup = () => rm(directory, { recursive: true, force: true });
+    try {
+      workerScript = await bundleLocalWorker(directory);
+      return cleanup;
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+  });
+  const withScenario: typeof launchScenario = (scenario, use, alias) =>
+    launchScenario(scenario, use, alias, workerScript);
+
   it("showcase: prepares the same captured research starting conditions for one seed", async ({
     expect,
   }) => {

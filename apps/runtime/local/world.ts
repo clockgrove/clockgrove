@@ -97,11 +97,13 @@ export interface LocalWorldOptions {
    * builds while each world's database starts.
    */
   readonly workerScript?: string | Promise<string>;
+  /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
+  readonly reuseSessions?: boolean;
   /** The pack directory. */
   readonly pack: string;
   /** Persistent root for private games, independent of the disposable shared database. */
   readonly privateGameDirectory?: string;
-  /** Exact attempt text to private-game rulings, overriding the gateway for this referee. */
+  /** Exact attempt text to private and shared rulings, overriding the referee gateway. */
   readonly refereeScript?: RefereeScript;
   /** A cave pack serves a private game per visitor by default, or one board shared by members. */
   readonly caveMode?: "private" | "shared";
@@ -454,7 +456,10 @@ export async function runLocalWorld(
       async (fixture: {
         tools: { psql: string };
         environment: Record<string, string>;
-        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+        withLoopbackTransport<T>(
+          operation: (port: number) => Promise<T>,
+          options: { reuseSessions: boolean },
+        ): Promise<T>;
       }) => {
         const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
         await applyMigrations(fixture.tools, fixture.environment);
@@ -492,6 +497,14 @@ export async function runLocalWorld(
           [
             "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
             localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
+            // Same one-dollar allowance as referee.journey.postgres.test.ts. Even a free
+            // scripted call reserves the owner's minimum of one microdollar.
+            ...(recorded
+              ? [
+                  `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
+                  VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},true,1000000);`,
+                ]
+              : []),
             grant?.sql,
             ...(testOwner === undefined
               ? []
@@ -520,7 +533,7 @@ export async function runLocalWorld(
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
-        await fixture.withLoopbackTransport(async (port) => {
+        const serve = async (port: number) => {
           const managementUrl = connection(
             fixture.environment,
             port,
@@ -726,6 +739,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
+                ...(recorded && { LOCAL_REFEREE_SCRIPT: JSON.stringify(options.refereeScript) }),
                 ...telemetry,
                 WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
@@ -845,6 +859,9 @@ export async function runLocalWorld(
           } finally {
             await runtime.dispose();
           }
+        };
+        await fixture.withLoopbackTransport(serve, {
+          reuseSessions: options.reuseSessions ?? false,
         });
       },
       { deadlineMs: options.sessionMs + 5 * 60_000 },

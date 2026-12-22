@@ -142,7 +142,7 @@ Concurrent transactions on one `PostgreSqlClient` mix authorization settings.
 - Use one client per request (`withHyperdrivePostgreSqlClient`).
 - Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions with `ConcurrentClientTransactionError` before SQL. Never send `BEGIN` directly.
 
-Live owners call `configureReferee` per world (default off). Before inference, `reserveRefereeModelCall` permanently debits the gateway ceiling in microdollars from `referee_budgets`. Reconfiguration preserves cumulative spend.
+Owner-only `configureReferee` defaults off per world. Before inference, `reserveRefereeModelCallResult` debits `referee_budgets` (microdollar ceiling) or returns `referee-off`, `referee-budget` or `unavailable`. Reconfiguration preserves spend.
 
 ## Journal tables
 

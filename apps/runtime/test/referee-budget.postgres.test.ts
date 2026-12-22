@@ -138,12 +138,20 @@ it("limits concurrent referee reservations to the live world's owner allowance",
           { gateway, alias },
         ),
       );
-    const denied = { ok: false, reason: "The referee is off or has no budget for this action." };
+    const insufficientBudget = {
+      ok: false,
+      code: "referee-budget",
+      reason: "The referee has no budget left for this action.",
+    };
     // Eleven already spent above. Each full 64-token reply reserves 320.
     await configure(false, 331);
-    expect(await dispatch("off")).toEqual(denied);
+    expect(await dispatch("off")).toEqual({
+      ok: false,
+      code: "referee-off",
+      reason: "The referee is off for this game.",
+    });
     await configure(true, 330);
-    expect(await dispatch("short")).toEqual(denied);
+    expect(await dispatch("short")).toEqual(insufficientBudget);
     await configure(true, 331);
     expect(await dispatch("foreign", { worldId: decodeOpaqueId("other", "WorldId") })).toEqual({
       ok: false,
@@ -173,7 +181,7 @@ it("limits concurrent referee reservations to the live world's owner allowance",
         },
       },
     });
-    expect(await dispatch("spent")).toEqual(denied);
+    expect(await dispatch("spent")).toEqual(insufficientBudget);
     expect(scripted.calls).toHaveLength(1);
     await configure(true, 651);
     expect(await dispatch("invalid")).toMatchObject({
