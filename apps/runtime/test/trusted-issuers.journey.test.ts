@@ -192,7 +192,7 @@ describe("trusted issuers", () => {
       204,
       {
         "access-control-allow-headers":
-          "authorization, content-type, x-correlation-id, traceparent, mcp-protocol-version, mcp-session-id, last-event-id",
+          "authorization, content-type, x-correlation-id, traceparent, mcp-protocol-version, mcp-session-id, last-event-id, x-clockgrove-personal-details",
         "access-control-allow-methods": "GET, POST, OPTIONS",
         "access-control-allow-origin": GAME_PAGE,
         "access-control-max-age": "600",

@@ -1,4 +1,4 @@
-import { text } from "./schema.js";
+import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool({
@@ -6,7 +6,8 @@ defineSharedTool({
   commands: ["visitor.whisper"],
   keyed: true,
   description: `Whisper to one person here, by the id a look listed in people; only they perceive it.${after}`,
-  properties: { token: text, personId: text, text },
+  properties: { token: text, personId: text, text, ticket },
+  optional: ["ticket"],
   run: async ({ scopeOf, lookAt, perform }, args) => {
     const token = args.token!;
     const scope = await scopeOf(token);
@@ -22,6 +23,6 @@ defineSharedTool({
       text: args.text,
       recipient: { kind: "persona", personaId: args.personId },
     };
-    return perform(token, scope, "whisper", payload, person.name);
+    return perform(token, scope, "whisper", payload, person.name, args.ticket);
   },
 });

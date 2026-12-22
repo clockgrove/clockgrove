@@ -66,6 +66,11 @@ export async function judgePersonalDetails(input: {
   readonly policy: PersonalDetailsPolicy;
   readonly decider: ShadowDecider | undefined;
   readonly callId: string;
+  /**
+   * The kinds asked about; absent, all six. A world that opted out of the confirmable kinds asks
+   * only the always-refused ones, so no call is made about the others.
+   */
+  readonly kinds?: readonly PersonalDetailKind[];
 }): Promise<PersonalDetailsJudgement> {
   const unjudged = {
     status: "unjudged" as const,
@@ -76,6 +81,7 @@ export async function judgePersonalDetails(input: {
   if (input.decider === undefined)
     return { ...unjudged, detail: "model-unavailable", costMicrousd: 0, usage: SHADOW_NO_CALL };
   const { policy, world } = input;
+  const asked = PERSONAL_DETAIL_KINDS.filter((kind) => input.kinds?.includes(kind) ?? true);
   try {
     const outcome = await input.decider.pick({
       alias: policy.modelAlias,
@@ -89,7 +95,10 @@ export async function judgePersonalDetails(input: {
       }),
       options: MODERATION_DECISION_QUESTION.options,
       instructions: INSTRUCTIONS,
-      questions: { ...MODERATION_DECISION_QUESTION.questions, ...PERSONAL_DETAIL_QUESTIONS },
+      questions: {
+        ...MODERATION_DECISION_QUESTION.questions,
+        ...Object.fromEntries(asked.map((kind) => [kind, PERSONAL_DETAIL_QUESTIONS[kind]])),
+      },
     });
     const call = {
       model: outcome.model,
@@ -103,7 +112,7 @@ export async function judgePersonalDetails(input: {
     return {
       ...call,
       status: "judged",
-      kinds: PERSONAL_DETAIL_KINDS.filter((kind) => answers[kind] === true),
+      kinds: asked.filter((kind) => answers[kind] === true),
       detail: null,
     };
   } catch {

@@ -20,10 +20,11 @@ const INVALID_RETRY = { ok: false, status: 422, error: "invalid-retry" };
  * Only a command one of these tools builds, for this guest in its own shared space, is resent:
  * any other bytes (another visitor's, another scope's, a command type no tool declares in `commands`) are refused.
  */
-async function retry(shared: SharedPlay, token: string, retry: string) {
+export async function sharedRetry(shared: SharedPlay, token: string, retry: string) {
   const scope = await shared.scopeOf(token);
   let bytes: string;
   let listener: string | undefined;
+  let uncertain = true;
   let envelope: Fields | undefined;
   let sent: Fields | undefined;
   try {
@@ -38,6 +39,8 @@ async function retry(shared: SharedPlay, token: string, retry: string) {
     if (typeof payload.bytes !== "string") throw new SharedRefusal(INVALID_RETRY);
     bytes = payload.bytes;
     if (typeof payload.listener === "string") listener = payload.listener;
+    // A retry is issued after an attempt that may have committed; a later hold never refuses it.
+    uncertain = payload.uncertain !== false;
     envelope = message(JSON.parse(bytes));
     sent = message(decodeCanonicalNode(envelope?.command));
   } catch {
@@ -60,7 +63,7 @@ async function retry(shared: SharedPlay, token: string, retry: string) {
   return shared.observed(
     token,
     scope,
-    await shared.submit(token, bytes, listener),
+    await shared.submit(token, bytes, listener, undefined, uncertain),
     sent?.type,
     message(sent?.payload),
     listener,
@@ -72,5 +75,5 @@ defineSharedTool({
   description:
     "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once.",
   properties: { token: text, retry: text },
-  run: (shared, { token, retry: signed }) => retry(shared, token!, signed!),
+  run: (shared, { token, retry: signed }) => sharedRetry(shared, token!, signed!),
 });

@@ -6,12 +6,44 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
+
+/** A personal-details answer: the command was held before anything was kept. */
+function personalDetailsHold(body: unknown) {
+  const error = message(body)?.error;
+  return error === "personal-details" || error === "personal-details-unavailable";
+}
+
+/**
+ * Text the runtime may refuse as sensitive, or that the personal-details judge has not yet cleared
+ * (every string the command's payload carries: speech, an emote, a whisper, an exit, a name or
+ * description, an id the caller chose), is never kept before its answer: an empty marker stands in,
+ * and a lost holder answers pending.
+ */
+function withheldBytes(bytes: string) {
+  if (holdsSensitiveText(bytes)) return true;
+  try {
+    const payload = message(
+      message(decodeCanonicalNode(message(JSON.parse(bytes))?.command))?.payload,
+    );
+    return stringValues(payload).some((value) => value.trim() !== "");
+  } catch {
+    return true;
+  }
+}
+
+/** Every string value in a payload, at any depth; its field names are the tools' own. */
+function stringValues(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap(stringValues);
+}
 
 function holdsSensitiveText(bytes: string) {
   let leaves: string[] = [];
@@ -72,10 +104,14 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
 export interface Claim {
-  /** Stores the command bytes before they are submitted; answers the bytes to submit. */
+  /**
+   * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
+   * keeps them after their text was committed, in place of the marker kept before.
+   */
   keep(
     bytes: string,
     listener?: string,
+    cleared?: boolean,
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -123,9 +159,16 @@ export interface SharedGuest {
  * call is charged to the guest's own MCP budgets (`charge`, `bodyBytes` of this exchange).
  */
 export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number) {
-  async function call(serve: "games" | "runtime", path: string, token?: string, body?: unknown) {
+  async function call(
+    serve: "games" | "runtime",
+    path: string,
+    token?: string,
+    body?: unknown,
+    ticket?: string,
+  ) {
     const headers = new Headers({ "content-type": "application/json" });
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
     const response = await handler(
@@ -219,20 +262,56 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
    * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
    */
-  async function submit(token: string, bytes: string, listener?: string) {
+  async function submit(
+    token: string,
+    bytes: string,
+    listener?: string,
+    ticket?: string,
+    mayHaveCommitted = false,
+  ) {
     if (!guest.retrySecret)
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
+    // An attempt answered by neither a receipt nor a personal-details hold may still commit
+    // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
+    // carries this from the call that issued it.
+    let uncertain = mayHaveCommitted;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
+      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
       try {
-        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes));
+        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
       } catch (error) {
         if (error instanceof SharedRefusal) throw error;
         status = 503;
         body = { error: "runtime_unreachable" };
       }
       if (status < 500) break;
+    }
+    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    const unkept = {
+      status: "pending",
+      reason:
+        "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+    };
+    const retry = async (code: unknown) => ({
+      status: "pending",
+      code,
+      reason:
+        "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
+      // Every retry follows an attempt that may have committed; the token says so.
+      retry: await new SignJWT({ bytes, listener, uncertain: true })
+        .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+        .setSubject(retrySubject(token))
+        .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+        .sign(encoder.encode(guest.retrySecret!)),
+    });
+    if (uncertain && personalDetailsHold(body)) {
+      // The check could not run: the original command, unchanged, may be asked about again. Its
+      // token goes back only to its own sender.
+      if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
+        return retry("personal-details-unavailable");
+      return { ...unkept, code: "action-unknown" };
     }
     let result: Fields | undefined;
     try {
@@ -261,26 +340,23 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason: plain(value.reasonCode, value.reason),
       };
     const error = message(body);
-    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    // Held for personal details: nothing was kept. The same text sent again with the confirmation
+    // or correction ticket as `ticket` goes ahead (docs/protocols/personal-details.md).
+    if (error?.error === "personal-details")
+      return {
+        status: "refused",
+        code: "personal-details",
+        outcome: error.outcome,
+        kinds: error.kinds,
+        reason: error.reason,
+        ...(typeof error.confirmation === "string" && { confirmation: error.confirmation }),
+        correction: error.correction,
+      };
+    if (error?.error === "personal-details-unavailable")
+      return { status: "refused", code: "personal-details-unavailable", reason: error.reason };
     if (status >= 500 && holdsSensitiveText(bytes))
-      return {
-        status: "pending",
-        code: error?.error ?? `http-${status}`,
-        reason:
-          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
-      };
-    if (status >= 500)
-      return {
-        status: "pending",
-        code: error?.error ?? `http-${status}`,
-        reason:
-          "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
-        retry: await new SignJWT({ bytes, listener })
-          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-          .setSubject(retrySubject(token))
-          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
-          .sign(encoder.encode(guest.retrySecret)),
-      };
+      return { ...unkept, code: error?.error ?? `http-${status}` };
+    if (status >= 500) return retry(error?.error ?? `http-${status}`);
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
@@ -296,6 +372,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    ticket?: string,
     claim?: Claim,
   ) {
     const context = await observe("/v1/runtime/visitors/context", token, scope);
@@ -328,9 +405,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    if (claim === undefined) return submit(token, bytes, listener);
+    if (claim === undefined) return submit(token, bytes, listener, ticket);
     const claimed = await claim.keep(bytes, listener);
-    return submit(token, claimed.bytes, claimed.listener);
+    const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
+    // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged.
+    if (outcome.status === "committed" && claimed.bytes === bytes && withheldBytes(bytes))
+      await claim.keep(bytes, listener, true);
+    return outcome;
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -404,6 +485,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     kind: string,
     payload: Fields,
     listener?: string,
+    ticket?: string,
     claim?: Claim,
   ) {
     // The runtime's own speech rule, answered as its refusal rather than an owner failure.
@@ -414,7 +496,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             code: "invalid-speech",
             reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
           }
-        : await command(token, scope, kind, payload, listener, claim);
+        : await command(token, scope, kind, payload, listener, ticket, claim);
     await claim?.held();
     return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
   }
@@ -486,12 +568,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
-          async keep(bytes, listener) {
-            // Text the runtime may refuse as sensitive is never kept: an empty marker stands in.
+          async keep(bytes, listener, cleared) {
+            // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
+            // text is never kept, cleared or not.
+            const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
             const row = await step({
               step: "bytes",
               holder,
-              bytes: holdsSensitiveText(bytes) ? "" : bytes,
+              bytes: withheld ? "" : bytes,
               ...(listener !== undefined && { listener }),
             });
             if (row.state !== "run") throw new Superseded(row);
@@ -552,8 +636,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         throw error;
       }
     },
-    async act(token: string, kind: string, payload: Fields = {}, claim?: Claim) {
-      return perform(token, await scopeOf(token), kind, payload, undefined, claim);
+    async act(token: string, kind: string, payload: Fields = {}, ticket?: string, claim?: Claim) {
+      return perform(token, await scopeOf(token), kind, payload, undefined, ticket, claim);
     },
   };
 }
@@ -626,10 +710,18 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                       run(
                         {
                           ...context.shared,
-                          act: (token, kind, payload) =>
-                            context.shared.act(token, kind, payload, claim),
-                          perform: (token, scope, kind, payload, listener) =>
-                            context.shared.perform(token, scope, kind, payload, listener, claim),
+                          act: (token, kind, payload, ticket) =>
+                            context.shared.act(token, kind, payload, ticket, claim),
+                          perform: (token, scope, kind, payload, listener, ticket) =>
+                            context.shared.perform(
+                              token,
+                              scope,
+                              kind,
+                              payload,
+                              listener,
+                              ticket,
+                              claim,
+                            ),
                         },
                         rest as Args,
                         context,

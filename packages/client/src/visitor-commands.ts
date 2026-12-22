@@ -28,9 +28,27 @@ export interface VisitorRefusal {
   readonly reason: string | null;
 }
 
+/**
+ * A `personal-details` answer (docs/protocols/personal-details.md): the text held real personal
+ * details. To confirm, or to correct a wrong refusal, send the same text again with the
+ * `confirmation` or `correction` ticket as `personalDetailsTicket`.
+ */
+export interface PersonalDetailsChallenge {
+  readonly outcome: "confirm" | "refused";
+  readonly kinds: readonly string[];
+  readonly reason: string;
+  readonly confirmation?: string;
+  readonly correction: string;
+}
+
 export type VisitorCommandResult =
   | VisitorReceipt
-  | Readonly<{ status: "refused"; refusal: VisitorRefusal }>
+  | Readonly<{
+      status: "refused";
+      refusal: VisitorRefusal;
+      /** Present when the text was held for personal details: its tickets for the resend. */
+      personalDetails?: PersonalDetailsChallenge;
+    }>
   | Readonly<{ status: "failed"; refused: string }>;
 
 function decimal(value: unknown, path: string): string {

@@ -80,6 +80,7 @@ import {
 import {
   decodeVisitorCommandResult,
   decodeVisitorRefusal,
+  type PersonalDetailsChallenge,
   type VisitorAction,
   type VisitorCommandResult,
   visitorRequest,
@@ -172,11 +173,23 @@ export interface WorldAccess {
  * A refusal: the server's code, and for `safety_claim_missing` the world's safety rule and the
  * engine fact (claim) the caller's token lacked, so a game can tell the player what to verify.
  */
-export type Refused = { readonly refused: string; readonly safety?: SafetyRefusal };
+export type Refused = {
+  readonly refused: string;
+  readonly safety?: SafetyRefusal;
+  readonly personalDetails?: PersonalDetailsChallenge;
+};
 export interface SafetyRefusal {
   readonly rule: string;
   readonly claim: string;
 }
+export type { PersonalDetailsChallenge };
+/** Options of a call that sends text others hear. */
+export interface SendTextOptions extends TraceOptions {
+  /** The `confirmation` or `correction` ticket of a `personal-details` answer to this same text. */
+  readonly personalDetailsTicket?: string;
+}
+/** The request header a resend carries its personal-details ticket in. */
+const PERSONAL_DETAILS_HEADER = "x-clockgrove-personal-details";
 
 /** The codes a client reports for a command the server did not answer with its own code. */
 export const CLIENT_RESULT_CODES = {
@@ -200,9 +213,36 @@ function safetyOf(json: unknown): SafetyRefusal | undefined {
     ? { rule, claim }
     : undefined;
 }
+/** The challenge a `personal-details` answer carries; none on any other answer. */
+function personalDetailsOf(json: unknown): PersonalDetailsChallenge | undefined {
+  const { error, outcome, kinds, reason, confirmation, correction } = (json ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return error === "personal-details" &&
+    (outcome === "confirm" || outcome === "refused") &&
+    Array.isArray(kinds) &&
+    kinds.every((kind) => typeof kind === "string") &&
+    typeof reason === "string" &&
+    typeof correction === "string" &&
+    (confirmation === undefined || typeof confirmation === "string")
+    ? {
+        outcome,
+        kinds: kinds as string[],
+        reason,
+        ...(confirmation === undefined ? {} : { confirmation }),
+        correction,
+      }
+    : undefined;
+}
 function refusedOf(answer: RuntimeAnswer): Refused {
   const safety = safetyOf(answer.body);
-  return safety === undefined ? { refused: answer.refused } : { refused: answer.refused, safety };
+  const personalDetails = personalDetailsOf(answer.body);
+  return {
+    refused: answer.refused,
+    ...(safety === undefined ? {} : { safety }),
+    ...(personalDetails === undefined ? {} : { personalDetails }),
+  };
 }
 export interface RuntimeAnswer {
   readonly status: number;
@@ -315,7 +355,13 @@ type EntityRequest = BrowserScope & {
 
 type TalkOutcome =
   | { kind: "receipt"; status: number; receipt: TalkReceipt }
-  | { kind: "refused"; status: number; error: string; safety?: SafetyRefusal }
+  | {
+      kind: "refused";
+      status: number;
+      error: string;
+      safety?: SafetyRefusal;
+      personalDetails?: PersonalDetailsChallenge;
+    }
   | { kind: "interrupted" };
 
 function answers(request: RecordedWhyRequest, value: RecordedWhy): boolean {
@@ -868,6 +914,7 @@ export class WorldClient {
     body: object,
     nestedScope = false,
     options?: TraceOptions,
+    personalDetailsTicket?: string,
   ): Traced<RuntimeAnswer> {
     return traceCall<RuntimeAnswer>(options, async (trace) => {
       if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
@@ -877,6 +924,8 @@ export class WorldClient {
         endpoint,
         nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
         trace,
+        undefined,
+        personalDetailsTicket,
       );
     });
   }
@@ -887,6 +936,7 @@ export class WorldClient {
     body: object,
     trace: CallTrace,
     signal?: AbortSignal,
+    personalDetailsTicket?: string,
   ): Promise<RuntimeAnswer> {
     let token: string;
     try {
@@ -901,7 +951,13 @@ export class WorldClient {
         {
           method: "POST",
           cache: "no-store",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            ...(personalDetailsTicket === undefined
+              ? {}
+              : { [PERSONAL_DETAILS_HEADER]: personalDetailsTicket }),
+          },
           ...(signal ? { signal } : {}),
           body: JSON.stringify(body),
         },
@@ -928,11 +984,12 @@ export class WorldClient {
     return this.visit(access, { kind: "move", exit }, signal, options);
   }
 
-  sayVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+  /** Speech others hear; a `personal-details` refusal is resent with `personalDetailsTicket`. */
+  sayVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: SendTextOptions) {
     return this.visit(access, { kind: "say", text }, signal, options);
   }
 
-  emoteVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: TraceOptions) {
+  emoteVisitor(access: WorldAccess, text: string, signal?: AbortSignal, options?: SendTextOptions) {
     return this.visit(access, { kind: "emote", text }, signal, options);
   }
 
@@ -941,7 +998,7 @@ export class WorldClient {
     personaId: string,
     text: string,
     signal?: AbortSignal,
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ) {
     return this.visit(
       access,
@@ -955,7 +1012,7 @@ export class WorldClient {
     access: WorldAccess,
     action: VisitorAction,
     signal?: AbortSignal,
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ): Traced<VisitorCommandResult> {
     return traceCall<VisitorCommandResult>(options, async (trace) => {
       const context = await this.postInteraction(
@@ -970,7 +1027,14 @@ export class WorldClient {
           ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
           : undefined;
       const answer = request
-        ? await this.postInteraction(access, "/v1/runtime/commands", request.body, trace, signal)
+        ? await this.postInteraction(
+            access,
+            "/v1/runtime/commands",
+            request.body,
+            trace,
+            signal,
+            options?.personalDetailsTicket,
+          )
         : context;
       const result =
         request &&
@@ -990,6 +1054,14 @@ export class WorldClient {
         const refusal = tryDecode(decodeVisitorRefusal, { code: answer.refused, reason });
         if (refusal) return { status: "refused", refusal };
       }
+      // Held for personal details: nothing was kept; the tickets resend the same text.
+      const personalDetails = personalDetailsOf(answer.body);
+      if (personalDetails !== undefined)
+        return {
+          status: "refused",
+          refusal: { code: "personal-details", reason: personalDetails.reason },
+          personalDetails,
+        };
       return { status: "failed", refused: answer.refused };
     });
   }
@@ -1182,7 +1254,7 @@ export class WorldClient {
     access: WorldAccess | undefined,
     actorId: ObjectId,
     text: string,
-    options?: TraceOptions,
+    options?: SendTextOptions,
   ): Traced<SayReceipt | Refused> {
     return traceCall<SayReceipt | Refused>(options, async (trace) => {
       const answer = await this.interact(
@@ -1195,6 +1267,7 @@ export class WorldClient {
         },
         false,
         trace,
+        options?.personalDetailsTicket,
       );
       const receipt =
         answer.status === 200 && answer.body !== undefined
@@ -1212,6 +1285,7 @@ export class WorldClient {
     onDelta: (text: string) => void,
     onPhase: (phase: string, callId?: string) => void,
     options?: TraceOptions,
+    personalDetailsTicket?: string,
   ): Traced<TalkOutcome> {
     return traceCall<TalkOutcome>(options, async (trace) => {
       if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
@@ -1231,6 +1305,9 @@ export class WorldClient {
               authorization: `Bearer ${token}`,
               "content-type": "application/json",
               accept: "application/x-ndjson",
+              ...(personalDetailsTicket === undefined
+                ? {}
+                : { [PERSONAL_DETAILS_HEADER]: personalDetailsTicket }),
             },
             body: JSON.stringify({ version: 1, ...access.scope, ...turn }),
           },
@@ -1246,11 +1323,13 @@ export class WorldClient {
           if (error === "turn_interrupted") return { kind: "interrupted" };
           if (error === "world_mode_refused") access.worldModeRefused?.();
           const safety = safetyOf(json);
+          const personalDetails = personalDetailsOf(json);
           return {
             kind: "refused",
             status: response.status,
             error: refusalOf(response.status, json),
             ...(safety === undefined ? {} : { safety }),
+            ...(personalDetails === undefined ? {} : { personalDetails }),
           };
         }
         const reader = response.body?.getReader();

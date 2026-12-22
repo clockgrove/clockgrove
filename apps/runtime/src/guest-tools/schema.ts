@@ -1,6 +1,13 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 
 export const text = { type: "string", minLength: 1 } as const;
+/** The `confirmation` or `correction` of a `personal-details` refusal, sent with the same text again. */
+export const ticket = {
+  type: "string",
+  minLength: 1,
+  description:
+    "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong.",
+} as const;
 export function object(properties: Record<string, JsonSchemaType>): JsonSchemaType {
   return {
     type: "object",
