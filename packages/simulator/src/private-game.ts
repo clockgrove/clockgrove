@@ -427,6 +427,22 @@ export interface PlayableGameSession extends PrivateGameSession {
   visitor(guestId: string): PlayableGameSession | undefined;
   /** What the visitor perceived after their own journal position `after`. */
   perceptions(after?: number): PrivateGameFeedEntry[];
+  /**
+   * The game's own active turns, every visitor's together, after any undo or start-over, and
+   * whether the game is finished: won, or at the turn limit.
+   */
+  standing(): GameStanding;
+}
+
+/** A game's active turn count and whether it is finished: won, or at the turn limit. */
+export interface GameStanding {
+  readonly turns: number;
+  readonly finished: boolean;
+}
+
+/** Whether a game with `turns` active turns and `outcome` is finished. */
+function finishedGame(turns: number, outcome: Turn["outcome"]) {
+  return outcome === "won" || turns >= SCENARIO_LIMITS.steps;
 }
 
 /** What a look shows: a place, exits and things by public handles, and the actions open now. */
@@ -471,6 +487,10 @@ function caveSession(
     scene: () => playedScene(cave, placeId),
     visitors: () => [{ guestId: cave.read().guestId }],
     visitor: (guestId) => (guestId === cave.read().guestId ? session : undefined),
+    standing: () => {
+      const { turn, outcome } = cave.read();
+      return { turns: turn, finished: finishedGame(turn, outcome) };
+    },
     perceptions: (after = 0) =>
       cave
         .history()
@@ -670,10 +690,16 @@ export function createPrivateGameWorld(
     return table;
   }
 
+  /** The table's active turns (its first is the origin) and whether the game is finished. */
+  function standing({ turns }: Table): GameStanding {
+    const active = turns.length - 1;
+    return { turns: active, finished: finishedGame(active, turns[active]!.outcome) };
+  }
+
   function admission(table: Table, name: string | undefined): Refusal | undefined {
     if (maximum === 1) return refuse("single-visitor");
     if (table.members.length >= maximum) return refuse("game-full");
-    if (table.turns[table.turns.length - 1]!.outcome === "won") return refuse("game-finished");
+    if (standing(table).finished) return refuse("game-finished");
     return name === undefined ? undefined : nameRefusal(name, table.members);
   }
 
@@ -1661,6 +1687,7 @@ export function createPrivateGameWorld(
     }
     const game: PlayableGameSession = {
       read: () => read(),
+      standing: () => standing(table),
       act,
       referee,
       undo,

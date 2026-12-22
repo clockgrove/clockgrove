@@ -1,5 +1,5 @@
 import type { RunView } from "@clockgrove/contracts";
-import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
+import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
 import { base64url } from "jose";
 
 import { type CostRow, costTotals } from "./cost-totals.js";
@@ -26,18 +26,10 @@ const MAX_GAMES = 1024;
 // Issue 1537 measures inactivity in elapsed days from the player's latest request.
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function status({ outcome, turn }: GameAnswer) {
+/** A game's stored status from the simulator's own standing: only it counts the game's turns. */
+function status({ outcome }: GameAnswer, { finished }: GameStanding) {
   if (outcome === "won") return "won";
-  return turn >= SCENARIO_LIMITS.steps ? "ended" : "playing";
-}
-
-/**
- * The game's own active turns after `answer`: the caller's count while one visitor plays, and every
- * visitor's actions together once someone joined, as the simulator's shared turn limit counts them.
- */
-function gameTurn(answer: GameAnswer, journal: readonly GameEvent[]) {
-  if (!journal.some((entry) => entry.kind === "joined")) return answer.turn;
-  return journal.filter((entry) => entry.kind === "action").length;
+  return finished ? "ended" : "playing";
 }
 
 /** The key an action ID is kept under: each visitor's action IDs are their own. */
@@ -402,12 +394,13 @@ export function openGameStore(db: GameSql, now: () => number) {
     previous: SqlValue | undefined,
     guestId: string,
     answer: GameAnswer,
+    standing: GameStanding,
     journal: GameEvent[],
     visitor: VisitorState,
   ) {
     const stored: StoredState = JSON.parse(prior);
-    const turn = gameTurn(answer, journal);
-    const outcome = status({ ...answer, turn });
+    const turn = standing.turns;
+    const outcome = status(answer, standing);
     let { endings } = stored;
     if (previous === "playing" && outcome !== "playing")
       (endings ??= []).push({ position: journal.length, status: outcome });
@@ -484,6 +477,7 @@ export function openGameStore(db: GameSql, now: () => number) {
      */
     create(
       answer: GameAnswer,
+      standing: GameStanding,
       owner: string,
       journal: GameEvent[],
       guest: boolean,
@@ -506,8 +500,8 @@ export function openGameStore(db: GameSql, now: () => number) {
             lifetime,
             time + lifetime,
             time,
-            answer.turn,
-            status(answer),
+            standing.turns,
+            status(answer, standing),
             MAX_GAMES,
           ).length
         )
@@ -635,7 +629,12 @@ export function openGameStore(db: GameSql, now: () => number) {
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
-        next?: { answer: GameAnswer; journal: GameEvent[]; assists?: boolean };
+        next?: {
+          answer: GameAnswer;
+          standing: GameStanding;
+          journal: GameEvent[];
+          assists?: boolean;
+        };
       },
     ): Response | undefined {
       return access((time) => {
@@ -654,13 +653,13 @@ export function openGameStore(db: GameSql, now: () => number) {
         const { response, call, next } = run(state);
         if (!player) return response;
         if (next) {
-          const { answer, journal } = next;
+          const { answer, standing, journal } = next;
           const assists = next.assists ?? state.assists;
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
           const visitor = { refusal, refusals, assists };
-          if (!save(id, prior, player.status, owner, answer, journal, visitor))
+          if (!save(id, prior, player.status, owner, answer, standing, journal, visitor))
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },
@@ -673,7 +672,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     /**
      * Issues an invitation to join game `id`, which only its starter `caller` may do, valid for
      * `INVITATION_MS`. Only the invitation's SHA-256 digest is kept. `maximum` is the game's
-     * visitor maximum; `finished` says the game was won. Outstanding invitations never exceed the
+     * visitor maximum. A game the simulator's standing finished (won, or at the turn limit) is
+     * stored as not playing and takes nobody more, as the simulator refuses. Outstanding invitations never exceed the
      * open seats: when they already fill them, the oldest is withdrawn first. Undefined for an
      * unknown game.
      */
@@ -681,7 +681,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       id: string,
       caller: string,
       maximum: number,
-      finished: boolean,
     ): Promise<
       | { invitation: string; expiresAt: number }
       | "not-starter"
@@ -697,8 +696,8 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!game) return undefined;
         if (game.owner !== caller) return "not-starter";
         if (maximum <= 1) return "single-visitor";
-        // A won game, or one whose visitors together used every turn, takes nobody more.
-        if (finished || game.status !== "playing") return "game-finished";
+        // A won game, or one at the turn limit, takes nobody more.
+        if (game.status !== "playing") return "game-finished";
         const open = maximum - memberRows(id).length;
         if (open <= 0) return "game-full";
         const pending = outstanding(id);
@@ -741,7 +740,12 @@ export function openGameStore(db: GameSql, now: () => number) {
       ) => {
         response: Response;
         call: Call;
-        next?: { answer: GameAnswer; journal: GameEvent[]; name: string | null };
+        next?: {
+          answer: GameAnswer;
+          standing: GameStanding;
+          journal: GameEvent[];
+          name: string | null;
+        };
       },
     ): Promise<Response | "invitation-refused" | "already-member"> {
       const digest = await invitationDigest(invitation);
@@ -763,7 +767,18 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!next) return response;
         forgetInvitation(digest);
         addMember(found, viewer, next.name, time);
-        if (!save(found, prior, game.status, viewer, next.answer, next.journal, freshVisitor()))
+        if (
+          !save(
+            found,
+            prior,
+            game.status,
+            viewer,
+            next.answer,
+            next.standing,
+            next.journal,
+            freshVisitor(),
+          )
+        )
           throw new Error("Game changed inside its transaction");
         load(time, found, viewer);
         recordActivity(found, game.status);

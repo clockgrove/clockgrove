@@ -441,6 +441,12 @@ export function openPrivateGames(options: {
     rulesOfPlay?.cave || rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
   const anyone = () => ({ gameId: crypto.randomUUID(), guestId: crypto.randomUUID() });
   /** Why nobody more could join the game `journal` records now: the simulator's own refusal. */
+  /** Each invitation refusal's plain reason, as the simulator gives it, for when it gives none. */
+  const invitationRefusals = {
+    "single-visitor": "This game is for one visitor.",
+    "game-full": "This game has no room for another visitor.",
+    "game-finished": "This game is over.",
+  } as const;
   function seatRefusal(journal: readonly GameEvent[] | undefined) {
     if (!journal) return undefined;
     const probe = { issue: anyone };
@@ -1149,10 +1155,11 @@ export function openPrivateGames(options: {
       const seat = () => seatRefusal(store.peek(id, owner));
       const full = seat();
       if (full) return refused(full, 409);
-      const result = await store.invite(id, owner, maximum, false);
+      const result = await store.invite(id, owner, maximum);
       if (result === undefined) return missing();
       if (result === "not-starter") return notStarter();
-      if (typeof result === "string") return refused(seat() ?? { code: result, reason: "" }, 409);
+      if (typeof result === "string")
+        return refused(seat() ?? { code: result, reason: invitationRefusals[result] }, 409);
       return json({ ...result, expiresAt: new Date(result.expiresAt).toISOString() });
     }
     if (join) {
@@ -1184,8 +1191,13 @@ export function openPrivateGames(options: {
             token,
           }),
           call: callRecord(joinNote, "joined", saved.journal.length, journal),
-          // The store counts the game's turns from the journal once someone joined.
-          next: { answer: game.read(), journal, name: name?.trim() ?? null },
+          // Only the simulator counts the game's turns: the store saves its standing.
+          next: {
+            answer: game.read(),
+            standing: game.standing(),
+            journal,
+            name: name?.trim() ?? null,
+          },
         };
       });
       if (result === "invitation-refused") return refusedInvitation();
@@ -1320,6 +1332,7 @@ export function openPrivateGames(options: {
         return (
           store.create(
             answer,
+            game.standing(),
             owner,
             journal,
             identity.issuer === guest.issuer,
@@ -1435,7 +1448,12 @@ export function openPrivateGames(options: {
           return {
             response: json({ assists: enabled }),
             call: callRecord(note, "ok"),
-            next: { journal: saved.journal, answer: game.read(), assists: enabled },
+            next: {
+              journal: saved.journal,
+              answer: game.read(),
+              standing: game.standing(),
+              assists: enabled,
+            },
           };
         }
         if (!saved.assists && ["hint", "way-back", "actions"].includes(operation)) {
@@ -1485,7 +1503,7 @@ export function openPrivateGames(options: {
             return {
               response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
-              next: { journal, answer: game.read() },
+              next: { journal, answer: game.read(), standing: game.standing() },
             };
           }
           case "recap":
@@ -1570,7 +1588,7 @@ export function openPrivateGames(options: {
             journal,
             answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
-          next: { journal, answer },
+          next: { journal, answer, standing: game.standing() },
         };
       });
       if (read) {

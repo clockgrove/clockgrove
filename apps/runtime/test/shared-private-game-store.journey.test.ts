@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { GameAnswer, GameEvent, RefereeRuling } from "@clockgrove/simulator";
+import type { RefereeRuling } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
@@ -171,33 +171,47 @@ it("keeps each visitor's action IDs, answers and calls their own, and asks the r
   expect(struck.status).toBe(200);
   expect(struck.body.refusal.reason).toContain(told);
   expect(JSON.stringify((await call(`${id}/why`, ada.token)).body)).toContain(told);
+});
 
-  // The game's turns are everyone's together: at the limit it ends and takes nobody more.
-  const journal = store.inspectJournal(gameId)!;
-  const actions = journal.filter((entry) => entry.kind === "action");
-  // Ada's listen, which any turn may repeat.
-  const filler = actions[0]!;
-  store.play(gameId, bo.answer.guestId, false, null, null, (saved) => ({
-    call: {} as never,
-    next: {
-      answer: { turn: 128, outcome: "playing" } as GameAnswer,
-      journal: [
-        ...saved.journal,
-        ...Array.from({ length: 256 - actions.length }, (): GameEvent => filler),
-      ],
-    },
-  }));
-  expect((await store.list(ada.answer.guestId, 10)).games[0]).toMatchObject({
-    turn: 256,
-    status: "ended",
-  });
-  expect(await call("/join", undefined, { invitation: invitations[2] })).toEqual({
+it("counts only the game's active turns, as the simulator does, and ends the game at its limit", async ({
+  onTestFinished,
+}) => {
+  const { call, store } = await world(5, onTestFinished);
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const gameId = ada.answer.gameId as string;
+  const listen = async (token: string) =>
+    expect((await call(`${id}/act`, token, { kind: "listen" })).status).toBe(200);
+  // Three turns, one undone, then a fresh start: the journal keeps all three actions.
+  for (let index = 0; index < 3; index++) await listen(ada.token);
+  expect((await call(`${id}/undo`, ada.token, {})).body.turn).toBe(2);
+  expect((await call(`${id}/start-over`, ada.token, {})).body.turn).toBe(0);
+  const invitations = [];
+  for (let index = 0; index < 2; index++)
+    invitations.push((await call(`${id}/invitations`, ada.token, {})).body.invitation);
+  const bo = (await call("/join", undefined, { invitation: invitations[0], name: "Bo" })).body;
+  const listed = async () => (await store.list(ada.answer.guestId, 10)).games[0];
+  const recorded = () =>
+    store.inspectJournal(gameId)!.filter((entry) => entry.kind === "action").length;
+
+  // Both visitors' turns count together; the discarded ones do not.
+  for (let turn = 0; recorded() < 256; turn++) await listen(turn % 2 ? bo.token : ada.token);
+  expect(await listed()).toMatchObject({ turn: 253, status: "playing" });
+  for (let turn = 0; turn < 3; turn++) await listen(bo.token);
+  expect(await listed()).toMatchObject({ turn: 256, status: "ended" });
+  expect(store.peekRecord(gameId, ada.answer.guestId)!.endings).toHaveLength(1);
+  expect((await call(`${id}/act`, ada.token, { kind: "listen" })).body.refusal.code).toBe(
+    "turn-limit",
+  );
+
+  // A finished game takes nobody more, with a plain reason, as it does after a win.
+  expect(await call("/join", undefined, { invitation: invitations[1] })).toEqual({
     status: 403,
     body: refused,
   });
-  expect(await call(`${id}/invitations`, ada.token, {})).toMatchObject({
+  expect(await call(`${id}/invitations`, ada.token, {})).toEqual({
     status: 409,
-    body: { error: "game-finished" },
+    body: { error: "game-finished", reason: "This game is over." },
   });
 });
 

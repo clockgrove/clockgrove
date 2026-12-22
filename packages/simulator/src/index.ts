@@ -37,6 +37,7 @@ export {
   type GameAnswer,
   type GameEvent,
   type GameIssuer,
+  type GameStanding,
   type GameVisitor,
   type JoinResult,
   type PlayableGameSession,
