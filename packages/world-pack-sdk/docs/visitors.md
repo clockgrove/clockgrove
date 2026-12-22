@@ -34,6 +34,17 @@ Optional `presentation` carries a nonblank narrator direction in `voice` and an 
 permitted media in `media`. Include `text` and optionally `image` or `audio`. These declarations
 travel with the built policy and grant no permission to spend or publish.
 
+Optional `allowedMedia` lists the media kinds the world allows visitors, each at most once:
+`picture`, `ambient_sound`, `voice`, `comic_strip`, `gazette` and `video`. Absent, the world allows
+none.
+
+```json
+"allowedMedia": ["picture", "ambient_sound"]
+```
+
+The list grants nothing by itself. A game grants kinds per visitor through its token, and a grant
+never widens the list ([settings](../../../docs/protocols/settings.md)).
+
 All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
