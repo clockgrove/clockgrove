@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 
 import { type GuestFixture, guestBackground } from "./guest-background.js";
@@ -123,7 +124,21 @@ it("lets guests with no account play beside each other in a shared world that al
 }, async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "guest-shared-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
-  const workerScript = bundleLocalWorker(work);
+  // Bundle once while the databases start, without a Wrangler deploy dry run.
+  const outfile = join(work, "world-entry.js");
+  const workerScript = build({
+    entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    conditions: ["workerd", "worker", "browser"],
+    mainFields: ["browser", "module", "main"],
+    external: ["cloudflare:*"],
+    banner: {
+      js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+    },
+  }).then(() => outfile);
   const [open, closed, plain] = await Promise.all([
     startWorld(join(work, "open"), workerScript, true),
     startWorld(join(work, "closed"), workerScript, false),
