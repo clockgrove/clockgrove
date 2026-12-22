@@ -36,6 +36,7 @@ export * from "./media.js";
 export * from "./narrator.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
+export * from "./perception-description.js";
 export * from "./privacy.js";
 export * from "./promotion/index.js";
 export * from "./protocol.js";

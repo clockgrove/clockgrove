@@ -607,7 +607,11 @@ export async function assembleContext(
         continue;
       }
       const text = await readMemory(memory);
-      if (estimateTokens(text) !== memory.tokens || sourceHash(text) !== memory.sourceHash)
+      if (
+        estimateTokens(text) !== memory.tokens ||
+        // An episode's keyed read binds its indexed hash; its text is the recalled rendering.
+        (memory.kind !== "episode" && sourceHash(text) !== memory.sourceHash)
+      )
         throw new Error("retrieved memory differs from its candidate metadata");
       used += memory.tokens;
       drafts.push({
