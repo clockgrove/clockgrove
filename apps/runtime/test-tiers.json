@@ -1245,6 +1245,11 @@
     "seconds": 1.4,
     "claim": "A guest plays a cave over /mcp where look and act agree: a light says whether it is lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions name only listed ids, authored listen refusals are offered, and take and put-out are not act verbs"
   },
+  "test/guest-words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6.4,
+    "claim": "A guest plays a renamed cave and a points game over /mcp: start_game and recap give the pack's goal or a plain sentence on what earns points, refusals and explanations use the pack's names with no engine words, ids or hidden moves, and every thing look names can be examined"
+  },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,
     "seconds": 0.5,
