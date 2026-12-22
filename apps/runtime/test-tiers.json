@@ -1215,6 +1215,11 @@
     "seconds": 4.8,
     "claim": "A shared guest's attempt commits the referee's mark or no-effect ruling and is refused when the referee is over budget, unavailable or returns an invalid target"
   },
+  "test/gazette.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11,
+    "claim": "Private and shared guests read a finished day's paper, pack-named or default, as that day's ranked public feed with names, hidden entities unnamed, and event ids that why and shared_open resolve for a guest joining later, identical twice, and an unfinished day is refused with its reason"
+  },
   "test/guest-shared-go.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 4.9,

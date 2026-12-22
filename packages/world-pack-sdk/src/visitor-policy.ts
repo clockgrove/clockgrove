@@ -124,6 +124,8 @@ export interface VisitorPolicy {
     readonly denyEntry?: string;
   })[];
   readonly narrator?: Narrator;
+  /** The world's paper: its name and masthead line, for the guest `gazette` edition. */
+  readonly gazette?: { readonly name: string; readonly masthead: string };
   readonly presentation?: {
     readonly voice: string;
     readonly media: readonly ("text" | "image" | "audio")[];
@@ -380,6 +382,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "game",
       "presentation",
       "narrator",
+      "gazette",
     ],
     path,
     "INVALID_POLICY",
@@ -395,6 +398,17 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   // The scene protocol's 512-character cap on spoken text.
   if (opening !== undefined && opening.length > 512)
     fail("INVALID_POLICY", `${path}.opening`, "expected at most 512 characters");
+  let gazette: VisitorPolicy["gazette"];
+  if (Object.hasOwn(policy, "gazette")) {
+    const at = `${path}.gazette`;
+    const raw = exact(policy.gazette, ["name", "masthead"], [], at, "INVALID_POLICY");
+    const name = text(raw.name, `${at}.name`, "INVALID_POLICY");
+    if (name.length > 80) fail("INVALID_POLICY", `${at}.name`, "expected at most 80 characters");
+    const masthead = text(raw.masthead, `${at}.masthead`, "INVALID_POLICY");
+    if (masthead.length > 200)
+      fail("INVALID_POLICY", `${at}.masthead`, "expected at most 200 characters");
+    gazette = { name, masthead };
+  }
   const sharedGuests = Object.hasOwn(policy, "sharedGuests")
     ? flag(policy.sharedGuests, `${path}.sharedGuests`)
     : undefined;
@@ -542,6 +556,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     ...(Object.hasOwn(policy, "narrator")
       ? { narrator: parseNarrator(policy.narrator, `${path}.narrator`) }
       : {}),
+    ...(gazette !== undefined && { gazette }),
     ...(Object.hasOwn(policy, "stateConditions")
       ? {
           stateConditions: stateConditions(

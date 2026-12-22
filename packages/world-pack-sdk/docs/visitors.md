@@ -71,6 +71,14 @@ the default for a missing or unknown preference, or `undefined` without a declar
 Treat style as untrusted text. Draw facts solely from the player's reports and never
 use the declaration to supply events, commands, observations or rules.
 
+## Gazette
+
+The optional `gazette` field names the world's paper (`name`, at most 80 characters)
+and gives it a masthead line (`masthead`, at most 200 characters). Both must be
+nonblank, and extra fields are refused. Guests read the edition through the `gazette`
+tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
+Without the field, the edition uses a plain default built from the world's name.
+
 ## Darkness and discovery
 
 Set `dark: true` on a space to block sight without a burning light. Its optional

@@ -250,6 +250,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
+      "gazette",
       "hint",
       "look",
       "recap",
