@@ -33,16 +33,16 @@ export function worldMcpEvents(
   application: WorldMcpApplication,
   credential: string,
 ): EventsExtension {
-  // One stream uses at most 240 periodic reads of the principal's 300/hour (02_authority.sql).
-  const extension = new EventsExtension({ checkIntervalMs: 15_000 });
+  // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
+  const extension = new EventsExtension({ checkIntervalMs: 15_000, defaultNextPollMs: 15_000 });
   extension.registerEvent("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",
     inputSchema: journalFilter,
     payloadSchema: journalReference,
-    delivery: { poll: false, webhook: false },
+    delivery: { webhook: false },
     // The SDK awaits the first check before acknowledging a new or resumed stream.
-    async check(_ctx, { kind, ...scope }, cursor) {
+    async check({ maxEvents }, { kind, ...scope }, cursor) {
       if (cursor !== null && !/^(0|[1-9][0-9]{0,18})$/u.test(cursor))
         throw new EventsError("invalidParams", "Invalid journal cursor");
       const after = cursor === null ? null : BigInt(cursor);
@@ -69,17 +69,24 @@ export function worldMcpEvents(
       const head = BigInt(page.journalHead);
       if (after === null) return { events: [], cursor: page.journalHead };
       if (after > head) throw new EventsError("invalidParams", "Invalid journal cursor");
-      const events = page.events
+      const matches = page.events
         .filter((event) => event.type === kind && BigInt(event.partitionSequence) > after)
-        .reverse()
-        .map(({ eventId, commandId, recordedAt }) => ({
-          eventId,
-          timestamp: recordedAt,
-          data: { ...scope, eventId, commandId },
-        }));
+        .reverse();
+      const pageMatches = matches.slice(0, maxEvents);
+      const hasMore = pageMatches.length < matches.length;
+      const events = pageMatches.map(({ eventId, commandId, recordedAt }) => ({
+        eventId,
+        timestamp: recordedAt,
+        data: { ...scope, eventId, commandId },
+      }));
       return {
         events,
-        cursor: end !== null && end < head ? String(end) : page.journalHead,
+        hasMore,
+        cursor: hasMore
+          ? pageMatches.at(-1)!.partitionSequence
+          : end !== null && end < head
+            ? String(end)
+            : page.journalHead,
       };
     },
   });
