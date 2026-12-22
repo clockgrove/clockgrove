@@ -64,7 +64,12 @@ export function registerModelEvents(
   application: WorldMcpReadApplication,
   credential: string,
 ) {
-  async function check(args: z.infer<typeof scope>, cursor: string | null, threshold?: number) {
+  async function check(
+    args: z.infer<typeof scope>,
+    cursor: string | null,
+    maxEvents?: number,
+    threshold?: number,
+  ) {
     const state = cursor === null ? null : resume(cursor);
     const result = await readWorldMcpTool(
       application,
@@ -87,7 +92,12 @@ export function registerModelEvents(
         cursor: JSON.stringify({ after: calls[0]?.deliveryPosition ?? "0", spent: 0 }),
       };
     const matches: Call[] = [];
+    let hasMore = false;
     for (const item of calls) {
+      if (threshold === undefined && matches.length === maxEvents && failed(item)) {
+        hasMore = true;
+        break;
+      }
       state.after = item.deliveryPosition;
       if (threshold === undefined) {
         if (failed(item)) matches.push(item);
@@ -100,6 +110,7 @@ export function registerModelEvents(
       }
     }
     return {
+      hasMore,
       events: matches.map(
         ({ callId, traceId, runId, commandId, recordedAtMs, deliveryPosition }) => ({
           eventId: `${threshold === undefined ? "model.failed" : "spend.crossed"}:${deliveryPosition}`,
@@ -114,16 +125,16 @@ export function registerModelEvents(
     description: "Failed or refused model calls, including failed attempts recovered by fallback.",
     inputSchema: scope,
     payloadSchema: reference,
-    delivery: { poll: false, webhook: false },
-    check: (_ctx, args, cursor) => check(args, cursor),
+    delivery: { webhook: false },
+    check: ({ maxEvents }, args, cursor) => check(args, cursor, maxEvents),
   });
   extension.registerEvent("spend.crossed", {
     description:
       "Visible model spend reaches the requested fraction of capMicrousd since subscription.",
     inputSchema: spend,
     payloadSchema: reference,
-    delivery: { poll: false, webhook: false },
-    check: (_ctx, { capMicrousd, fraction, ...args }, cursor) =>
-      check(args, cursor, spendThreshold(capMicrousd, fraction)),
+    delivery: { webhook: false },
+    check: ({ maxEvents }, { capMicrousd, fraction, ...args }, cursor) =>
+      check(args, cursor, maxEvents, spendThreshold(capMicrousd, fraction)),
   });
 }

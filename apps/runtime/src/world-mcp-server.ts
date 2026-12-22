@@ -339,6 +339,7 @@ export async function handleWorldMcpRequest(
           ownerStream,
           subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
         ),
+      poll: true,
       instructions:
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
@@ -358,6 +359,7 @@ export async function answerStatelessMcp(
   info: {
     readonly name: string;
     readonly instructions: string;
+    readonly poll?: boolean;
     readonly events?: (ownerStream: boolean) => ReturnType<typeof worldMcpEvents>;
   },
 ): Promise<Response> {
@@ -366,11 +368,16 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
+    const eventName = (input as { params?: { name?: unknown } }).params?.name;
+    const guestVisitor =
+      info.name === "clockgrove-world-guest" &&
+      typeof eventName === "string" &&
+      eventName.startsWith("visitor.");
     const eventMethods = info.events
       ? [
           EVENTS_LIST_METHOD,
           EVENTS_STREAM_METHOD,
-          EVENTS_POLL_METHOD,
+          ...(info.poll || guestVisitor ? [EVENTS_POLL_METHOD] : []),
           EVENTS_SUBSCRIBE_METHOD,
           EVENTS_UNSUBSCRIBE_METHOD,
         ]
@@ -389,7 +396,7 @@ export async function answerStatelessMcp(
     )
       return refusal(400, "method_refused");
     const stream = input.method === EVENTS_STREAM_METHOD;
-    const streamName = stream ? (input as { params?: { name?: unknown } }).params?.name : undefined;
+    const streamName = stream || input.method === EVENTS_POLL_METHOD ? eventName : undefined;
     const ownerStream =
       streamName === "world.journal" ||
       streamName === "model.failed" ||

@@ -39,17 +39,18 @@ Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
 ### Owner events
 
-Authenticated `2026-07-28` SDK push (`io.modelcontextprotocol/events`, SEP-3415)
-uses `events/list`. Open `events/stream` at head or resume identical inputs by cursor.
-Opening and 15-second checks repeat audited reads with original credentials
-(`runtime:world-inspect`, `operator_evidence`) until disconnect/refusal.
+Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-3415) support
+`events/list`, `events/stream` (push) and `events/poll`. Start at head or resume identical inputs
+with the returned cursor. Each poll and stream check repeats audited authorization
+(`runtime:world-inspect`, `operator_evidence`). Streams check every 15 seconds, polls recommend
+the same interval.
 
 [Private](private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
 and entry scope `{tenantId,worldId,timelineId,spaceId}` (`runtime_state`).
 Checks spend principal quota scanning 100 retained-game transitions.
 
-Other streams enforce scope and tool limits.
+Other events enforce scope and tool limits.
 
 - `world.journal` scans 100 consecutive `world_journal` positions per check for exact
   `kind`. Returns only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
