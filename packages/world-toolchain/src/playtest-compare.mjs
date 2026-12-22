@@ -5,7 +5,7 @@ import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
 /** @typedef {{name?: string, input?: unknown, answer?: any}} Call */
 /** @typedef {{runId: string, setId?: string, app?: string, pack?: {id?: string}, calls?: Call[], won?: boolean, actions?: number, score?: unknown, maximumScore?: unknown}} Run */
-/** @typedef {{index: number, call: Call, key: string, code: string}} Refusal */
+/** @typedef {{index: number, call: Call, key: string, code: string, place: string | null}} Refusal */
 /**
  * @typedef {{
  *   runId: string, won: boolean, actions: number | null, score: number | null, maximum: number | null,
@@ -93,7 +93,12 @@ function played(run) {
   /** @type {number | null} */
   let actsToWin = null;
   let repeats = 0;
+  /** @type {string | null} */
+  let place = null;
   calls.forEach((call, index) => {
+    const before = place;
+    const name = answers[index]?.look?.name;
+    if (typeof name === "string") place = name;
     const key = `${call.name} ${JSON.stringify(call.input)}`;
     const answer = withoutTurn(answers[index]);
     if (
@@ -112,7 +117,7 @@ function played(run) {
     const code = refusal(answers[index]);
     if (code === null) return;
     refused.set(code, (refused.get(code) ?? 0) + 1);
-    refusals.push({ index, call, key: actionKey(call), code });
+    refusals.push({ index, call, key: actionKey(call), code, place: before });
   });
   const won = run.won === true;
   return {
@@ -191,8 +196,10 @@ const neverPlayed = (runs) =>
 
 /**
  * Names the first after-run that did not win (else the lowest scoring) and its first refused
- * action that no before-run of the case had refused too, so a refusal both sets share and
- * recover from cannot hide the new one. With none, its first refusal, else its last call.
+ * attempt that no before-run of the case had: the place the player was in (from the last
+ * answer before the call), the action without game and token, and the refusal code. A refusal
+ * with no readable place, or one a placeless before-refusal shares, matches on action and code.
+ * When every refusal was refused before too, it says so and names the run's last call instead.
  * @param {Played[]} after @param {Played[]} before
  */
 function wentWrong(after, before) {
@@ -201,11 +208,22 @@ function wentWrong(after, before) {
     after.reduce((low, candidate) =>
       (candidate.score ?? -Infinity) < (low.score ?? -Infinity) ? candidate : low,
     );
-  const known = new Set(before.flatMap((earlier) => earlier.refusals.map((r) => r.key)));
-  const refusal = run.refusals.find((r) => !known.has(r.key)) ?? run.refusals[0];
-  const { index, call } = refusal ?? run.last;
-  const refused = refusal ? ` refused ${refusal.code}` : "";
-  return `went wrong: run ${run.runId} call ${index + 1} ${call.name} ${JSON.stringify(call.input)}${refused}`;
+  /** @param {Refusal} r */
+  const attempt = (r) => `${r.key} ${r.code}`;
+  const earlier = before.flatMap((played) => played.refusals);
+  const placed = new Set(earlier.map((r) => `${r.place} ${attempt(r)}`));
+  const anywhere = new Set(earlier.filter((r) => r.place === null).map(attempt));
+  const any = new Set(earlier.map(attempt));
+  const refusal = run.refusals.find((r) =>
+    r.place === null
+      ? !any.has(attempt(r))
+      : !anywhere.has(attempt(r)) && !placed.has(`${r.place} ${attempt(r)}`),
+  );
+  /** @param {{index: number, call: Call}} at */
+  const named = ({ index, call }) =>
+    `call ${index + 1} ${call?.name} ${JSON.stringify(call?.input)}`;
+  if (refusal) return `went wrong: run ${run.runId} ${named(refusal)} refused ${refusal.code}`;
+  return `went wrong: run ${run.runId}: no new refusal explains the change; last ${named(run.last)}`;
 }
 
 /**

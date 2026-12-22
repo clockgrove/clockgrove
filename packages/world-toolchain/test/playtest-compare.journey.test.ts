@@ -108,6 +108,29 @@ it("counts acts to the first win, pools refusals, matches cases and names the ne
         JSON.stringify({ ...run, runId: `${set}-${n}` }),
       );
   };
+  const doorstep = (run: Run) => {
+    run.calls.splice(2, 0, refused("hut"));
+    return run;
+  };
+  await write(
+    "hb",
+    before.map((run) => doorstep(detour(structuredClone(run)))),
+  );
+  await write(
+    "ha",
+    after.map((run) => doorstep(detour(structuredClone(run)))),
+  );
+  const denied = after[0]?.calls[6];
+  if (!denied) throw new Error("missing records");
+  const recovered = (run: Run) => {
+    const at = run.calls.findIndex((c) => c.input?.action?.exit === "hut");
+    run.calls.splice(at, 0, structuredClone(template), structuredClone(denied));
+    return run;
+  };
+  await write(
+    "cover",
+    before.map((run) => recovered(detour(structuredClone(run)))),
+  );
   const failedStart = {
     ...first,
     won: false,
@@ -149,6 +172,14 @@ it("counts acts to the first win, pools refusals, matches cases and names the ne
   expect(out).toContain("never played before: b-3\n");
   expect(out).toContain("scores reached before: 0-1: 4, 2-4294967296: 0");
   expect(out).toMatch(/went wrong: run a-0 call 7 act \{[^\n]*"exit":"hut"\}\} refused no-exit/);
+  // Both sets are refused `hut` in the hut room; only after is refused it at the cave mouth.
+  expect(await compare("hb", "ha")).toMatch(
+    /went wrong: run ha-0 call 8 act \{[^\n]*"exit":"hut"\}\} refused no-exit/,
+  );
+  // Every refusal of a was refused before too, so none is blamed.
+  expect(await compare("cover", "a")).toMatch(
+    /went wrong: run a-0: no new refusal explains the change; last call 8 act \{[^\n]*"kind":"deposit"/,
+  );
   const mixed = (await compare("mixB", "mixA")).split("Case overall")[1];
   expect(mixed).toContain("win rate\t0.33 (3/9)\t0.67 (6/9)\twithin noise");
 });

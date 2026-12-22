@@ -167,8 +167,11 @@ runs each case has is not read as a change, and reads `mixed` when cases
 disagree. Runs with no answer showing a started game are named as never
 played and kept out of every measure. Each case also lists how many runs
 reached each score, with equal counts merged into ranges. A worse case names
-the first losing after-run and its first refused action that no before-run
-refused, else its first refused call, else its last call. Last comes each
+the first losing after-run and its first refused attempt that no before-run
+had: the same place (from the answer before the call), action and refusal
+code, or action and code alone when a record has no place. When every refusal
+was refused before too, it says no new refusal explains the change and names
+the run's last call. Last comes each
 set's cost row as in `playtest cost`. Worse results still exit 0.
 
 Each file records a `games` array with one `{gameId, world}` entry per distinct
