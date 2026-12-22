@@ -21,7 +21,11 @@ const orchard = "packages/simulator/test/fixtures/orchard";
 const move = (exit: string) => ({ kind: "move", exit });
 
 async function winnability(pack: string, ...options: string[]) {
-  const run = await runExecutable(["pack", "winnability", "--pack", pack, ...options]);
+  return check("winnability", pack, ...options);
+}
+
+async function check(command: string, pack: string, ...options: string[]) {
+  const run = await runExecutable(["pack", command, "--pack", pack, ...options]);
   expect(run.stderr).toBe("");
   const envelope = readEnvelope(run.stdout);
   expect(run.exitCode).toBe(envelope.exitCode);
@@ -79,6 +83,17 @@ it("refuses Bellwater when its shared boards pass the limit", async () => {
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TOO_LARGE");
   expect(failure.result).toEqual({ positions: 46667 });
+});
+
+it("refuses Bellwater's worst-case search past its limit", async () => {
+  const bellwater = "examples/world-packs/bellwater";
+  const failure = await check("winnability-worst-case", bellwater, "--max-positions", "10");
+  expect(failure.exitCode).toBe(1);
+  expect(failure.refusal?.code).toBe("TOO_LARGE");
+  expect(failure.result).toEqual({ positions: 10 });
+  const malformed = await check("winnability-worst-case", bellwater, "--max-positions", "0");
+  expect(malformed.exitCode).toBe(2);
+  expect(malformed.refusal?.code).toBe("MALFORMED_VALUE");
 });
 
 async function positions(source: FixtureSource) {

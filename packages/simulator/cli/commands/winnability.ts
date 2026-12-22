@@ -59,10 +59,26 @@ export function privateGameCommand(
   };
 }
 
-const privateWinnability = privateGameCommand(
-  (definition, options) => checkWinnability(definition, "fixed", positionLimit(options)),
-  ["--max-positions"],
-);
+/** A private-game command that takes `--max-positions`, validated before the pack is read. */
+export function limitedGameCommand(
+  run: (definition: PrivateGameDefinition, limit: number) => Outcome | Promise<Outcome>,
+): CommandSpec {
+  const command = privateGameCommand(
+    (definition, options) => run(definition, positionLimit(options)),
+    ["--max-positions"],
+  );
+  return {
+    ...command,
+    run: (options) => {
+      const value = options["--max-positions"];
+      if (value !== undefined && (!/^[0-9]+$/.test(value) || !isPositiveSafe(Number(value))))
+        return Promise.resolve(
+          usage("MALFORMED_VALUE", "--max-positions", "the value must be a positive whole number"),
+        );
+      return command.run(options);
+    },
+  };
+}
 
 function positionLimit(options: Options) {
   const value = options["--max-positions"];
@@ -70,18 +86,14 @@ function positionLimit(options: Options) {
   return Number(value);
 }
 
-export const winnability: CommandSpec = {
-  ...privateWinnability,
-  run: (options) => {
-    const value = options["--max-positions"];
-    if (value !== undefined && (!/^[0-9]+$/.test(value) || !isPositiveSafe(Number(value))))
-      return Promise.resolve(
-        usage("MALFORMED_VALUE", "--max-positions", "the value must be a positive whole number"),
-      );
-    return privateWinnability.run(options);
-  },
-};
-
 function isPositiveSafe(value: number) {
   return Number.isSafeInteger(value) && value > 0;
 }
+
+export const winnability = limitedGameCommand((definition, limit) =>
+  checkWinnability(definition, "fixed", limit),
+);
+
+export const worstCaseWinnability = limitedGameCommand((definition, limit) =>
+  checkWinnability(definition, "worst-case", limit),
+);

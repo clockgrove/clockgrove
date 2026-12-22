@@ -104,8 +104,8 @@ remembered. It ignores which way a passage was crossed, every other passage walk
 order of all of them. The order in which lights were lit or things were found doesn't matter
 either. Reported routes are still the shortest real routes.
 
-`--max-positions <n>` limits how many positions each search checks. This covers the ordinary,
-expedition and cave searches. For a cave, it also covers the worst-case search, the shared
+`--max-positions <n>` limits how many positions each search checks, in both `pack winnability`
+and `pack winnability-worst-case`. This covers the ordinary, expedition and cave searches. For a cave, it also covers the worst-case search, the shared
 boards and the recovery after a shared recall. The default is 2,000,000. The largest world known to finish is a
 23-place cave at 1,682,497 positions. A value that is not a positive integer exits 2 with a
 usage refusal.
@@ -361,7 +361,7 @@ history and elapsed time cannot affect later moves. The only cache is home, so t
 number of possible item locations stays bounded even on a long route. Winning
 positions have no successors. The position count and shortest walkthrough describe solo play.
 
-Run `clockgrove pack winnability-worst-case --pack <dir>` for the separate solo
+Run `clockgrove pack winnability-worst-case --pack <dir> [--max-positions <n>]` for the separate solo
 proof against live decisions. It checks every reachable position, including
 those reached when the tinker passes or picks another legal exchange. The
 visitor uses explicit names. Speech, corner responses and inspections have
