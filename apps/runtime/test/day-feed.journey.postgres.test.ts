@@ -1,6 +1,10 @@
-import { executeWorldCommand } from "@clockgrove/application";
+import { executeWorldCommand, type PartitionScope } from "@clockgrove/application";
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { WORLD_FEED_EVENT_TYPES } from "@clockgrove/domain";
+import {
+  PostgreSqlObjectHistoryReader,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
@@ -27,6 +31,7 @@ type Journey = {
   read: (day: string) => Promise<readonly [number, string]>;
   run: (key: string, type: string, payload: object, target?: bigint) => Promise<void>;
   sql: (query: string) => Promise<string>;
+  window: (from: bigint, to: bigint) => Promise<readonly string[]>;
 };
 
 async function journey(
@@ -77,7 +82,30 @@ async function journey(
       );
       expect(result.outcome, key).toBe("committed");
     };
-    await body({ read, run, sql });
+    // The history read under the day feed, over [from, to) at the newest journal row.
+    const window = async (from: bigint, to: bigint) => {
+      const [partitionId, head] = (
+        await sql(
+          "SELECT partition_id || ' ' || max(partition_sequence) FROM clockgrove.events GROUP BY partition_id",
+        )
+      ).split(" ");
+      const partition = {
+        tenantId: provisioned.partition.target.tenantId,
+        timelineId: provisioned.partition.target.timelineId,
+        partitionId,
+      } as PartitionScope;
+      const events = await new PostgreSqlObjectHistoryReader(client).readWindow(
+        provisioned.authorization,
+        partition,
+        BigInt(head as string),
+        from,
+        to,
+        WORLD_FEED_EVENT_TYPES,
+        100,
+      );
+      return events.map((event) => event.eventId as string);
+    };
+    await body({ read, run, sql, window });
   });
 }
 
@@ -88,7 +116,7 @@ it("reads a finished, current and future in-world day's ranked public feed deter
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
-    await journey(fixture, world, "principal-day-feed", async ({ read, run, sql }) => {
+    await journey(fixture, world, "principal-day-feed", async ({ read, run, sql, window }) => {
       await run("day-rain", "world.weather.set", { schemaVersion: 2, rainIntensity: 1000 });
       await run("day-water", "resource.transfer", {
         schemaVersion: 1,
@@ -160,6 +188,10 @@ it("reads a finished, current and future in-world day's ranked public feed deter
         expect(day102Ids).toContain(id);
         expect(day101Ids).not.toContain(id);
       }
+      // The final representable day ends past PostgreSQL's bigint; its window still reads.
+      const beyondBigint = 9_223_372_036_915_200_000n;
+      expect(await window(DAY_102, beyondBigint)).toEqual(await window(DAY_102, DAY_102 * 2n));
+      expect(await window(DAY_102, beyondBigint)).toContain("day-dry:event:0");
       expect(await read("103")).toEqual([409, JSON.stringify({ error: "day_not_reached" })]);
       expect((await read("0"))[0]).toBe(400);
       expect((await feedOf("101"))[0]).toBe(body101);

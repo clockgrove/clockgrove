@@ -27,6 +27,8 @@ const MATERIAL_SCAN_SEQUENCES = 10_000n;
 // bounded number of round trips: 100, 200, 400, 800, 1,600 then 2,000-row pages, at most 9 queries
 // for the 10,000-sequence window.
 const MATERIAL_PAGE_CAP = 2_000;
+/** PostgreSQL's largest bigint, the last simulation time a window can name. */
+const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
 /** A verified, caller-authorized fork cut for one partition and this request only. */
 export interface PartitionHistoryCut {
@@ -265,8 +267,10 @@ export class PostgreSqlObjectHistoryReader {
         this.client,
         { authorization: segment.authorization },
         async () => {
-          // Sequences start at 1, so (toTime, 0) admits exactly the rows before toTime.
-          let cursor = { time: toTime, sequence: 0n };
+          // The window's last instant, inclusive, so a day ending past PostgreSQL's bigint range
+          // (the final representable day) still reads; the tuple cursor applies after a page.
+          const lastTime = toTime - 1n > MAX_BIGINT ? MAX_BIGINT : toTime - 1n;
+          let cursor: { time: bigint; sequence: bigint } | undefined;
           let page = limit;
           while (events.length < limit && budget > 0) {
             const ask = Math.min(page, budget);
@@ -274,10 +278,14 @@ export class PostgreSqlObjectHistoryReader {
               `SELECT event_bytes FROM clockgrove.events
             WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
               AND partition_sequence BETWEEN $4::bigint AND $5::bigint
-              AND simulation_time >= $6::bigint AND event_type = ANY($7::text[])
-              AND privacy_class = 'public_scene'
-              AND (simulation_time, partition_sequence) < ($8::bigint, $9::bigint)
-            ORDER BY simulation_time DESC, partition_sequence DESC LIMIT $10`,
+              AND simulation_time >= $6::bigint AND simulation_time <= $7::bigint
+              AND event_type = ANY($8::text[])
+              AND privacy_class = 'public_scene'${
+                cursor === undefined
+                  ? ""
+                  : "\n              AND (simulation_time, partition_sequence) < ($10::bigint, $11::bigint)"
+              }
+            ORDER BY simulation_time DESC, partition_sequence DESC LIMIT $9`,
               [
                 segment.scope.tenantId,
                 segment.scope.timelineId,
@@ -285,10 +293,10 @@ export class PostgreSqlObjectHistoryReader {
                 String(segment.from),
                 String(segment.to),
                 String(fromTime),
+                String(lastTime),
                 [...eventTypes],
-                String(cursor.time),
-                String(cursor.sequence),
                 ask,
+                ...(cursor === undefined ? [] : [String(cursor.time), String(cursor.sequence)]),
               ],
             );
             budget -= rows.rows.length;
@@ -296,7 +304,9 @@ export class PostgreSqlObjectHistoryReader {
               const bytes = this.bytesOf(row);
               const { partitionSequence: sequence, simulationTime: time } = this.decode(bytes);
               const descends =
-                time < cursor.time || (time === cursor.time && sequence < cursor.sequence);
+                cursor === undefined
+                  ? time <= lastTime
+                  : time < cursor.time || (time === cursor.time && sequence < cursor.sequence);
               if (!descends || time < fromTime || sequence < segment.from || sequence > segment.to)
                 throw new TypeError("history source returned an invalid sequence");
               cursor = { time, sequence };
