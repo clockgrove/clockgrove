@@ -1,11 +1,12 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import type { PrivateGamePerception } from "@clockgrove/simulator";
-import { fromJsonSchema } from "@modelcontextprotocol/server";
+import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import {
   type EventResult,
   EventsError,
   EventsExtension,
 } from "@modelcontextprotocol/server/ext/events";
+import { registerGuestMcpEvents } from "./guest-mcp-events.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 
 const events = [
@@ -75,8 +76,11 @@ export function guestEvents(
   base: string,
   runtime: ((request: Request) => Promise<Response>) | undefined,
   scopeOf: (token: string) => Promise<Record<string, unknown>>,
+  game: JsonSchemaType,
+  read: (path: string, token: string) => Promise<Response>,
 ) {
   const extension = new EventsExtension({ checkIntervalMs: 1000, defaultNextPollMs: 1000 });
+  registerGuestMcpEvents(extension, game, read);
   registerVisitorEvents(
     extension,
     async (name, { token, gameId }, cursor, max) => {

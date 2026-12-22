@@ -97,6 +97,12 @@ export interface LocalWorldOptions {
    * builds while each world's database starts.
    */
   readonly workerScript?: string | Promise<string>;
+  /** In-process fixture for sequential guest traffic in a paused local world. */
+  readonly onGuestFixture?: (fixture: {
+    runtime: HyperdrivePostgreSqlClient;
+    management: PostgreSqlManagementReaders;
+    world: PostgreSqlWorldAuthorizationReader;
+  }) => void;
   /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
   readonly reuseSessions?: boolean;
   /** The pack directory. */
@@ -776,7 +782,20 @@ export async function runLocalWorld(
               },
             }),
           );
+          const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (options.onGuestFixture) {
+              const open = (url: string) => {
+                const client = new HyperdrivePostgreSqlClient(url);
+                clients.push(client);
+                return client;
+              };
+              options.onGuestFixture({
+                runtime: open(adminConnection(fixture.environment)),
+                management: new PostgreSqlManagementReaders(open(managementUrl)),
+                world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
+              });
+            }
             origin = new URL((await runtime.ready) as URL).origin;
             const scene = new URL("/v1/projection", origin);
             scene.protocol = "ws:";
@@ -857,7 +876,7 @@ export async function runLocalWorld(
             ]);
             clearTimeout(bound);
           } finally {
-            await runtime.dispose();
+            await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }
         };
         await fixture.withLoopbackTransport(serve, {
