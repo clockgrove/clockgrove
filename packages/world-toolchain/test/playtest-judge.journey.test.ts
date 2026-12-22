@@ -5,6 +5,7 @@
 // the installed CLI, serves them in place of the gateway. Player 2's google answer quotes a wave
 // that is not in its transcript; xai's tie-break on player 2 reports no cost.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ it("judges a group playtest set only with calibrated judges of other families, r
         cwd,
         env: {
           ...process.env,
-          VERCEL_AI_GATEWAY_API_KEY: "test-key",
+          VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
           JUDGE_REPLAY: join(records, "answers.json"),
           JUDGE_REPLAY_LOG: log,
         },
