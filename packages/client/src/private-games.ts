@@ -299,8 +299,12 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kind = literal(record(value, path).kind, ["speech", "arrived", "left", "act"], path);
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won"] as const;
+  const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
+    case "heard":
+    case "won":
+      return fields({ kind: choice(kind), text: string })(value, path);
     case "speech":
       return fields({ kind: choice(kind), speaker: decodePrivateGamePerson, text: string })(
         value,
