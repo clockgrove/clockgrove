@@ -53,5 +53,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "SDK builds canonical six-routine repertoires and refuses malformed declarations and undeclared random streams"
+  },
+  "test/found-media.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A pack gives an object a recording, photograph or film as written text with an optional well formed asset id, and refuses malformed media"
   }
 }

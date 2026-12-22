@@ -65,6 +65,7 @@ interface MemoryDetails {
     place: { spaceId: string };
   };
   kernel_event: unknown;
+  media_text: string | null;
   perception: PerceptionRecordedPayload | null;
   policy: {
     entities: readonly { id: string; name: string; group?: string; discoverBy?: string }[];
@@ -82,6 +83,7 @@ export class PostgreSqlCognitiveEmbeddings {
   private async memoryText(item: CognitiveEmbeddingItem): Promise<string> {
     const result = await this.client.query(
       `SELECT c.actor_id, c.payload, e.payload->'kernelEvent' AS kernel_event,
+        CASE WHEN e.event_type='visitor.media' THEN e.payload->>'text' END AS media_text,
         p.payload AS perception,
         (SELECT policy
            FROM clockgrove_birth.pack_installations installation
@@ -131,7 +133,11 @@ export class PostgreSqlCognitiveEmbeddings {
     const fallback = `The event was ${words(type)}.`;
     // A reduced perception may omit the event's participants. Never restore them from the journal.
     let sentence = fallback;
-    if (fields && (participants.length > 0 || row.perception?.perceived)) {
+    if (type === "visitor.media" && row.media_text !== null) {
+      // Found media's words are what the actor perceived, only at full detail.
+      if (row.perception?.detailLevel === "full")
+        sentence = `${nameOf(row.actor_id)} ${row.perception.modality === "sound" ? "heard" : "saw"}: ${row.media_text}`;
+    } else if (fields && (participants.length > 0 || row.perception?.perceived)) {
       if (
         participants.length > 0 &&
         type === "social.told" &&
