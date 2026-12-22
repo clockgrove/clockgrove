@@ -59,15 +59,18 @@ a wrong-refusal rate per kind, results per cohort, and cases without an observat
 The runtime holds text others will hear until the judge answers, after the
 [sensitive-text](sensitive-text.md) check and, for a world command, after the world mode's refusal.
 That text is Say, Talk and the string values of a visitor's world command `payload`, with its
-`commandId`, `correlationId` and `requestId` unless each is a generated UUID (bare or after a word,
-as `correlation-…`). One request's texts are joined into one message and judged in one call. The
+`commandId`, `correlationId` and `requestId` unless each is a generated UUID: bare, or after one
+of the fixed prefixes our clients write (`correlation-`, `action-`). Any other prefix is judged as
+text. A command's IDs reach the request log only in that generated form, whatever the verdict. One
+request's texts are joined into one message and judged in one call. The
 wait is at most 3 seconds (`PERSONAL_DETAILS_DEADLINE_MS`). A visitor command refused
 authorization records no denial while its text would be judged, heard or not: the caller gets the
 plain refusal, so unjudged text is never kept. A retry of a Talk message its session already
 accepted is not judged again: it joins or resumes its turn.
 
 Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
-`visitor.sense` are judged in the background, kept alive past the response. A hit logs one line,
+`visitor.sense` are judged in the background, kept alive past the response. Their caller-made IDs
+not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
 `personal-details-seen`, with the world, the principal and the kinds, never the text.
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
@@ -99,17 +102,21 @@ The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeS
 `personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper` and
 `shared_commons`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
-`code: "personal-details"`. A keyed guest action keeps its command's free text only once the
-command commits. A guest command held after an earlier attempt that may have committed answers
-`pending`, never a refusal.
+`code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id
+it chose) only once the command commits. A guest command held after an earlier attempt that may
+have committed answers `pending`, never a refusal: with the usual `retry` when the check could not
+run, without one when held for personal details. A retry token records that an attempt may have
+committed, and `shared_retry` starts from that.
 
 ## Correcting a wrong refusal
 
 Every `confirm` and `refused` answer carries a `correction` ticket. A sender who believes the
 refusal is wrong sends the same text again with it in the same header. The runtime logs one line,
 `personal-details-corrected`, with the world, the principal and the kinds; no text or hash. The
-text is judged again and the corrected kinds are set aside: it goes ahead unless another kind
-still holds it, whose answer carries a correction naming every kind so far. Only the principal
+ticket also carries every other kind the earlier judgement found. The text is judged again; that
+judgement's kinds and the ticket's other kinds, less the corrected ones, get their own verdict: it
+goes ahead unless another kind still holds it, whose answer carries a correction naming every kind
+so far. Only the principal
 the ticket names can use it.
 
 ## Code paths

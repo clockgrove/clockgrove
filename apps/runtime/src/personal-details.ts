@@ -171,8 +171,10 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
   };
   const ticket = await readTicket(port.secret, door.ticket, subject);
   if (ticket?.action === "confirm") return undefined;
-  // A correction reverses the kinds it names; any other hit in the same text still counts.
+  // A correction reverses the kinds it names. The other kinds the earlier judgement found stay
+  // found, whatever this new call says: any other hit in the same text still counts.
   const corrected = ticket?.action === "correct" ? ticket.kinds : [];
+  const kept = ticket?.action === "correct" ? ticket.rest : [];
   if (ticket?.action === "correct")
     console.info(
       JSON.stringify({
@@ -187,9 +189,13 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
   if (judge === undefined) return UNAVAILABLE;
   const judgement = await judged(door, judge, message);
   if (judgement === OFF) return undefined;
+  const found = PERSONAL_DETAIL_KINDS.filter(
+    (kind) =>
+      !corrected.includes(kind) && ((judgement?.kinds ?? []).includes(kind) || kept.includes(kind)),
+  );
   const verdict = personalDetailsVerdict({
     status: judgement?.status ?? "unjudged",
-    kinds: (judgement?.kinds ?? []).filter((kind) => !corrected.includes(kind)),
+    kinds: found,
     space: judgement?.open === true ? "open" : "invited",
     optOut: port.optOut,
     confirmed: false,
@@ -197,10 +203,12 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
   if (verdict.outcome === "allow") return undefined;
   if (verdict.outcome === "unjudged") return UNAVAILABLE;
   const { kinds } = verdict;
+  // Every kind found goes in the ticket: those it corrects, and the rest, kept for the resend.
   const correction = await signTicket(port.secret, {
     ...subject,
     action: "correct",
     kinds: [...corrected, ...kinds],
+    rest: found.filter((kind) => !kinds.includes(kind)),
   });
   if (verdict.outcome === "confirm")
     return {
@@ -210,7 +218,12 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
         outcome: "confirm",
         kinds,
         reason: CONFIRM_REASON,
-        confirmation: await signTicket(port.secret, { ...subject, action: "confirm", kinds }),
+        confirmation: await signTicket(port.secret, {
+          ...subject,
+          action: "confirm",
+          kinds,
+          rest: [],
+        }),
         correction,
       },
     };
@@ -261,6 +274,8 @@ interface TicketSubject {
 interface Ticket extends TicketSubject {
   readonly action: "confirm" | "correct";
   readonly kinds: readonly PersonalDetailKind[];
+  /** A correction's other kinds the earlier judgement found, still to be ruled on. */
+  readonly rest: readonly PersonalDetailKind[];
 }
 
 const TICKET_TYPE = "clockgrove-personal-details+jwt";
@@ -284,6 +299,7 @@ function signTicket(secret: string, ticket: Ticket): Promise<string> {
     worldId: ticket.worldId,
     text: ticket.text,
     kinds: ticket.kinds,
+    rest: ticket.rest,
   })
     .setProtectedHeader({ alg: "HS256", typ: TICKET_TYPE })
     .setSubject(ticket.principalId)
@@ -314,16 +330,18 @@ async function readTicket(
       !Array.isArray(claims.kinds)
     )
       return undefined;
-    const kinds = claims.kinds.filter((kind): kind is PersonalDetailKind =>
-      (PERSONAL_DETAIL_KINDS as readonly unknown[]).includes(kind),
-    );
+    const known = (values: unknown) =>
+      (Array.isArray(values) ? values : []).filter((kind): kind is PersonalDetailKind =>
+        (PERSONAL_DETAIL_KINDS as readonly unknown[]).includes(kind),
+      );
+    const kinds = known(claims.kinds);
     // A confirmation only ever names kinds an invited player may confirm.
     if (
       claims.action === "confirm" &&
       !kinds.every((kind) => CONFIRMABLE_PERSONAL_DETAILS.includes(kind))
     )
       return undefined;
-    return { ...subject, action: claims.action, kinds };
+    return { ...subject, action: claims.action, kinds, rest: known(claims.rest) };
   } catch {
     return undefined;
   }

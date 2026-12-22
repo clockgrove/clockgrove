@@ -22,8 +22,9 @@ function personalDetailsHold(body: unknown) {
 
 /**
  * Text the runtime may refuse as sensitive, or that the personal-details judge has not yet cleared
- * (a command's free text: speech, an emote, a whisper, a name or description), is never kept
- * before its answer: an empty marker stands in, and a lost holder answers pending.
+ * (every string the command's payload carries: speech, an emote, a whisper, an exit, a name or
+ * description, an id the caller chose), is never kept before its answer: an empty marker stands in,
+ * and a lost holder answers pending.
  */
 function withheldBytes(bytes: string) {
   if (holdsSensitiveText(bytes)) return true;
@@ -31,13 +32,17 @@ function withheldBytes(bytes: string) {
     const payload = message(
       message(decodeCanonicalNode(message(JSON.parse(bytes))?.command))?.payload,
     );
-    const action = message(payload?.action);
-    return [payload?.text, action?.name, action?.description].some(
-      (value) => typeof value === "string" && value.trim() !== "",
-    );
+    return stringValues(payload).some((value) => value.trim() !== "");
   } catch {
     return true;
   }
+}
+
+/** Every string value in a payload, at any depth; its field names are the tools' own. */
+function stringValues(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap(stringValues);
 }
 
 function holdsSensitiveText(bytes: string) {
@@ -257,14 +262,21 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
    * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
    */
-  async function submit(token: string, bytes: string, listener?: string, ticket?: string) {
+  async function submit(
+    token: string,
+    bytes: string,
+    listener?: string,
+    ticket?: string,
+    mayHaveCommitted = false,
+  ) {
     if (!guest.retrySecret)
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
     // An attempt answered by neither a receipt nor a personal-details hold may still commit
-    // (`owner_mailbox_timeout`), so a later hold is no answer for this command.
-    let uncertain = false;
+    // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
+    // carries this from the call that issued it.
+    let uncertain = mayHaveCommitted;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
       if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
       try {
@@ -276,13 +288,31 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
       if (status < 500) break;
     }
-    if (uncertain && personalDetailsHold(body))
-      return {
-        status: "pending",
-        code: "action-unknown",
-        reason:
-          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
-      };
+    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+    const unkept = {
+      status: "pending",
+      reason:
+        "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
+    };
+    const retry = async (code: unknown) => ({
+      status: "pending",
+      code,
+      reason:
+        "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
+      // Every retry follows an attempt that may have committed; the token says so.
+      retry: await new SignJWT({ bytes, listener, uncertain: true })
+        .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+        .setSubject(retrySubject(token))
+        .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+        .sign(encoder.encode(guest.retrySecret!)),
+    });
+    if (uncertain && personalDetailsHold(body)) {
+      // The check could not run: the original command, unchanged, may be asked about again. Its
+      // token goes back only to its own sender.
+      if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
+        return retry("personal-details-unavailable");
+      return { ...unkept, code: "action-unknown" };
+    }
     let result: Fields | undefined;
     try {
       result = message(decodeCanonicalNode(body));
@@ -324,26 +354,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       };
     if (error?.error === "personal-details-unavailable")
       return { status: "refused", code: "personal-details-unavailable", reason: error.reason };
-    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
     if (status >= 500 && holdsSensitiveText(bytes))
-      return {
-        status: "pending",
-        code: error?.error ?? `http-${status}`,
-        reason:
-          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
-      };
-    if (status >= 500)
-      return {
-        status: "pending",
-        code: error?.error ?? `http-${status}`,
-        reason:
-          "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
-        retry: await new SignJWT({ bytes, listener })
-          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-          .setSubject(retrySubject(token))
-          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
-          .sign(encoder.encode(guest.retrySecret)),
-      };
+      return { ...unkept, code: error?.error ?? `http-${status}` };
+    if (status >= 500) return retry(error?.error ?? `http-${status}`);
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,

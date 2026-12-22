@@ -677,14 +677,22 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 }
 
 /** What one request learned on its way, for its one answered record. Closed values only. */
-/** A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail. */
-function loggableIds(ids: RuntimeLogIds): RuntimeLogIds {
+/**
+ * A request's ids for its log record, less any caller-sent value holding a sensitive-looking detail
+ * and, for a visitor's command (`callerIds`), any command, correlation or request ID not in the
+ * generated form: the record is written whether the command went ahead or was refused.
+ */
+function loggableIds(ids: RuntimeLogIds, callerIds = false): RuntimeLogIds {
   return Object.fromEntries(
     Object.entries(ids).filter(
-      ([, value]) => typeof value !== "string" || findSensitiveText(value).length === 0,
+      ([key, value]) =>
+        typeof value !== "string" ||
+        (findSensitiveText(value).length === 0 &&
+          !(callerIds && CALLER_ID_KEYS.has(key) && !generatedId(value))),
     ),
   ) as RuntimeLogIds;
 }
+const CALLER_ID_KEYS: ReadonlySet<string> = new Set(["commandId", "correlationId", "requestId"]);
 
 interface RequestNote {
   ids: RuntimeLogIds;
@@ -696,6 +704,8 @@ interface RequestNote {
   failureClass?: RuntimeFailureClass;
   /** The authorized caller holds `runtime:world-operate`: a server failure's body names its detail. */
   operator?: boolean;
+  /** A visitor's command: its caller-made IDs are logged only in the generated form. */
+  callerIds?: boolean;
 }
 
 /** The outcome each stable error code stands for, when no command outcome was set. */
@@ -1471,7 +1481,7 @@ export class RuntimeWorker {
     const response = await handle(note);
     this.logger.log(
       runtimeLogRecord(response.status < 400 ? "info" : "warn", event, {
-        ...loggableIds(note.ids),
+        ...loggableIds(note.ids, note.callerIds),
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
@@ -1595,7 +1605,7 @@ export class RuntimeWorker {
             "error",
             "noop_command_failed",
             {
-              ...loggableIds(note.ids),
+              ...loggableIds(note.ids, note.callerIds),
               traceId: currentTrace()?.traceId,
               failureClass: note.failureClass,
             },
@@ -1702,16 +1712,20 @@ export class RuntimeWorker {
             ...stringLeaves(input.command.context),
             input.command.commandId,
           ];
+          // The caller's IDs are kept out of the request log unless they are generated ones.
+          note.callerIds = true;
           // A referee attempt and a sense are answered to their sender alone; other text is heard.
-          // Metadata is judged with it unless it is a generated identifier.
-          const judged = [
-            ...stringLeaves(input.command.payload),
-            ...[...stringLeaves(input.command.context), input.command.commandId].filter(
-              (id) => !GENERATED_ID.test(id),
-            ),
-          ];
-          if (senderOnlyVisitorCommand(input.command.type)) seen = judged;
-          else heard = judged;
+          // Metadata is judged unless it is a generated ID, and is always heard: the command ID
+          // names the events, and the cause of a sound, that others are delivered.
+          const payload = stringLeaves(input.command.payload);
+          const metadata = [
+            ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
+            input.command.commandId,
+          ].filter((id) => !generatedId(id));
+          if (senderOnlyVisitorCommand(input.command.type)) {
+            seen = payload;
+            if (metadata.length > 0) heard = metadata;
+          } else heard = [...payload, ...metadata];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
         }
         return {
@@ -2136,7 +2150,7 @@ export class RuntimeWorker {
           "error",
           "world_command_failed",
           {
-            ...loggableIds(note.ids),
+            ...loggableIds(note.ids, note.callerIds),
             traceId: currentTrace()?.traceId,
             failureClass: note.failureClass,
           },
@@ -3064,7 +3078,7 @@ export class RuntimeWorker {
         "error",
         "scene_observation_failed",
         {
-          ...loggableIds(note.ids),
+          ...loggableIds(note.ids, note.callerIds),
           traceId: currentTrace()?.traceId,
           failureClass: note.failureClass,
         },
@@ -3843,7 +3857,7 @@ export class RuntimeWorker {
           "error",
           event,
           {
-            ...loggableIds(note.ids),
+            ...loggableIds(note.ids, note.callerIds),
             traceId: currentTrace()?.traceId,
             failureClass: note.failureClass,
           },
@@ -3952,9 +3966,21 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   return [text, title].filter((value): value is string => typeof value === "string");
 }
 
-/** A UUID, bare or after a word (`correlation-…`), as clients generate command metadata. */
-const GENERATED_ID =
-  /^(?:[a-z][a-z0-9_]*[-:])?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/**
+ * The fixed prefixes our own clients write before a command's UUID (`@clockgrove/client`'s
+ * `visitorRequest` and world client, and shared play): `correlation-` on the correlation ID and
+ * `action-` on the causal root action. Any other prefix is the caller's own text.
+ */
+const CLIENT_ID_PREFIXES = ["correlation-", "action-"] as const;
+/** A command context's own field names, which its string leaves include. */
+const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
+
+/** A caller-made ID in the form our clients generate: a bare UUID, or one after a fixed prefix. */
+function generatedId(id: string): boolean {
+  const prefix = CLIENT_ID_PREFIXES.find((candidate) => id.startsWith(candidate));
+  return UUID.test(prefix === undefined ? id : id.slice(prefix.length));
+}
 
 /** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
 function senderOnlyVisitorCommand(type: string): boolean {

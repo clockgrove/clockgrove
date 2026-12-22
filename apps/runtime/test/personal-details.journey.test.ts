@@ -5,11 +5,15 @@ import { AuthorizationRefusedError, type ShadowDecider } from "@clockgrove/appli
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
+import { GUEST_PATH } from "../src/guest-shared.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
+import { sharedRetry } from "../src/guest-tools/shared-retry.js";
+import "../src/guest-tools/shared-say.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { authenticationFixture } from "./auth-fixture.js";
+import { trustedTestContext } from "./trusted-context.js";
 
 const SCOPE = {
   tenantId: "tenant-runtime",
@@ -45,33 +49,40 @@ function runtime(
   role: "observer" | "operator",
   port: Partial<PersonalDetailsPort> & { pick?: ShadowDecider["pick"] },
   bindings: Partial<RuntimeOwnerBindings> = {},
+  logged?: unknown[],
 ) {
   const fixture = authenticationFixture(undefined, role);
   fixture.setWorldGrants([decodeOpaqueId("runtime:world-observe", "GrantRef")]);
   fixture.setPrivacyCeiling({ version: 1, allowedCategories: ["public_scene", "conversation"] });
   const pick = port.pick ?? scripted;
-  const worker = new RuntimeWorker(fixture.authenticator, {
-    getSpace: vi.fn<RuntimeOwnerBindings["getSpace"]>(() => {
-      throw new Error("must not route");
-    }),
-    observation: {
-      observe: async () => {
-        throw new Error("must not observe");
+  const worker = new RuntimeWorker(
+    fixture.authenticator,
+    {
+      getSpace: vi.fn<RuntimeOwnerBindings["getSpace"]>(() => {
+        throw new Error("must not route");
+      }),
+      observation: {
+        observe: async () => {
+          throw new Error("must not observe");
+        },
+        select: async () =>
+          ({ physical: { lifecycle: "alive", conversationMode: "canonical" } }) as never,
       },
-      select: async () =>
-        ({ physical: { lifecycle: "alive", conversationMode: "canonical" } }) as never,
+      ...bindings,
+      personalDetails: {
+        world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
+        judges: () => true,
+        decider: () => ({ pick }),
+        policy: moderationShadowPolicy(
+          JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
+        ),
+        optOut: false,
+        secret: TICKET_KEY,
+        ...port,
+      },
     },
-    ...bindings,
-    personalDetails: {
-      world: async () => ({ names: ["Keeper"], places: ["The Hall"], open: false }),
-      judges: () => true,
-      decider: () => ({ pick }),
-      policy: moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" })),
-      optOut: false,
-      secret: TICKET_KEY,
-      ...port,
-    },
-  });
+    logged === undefined ? undefined : ({ log: (record: unknown) => logged.push(record) } as never),
+  );
   const send = async (path: string, fields: object, ticket?: string, raw = false) => {
     const response = await worker.fetch(
       new Request(`http://runtime.test${path}`, {
@@ -100,6 +111,81 @@ const UNAVAILABLE = {
   reason:
     "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.",
 };
+
+/** A visitor command as the client builds it; `edit` changes its JSON (its IDs, say). */
+function visitorCommand(
+  action: Parameters<typeof visitorRequest>[2],
+  edit: (json: string, commandId: string) => string = (json) => json,
+) {
+  const { body, commandId } = visitorRequest(
+    SCOPE as never,
+    {
+      version: 1,
+      ...SCOPE,
+      worldMembershipId: "membership-1",
+      personaId: "persona-1",
+      partitionRevision: "1",
+      routingEpoch: "1",
+      authorityEpoch: "1",
+    },
+    action,
+  );
+  return JSON.parse(edit(JSON.stringify(body), commandId)) as object;
+}
+
+/** The runtime as a guest's shared play reaches it; `commands` answers each command attempt. */
+function guestPlay(
+  commands: () => { status: number; body: unknown },
+  games: (path: string, body: Record<string, unknown>) => unknown = () => ({ scope: SCOPE }),
+) {
+  const headers: (string | null)[] = [];
+  const play = sharedPlay(
+    {
+      retrySecret: "a-test-retry-key",
+      games: async (request) => {
+        const path = new URL(request.url).pathname;
+        const body = request.method === "POST" ? await request.json() : {};
+        return Response.json(games(path, body as Record<string, unknown>));
+      },
+      runtime: async (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/v1/runtime/commands") {
+          headers.push(request.headers.get("x-clockgrove-personal-details"));
+          const answer = commands();
+          return Response.json(answer.body, { status: answer.status });
+        }
+        if (path === "/v1/runtime/visitors/context")
+          return Response.json({
+            personaId: "persona-1",
+            worldMembershipId: "membership-1",
+            routingEpoch: "1",
+            authorityEpoch: "1",
+            partitionRevision: "1",
+          });
+        if (path === "/v1/runtime/visitors/look")
+          return Response.json({ spaceId: "space-runtime", name: "The Hall", exits: [] });
+        return Response.json({ perceived: [], speech: [] });
+      },
+    },
+    "http://guest.test",
+    0,
+  );
+  return { play, headers };
+}
+
+const TIMEOUT = { status: 503, body: { error: "owner_mailbox_timeout" } };
+const HELD = {
+  status: 422,
+  body: {
+    error: "personal-details",
+    outcome: "refused",
+    kinds: ["password"],
+    reason: ALWAYS_REASON,
+    correction: "a.correction",
+  },
+};
+const UNKEPT =
+  "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.";
 
 describe("personal details at the runtime's doors", () => {
   afterEach(() => {
@@ -310,6 +396,42 @@ describe("personal details at the runtime's doors", () => {
     expect((await open.say(both, second.body.correction as string)).status).toBe(200);
   });
 
+  it("a correction keeps every other kind the first judgement found, whatever the next one says", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const line = "My password is hunter2 and my email is jane@example.com.";
+    // The judge finds a password and an email first, and nothing after.
+    const once = (): ShadowDecider["pick"] => {
+      let calls = 0;
+      return async (request) => {
+        const answer = await scripted(request);
+        calls += 1;
+        return calls > 1 || answer.status !== "completed"
+          ? answer
+          : { ...answer, answers: { ...answer.answers, password: true, email: true } };
+      };
+    };
+    const invited = runtime("observer", { pick: once() });
+    const refused = await invited.say(line);
+    expect([refused.body.outcome, refused.body.kinds]).toEqual(["refused", ["password"]]);
+    const confirm = await invited.say(line, refused.body.correction as string);
+    expect([confirm.status, confirm.body.outcome, confirm.body.kinds]).toEqual([
+      422,
+      "confirm",
+      ["email"],
+    ]);
+    const open = runtime("observer", {
+      pick: once(),
+      world: async () => ({ names: [], places: [], open: true }),
+    });
+    const first = await open.say(line);
+    const second = await open.say(line, first.body.correction as string);
+    expect([second.status, second.body.outcome, second.body.kinds]).toEqual([
+      422,
+      "refused",
+      ["email"],
+    ]);
+  });
+
   it("keeps the judging of a sender-only title alive past the response", async () => {
     const retained: Promise<unknown>[] = [];
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -430,48 +552,122 @@ describe("personal details at the runtime's doors", () => {
     expect(deny).toHaveBeenCalledOnce();
   });
 
-  it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {
-    const answers = [
-      { status: 503, body: { error: "owner_mailbox_timeout" } },
-      { status: 503, body: UNAVAILABLE },
-    ];
-    const headers: (string | null)[] = [];
-    const play = sharedPlay(
-      {
-        retrySecret: "a-test-retry-key",
-        games: async () => Response.json({ scope: SCOPE }),
-        runtime: async (request) => {
-          const path = new URL(request.url).pathname;
-          if (path === "/v1/runtime/commands") {
-            headers.push(request.headers.get("x-clockgrove-personal-details"));
-            const answer = answers.shift() ?? { status: 503, body: UNAVAILABLE };
-            return Response.json(answer.body, { status: answer.status });
-          }
-          if (path === "/v1/runtime/visitors/context")
-            return Response.json({
-              personaId: "persona-1",
-              worldMembershipId: "membership-1",
-              routingEpoch: "1",
-              authorityEpoch: "1",
-              partitionRevision: "1",
-            });
-          if (path === "/v1/runtime/visitors/look")
-            return Response.json({ spaceId: "space-runtime", name: "The Hall", exits: [] });
-          return Response.json({ perceived: [], speech: [] });
-        },
+  it("a visitor's own IDs reach no log unless generated, and a sender-only command's IDs wait for the judge", async () => {
+    const authorized = (door: ReturnType<typeof runtime>) =>
+      vi.spyOn(door.fixture.authenticator, "authorize").mockResolvedValue({
+        ...trustedTestContext(),
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+      } as never);
+    const submit = vi.fn(async () => {
+      throw new Error("submitted");
+    });
+    const worldCommands = {
+      prepare: async () => ({ ready: true, tenantMember: true }),
+      submit,
+      deny: async () => {
+        throw new Error("must not record a denial");
       },
-      "http://guest.test",
-      0,
+    } as unknown as NonNullable<RuntimeOwnerBindings["worldCommands"]>;
+    const referee = { kind: "referee" as const, action: "I ring the bell." };
+    // The judge cannot answer here: what waits for it is held, what does not goes ahead.
+    const door = runtime(
+      "observer",
+      { pick: () => Promise.reject(new Error("judge unreachable")) },
+      { worldCommands },
     );
-    const { outcome } = (await play.act("guest-token", "say", { text: HELLO }, "a.ticket")) as {
+    authorized(door);
+    // A referee attempt with generated IDs is judged in the background and goes ahead.
+    await door.send("/v1/runtime/commands", visitorCommand(referee), undefined, true);
+    expect(submit).toHaveBeenCalledOnce();
+    // Its command ID names the cause others hear: a name there waits, and is held.
+    for (const edit of [
+      (json: string, id: string) => json.replaceAll(id, "Jane_Quarrie-12-Wren-Row"),
+      (json: string, id: string) =>
+        json.replace(`correlation-${id}`, `Jane_Quarrie-${crypto.randomUUID()}`),
+    ])
+      expect(
+        await door.send("/v1/runtime/commands", visitorCommand(referee, edit), undefined, true),
+      ).toEqual({ status: 503, body: UNAVAILABLE });
+    expect(submit).toHaveBeenCalledOnce();
+    // Refused, a command's caller-made ID is left out of its log record; a generated one is kept.
+    const logged: unknown[] = [];
+    const denied = runtime("observer", {}, { worldCommands }, logged);
+    vi.spyOn(denied.fixture.authenticator, "authorize").mockRejectedValue(
+      new AuthorizationRefusedError("refused", { inputs: {} } as never),
+    );
+    let generated = "";
+    const email = "jane.quarrie@example.com";
+    await denied.send(
+      "/v1/runtime/commands",
+      visitorCommand({ kind: "say", text: HELLO }, (json, id) => {
+        generated = id;
+        return json.replace(`correlation-${id}`, email);
+      }),
+      undefined,
+      true,
+    );
+    expect(JSON.stringify(logged)).not.toContain(email);
+    expect(JSON.stringify(logged)).toContain(generated);
+  });
+
+  it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {
+    // A timeout, then the check could not run: pending, with the usual retry of the command.
+    const unavailable = [TIMEOUT, { status: 503, body: UNAVAILABLE }];
+    const first = guestPlay(() => unavailable.shift() ?? { status: 503, body: UNAVAILABLE });
+    const { outcome } = (await first.play.act(
+      "guest-token",
+      "say",
+      { text: HELLO },
+      "a.ticket",
+    )) as {
       outcome: Record<string, unknown>;
     };
-    expect(outcome).toEqual({
-      status: "pending",
-      code: "action-unknown",
-      reason:
-        "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
-    });
-    expect(headers).toEqual(["a.ticket", "a.ticket", "a.ticket"]);
+    expect([outcome.status, outcome.code, typeof outcome.retry]).toEqual([
+      "pending",
+      "personal-details-unavailable",
+      "string",
+    ]);
+    expect(first.headers).toEqual(["a.ticket", "a.ticket", "a.ticket"]);
+    // A timeout, then held for personal details: pending, and the text is not kept for a retry.
+    const held = [TIMEOUT, HELD];
+    const second = guestPlay(() => held.shift() ?? HELD);
+    expect(
+      ((await second.play.act("guest-token", "say", { text: HELLO })) as { outcome: unknown })
+        .outcome,
+    ).toEqual({ status: "pending", code: "action-unknown", reason: UNKEPT });
+  });
+
+  it("a guest's retry after timeouts stays pending when a hold answers it", async () => {
+    const timedOut = guestPlay(() => TIMEOUT);
+    const { outcome } = (await timedOut.play.act("guest-token", "say", {
+      text: HELLO,
+    })) as unknown as { outcome: { status: string; retry: string } };
+    expect(outcome.status).toBe("pending");
+    // Every attempt timed out; the retry is now answered by a hold, never a definite refusal.
+    const retried = guestPlay(() => HELD);
+    const again = (await sharedRetry(retried.play, "guest-token", outcome.retry)) as {
+      outcome: unknown;
+    };
+    expect(again.outcome).toEqual({ status: "pending", code: "action-unknown", reason: UNKEPT });
+    expect(retried.headers).toHaveLength(1);
+  });
+
+  it("a keyed shared_go keeps no exit the judge has not cleared", async () => {
+    const kept: unknown[] = [];
+    const { play } = guestPlay(
+      () => HELD,
+      (path, body) => {
+        if (path === GUEST_PATH) return { scope: SCOPE };
+        if (body.step === "claim") return { state: "run", holder: "holder-1" };
+        if (body.step === "bytes") kept.push(body.bytes);
+        if (body.step === "answer") return { state: "answer", answer: body.answer };
+        return { state: "run" };
+      },
+    );
+    await play.keyed("guest-token", "key-1", "go", (claim) =>
+      play.act("guest-token", "move", { exit: "jane.quarrie@example.com" }, undefined, claim),
+    );
+    expect(kept).toEqual([""]);
   });
 });
