@@ -56,11 +56,7 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import {
-  decodeVisitorMedia,
-  replayCommons,
-  type VisitorMediaPayload,
-} from "./visitor-command.js";
+import { decodeVisitorMedia, replayCommons, type VisitorMediaPayload } from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
