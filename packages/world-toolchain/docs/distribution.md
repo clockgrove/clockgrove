@@ -107,7 +107,7 @@ receives HTTP 403 for every inspection tool.
 
 ### Session spend
 
-Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate.
+Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate. A keyed run also opens the shared world's referee (`shared_attempt`) within the same cap; its budget row's limit is the cap.
 
 The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 
@@ -219,7 +219,7 @@ their runs and recorded games with unknown costs.
 
 ### Group playtests
 
-`clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
+`clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS] [--spend-cap DOLLARS]`
 runs N players (positive integer) at the same time against one disposable world; `--goals`
 selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
 `{"goal": text, "reach"?: {"place": space id} | {"won": true}, "talk"?: true, "stay"?: N, "odd"?: N}`
@@ -229,11 +229,21 @@ key, every place a space of the pack's visitor policy; player k gets goal
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
 ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
 (the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
-repository does, and the World playtest workflow's defaults play it shared). Player 1 is also
+repository does, and the World playtest workflow's defaults play it shared, passing the key and
+its `referee-spend-cap` input). Player 1 is also
 told to try odd actions the world does not model, with an `odd` part of its goal's `odd` or
 else 3; a player whose goal names `odd` is told too. `--steps` (default 40) is Claude Code's
 `--max-turns`; `--time-limit` (default 600) bounds each session in seconds. Usage errors and an
 invalid goals file exit 2.
+
+With `VERCEL_AI_GATEWAY_API_KEY` in the environment and `--spend-cap` (dollars, up to six
+decimal places, as `world dev`), the world starts with its model referee. The playtest removes
+the key from its own environment at once, passes key and cap only to `world dev` (see
+[Session spend](#session-spend)) and scrubs the key from transcripts; players get only their
+allowlisted environment. A key without `--spend-cap` exits 2 with
+`VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>`, `--spend-cap` without a key with
+`--spend-cap needs VERCEL_AI_GATEWAY_API_KEY for the referee`. Without either, odd actions get
+the world's referee unavailable or off refusals and do not count.
 
 Each part is checked from the player's own calls and the world's answers, with no model:
 
@@ -246,8 +256,12 @@ Each part is checked from the player's own calls and the world's answers, with n
   `guestId`, not named `you`), another player or a character alike.
 - `stay` N: N waits (`shared_wait` answered `waited`, a private `act` of kind `wait` not
   refused); with a place, only waits at or after arrival whose answer shows the place count.
-- `odd` N: N attempts (`shared_attempt`, a private `act` of kind `attempt`) that were not tool
-  errors.
+- `odd` N: N attempts (`shared_attempt`, a private `act` of kind `attempt`, not tool errors)
+  the world ruled on, allowed or refused on their merits. An attempt is not ruled when its final
+  answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`,
+  `referee-unavailable`, `spend-cap-reached` or `budget_exceeded`, or "The referee is unavailable
+  for this action.", "The referee could not decide this action.", "The referee has no budget left
+  for this action." or "The referee is off for this game.") or is pending with no retry settling it.
 
 A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
 keeps the session's calls in `goal-calls.jsonl` beside its script in the session's temporary
@@ -265,7 +279,7 @@ The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>
 stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
 only the top-level JSON files of its directory, so it skips these. The report records `setId`,
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
-`violations` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
+`violations`, `oddActionsNotRuled` (summed over players), `referee` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
 `parts`, `oddActions`, `odd`, `personaId` (from
 `shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
@@ -275,19 +289,26 @@ whose `people` listed it (`seenInCalls`) and the `perceived` lines about it: the
 said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
 speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
 `{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
-`actions` and `tried`. `oddActions` is `[{call, text, status, code, reply}]`: in shared play the
+`actions`, `tried` (ruled attempts) and `unruled`. `oddActions` is
+`[{call, text, status, code, reply, ruled}]`: in shared play the
 outcome's status and code and its reason or text, a `pending` one replaced by the answer of the
 `shared_retry` that passes its retry; in private play `refused` with the refusal's code and
 reason, else `accepted` with the answer's observation or text. A call whose result never came
 (the session ended first) meets no part and is no odd action. A `shared_retry` stands for the
 pending action whose retry it passes: its committed answer is that speech or wait, and it is not
 another odd action.
-[Model judges](#model-judges) later add `judges`.
+`referee` is null without a key, else `{capMicrousd, spentMicrousd, refusedCalls, code}` from
+the world's `GET /v1/runtime/spend` (owner credential), read once every player ended and before
+the world stops; each call settles at the Gateway's reported cost, an unknown cost keeps its
+reserved ceiling, and fields are null when the read failed. A player's `costMicrousd` stays its
+own agent bill. [Model judges](#model-judges) later add `judges`.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
 T tokens, S s, $cost`, then `  goal: <part> (call N|not met), …` with parts written
-`place <id>`, `win`, `talk`, `stay <stayed>/<turns> turns` or `odd actions <tried>/<actions>`,
-then `  saw Player J in C calls, P perceptions` for each player it saw.
+`place <id>`, `win`, `talk`, `stay <stayed>/<turns> turns` or `odd actions <tried>/<actions>`
+(plus `, N not ruled` when any), then `  saw Player J in C calls, P perceptions` for each player
+it saw. After the players come `Odd actions not ruled on: N` when any player had an odd part and,
+with a key, `Referee: $S spent of $C cap, N refused calls` (or `Referee: unknown spend of $C cap`).
 Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
 failed player, no violation and no interruption; otherwise 1.
 
