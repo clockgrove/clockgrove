@@ -29,6 +29,11 @@
     "seconds": 0.1,
     "claim": "Folding events revises the keeper's belief in the dish from its meals, once"
   },
+  "test/commons.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A builder claims a plot, adds a connected room, describes it and admits a guest, while ownership refusals say why"
+  },
   "test/compiled-policy.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,

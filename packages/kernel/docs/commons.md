@@ -1,0 +1,80 @@
+# Commons
+
+A pack opts in with a `commons` policy on its visitor map (domain type `CommonsPolicy`).
+`decideCommons(map, commons, actor, action)` returns either a fact and the state after
+`applyCommonsFact`, or a refusal `{ code, reason }`. The reason is written for visitors and uses the
+map's public names. Record the fact and replay it with `applyCommonsFact`. Decisions do not
+read the clock or random streams.
+
+## Who may do what
+
+- Builders (a role in `builderRoles`) may `claim`, `build`, `describe`, `share` and `access`.
+  Otherwise the action is refused with `not-builder`.
+- Residents (a role in `residentRoles`) may `make`, `name`, `propose` and `vote`.
+  Otherwise the action is refused with `not-resident`.
+- `claim` takes the actor's current space when it is `claimable` and unowned. A builder holds at most one plot.
+- `build` adds a room from the actor's current space, which the actor must own or co-own. The room
+  goes on the first unbuilt `lot` in policy order. The `exit` leads to the room and `returnExit`
+  leads back. The builder owns the new room, so further rooms can be built from it.
+- `describe` and `access` change a built room. `share` adds a co-owner to any owned space. All
+  three need the actor to own the space. Entry is `open` or `invited`. `admit` replaces the list
+  of admitted personas. When `admit` is absent, the list stays the same.
+
+## Refusals
+
+| Code | Reason |
+| --- | --- |
+| `no-commons` | This world has no commons. |
+| `not-builder` | Only builders may change places here. |
+| `not-resident` | Only residents may do that here. |
+| `not-claimable` | <Space> cannot be claimed. |
+| `owned` | <Space> already has an owner. |
+| `has-claim` | You already hold a plot. |
+| `not-owner` | No one owns <space>; build from a space you own. / <Space> belongs to someone else; its owner may share it with you. |
+| `exit-taken` | <Space> already has an exit called <exit>. |
+| `no-lot` | Every lot in this world is built. |
+| `invalid-text` | Give a name of at most 64 characters and a description of at most 512. |
+| `unknown-space` | That is not a place you can change. |
+| `already-shared` | <Space> is already shared with them. |
+| `unknown-recipe` | There is no such recipe. |
+| `short-materials` | Not enough <material> remains. |
+| `unknown-object` | There is no such thing. |
+| `not-maker` | Only its maker may name it. |
+| `unknown-setting` | There is no such setting. |
+| `unknown-option` | <Setting> has no such option. |
+| `no-change` | <Setting> is already <option label>. |
+| `proposal-open` | A proposal on <setting> is already open. |
+| `unknown-proposal` | There is no such open proposal. |
+| `already-voted` | You have already voted on this. |
+
+Text is trimmed before it is checked. Names may be at most 64 characters and descriptions at most
+512. Both must be nonempty and contain no NUL character. The two exit names must also be different.
+
+## Materials: a closed world
+
+Each declared material has a finite `quantity`. `make` follows a recipe and puts the object, with
+the id `made-<n>`, in the actor's current space. It is refused unless every input still has enough
+material left: the declared quantity minus everything already consumed. The `make` fact lists the
+consumed materials as the cause of the object. Nothing else creates objects or material. Only the
+maker may rename an object with `name`.
+
+## Votes
+
+`propose` opens `proposal-<n>` for a setting option that is different from the current one, which is
+the voted option or else `initial`. A setting can have only one open proposal at a time. The proposer
+counts as a yes vote. Each resident may vote once. A proposal passes when yes votes reach `quorum` and
+outnumber no votes. It fails when no votes reach `quorum` and are at least as many as yes votes.
+Otherwise it stays open. When a proposal passes, its option becomes the setting's current option.
+
+## Opening hours and the overlay
+
+`commonsVisitorMap(map, commons, personaId, simulationTime)` returns the map that moves read for that
+persona. Pass it to `decideVisitorAction` and `lookAsVisitor`.
+
+- A built lot takes the room's name and description and gains its return exit. The space it was
+  built from gains the room's exit. The lot's declared `denyEntry` is removed. If entry is `invited`
+  and the persona is neither an owner nor admitted, the room has `denyEntry` "<room> is open only to
+  those its owners invite." instead.
+- A setting's space is closed with the setting's `closedReason` unless `simulationTime` modulo
+  `dayLengthMs` falls in `[opensAtMs, closesAtMs)` for the current option.
+- Unbuilt lots stay as declared. Without a `commons` policy, the input map is returned unchanged.
