@@ -104,6 +104,7 @@ const rules = new Map(
     "referee-off": "Referee availability",
     "referee-budget": "Referee spending cap",
     "referee-unavailable": "Referee decision",
+    "shared-game": "Undo and starting over end once someone joins",
   }),
 );
 
@@ -336,6 +337,17 @@ function denied() {
   return json({ error: "authorization_refused" }, 403);
 }
 
+// Every failed join with an invitation answers alike, so a refusal says nothing about the game.
+const refusedInvitation = () =>
+  json({ error: "invitation-refused", reason: "This invitation can't be used." }, 403);
+
+const refused = ({ code, reason }: { code: string; reason: string }, status: number) =>
+  json({ error: code, reason }, status);
+
+/** Whether anyone has joined the game the journal records. */
+const sharedJournal = (journal: readonly GameEvent[]) =>
+  journal.some((entry) => entry.kind === "joined");
+
 function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) {
   const { code, reason } = refusal;
   return inspect ? { code, reason, rule: rules.get(code) } : playerRefusal(refusal);
@@ -379,6 +391,8 @@ export function sentTexts(
 
 const json = jsonAnswer;
 
+type Session = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
+
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
@@ -421,6 +435,68 @@ export function openPrivateGames(options: {
   };
   const { store } = options;
   const { narrator } = options.definition.policy;
+  const rulesOfPlay = options.definition.policy.game;
+  // Caves and expeditions are for one visitor whatever the pack says.
+  const maximum =
+    rulesOfPlay?.cave || rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
+  const anyone = () => ({ gameId: crypto.randomUUID(), guestId: crypto.randomUUID() });
+  /** Why nobody more could join the game `journal` records now: the simulator's own refusal. */
+  /** Each invitation refusal's plain reason, as the simulator gives it, for when it gives none. */
+  const invitationRefusals = {
+    "single-visitor": "This game is for one visitor.",
+    "game-full": "This game has no room for another visitor.",
+    "game-finished": "This game is over.",
+  } as const;
+  function seatRefusal(journal: readonly GameEvent[] | undefined) {
+    if (!journal) return undefined;
+    const probe = { issue: anyone };
+    const world = createPrivateGameWorld(options.definition, probe);
+    const joined = world.join(probe, world.resume(probe, journal));
+    return joined.ok ? undefined : joined.refusal;
+  }
+  /**
+   * A shared game replayed turn by turn, as `replayPrefix` does for one visitor: `viewer`'s own
+   * session and the answer to each of their actions, by its position in their own history.
+   */
+  function sharedReplay(journal: readonly GameEvent[], viewer: string) {
+    let guestId = viewer;
+    const replayer = { issue: () => ({ gameId: crypto.randomUUID(), guestId }) };
+    const world = createPrivateGameWorld(options.definition, replayer);
+    const game = world.resume(replayer, journal.slice(0, 1));
+    const starter = journal[0]?.kind === "started" ? journal[0].guestId : viewer;
+    const as = (by: string | undefined) => game.visitor(by ?? starter) ?? game;
+    const answers: GameAnswer[] = [];
+    for (const entry of journal.slice(1)) {
+      switch (entry.kind) {
+        case "joined": {
+          guestId = entry.guestId;
+          const named = entry.name === undefined ? undefined : { name: entry.name };
+          if (!world.join(replayer, game, named).ok) throw new Error("Inconsistent game journal");
+          break;
+        }
+        case "hint-request":
+          if ("refusal" in as(entry.by).hint(entry.screen))
+            throw new Error("Inconsistent hint request");
+          break;
+        case "action": {
+          const answer = as(entry.by).act(entry.action, entry.decisions);
+          if ((entry.by ?? starter) === viewer) answers.push(answer);
+          break;
+        }
+        case "undo":
+          game.undo();
+          break;
+        case "start-over":
+          game.startOver();
+          break;
+      }
+    }
+    const mine = as(viewer);
+    const turns = new Map<number, GameAnswer>();
+    for (const [index, { entry }] of mine.history().entries())
+      if (entry.kind === "action") turns.set(index + 1, answers[turns.size]!);
+    return { game: mine, turns };
+  }
   const waiters = new Map<string, Set<() => void>>();
   let closing = false;
   function notify(gameId: string) {
@@ -614,7 +690,8 @@ export function openPrivateGames(options: {
       const position = journal.length;
       if (searchParams.has("place")) {
         const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
-        const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
+        const resumed = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
+        const game = resumed.visitor(owner) ?? resumed;
         const { place, exits } = game.scene();
         return json({ status, position, place, exits, light: game.read().light });
       }
@@ -738,12 +815,30 @@ export function openPrivateGames(options: {
     const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
     const list = request.method === "GET" && path === "/v1/private-games";
     const start = request.method === "POST" && path === "/v1/private-games";
+    const join = request.method === "POST" && path === "/v1/private-games/join";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
       request.method === "POST" &&
       /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*|[0-9a-f-]{36})\/complete$/u.exec(path);
-    const id = complete ? complete[1] : route?.[1];
-    const operation = start ? "start" : (route?.[2] ?? "answer");
+    const invitations =
+      request.method === "POST" &&
+      /^\/v1\/private-games\/([^/]+)\/invitations(\/withdraw)?$/u.exec(path);
+    const id = join
+      ? undefined
+      : complete
+        ? complete[1]
+        : invitations
+          ? invitations[1]
+          : route?.[1];
+    const operation = start
+      ? "start"
+      : join
+        ? "join"
+        : invitations
+          ? invitations[2]
+            ? "withdraw"
+            : "invite"
+          : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
       [
@@ -771,7 +866,13 @@ export function openPrivateGames(options: {
       worldCosts ||
       (id && (copy || (read && (operation === "calls" || operation === "costs"))));
     if (!inspectOwner && ownerOnly) return json({ error: "owner-route-not-hosted" }, 501);
-    if (!start && !list && !worldCosts && !(id && (read || write || copy || complete)))
+    if (
+      !start &&
+      !join &&
+      !list &&
+      !worldCosts &&
+      !(id && (read || write || copy || complete || invitations))
+    )
       return json({ error: "unknown-route" }, 404);
 
     const auth = request.headers.get("authorization");
@@ -792,8 +893,14 @@ export function openPrivateGames(options: {
       source = store.inspectJournal(id);
       store.audit(callerId, id, operation, source ? "allow" : "deny");
       if (!source) return denied();
+      // Each visitor of a shared game has their own place and things; no one copy replays them all.
+      if (sharedJournal(source))
+        return json(
+          { error: "shared-game", reason: "A game someone joined can't be copied." },
+          409,
+        );
     }
-    if (source || (start && auth === null)) token = await mintGuest();
+    if (source || ((start || join) && auth === null)) token = await mintGuest();
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     if (!credential) {
       if (list) store.audit("anonymous", null, "list", "deny");
@@ -877,6 +984,8 @@ export function openPrivateGames(options: {
     const identity = { issuer: player.issuer, subject: player.subject };
     const owner = playerId;
     const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
+    // The caller's own session; an inspecting owner outside the game reads the starter's.
+    const own = (game: Session) => game.visitor(owner) ?? game;
     const inspect = !!viewer;
     let text: string | undefined | null;
     try {
@@ -884,8 +993,17 @@ export function openPrivateGames(options: {
     } catch {
       text = null;
     }
+    // An invitation is a random secret the runtime issued, not words a visitor wrote.
+    let invitation: string | undefined;
+    if (operation === "join" || operation === "withdraw") {
+      try {
+        const value: unknown = JSON.parse(text ?? "");
+        if (value && typeof value === "object" && "invitation" in value)
+          if (typeof value.invitation === "string") invitation = value.invitation;
+      } catch {}
+    }
     const sensitive = await screenSensitiveText(
-      sentTexts(request, text, searchParams),
+      sentTexts(request, text, searchParams).filter((sent) => sent !== invitation),
       authoredValues,
     );
     if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
@@ -920,6 +1038,25 @@ export function openPrivateGames(options: {
     }
     let input: GameAction | undefined;
     let enabled: boolean | undefined;
+    // The name a visitor starts or joins with, as sent.
+    let name: string | undefined;
+    // Exactly the object's `keys`, `required` among them, each a string.
+    function strings(required: readonly string[], keys: readonly string[]) {
+      let value: unknown;
+      try {
+        value = JSON.parse(text || "{}");
+      } catch {
+        return;
+      }
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const entries = Object.entries(value);
+      if (
+        entries.some(([key, field]) => !keys.includes(key) || typeof field !== "string") ||
+        required.some((key) => !(key in value))
+      )
+        return;
+      return value as Record<string, string>;
+    }
     function validate() {
       if (!note) return "invalid-call";
       if (text === null) return "invalid-body";
@@ -952,6 +1089,17 @@ export function openPrivateGames(options: {
         )
           end++;
         source = source.slice(0, end);
+      } else if (operation === "start" || operation === "join" || operation === "withdraw") {
+        const value = strings(
+          operation === "start" ? [] : ["invitation"],
+          operation === "start"
+            ? ["name"]
+            : operation === "withdraw"
+              ? ["invitation"]
+              : ["invitation", "name"],
+        );
+        if (!value) return "invalid-body";
+        name = value.name;
       } else if (operation === "assists") {
         try {
           const value: unknown = JSON.parse(text);
@@ -982,9 +1130,87 @@ export function openPrivateGames(options: {
     const asked = operation === "act" && typeof text === "string" ? actionDigest(text) : null;
     if (error === "unknown-event") return json({ error }, 404);
     const invalid = () => json({ error }, error === "request-too-large" ? 413 : 400);
-    // Ask the referee before the store's transaction, then refuse to apply its ruling to a game
-    // that moved meanwhile.
-    let peeked: string | undefined;
+    if ((operation === "invite" || operation === "withdraw") && id) {
+      if (error) return invalid();
+      // Anyone outside the game learns no more than about an unknown game.
+      const member = store.membership(id, owner);
+      if (!member) return missing();
+      const notStarter = () =>
+        refused(
+          { code: "not-starter", reason: "Only the visitor who started the game can do that." },
+          403,
+        );
+      if (!member.starter) return notStarter();
+      if (operation === "withdraw") {
+        const result = await store.withdraw(id, owner, invitation!);
+        if (result === "ok") return json({ withdrawn: true });
+        if (result === "not-starter") return notStarter();
+        if (result === "unknown-invitation")
+          return refused(
+            { code: result, reason: "That invitation is not waiting to be used." },
+            404,
+          );
+        return missing();
+      }
+      const seat = () => seatRefusal(store.peek(id, owner));
+      const full = seat();
+      if (full) return refused(full, 409);
+      const result = await store.invite(id, owner, maximum);
+      if (result === undefined) return missing();
+      if (result === "not-starter") return notStarter();
+      if (typeof result === "string")
+        return refused(seat() ?? { code: result, reason: invitationRefusals[result] }, 409);
+      return json({ ...result, expiresAt: new Date(result.expiresAt).toISOString() });
+    }
+    if (join) {
+      if (!note || error) return invalid();
+      const world = createPrivateGameWorld(options.definition, issuer);
+      const unfit = name === undefined ? undefined : world.nameRefusal(name);
+      if (unfit) return refused(unfit, 400);
+      const { opening } = options.definition.policy;
+      const goal = statedGoal(options.definition.policy.game);
+      const joinNote = note;
+      const result = await store.join(invitation!, owner, (saved) => {
+        const game = world.resume(issuer, saved.journal);
+        const joined = world.join(issuer, game, name === undefined ? undefined : { name });
+        if (!joined.ok) {
+          const { refusal } = joined;
+          const named = refusal.code === "name-invalid" || refusal.code === "name-taken";
+          return {
+            response: named ? refused(refusal, 400) : refusedInvitation(),
+            call: callRecord(joinNote, refusal.code),
+          };
+        }
+        const journal = joined.session.snapshot().journal;
+        return {
+          response: json({
+            ...(opening && { opening }),
+            ...(goal && { goal }),
+            answer: playerAnswer(joined.session.read(), narrator),
+            identity,
+            token,
+          }),
+          call: callRecord(joinNote, "joined", saved.journal.length, journal),
+          // Only the simulator counts the game's turns: the store saves its standing.
+          next: {
+            answer: game.read(),
+            standing: game.standing(),
+            journal,
+            name: name?.trim() ?? null,
+          },
+        };
+      });
+      if (result === "invitation-refused") return refusedInvitation();
+      if (result === "already-member")
+        return refused({ code: result, reason: "You are already in this game." }, 409);
+      return result;
+    }
+    // Ask the referee before the store's transaction, then apply its ruling only while the game
+    // still offers the caller the menu it ruled on.
+    // A game nobody joined keeps its journal too: any turn since refuses the ruling, as before.
+    let peeked:
+      | { input: GameAction & { kind: "referee" }; menu: string; journal?: string }
+      | undefined;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1003,21 +1229,28 @@ export function openPrivateGames(options: {
     if (id && !copy && actionId !== null && !ACTION_ID.test(actionId))
       return json({ error: "invalid-action-id" }, 400);
     // Any act under an ID still in flight is refused before dispatch, whatever action it is.
-    if (id && !copy && actionId !== null && acting.has(`${id}/${actionId}`))
+    if (id && !copy && actionId !== null && acting.has(`${id}/${owner}/${actionId}`))
       return json({ error: "duplicate-action" }, 409);
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
       const journal = store.peek(id, owner);
       if (journal) {
-        if (actionId && (acting.has(`${id}/${actionId}`) || store.acted(id, actionId)))
+        if (
+          actionId &&
+          (acting.has(`${id}/${owner}/${actionId}`) || store.acted(id, owner, actionId))
+        )
           return json({ error: "duplicate-action" }, 409);
-        peeked = JSON.stringify(journal);
-        const menu = createPrivateGameWorld(options.definition, issuer)
-          .resume(issuer, journal)
-          .referee(input);
+        const menu = own(
+          createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
+        ).referee(input);
         if (menu.ok) {
-          if (actionId) hold(`${id}/${actionId}`);
+          peeked = {
+            input,
+            menu: JSON.stringify(menu.request),
+            ...(!sharedJournal(journal) && { journal: JSON.stringify(journal) }),
+          };
+          if (actionId) hold(`${id}/${owner}/${actionId}`);
           try {
             const ruling: RefereeRuling = referee
               ? await referee(menu.request)
@@ -1053,9 +1286,9 @@ export function openPrivateGames(options: {
         // Assists that are off refuse the hint in the transaction below; never pay for it first.
         const screen =
           saved?.assists &&
-          createPrivateGameWorld(options.definition, issuer)
-            .resume(issuer, saved.journal)
-            .hintScreen?.();
+          own(
+            createPrivateGameWorld(options.definition, issuer).resume(issuer, saved.journal),
+          ).hintScreen?.();
         if (screen) {
           const reveals = await hints(screen).catch(() => undefined);
           if (reveals !== undefined) verdict = { key: screen.key, reveals };
@@ -1074,7 +1307,16 @@ export function openPrivateGames(options: {
       const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
         if (!note || error) return invalid();
-        const game = world.start(issuer);
+        if (name !== undefined) {
+          // Only an ordinary game names its visitors; the simulator says why a cave can't.
+          const solo =
+            (rulesOfPlay?.cave || rulesOfPlay?.expedition) &&
+            seatRefusal(world.start(issuer).snapshot().journal);
+          if (solo) return refused(solo, 409);
+          const unfit = world.nameRefusal(name);
+          if (unfit) return refused(unfit, 400);
+        }
+        const game = world.start(issuer, name === undefined ? undefined : { name });
         if (source) {
           // Validate facts under the recorded identity before regenerating them for the guest.
           try {
@@ -1090,6 +1332,7 @@ export function openPrivateGames(options: {
         return (
           store.create(
             answer,
+            game.standing(),
             owner,
             journal,
             identity.issuer === guest.issuer,
@@ -1101,6 +1344,7 @@ export function openPrivateGames(options: {
               identity,
               token,
             }),
+            name?.trim() ?? null,
           ) ?? json({ error: "world-full" }, 409)
         );
       }
@@ -1116,7 +1360,15 @@ export function openPrivateGames(options: {
             ),
           };
         if (operation === "calls") return { call: callRecord(note, "not-understood") };
-        if (peeked !== undefined && JSON.stringify(saved.journal) !== peeked)
+        const changed = () => {
+          if (!peeked) return false;
+          if (peeked.journal !== undefined) return JSON.stringify(saved.journal) !== peeked.journal;
+          const menu = own(world.resume(issuer, saved.journal)).referee(peeked.input);
+          // Another visitor's turn made the action impossible: the act below refuses it, naming
+          // the change, and keeps that refusal for why.
+          return menu.ok && JSON.stringify(menu.request) !== peeked.menu;
+        };
+        if (changed())
           return {
             response: json({ error: "game-changed" }, 409),
             call: callRecord(note, "game-changed"),
@@ -1133,19 +1385,18 @@ export function openPrivateGames(options: {
         if (operation === "perceptions") {
           const query = feedQuery(searchParams);
           if (!query) return result({ error: "invalid-query" }, 400, "invalid-query");
-          const perceptions = saved.journal.flatMap((entry, index) =>
-            entry.kind === "perception" && index + 1 > query.after
-              ? [
-                  {
-                    position: index + 1,
-                    cause: entry.cause,
-                    perception: conversation
-                      ? entry.perception
-                      : redactPerception(entry.perception),
-                  },
-                ]
-              : [],
-          );
+          // Once someone joined, each visitor's feed is their own, at their own positions.
+          const feed = sharedJournal(saved.journal)
+            ? own(world.resume(issuer, saved.journal)).perceptions(query.after)
+            : saved.journal.flatMap((entry, index) =>
+                entry.kind === "perception" && index + 1 > query.after
+                  ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
+                  : [],
+              );
+          const perceptions = feed.map(({ perception, ...entry }) => ({
+            ...entry,
+            perception: conversation ? perception : redactPerception(perception),
+          }));
           idle = perceptions.length === 0 && query.waitMs > 0;
           return result({ perceptions });
         }
@@ -1160,12 +1411,16 @@ export function openPrivateGames(options: {
           const badQuery = () => result({ error: "invalid-query" }, 400, "invalid-query");
           if (operation === "recap") {
             if (searchParams.size !== 1) return badQuery();
+            if (sharedJournal(saved.journal)) {
+              const { game, turns } = sharedReplay(saved.journal, owner);
+              return result(guestRecap(game, rulesOfPlay, turns));
+            }
             const game = world.resume(issuer, saved.journal.slice(0, 1));
             const turns = new Map<number, GameAnswer>();
             replayPrefix(game, saved.journal, turns);
-            return result(guestRecap(game, options.definition.policy.game, turns));
+            return result(guestRecap(game, rulesOfPlay, turns));
           }
-          const game = world.resume(issuer, saved.journal);
+          const game = own(world.resume(issuer, saved.journal));
           if (operation === "guest-hint") {
             const level = searchParams.get("level");
             if (
@@ -1188,12 +1443,17 @@ export function openPrivateGames(options: {
           const why = guestWhy(game, Number(event), topic === "score");
           return why ? result(why) : result({ error: "unknown-event" }, 404, "unknown-event");
         }
-        const game = world.resume(issuer, saved.journal);
+        const game = own(world.resume(issuer, saved.journal));
         if (enabled !== undefined) {
           return {
             response: json({ assists: enabled }),
             call: callRecord(note, "ok"),
-            next: { journal: saved.journal, answer: game.read(), assists: enabled },
+            next: {
+              journal: saved.journal,
+              answer: game.read(),
+              standing: game.standing(),
+              assists: enabled,
+            },
           };
         }
         if (!saved.assists && ["hint", "way-back", "actions"].includes(operation)) {
@@ -1243,7 +1503,7 @@ export function openPrivateGames(options: {
             return {
               response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
-              next: { journal, answer: game.read() },
+              next: { journal, answer: game.read(), standing: game.standing() },
             };
           }
           case "recap":
@@ -1279,7 +1539,10 @@ export function openPrivateGames(options: {
             const journal = gameJournal(game, inspect, conversation);
             const event = journal[offset];
             if (!event) return missing();
-            const entry = saved.journal[offset];
+            // The caller's own entry: once someone joined, positions are each visitor's own.
+            const entry = sharedJournal(saved.journal)
+              ? game.history()[offset]?.entry
+              : saved.journal[offset];
             const cause =
               entry?.kind === "undo"
                 ? entry.action
@@ -1325,7 +1588,7 @@ export function openPrivateGames(options: {
             journal,
             answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
-          next: { journal, answer },
+          next: { journal, answer, standing: game.standing() },
         };
       });
       if (read) {
@@ -1369,9 +1632,9 @@ export function openPrivateGames(options: {
       if (saved) {
         // A used or in-flight action ID is refused before any billable choice.
         if (actionId !== null && !settle) {
-          if (acting.has(`${id}/${actionId}`) || store.actionTaken(id, actionId))
+          if (acting.has(`${id}/${owner}/${actionId}`) || store.actionTaken(id, owner, actionId))
             return json({ error: "duplicate-action" }, 409);
-          hold(`${id}/${actionId}`);
+          hold(`${id}/${owner}/${actionId}`);
         }
         try {
           const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);

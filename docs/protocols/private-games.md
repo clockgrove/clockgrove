@@ -144,6 +144,35 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+## Play together
+
+A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
+several visitors share one game. A start may send `{"name": "Ada"}`: how other visitors see
+you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
+and a name in a cave or expedition 409 `single-visitor`.
+
+- `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
+  (ISO time, 24 hours on). Only the starter may invite: another member gets 403 `not-starter`
+  and anyone else 404 `unknown-game`. A full, won or one-visitor game answers 409 `game-full`,
+  `game-finished` or `single-visitor`. Outstanding invitations never exceed the open seats; a
+  new one past that withdraws the oldest. The invitation is a secret, stored only as a digest.
+- `POST /v1/private-games/{gameId}/invitations/withdraw` with `{"invitation"}` answers
+  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used.
+- `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
+  (no credential returns a guest token) and answers what a start answers, for the joiner at
+  the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
+  game with no room left, already won or out of turns, answers the same 403
+  `{"error":"invitation-refused","reason":"This invitation can't be used."}`. A member of the
+  game answers 409 `already-member`, which keeps the game alive, and the invitation stays usable.
+
+Every refusal is `{error, reason}`. Any member's request keeps the game alive, and the game
+counts once toward the world's 1,024. Each member plays and reads as their own visitor: the
+answer, look, journal, recap, why and perceptions hold only their own entries, at their own
+positions, with their own refusals and assists. Once someone joined, the perceptions feed also
+holds `{kind: "heard" | "won", text}`; undo, start-over and restart answer the current answer
+with refusal `shared-game`, recording nothing; and the owner's copy answers 409 `shared-game`.
+A referee ruling still applies when the game moved meanwhile if the caller's menu is unchanged.
+
 ## List retained games
 
 Send `GET /v1/private-games` with the linked world owner's bearer token. The same
@@ -380,7 +409,9 @@ Without a script, the local world asks the model only with a gateway key
 (`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, shared with cave choices. Without them,
 and on the hosted Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
 or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
-returns 409 `game-changed` and the ruling is discarded. An `actionId` already committed or
+returns 409 `game-changed` and the ruling is discarded. Once someone joined, only a move that
+changes what the referee was asked does so; one that makes the action impossible refuses it as
+any act is refused, naming the change. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.
 A player reads these three codes in plain words that point back to look's actions (for
 `referee-off`, "That isn't something this world can work out. Try one of the actions look
@@ -404,8 +435,9 @@ the server records the operation and returns its per-game `Clockgrove-Call-Seque
 Sequences start at one and include reads and refusals. The trace id matches `traceresponse`.
 
 The helper sends a fresh lowercase UUID v4 as `?actionId=` on each `POST /act`.
-The game stores it with the action in the same transaction. Reuse in the same game
-returns 409 `duplicate-action`. The guest MCP reads a stored `actionId`'s first answer, and
+The game stores it with the action in the same transaction. Reuse by the same visitor in the same game
+returns 409 `duplicate-action`; each visitor's action IDs, stored answers and calls are their
+own, and only the visitor who made a call completes it. The guest MCP reads a stored `actionId`'s first answer, and
 keeps shared-play action keys for the guest token's 365 days, through internal routes no public
 router forwards. A stored answer read so restarts the owner's inactivity interval. Keys are
 stored with a SHA-256 digest of the action, never its text, and a shared command holding a
@@ -544,7 +576,8 @@ answers as the local world. It handles these routes before the runtime's authent
 PostgreSQL is not involved.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
-as the local store: `issuer`, `games`, `game_activity`, `game_calls`, `game_call_audit` and `read_audit`.
+as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,
+`game_calls`, `game_call_viewers`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.

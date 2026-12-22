@@ -896,6 +896,21 @@
     "seconds": 0.7,
     "claim": "Private cognition stays out of public state and snapshots, and replay still reaches the live hash"
   },
+  "test/shared-private-game.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "On a running local world, a starter invites and named guests join once by invitation, refused alike otherwise, and each visitor plays and reads only their own share of one game."
+  },
+  "test/shared-private-game-store.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "In a shared private game each visitor's action IDs, stored answers and calls stay their own, invitations fill open seats without withdrawing one early, a member's repeat join keeps the game alive, the game's turns are everyone's together, and a referee ruling another visitor made impossible is refused naming the change, while a game nobody joined refuses it after any turn as before."
+  },
+  "test/hosted-shared-private-game.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3.5,
+    "claim": "A deployed world's Worker lets a guest join a started game by invitation, each visitor acting and reading only their own perceptions."
+  },
   "test/private-game-client.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 12,

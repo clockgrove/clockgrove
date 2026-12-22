@@ -1,5 +1,5 @@
 import type { RunView } from "@clockgrove/contracts";
-import { type GameAnswer, type GameEvent, SCENARIO_LIMITS } from "@clockgrove/simulator";
+import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
 import { base64url } from "jose";
 
 import { type CostRow, costTotals } from "./cost-totals.js";
@@ -26,18 +26,45 @@ const MAX_GAMES = 1024;
 // Issue 1537 measures inactivity in elapsed days from the player's latest request.
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function status({ outcome, turn }: GameAnswer) {
+/** A game's stored status from the simulator's own standing: only it counts the game's turns. */
+function status({ outcome }: GameAnswer, { finished }: GameStanding) {
   if (outcome === "won") return "won";
-  return turn >= SCENARIO_LIMITS.steps ? "ended" : "playing";
+  return finished ? "ended" : "playing";
 }
 
-export interface RecordState {
+/** The key an action ID is kept under: each visitor's action IDs are their own. */
+const actionKey = (viewer: string, actionId: string) => JSON.stringify([viewer, actionId]);
+
+/** What one visitor of a game keeps for themselves: their refusals and assists switch. */
+interface VisitorState {
   assists: boolean;
+  refusal: NonNullable<GameAnswer["refusal"]> | null;
+  refusals: NonNullable<GameAnswer["refusal"]>[];
+}
+
+/** A game's stored state: the shared journal and each visitor's own state by guest id. */
+interface StoredState {
   journal: GameEvent[];
   /** Absent until a subscription can cross a terminal journal position. */
   endings?: { position: number; status: "won" | "ended" }[];
-  refusal: NonNullable<GameAnswer["refusal"]> | null;
-  refusals: NonNullable<GameAnswer["refusal"]>[];
+  visitors: Record<string, VisitorState>;
+}
+
+/** One visitor's view of a game: the shared journal and endings with that visitor's own state. */
+export type RecordState = Omit<StoredState, "visitors"> & VisitorState;
+
+const freshVisitor = (): VisitorState => ({ assists: false, refusal: null, refusals: [] });
+
+function visitorView({ visitors, ...shared }: StoredState, guestId: string): RecordState {
+  return { ...shared, ...(visitors[guestId] ?? freshVisitor()) };
+}
+
+/** How long an invitation to join a game stays usable. */
+export const INVITATION_MS = 24 * 60 * 60 * 1000;
+
+async function invitationDigest(invitation: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(invitation));
+  return base64url.encode(new Uint8Array(digest));
 }
 
 export type SqlValue = string | number | null;
@@ -161,6 +188,23 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS guest_actions_created ON guest_actions(created_at);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
+    CREATE TABLE IF NOT EXISTS game_members (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, name TEXT, joined_at INTEGER NOT NULL,
+      PRIMARY KEY (game_id, viewer)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS game_members_viewer ON game_members(viewer);
+    CREATE TABLE IF NOT EXISTS game_invitations (
+      digest TEXT PRIMARY KEY,
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS game_invitations_game ON game_invitations(game_id, created_at);
+    CREATE INDEX IF NOT EXISTS game_invitations_expiry ON game_invitations(expires_at);
+    CREATE TABLE IF NOT EXISTS game_call_viewers (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL, viewer TEXT NOT NULL, PRIMARY KEY (game_id, sequence)
+    ) STRICT;
   `);
   db.query(
     "INSERT OR IGNORE INTO issuer VALUES (1, ?)",
@@ -194,33 +238,52 @@ export function openGameStore(db: GameSql, now: () => number) {
     (sql: string) =>
     (...params: SqlValue[]): Record<string, SqlValue> | undefined =>
       db.query(sql, ...params)[0];
-  const inspectGame = first("SELECT state FROM games WHERE id = ?");
+  // Every lookup that authorizes a player on a game admits any of its members.
+  const member = "EXISTS (SELECT 1 FROM game_members WHERE game_id = games.id AND viewer = ?)";
+  const inspectGame = first("SELECT state, status, owner FROM games WHERE id = ?");
   const peekGame = first(
-    "SELECT state, status FROM games WHERE id = ? AND owner = ? AND expires_at > ?",
+    `SELECT state, status FROM games WHERE id = ? AND ${member} AND expires_at > ?`,
   );
-  /** The owner's saved record, read without extending, recording or auditing anything. */
-  function peekRecord(id: string, owner: string): RecordState | undefined {
-    const prior = peekGame(id, owner, now())?.state;
+  /** The member's view of their game, read without extending, recording or auditing anything. */
+  function peekRecord(id: string, viewer: string): RecordState | undefined {
+    const prior = peekGame(id, viewer, now())?.state;
     if (typeof prior !== "string") return undefined;
-    return JSON.parse(prior);
+    return visitorView(JSON.parse(prior), viewer);
   }
-  const plays = first("SELECT 1 FROM games WHERE owner = ? LIMIT 1");
+  const plays = first("SELECT 1 FROM game_members WHERE viewer = ? LIMIT 1");
   const audit = statement(
     "INSERT INTO read_audit(viewer,game_id,operation,decision) VALUES(?,?,?,?)",
   );
   const retire = statement("DELETE FROM games WHERE expires_at <= ?");
+  const lapse = statement("DELETE FROM game_invitations WHERE expires_at <= ?");
   // Serialize retirement with both refresh and the capacity check across server processes.
   function access<T>(run: (time: number) => T): T {
     return db.transaction(() => {
       const time = now();
       retire(time);
+      lapse(time);
       return run(time);
     });
   }
   const load = first(`
     UPDATE games SET expires_at = max(expires_at, ? + lifetime_ms)
-    WHERE id = ? AND owner = ? RETURNING state, status
+    WHERE id = ? AND ${member} RETURNING state, status
   `);
+  const addMember = statement("INSERT INTO game_members VALUES (?, ?, ?, ?)");
+  const isMember = first("SELECT 1 FROM game_members WHERE game_id = ? AND viewer = ?");
+  const memberRows = statement(
+    "SELECT viewer, name FROM game_members WHERE game_id = ? ORDER BY joined_at, rowid",
+  );
+  const starter = first("SELECT owner, status FROM games WHERE id = ?");
+  const invitationGame = first("SELECT game_id FROM game_invitations WHERE digest = ?");
+  const outstanding = statement(
+    "SELECT digest FROM game_invitations WHERE game_id = ? ORDER BY created_at, rowid",
+  );
+  const forgetInvitation = statement("DELETE FROM game_invitations WHERE digest = ?");
+  const keepInvitation = statement("INSERT INTO game_invitations VALUES (?, ?, ?, ?)");
+  const withdrawInvitation = statement(
+    "DELETE FROM game_invitations WHERE digest = ? AND game_id = ? RETURNING digest",
+  );
   const insert = statement(`
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
     SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ? RETURNING id
@@ -254,40 +317,50 @@ export function openGameStore(db: GameSql, now: () => number) {
     SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM game_calls WHERE game_id = ?
     RETURNING sequence
   `);
-  const actionSequence = first(
+  const keyedSequence = first(
     "SELECT sequence FROM game_calls WHERE game_id = ? AND action_id = ?",
+  );
+  const actionSequence = (id: string, viewer: string, actionId: string) =>
+    keyedSequence(id, actionKey(viewer, actionId));
+  const keepCallViewer = statement("INSERT INTO game_call_viewers VALUES (?, ?, ?)");
+  const callOf = first(
+    "SELECT 1 AS hit FROM game_call_viewers WHERE game_id = ? AND sequence = ? AND viewer = ?",
   );
   const keepAnswer = statement("INSERT INTO game_action_answers VALUES (?, ?, ?, ?, ?)");
   // Status 0 marks an answer the MCP gave before the game acted: a read or a refused id.
   const keepToolAnswer = statement(`
     INSERT OR IGNORE INTO game_action_answers
-    SELECT id, ?, ?, 0, ? FROM games WHERE id = ? AND owner = ?
+    SELECT id, ?, ?, 0, ? FROM games WHERE id = ? AND ${member}
   `);
   const answered = first(
     "SELECT 1 AS hit FROM game_action_answers WHERE game_id = ? AND action_id = ?",
   );
-  const taken = (id: string, actionId: string) =>
-    !!actionSequence(id, actionId) || !!answered(id, actionId);
+  const taken = (id: string, viewer: string, actionId: string) =>
+    !!actionSequence(id, viewer, actionId) || !!answered(id, actionKey(viewer, actionId));
   const storedAnswer = first(`
     SELECT request, game_action_answers.status, body FROM game_action_answers
-    JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND owner = ?
+    JOIN games ON games.id = game_id WHERE game_id = ? AND action_id = ? AND ${member}
   `);
+  // Logs `viewer`'s call; only they may complete it, by its sequence or their action ID.
   function log(
     id: string,
+    viewer: string,
     call: Call,
     response?: Response,
     actionId: string | null = null,
     request: string | null = null,
   ) {
-    const sequence = append(id, JSON.stringify(call), actionId, id)?.sequence;
+    const key = actionId === null ? null : actionKey(viewer, actionId);
+    const sequence = append(id, JSON.stringify(call), key, id)?.sequence;
     if (typeof sequence !== "number") throw new Error("Missing call sequence");
+    keepCallViewer(id, sequence, viewer);
     response ??= jsonAnswer({ sequence });
     response.headers.set("Clockgrove-Call-Sequence", String(sequence));
     if (actionId) {
       const body = bodies.get(response);
       if (body === undefined) throw new Error("Unrecorded act answer");
       // An act with no readable body keeps an empty request, which no repeat matches.
-      keepAnswer(id, actionId, request ?? "", response.status, body);
+      keepAnswer(id, key, request ?? "", response.status, body);
     }
     return response;
   }
@@ -313,9 +386,30 @@ export function openGameStore(db: GameSql, now: () => number) {
     "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
   );
   const change = statement(
-    "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND owner = ? AND state = ? RETURNING id",
+    "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND state = ? RETURNING id",
   );
-  const owns = first("SELECT 1 FROM games WHERE id = ? AND owner = ?");
+  // Saves one visitor's move: the shared journal and only that visitor's own state.
+  function save(
+    id: string,
+    prior: string,
+    previous: SqlValue | undefined,
+    guestId: string,
+    answer: GameAnswer,
+    standing: GameStanding,
+    journal: GameEvent[],
+    visitor: VisitorState,
+  ) {
+    const stored: StoredState = JSON.parse(prior);
+    const turn = standing.turns;
+    const outcome = status(answer, standing);
+    let { endings } = stored;
+    if (previous === "playing" && outcome !== "playing")
+      (endings ??= []).push({ position: journal.length, status: outcome });
+    const visitors = { ...stored.visitors, [guestId]: visitor };
+    const updated = JSON.stringify({ journal, endings, visitors });
+    return change(updated, turn, outcome, id, prior).length === 1;
+  }
+  const owns = first(`SELECT 1 FROM games WHERE id = ? AND ${member}`);
   const finish = statement(
     "UPDATE game_calls SET completion = ?, completed_at = ? WHERE game_id = ? AND sequence = ? AND completion IS NULL RETURNING sequence",
   );
@@ -378,22 +472,26 @@ export function openGameStore(db: GameSql, now: () => number) {
     audit(viewer: string, gameId: string | null, operation: string, decision: "allow" | "deny") {
       audit(viewer, gameId, operation, decision);
     },
+    /**
+     * Stores a new game that `owner` started (its starter and first member, named `name`), unless
+     * the world already holds its capacity of games.
+     */
     create(
       answer: GameAnswer,
+      standing: GameStanding,
       owner: string,
       journal: GameEvent[],
       guest: boolean,
       call: Call,
       response: Response,
+      name: string | null = null,
     ) {
       const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
       const state = JSON.stringify({
         journal,
-        refusal: null,
-        refusals: [],
-        assists: false,
-      });
+        visitors: { [owner]: freshVisitor() },
+      } satisfies StoredState);
       return access((time) => {
         if (
           !insert(
@@ -403,36 +501,37 @@ export function openGameStore(db: GameSql, now: () => number) {
             lifetime,
             time + lifetime,
             time,
-            answer.turn,
-            status(answer),
+            standing.turns,
+            status(answer, standing),
             MAX_GAMES,
           ).length
         )
           return;
+        addMember(id, owner, name, time);
         recordActivity(id);
-        return log(id, call, response);
+        return log(id, owner, call, response);
       });
     },
-    /** Whether the game already stored a call under the action ID `actionId`. */
-    actionTaken(id: string, actionId: string): boolean {
-      return access(() => taken(id, actionId));
+    /** Whether the game already stored a call under `viewer`'s action ID `actionId`. */
+    actionTaken(id: string, viewer: string, actionId: string): boolean {
+      return access(() => taken(id, viewer, actionId));
     },
     inspectJournal(id: string) {
       const prior = access(() => inspectGame(id)?.state);
       if (typeof prior !== "string") return undefined;
-      const state: RecordState = JSON.parse(prior);
+      const state: StoredState = JSON.parse(prior);
       return state.journal;
     },
     /**
-     * The first answer the owner's game stored under `actionId`, keeping `answer` (status 0) for
-     * `request` when none is stored yet. A stored answer restarts the owner's inactivity interval,
+     * The first answer the member's game stored under `actionId`, keeping `answer` (status 0) for
+     * `request` when none is stored yet. A stored answer restarts the game's inactivity interval,
      * as reading it is the player's request.
      */
     actionAnswer(id: string, owner: string, actionId: string, request?: string, answer?: string) {
       return access((time) => {
         if (answer !== undefined && request !== undefined)
-          keepToolAnswer(actionId, request, answer, id, owner);
-        const row = storedAnswer(id, actionId, owner);
+          keepToolAnswer(actionKey(owner, actionId), request, answer, id, owner);
+        const row = storedAnswer(id, actionKey(owner, actionId), owner);
         if (!row) return undefined;
         const player = load(time, id, owner);
         if (player) recordActivity(id, player.status);
@@ -495,20 +594,20 @@ export function openGameStore(db: GameSql, now: () => number) {
         return { state: running ? "running" : "free" };
       });
     },
-    /** Whether the game already committed an action under this ID. */
-    acted(id: string, actionId: string) {
-      return taken(id, actionId);
+    /** Whether the game already committed an action under `viewer`'s action ID. */
+    acted(id: string, viewer: string, actionId: string) {
+      return taken(id, viewer, actionId);
     },
-    /** The owner's saved journal, read without extending, recording or auditing anything. */
-    peek(id: string, owner: string) {
-      return peekRecord(id, owner)?.journal;
+    /** The member's saved journal, read without extending, recording or auditing anything. */
+    peek(id: string, viewer: string) {
+      return peekRecord(id, viewer)?.journal;
     },
-    /** The owner's saved record, read as `peek` reads its journal. */
+    /** The member's view of the saved record, read as `peek` reads its journal. */
     peekRecord,
     observe(id: string, owner: string, after: number | null) {
       const row = peekGame(id, owner, now());
       if (typeof row?.state !== "string") return undefined;
-      const { journal, endings }: RecordState = JSON.parse(row.state);
+      const { journal, endings }: StoredState = JSON.parse(row.state);
       // Undo and restart restore play under the same id. A listener can see only
       // the first ending after its cursor and the journal up to that point.
       const end = after === null ? undefined : endings?.find(({ position }) => position > after);
@@ -517,6 +616,11 @@ export function openGameStore(db: GameSql, now: () => number) {
         journal: end ? journal.slice(0, end.position) : journal,
       };
     },
+    /**
+     * Runs one request of `owner`, a member of game `id` (or the world owner's inspection when
+     * `inspector`, which sees the starter's view and writes nothing). `run` gets the caller's own
+     * view; its `next` saves the shared journal and only the caller's own refusals and assists.
+     */
     play(
       id: string,
       owner: string,
@@ -526,44 +630,181 @@ export function openGameStore(db: GameSql, now: () => number) {
       run: (saved: RecordState) => {
         response?: Response;
         call: Call;
-        next?: { answer: GameAnswer; journal: GameEvent[]; assists?: boolean };
+        next?: {
+          answer: GameAnswer;
+          standing: GameStanding;
+          journal: GameEvent[];
+          assists?: boolean;
+        };
       },
     ): Response | undefined {
       return access((time) => {
         const player = load(time, id, owner);
-        const prior = (player ?? (inspector ? inspectGame(id) : undefined))?.state;
+        const inspected = player ? undefined : inspector ? inspectGame(id) : undefined;
+        const prior = (player ?? inspected)?.state;
         if (typeof prior !== "string") return;
-        if (actionId && taken(id, actionId)) {
+        if (actionId && taken(id, owner, actionId)) {
           if (player) recordActivity(id, player.status);
           return Response.json(
             { error: "duplicate-action" },
             { status: 409, headers: { "cache-control": "no-store" } },
           );
         }
-        const state: RecordState = JSON.parse(prior);
-        // Games saved before refusal history tracked only the latest refusal.
-        state.refusals ??= state.refusal ? [state.refusal] : [];
+        const state = visitorView(JSON.parse(prior), player ? owner : String(inspected?.owner));
         const { response, call, next } = run(state);
         if (!player) return response;
         if (next) {
-          const { answer, journal } = next;
+          const { answer, standing, journal } = next;
           const assists = next.assists ?? state.assists;
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
-          const outcome = status(answer);
-          let { endings } = state;
-          if (player.status === "playing" && outcome !== "playing")
-            (endings ??= []).push({ position: journal.length, status: outcome });
-          const updated = JSON.stringify({ journal, endings, refusal, refusals, assists });
-          if (change(updated, answer.turn, outcome, id, owner, prior).length !== 1)
+          const visitor = { refusal, refusals, assists };
+          if (!save(id, prior, player.status, owner, answer, standing, journal, visitor))
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },
             );
         }
         recordActivity(id, player.status);
-        return log(id, call, response, actionId, request);
+        return log(id, owner, call, response, actionId, request);
+      });
+    },
+    /**
+     * Issues an invitation to join game `id`, which only its starter `caller` may do, valid for
+     * `INVITATION_MS`. Only the invitation's SHA-256 digest is kept. `maximum` is the game's
+     * visitor maximum. A game the simulator's standing finished (won, or at the turn limit) is
+     * stored as not playing and takes nobody more, as the simulator refuses. Outstanding invitations never exceed the
+     * open seats: when they already fill them, the oldest is withdrawn first. Undefined for an
+     * unknown game.
+     */
+    async invite(
+      id: string,
+      caller: string,
+      maximum: number,
+    ): Promise<
+      | { invitation: string; expiresAt: number }
+      | "not-starter"
+      | "single-visitor"
+      | "game-full"
+      | "game-finished"
+      | undefined
+    > {
+      const invitation = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
+      const digest = await invitationDigest(invitation);
+      return access((time) => {
+        const game = starter(id);
+        if (!game) return undefined;
+        if (game.owner !== caller) return "not-starter";
+        if (maximum <= 1) return "single-visitor";
+        // A won game, or one at the turn limit, takes nobody more.
+        if (game.status !== "playing") return "game-finished";
+        const open = maximum - memberRows(id).length;
+        if (open <= 0) return "game-full";
+        const pending = outstanding(id);
+        for (const { digest: oldest } of pending.slice(0, Math.max(0, pending.length - open + 1)))
+          forgetInvitation(oldest!);
+        const expiresAt = time + INVITATION_MS;
+        keepInvitation(digest, id, time, expiresAt);
+        return { invitation, expiresAt };
+      });
+    },
+    /** Withdraws an unused invitation to game `id`, which only its starter `caller` may do. */
+    async withdraw(
+      id: string,
+      caller: string,
+      invitation: string,
+    ): Promise<"ok" | "not-starter" | "unknown-invitation" | undefined> {
+      const digest = await invitationDigest(invitation);
+      return access(() => {
+        const game = starter(id);
+        if (!game) return undefined;
+        if (game.owner !== caller) return "not-starter";
+        return withdrawInvitation(digest, id).length ? "ok" : "unknown-invitation";
+      });
+    },
+    /**
+     * Joins `viewer` to the game an unused, unexpired `invitation` opens, in one transaction.
+     * `run` gets the joiner's (fresh) view of the game and its id, and decides the join; its
+     * `next` uses the invitation, adds `viewer` as a member named `next.name`, saves the journal,
+     * refreshes the game and logs `call` with `response`. Without `next` nothing is written and
+     * `response` is answered. A used, withdrawn, expired or unknown invitation is
+     * `invitation-refused`; a caller already in the game is `already-member` and the invitation
+     * stays unused.
+     */
+    async join(
+      invitation: string,
+      viewer: string,
+      run: (
+        saved: RecordState,
+        gameId: string,
+      ) => {
+        response: Response;
+        call: Call;
+        next?: {
+          answer: GameAnswer;
+          standing: GameStanding;
+          journal: GameEvent[];
+          name: string | null;
+        };
+      },
+    ): Promise<Response | "invitation-refused" | "already-member"> {
+      const digest = await invitationDigest(invitation);
+      return access((time) => {
+        const found = invitationGame(digest)?.game_id;
+        if (typeof found !== "string") return "invitation-refused";
+        const game = inspectGame(found);
+        if (typeof game?.state !== "string") return "invitation-refused";
+        if (isMember(found, viewer)) {
+          // The member's request keeps the game alive; the invitation stays unused.
+          const player = load(time, found, viewer);
+          if (player) recordActivity(found, player.status);
+          return "already-member";
+        }
+        // A finished game refuses as any unusable invitation does.
+        if (game.status !== "playing") return "invitation-refused";
+        const prior = game.state;
+        const { response, call, next } = run(visitorView(JSON.parse(prior), viewer), found);
+        if (!next) return response;
+        forgetInvitation(digest);
+        addMember(found, viewer, next.name, time);
+        if (
+          !save(
+            found,
+            prior,
+            game.status,
+            viewer,
+            next.answer,
+            next.standing,
+            next.journal,
+            freshVisitor(),
+          )
+        )
+          throw new Error("Game changed inside its transaction");
+        load(time, found, viewer);
+        recordActivity(found, game.status);
+        return log(found, viewer, call, response);
+      });
+    },
+    /** The members of game `id` in join order, the starter first; empty for an unknown game. */
+    members(id: string): { viewer: string; name: string | null }[] {
+      return access(() =>
+        memberRows(id).map((row) => ({
+          viewer: String(row.viewer),
+          name: row.name === null ? null : String(row.name),
+        })),
+      );
+    },
+    /**
+     * Whether `viewer` is a member of game `id`, and whether its starter; undefined if neither. A
+     * member's request (an invitation's issue or withdrawal) refreshes the game as play does.
+     */
+    membership(id: string, viewer: string): { starter: boolean } | undefined {
+      return access((time) => {
+        const player = load(time, id, viewer);
+        if (!player) return undefined;
+        recordActivity(id, player.status);
+        return { starter: starter(id)?.owner === viewer };
       });
     },
     complete(
@@ -575,8 +816,10 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access((time) => {
         if (!owns(id, owner)) return "unknown-game";
         if (!value) return "invalid-completion";
-        const sequence = typeof target === "number" ? target : actionSequence(id, target)?.sequence;
-        if (typeof sequence !== "number") return "unknown-call";
+        const sequence =
+          typeof target === "number" ? target : actionSequence(id, owner, target)?.sequence;
+        // Only the visitor who made a call completes it.
+        if (typeof sequence !== "number" || !callOf(id, sequence, owner)) return "unknown-call";
         if (finish(JSON.stringify(value), time, id, sequence).length) return sequence;
         return exists(id, sequence) ? "call-completed" : "unknown-call";
       });
