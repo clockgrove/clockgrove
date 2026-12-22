@@ -74,10 +74,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
       const vectorCandidates = `clockgrove.turn_vector_candidates(${base},${routeArgs},${vector}::public.vector)`;
       const calls = {
         lexical: `clockgrove.turn_retrieval_candidates(${base})`,
-        // Within the authorized scope, use semantic as the third feature; retain SQL identity order for ties.
-        lexicalVector: `(SELECT coalesce(jsonb_agg(item ORDER BY (item->>'rank')::integer DESC,
-          (item->>'relationship')::integer DESC, (item->>'semantic')::double precision DESC NULLS LAST,
-          ordinal),'[]'::jsonb) FROM jsonb_array_elements(${vectorCandidates}) WITH ORDINALITY AS c(item,ordinal))`,
+        lexicalVector: vectorCandidates,
       };
       const observed = {};
       for (const [mode, call] of Object.entries(calls)) {
@@ -166,7 +163,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         hnsw: approximate,
       });
     }
-    // Ordinary empty result and session nonparticipant use the same scoring adapters.
+    // The first recorded vector points at the belief even without a matching lexeme.
     for (const [principal, text] of [
       ["principal-a", "unmatchedquartz"],
       ["principal-a2", corpus.queries[0].text],
@@ -177,7 +174,19 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         SELECT jsonb_build_array(clockgrove.turn_retrieval_candidates(${search}),clockgrove.turn_vector_candidates(${base},${literal(JSON.stringify(route.vector))}::public.vector),
           (SELECT count(*) FROM clockgrove.eval_turn_vectors(${base})));
         ROLLBACK;`);
-      assert.deepEqual(jsonLine(control), [[], [], 0]);
+      const [lexical, semantic, lexicalVectorCount] = jsonLine(control);
+      assert.deepEqual(lexical, []);
+      assert.equal(lexicalVectorCount, 0);
+      assert.deepEqual(
+        semantic.map((item) => [item.source_id, item.semantic]),
+        principal === "principal-a"
+          ? [
+              ["belief-x", 1],
+              ["episode-x", 0],
+              ["memory-x-branch", 0],
+            ]
+          : [],
+      );
     }
     const indexSize = JSON.parse(
       (
@@ -213,7 +222,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         dimension: route.dimension,
       },
       ordering:
-        "Authorized scope; lexical rank, relationship and exact cosine descending, then original stable identity order.",
+        "Authorized scope; exact cosine, lexical rank and relationship descending, then stable identity order.",
       costPer1000Items: {
         currency: "USD",
         value: 0,
