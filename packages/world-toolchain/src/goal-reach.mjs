@@ -1,6 +1,7 @@
 /*
- * Whether one tool answer shows a player's goal reached. The function is self-contained: the
- * group playtest also writes its source into the stop hook Claude Code runs after each world call.
+ * Whether a player's tool answers meet its goal. reachedIn and goalProgress are self-contained:
+ * the group playtest also writes their source into the stop hook Claude Code runs after each
+ * world call.
  */
 
 /**
@@ -55,19 +56,175 @@ export function reachedIn(reach, value) {
 }
 
 /**
- * Source of a Claude Code PostToolUse hook that stops the session once an answer shows reach.
- * @param {Reach} reach
+ * @typedef {{reach?:Reach, talk?:true, stay?:number, odd?:number}} Parts
+ * @typedef {{name:string, input:any, answer:any, error:boolean}} Call name without the server prefix
+ * @typedef {{part:"place", place:string, met:boolean, call:number|null}
+ *   | {part:"won", met:boolean, call:number|null}
+ *   | {part:"talk", met:boolean, call:number|null}
+ *   | {part:"stay", turns:number, stayed:number, met:boolean, call:number|null}
+ *   | {part:"odd", actions:number, tried:number, met:boolean, call:number|null}} Progress
  */
-export function stopHookSource(reach) {
+
+/**
+ * How far calls went toward each part of a goal, in the order place or win, talk, stay, odd.
+ * Self-contained apart from reachedIn, as the stop hook carries both sources.
+ * @param {Parts} parts
+ * @param {Call[]} calls
+ * @returns {Progress[]}
+ */
+export function goalProgress(parts, calls) {
+  /** @param {unknown} value @param {(key:string, value:any) => void} visit */
+  const walk = (value, visit) => {
+    if (!value || typeof value !== "object") return;
+    const entries = Array.isArray(value)
+      ? value.map((item, i) => [String(i), item])
+      : Object.entries(value);
+    for (const [key, item] of entries) {
+      visit(key, item);
+      walk(item, visit);
+    }
+  };
+  /** @param {Call} call */
+  const refused = (call) =>
+    call.answer?.refusal !== undefined || call.answer?.answer?.refusal !== undefined;
+  /** @param {Call} call */
+  const kind = (call) => call.input?.action?.kind;
+  /** @param {Call} call */
+  const status = (call) => call.answer?.outcome?.status;
+  const self = new Set();
+  for (const call of calls) {
+    if (call.name === "shared_join" && typeof call.answer?.personaId === "string")
+      self.add(call.answer.personaId);
+    walk(call.answer, (key, value) => {
+      if (key === "guestId" && typeof value === "string") self.add(value);
+    });
+  }
+  /** @param {Call} call */
+  const spoke = (call) =>
+    !call.error &&
+    (((call.name === "shared_say" || call.name === "shared_whisper") &&
+      status(call) === "committed") ||
+      (call.name === "act" && (kind(call) === "say" || kind(call) === "talk") && !refused(call)));
+  /** @param {Call} call */
+  const heard = (call) => {
+    let found = false;
+    walk(call.answer, (key, value) => {
+      if (key !== "speech" || !Array.isArray(value)) return;
+      for (const said of value)
+        if (
+          said?.kind !== "emote" &&
+          typeof said?.text === "string" &&
+          said.text.trim() &&
+          typeof said.speaker?.id === "string" &&
+          !self.has(said.speaker.id) &&
+          said.speaker.name !== "you"
+        )
+          found = true;
+    });
+    return found;
+  };
+  /** @param {number} index */
+  const at = (index) => (index < 0 ? null : index + 1);
+  /** @type {Progress[]} */
+  const progress = [];
+  const { reach } = parts;
+  let placeIndex = -1;
+  if (reach) {
+    const index = calls.findIndex((call) => reachedIn(reach, call.answer));
+    if ("won" in reach) progress.push({ part: "won", met: index >= 0, call: at(index) });
+    else {
+      placeIndex = index;
+      progress.push({ part: "place", place: reach.place, met: index >= 0, call: at(index) });
+    }
+  }
+  if (parts.talk) {
+    let spoken = false;
+    let answered = false;
+    const index = calls.findIndex((call) => {
+      spoken ||= spoke(call);
+      answered ||= heard(call);
+      return spoken && answered;
+    });
+    progress.push({ part: "talk", met: index >= 0, call: at(index) });
+  }
+  if (parts.stay !== undefined) {
+    const turns = parts.stay;
+    let stayed = 0;
+    let index = -1;
+    calls.forEach((call, i) => {
+      const waited =
+        !call.error &&
+        ((call.name === "shared_wait" && status(call) === "waited") ||
+          (call.name === "act" && kind(call) === "wait" && !refused(call)));
+      if (!waited) return;
+      if (
+        reach &&
+        !("won" in reach) &&
+        (placeIndex < 0 || i < placeIndex || !reachedIn(reach, call.answer))
+      )
+        return;
+      stayed += 1;
+      if (stayed === turns) index = i;
+    });
+    progress.push({ part: "stay", turns, stayed, met: index >= 0, call: at(index) });
+  }
+  if (parts.odd !== undefined) {
+    const actions = parts.odd;
+    let tried = 0;
+    let index = -1;
+    calls.forEach((call, i) => {
+      if (
+        call.error ||
+        !(call.name === "shared_attempt" || (call.name === "act" && kind(call) === "attempt"))
+      )
+        return;
+      tried += 1;
+      if (tried === actions) index = i;
+    });
+    progress.push({ part: "odd", actions, tried, met: index >= 0, call: at(index) });
+  }
+  return progress;
+}
+
+/**
+ * Source of a Claude Code PostToolUse hook that records each world call beside itself and stops
+ * the session once the calls so far meet every part of the goal.
+ * @param {Parts} parts
+ */
+export function stopHookSource(parts) {
   return [
-    `const reach = ${JSON.stringify(reach)};`,
-    `const reachedIn = ${reachedIn.toString()};`,
+    'import { appendFileSync, readFileSync } from "node:fs";',
+    `const parts = ${JSON.stringify(parts)};`,
+    reachedIn.toString(),
+    goalProgress.toString(),
     'let input = "";',
     "for await (const chunk of process.stdin) input += chunk;",
     "let event = null;",
     "try { event = JSON.parse(input); } catch {}",
-    "if (event && reachedIn(reach, event.tool_response))",
-    '  process.stdout.write(JSON.stringify({ continue: false, stopReason: "The player reached its goal." }));',
+    "if (event && typeof event === 'object') {",
+    "  const response = event.tool_response;",
+    "  const blocks = Array.isArray(response?.content) ? response.content : response;",
+    "  const text = Array.isArray(blocks) ? blocks[0]?.text : blocks;",
+    "  let answer = null;",
+    '  if (typeof text === "string") {',
+    '    try { answer = JSON.parse(text.replace(/\\s*You have won\\.$/u, "")) ?? text; } catch { answer = text; }',
+    '  } else if (blocks && typeof blocks === "object" && !Array.isArray(blocks)) answer = blocks;',
+    "  const call = {",
+    '    name: String(event.tool_name ?? "").replace(/^mcp__world__/u, ""),',
+    "    input: event.tool_input ?? null,",
+    "    answer,",
+    "    error: answer?.ok === false,",
+    "  };",
+    '  const file = new URL("goal-calls.jsonl", import.meta.url);',
+    '  appendFileSync(file, JSON.stringify(call) + "\\n");',
+    "  const calls = [];",
+    '  for (const line of readFileSync(file, "utf8").split("\\n")) {',
+    "    if (!line) continue;",
+    "    try { calls.push(JSON.parse(line)); } catch {}",
+    "  }",
+    "  if (goalProgress(parts, calls).every((part) => part.met))",
+    '    process.stdout.write(JSON.stringify({ continue: false, stopReason: "The player met its goal." }));',
+    "}",
     "",
   ].join("\n");
 }

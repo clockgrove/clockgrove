@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { playClaude } from "./claude.mjs";
-import { reachedIn, stopHookSource } from "./goal-reach.mjs";
+import { goalProgress, stopHookSource } from "./goal-reach.mjs";
 import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
 
@@ -23,7 +23,7 @@ const sharedTools = [
   "shared_open",
 ];
 
-/** @typedef {{goal:string, reach:import("./goal-reach.mjs").Reach}} Goal */
+/** @typedef {{goal:string, parts:import("./goal-reach.mjs").Parts}} Goal */
 
 /** @param {string} value */
 function positive(value) {
@@ -74,8 +74,8 @@ function options(args) {
 }
 
 /**
- * Reads the goals file. Each goal needs a criterion the harness can evaluate: a place in the
- * pack's visitor policy, or a win.
+ * Reads the goals file. Each goal names at least one part the harness can evaluate: a place in
+ * the pack's visitor policy or a win, talking with someone, waiting turns, trying odd actions.
  * @param {string} file
  * @param {any} policy the pack's visitor policy
  * @returns {Promise<Goal[]|undefined>}
@@ -89,45 +89,77 @@ async function readGoals(file, policy) {
   }
   if (!Array.isArray(list) || list.length === 0) return undefined;
   const spaces = Array.isArray(policy?.spaces) ? policy.spaces : [];
+  const allowed = ["goal", "reach", "talk", "stay", "odd"];
   /** @type {Goal[]} */
   const goals = [];
   for (const item of list) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    if (Object.keys(item).some((key) => !allowed.includes(key))) return undefined;
     if (typeof item.goal !== "string" || !item.goal.trim()) return undefined;
-    const { reach } = item;
-    const keys = reach && typeof reach === "object" ? Object.keys(reach) : [];
-    if (keys.length === 1 && reach.won === true) {
-      goals.push({ goal: item.goal, reach: { won: true } });
-      continue;
+    /** @type {import("./goal-reach.mjs").Parts} */
+    const parts = {};
+    if ("reach" in item) {
+      const { reach } = item;
+      const keys = reach && typeof reach === "object" ? Object.keys(reach) : [];
+      if (keys.length === 1 && reach.won === true) parts.reach = { won: true };
+      else {
+        const index = spaces.findIndex((/** @type {any} */ space) => space?.id === reach?.place);
+        if (keys.length !== 1 || typeof reach.place !== "string" || index < 0) return undefined;
+        const { name } = spaces[index];
+        parts.reach = {
+          place: reach.place,
+          // A private game shows a place by its position in the pack, never its id.
+          ids: [reach.place, `visitor-place-${index}`],
+          name: typeof name === "string" ? name : null,
+        };
+      }
     }
-    const index = spaces.findIndex((/** @type {any} */ space) => space?.id === reach?.place);
-    if (keys.length !== 1 || typeof reach.place !== "string" || index < 0) return undefined;
-    const { name } = spaces[index];
-    goals.push({
-      goal: item.goal,
-      reach: {
-        place: reach.place,
-        // A private game shows a place by its position in the pack, never its id.
-        ids: [reach.place, `visitor-place-${index}`],
-        name: typeof name === "string" ? name : null,
-      },
-    });
+    if ("talk" in item) {
+      if (item.talk !== true) return undefined;
+      parts.talk = true;
+    }
+    for (const key of /** @type {const} */ (["stay", "odd"])) {
+      if (!(key in item)) continue;
+      if (!Number.isSafeInteger(item[key]) || item[key] < 1) return undefined;
+      parts[key] = item[key];
+    }
+    if (Object.keys(parts).length === 0) return undefined;
+    goals.push({ goal: item.goal, parts });
   }
   return goals;
 }
 
-/** @param {string} goal @param {boolean} shared @param {boolean} odd */
-function promptFor(goal, shared, odd) {
+/**
+ * @param {string} goal
+ * @param {import("./goal-reach.mjs").Parts} parts
+ * @param {boolean} shared
+ * @param {boolean} odd
+ */
+function promptFor(goal, parts, shared, odd) {
   const start = shared
     ? "Play this world's shared space unaided, beside other players. Call shared_join once without a token and pass the token it returns to every later shared call. Use only ids from shared_look and the suggestions you are given."
     : "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look.";
+  const actions = plural(parts.odd ?? 3, "odd action");
   const oddText = shared
-    ? "Also try several odd actions this world does not model, in your own words with shared_attempt, and see how the world answers."
-    : 'Also try several odd actions this world does not model, in your own words with act and an action of kind "attempt", and see how the world answers.';
+    ? `Also try at least ${actions} this world does not model, in your own words with shared_attempt, and see how the world answers.`
+    : `Also try at least ${actions} this world does not model, in your own words with act and an action of kind "attempt", and see how the world answers.`;
+  const { reach } = parts;
+  const needs = [];
+  if (reach)
+    needs.push("won" in reach ? "you have won" : `you are in ${reach.name ?? reach.place}`);
+  if (parts.talk)
+    needs.push(
+      `you have spoken with another player or a character and heard them answer (${shared ? "with shared_say or shared_whisper" : 'with act and an action of kind "say" or "talk"'}), then waited to hear answers`,
+    );
+  if (parts.stay !== undefined)
+    needs.push(
+      `you have waited ${plural(parts.stay, "turn")}${reach && !("won" in reach) ? " there" : ""} ${shared ? "with shared_wait" : 'with act and an action of kind "wait"'}`,
+    );
+  if (parts.odd !== undefined) needs.push(`you have tried at least ${actions}`);
   return [
     start,
     `Your goal: ${goal}`,
-    "Stop as soon as you have reached your goal.",
+    `Your goal is met once all of this has happened: ${needs.join("; ")}. Stop once all of it has happened.`,
     ...(odd ? [oddText] : []),
   ].join("\n\n");
 }
@@ -149,11 +181,50 @@ function walk(value, visit) {
 }
 
 /**
- * @param {Goal["reach"]} reach
- * @param {{answer:unknown}[]} calls
+ * The odd actions a player tried and how the world answered each.
+ * @param {import("./goal-reach.mjs").Call[]} calls
  */
-function reachedGoal(reach, calls) {
-  return calls.some(({ answer }) => reachedIn(reach, answer));
+export function oddActions(calls) {
+  /** @type {{call:number, text:string|null, status:string|null, code:string|null, reply:string|null}[]} */
+  const tried = [];
+  calls.forEach(({ name, input, answer, error }, index) => {
+    if (
+      error ||
+      !(name === "shared_attempt" || (name === "act" && input?.action?.kind === "attempt"))
+    )
+      return;
+    const text = input?.text ?? input?.action?.text ?? null;
+    if (name === "shared_attempt") {
+      const outcome = answer?.outcome;
+      tried.push({
+        call: index + 1,
+        text,
+        status: outcome?.status ?? null,
+        code: outcome?.code ?? null,
+        reply: outcome?.reason ?? outcome?.text ?? null,
+      });
+      return;
+    }
+    const refusal = answer?.refusal ?? answer?.answer?.refusal;
+    if (refusal !== undefined) {
+      tried.push({
+        call: index + 1,
+        text,
+        status: "refused",
+        code: refusal?.code ?? null,
+        reply: refusal?.reason ?? null,
+      });
+      return;
+    }
+    const reply = [
+      answer?.observation,
+      answer?.answer?.observation,
+      answer?.text,
+      answer?.answer?.text,
+    ].find((value) => typeof value === "string");
+    tried.push({ call: index + 1, text, status: "accepted", code: null, reply: reply ?? null });
+  });
+  return tried;
 }
 
 /**
@@ -184,6 +255,21 @@ function words(result) {
   return describe(result);
 }
 
+/** @param {import("./goal-reach.mjs").Progress} part */
+function partWords(part) {
+  const name =
+    part.part === "place"
+      ? `place ${part.place}`
+      : part.part === "won"
+        ? "win"
+        : part.part === "talk"
+          ? "talk"
+          : part.part === "stay"
+            ? `stay ${part.stayed}/${part.turns} turns`
+            : `odd actions ${part.tried}/${part.actions}`;
+  return `${name}${part.met ? ` (call ${part.call})` : " (not met)"}`;
+}
+
 /** @param {number} n @param {string} noun */
 function plural(n, noun) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -206,7 +292,7 @@ export async function groupPlaytest(args) {
   const goals = await readGoals(config.goals, policy);
   if (!goals) {
     console.error(
-      'The goals file must be a JSON array of {"goal": text, "reach": {"place": id of a space in the visitor policy} or {"won": true}}.',
+      'The goals file must be a JSON array of {"goal": text, "reach"?: {"place": id of a space in the visitor policy} or {"won": true}, "talk"?: true, "stay"?: turns, "odd"?: actions}, each with at least one of reach, talk, stay and odd.',
     );
     return 2;
   }
@@ -252,8 +338,13 @@ export async function groupPlaytest(args) {
         Array.from({ length: config.players }, async (_, index) => {
           const player = index + 1;
           const goalIndex = index % goals.length;
-          const { goal, reach } = goals[goalIndex];
-          const odd = player === 1;
+          const { goal } = goals[goalIndex];
+          // Player 1 always tries odd actions, several unless its goal says how many.
+          const parts =
+            player === 1
+              ? { ...goals[goalIndex].parts, odd: goals[goalIndex].parts.odd ?? 3 }
+              : goals[goalIndex].parts;
+          const odd = parts.odd !== undefined;
           const timeout = AbortSignal.timeout(config.timeLimit * 1000);
           const started = performance.now();
           /** @type {any} */
@@ -264,11 +355,11 @@ export async function groupPlaytest(args) {
               signal: AbortSignal.any([interrupt.signal, timeout]),
               secrets: world.secrets,
               tools: config.shared ? sharedTools : privateTools,
-              prompt: promptFor(goal, config.shared, odd),
+              prompt: promptFor(goal, parts, config.shared, odd),
               maxTurns: config.steps,
-              // The session ends at the call that reaches the goal, so the player changes
+              // The session ends at the call that meets the goal, so the player changes
               // nothing in the world after it.
-              stopHook: stopHookSource(reach),
+              stopHook: stopHookSource(parts),
             });
           } catch {
             session = null;
@@ -286,7 +377,7 @@ export async function groupPlaytest(args) {
             runId: randomUUID(),
             goalIndex,
             goal,
-            reach,
+            parts,
             odd,
             session,
             timeMs,
@@ -302,7 +393,8 @@ export async function groupPlaytest(args) {
     const players = sessions.map((entry) => {
       const { session } = entry;
       const calls = session?.calls ?? [];
-      const reached = reachedGoal(entry.reach, calls);
+      const progress = goalProgress(entry.parts, calls);
+      const reached = progress.every((part) => part.met);
       const verdict = session
         ? outcomeOf(session, reached, entry)
         : {
@@ -324,8 +416,14 @@ export async function groupPlaytest(args) {
         player: entry.player,
         runId: entry.runId,
         goal: entry.goal,
-        reach: "won" in entry.reach ? entry.reach : { place: entry.reach.place },
+        reach: entry.parts.reach
+          ? "won" in entry.parts.reach
+            ? { won: true }
+            : { place: entry.parts.reach.place }
+          : null,
         odd: entry.odd,
+        parts: progress,
+        oddActions: oddActions(calls),
         personaId: joined ? joined.answer.personaId : null,
         outcome: verdict.outcome,
         reached,
@@ -375,6 +473,7 @@ export async function groupPlaytest(args) {
       lines.push(
         `Player ${player.player} (goal ${players[index].goalIndex + 1}${player.odd ? ", odd actions" : ""}): ${words(player)}, ${plural(player.toolCalls, "tool call")}, ${plural(player.toolErrors, "tool error")}, ${tokens}, ${Math.round(player.timeMs / 1000)} s, ${cost}`,
       );
+      lines.push(`  goal: ${player.parts.map(partWords).join(", ")}`);
       for (const other of player.others) {
         if (!other.seenInCalls.length && !other.perceived.length) continue;
         lines.push(
