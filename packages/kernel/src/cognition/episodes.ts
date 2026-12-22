@@ -57,6 +57,15 @@ export function episodeSaliencePolicy(
         "visitor.use": SALIENCE_POLICY.threshold,
       },
     };
+  if (sourceEventType === "visitor.media")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-visitor-media-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "visitor.media": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "confrontation.resolved")
     return {
       ...SALIENCE_POLICY,
