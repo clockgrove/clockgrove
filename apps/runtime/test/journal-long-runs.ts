@@ -49,7 +49,12 @@ export const SCENARIOS = [
  * Committed scenarios the long runs leave out, as "pack/scenario" with the reason. A scenario under
  * worlds/<pack>/scenarios/ must be in SCENARIOS or here; journal-parity.postgres.test.ts checks it.
  */
-export const SCENARIO_EXCLUSIONS: Readonly<Record<string, string>> = {};
+export const SCENARIO_EXCLUSIONS: Readonly<Record<string, string>> = {
+  "wickerfold/wickerfold-day":
+    "worlds declaring plots or trading cannot yet be provisioned into PostgreSQL",
+  "wickerfold/wickerfold-month":
+    "worlds declaring plots or trading cannot yet be provisioned into PostgreSQL",
+};
 
 export const LONG_RUNS = [
   ["fixture", "long-run-30-days"],

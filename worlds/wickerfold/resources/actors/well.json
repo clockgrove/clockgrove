@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.well-kind","version":1},"capabilities":[],"id":"wick.well","overrides":[],"placement":{"coordinates":[{"$bigint":"20000"},{"$bigint":"25000"}],"space":{"id":"wick.village","version":1}},"traits":[]}
