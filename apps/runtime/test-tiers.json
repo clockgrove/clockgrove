@@ -628,6 +628,11 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/media-entitlements.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "A visitor's Settings read reports each media kind as allowed only when the installed pack allows it and their trusted token grants it, with the reason when not"
+  },
   "test/memory-answers.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.6,
