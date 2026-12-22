@@ -392,8 +392,12 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
     retain: waitUntil,
-    // A branch timeline's live provider bindings are withheld, as the actor owner's are.
-    judges: (scope) => !scope.timelineId.startsWith("branch:") && !!worldModelGateway(env).key,
+    // Models are off for this check without a configured judge or the gateway's key, and on a
+    // branch timeline, whose live provider bindings are withheld, as the actor owner's are.
+    judges: (scope) =>
+      policy !== undefined &&
+      !scope.timelineId.startsWith("branch:") &&
+      !!worldModelGateway(env).key,
     decider: (scope, context) =>
       policy === undefined
         ? undefined

@@ -69,9 +69,11 @@ Text only its sender sees does not wait: a conversation title, a `visitor.refere
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
 players are invited. The policy's entity and space names are the world's own names and places.
-`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off (no gateway key, or
-a branch timeline, whose live provider bindings are withheld) nothing is judged. With models on and
-no judge configured (`MODERATION_SHADOW_CONFIG`), heard text is held as unjudged.
+`PERSONAL_DETAILS=opt-out` lets the confirmable kinds through. With models off for this check (no
+gateway key, no judge configured in `MODERATION_SHADOW_CONFIG`, or a branch timeline, whose live
+provider bindings are withheld) nothing is judged; the deploy check in the later part below asks
+such a world to state the opt-out. With models on, a judge that cannot be reached holds heard text
+as unjudged.
 
 A hit answers `422` and never repeats the text or the detail:
 
@@ -118,4 +120,4 @@ The rule for the words the engine's own models write already ships; see
 adds:
 
 - The opt-out in the world's configuration, and a deploy check that fails when a deployed world
-  with models off does not state it.
+  with models off for this check (no gateway key or no judge configured) does not state it.

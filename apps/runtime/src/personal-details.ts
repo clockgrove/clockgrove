@@ -45,8 +45,9 @@ export interface PersonalDetailsPort {
   /** Read as the caller. */
   world(scope: RuntimeScope, context: TrustedContext): Promise<PersonalDetailsSpace>;
   /**
-   * Whether text in this timeline is judged: false with models off, that is without the world
-   * gateway's key or on a branch timeline, whose live provider bindings are withheld.
+   * Whether text in this timeline is judged: false with models off for this check, that is
+   * without the world gateway's key or a configured judge, or on a branch timeline, whose live
+   * provider bindings are withheld.
    */
   judges(scope: RuntimeScope): boolean;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
