@@ -179,9 +179,12 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         return { kind };
       case "hint":
         return { ...entry };
+      case "won":
+        return { kind, cause: entry.cause, text: entry.text };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
       case "started":
+      case "joined":
       case "undo":
       case "start-over":
         return { ...entry, place };

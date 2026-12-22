@@ -71,7 +71,7 @@ import {
 } from "../../scripts/database/deployment-roles.mjs";
 import { restore } from "../../scripts/infra-state.mjs";
 import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
-import { modelGatewayRefusal } from "../../scripts/world-deploy.mjs";
+import { environmentRefusal } from "../../scripts/world-deploy.mjs";
 
 // infra:validate proves the committed manifests pass; these prove the validator still refuses drift.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -200,10 +200,10 @@ it("keeps an unknown gateway's refusal through the world deploy's error boundary
   } catch (error) {
     refused = error;
   }
-  expect(modelGatewayRefusal(refused)?.message).toBe(
-    "deployment refused: modelGateway foo is no model gateway: choose vercel or openrouter",
+  expect(environmentRefusal(refused)?.message).toBe(
+    "deployment refused: modelGateway: modelGateway foo is no model gateway: choose vercel or openrouter",
   );
-  expect(modelGatewayRefusal(new Error("modelGateway foo"))).toBeUndefined();
+  expect(environmentRefusal(new Error("modelGateway foo"))).toBeUndefined();
 });
 
 it("always writes the private game definition, empty when the pack declares no visitor policy", () => {

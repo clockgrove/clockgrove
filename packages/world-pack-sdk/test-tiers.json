@@ -1,4 +1,9 @@
 {
+  "test/game-visitors.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A game's declared visitor maximum parses up to the engine's ceiling of eight and is refused above it or on a cave or expedition game"
+  },
   "test/visitors.journey.contract.test.ts": {
     "tier": 0,
     "seconds": 0,

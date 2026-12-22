@@ -202,6 +202,11 @@
     "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
     "reason": "Measured 13.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/shared-private-game.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Two named visitors share one private game with their own places, things, finds, turns, journal and feed, hear each other's sounds, learn why a raced action failed, share one score and win, and replay exactly"
+  },
   "test/verify.test.ts": {
     "tier": 0,
     "seconds": 0.8,
