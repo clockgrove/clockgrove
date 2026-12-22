@@ -19,5 +19,11 @@ export function outsideTier(
   options?: { argv?: string[]; environment?: NodeJS.ProcessEnv },
 ): string[];
 export const OFF_RUNNER_TIMEOUT_FACTOR: number;
+export const TIME_LIMIT_GRACE: number;
+export function overrunFails(
+  seconds: number,
+  budget: number,
+  environment?: NodeJS.ProcessEnv,
+): boolean;
 export function timeLimitsFail(environment?: NodeJS.ProcessEnv): boolean;
 export function timeLimit(milliseconds: number, environment?: NodeJS.ProcessEnv): number;
