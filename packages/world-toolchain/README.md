@@ -63,6 +63,8 @@ The command succeeds if at least one attempt wins.
 Run `npx clockgrove world playtest cost` to compare agent, world and judge costs
 and tokens offline. Use `--set ID` with a saved [setId](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#agent-playtests)
 to select one invocation.
+Run `npx clockgrove world playtest compare <before> <after>` with two set IDs or
+folders to see which measures improved, got worse or stayed within noise.
 
 To watch several players at once, give a goals file and a player count, for example
 `npx clockgrove world playtest --pack pack --app claude-code --goals goals.json --players 6 --shared`.
