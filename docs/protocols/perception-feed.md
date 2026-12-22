@@ -56,7 +56,8 @@ reason `space-contents`.
 
 `description` holds a caption ("A recording plays:", "A photograph shows:" or "A film
 plays:") followed by the text, so a text-only client gets every fact. `targetId` is the
-object's public handle. `media` carries `kind`, `text` and `assetId` when the pack gave
+object's public handle as this visitor's senses show it, and is absent while the object
+is undiscovered to them; the words still arrive. `media` carries `kind`, `text` and `assetId` when the pack gave
 one. A client plays the author's file by that id. Without one, it may make the media from
 the text, the object's current state (the room description's `visibleState`) and the
 world's reference media. The engine never reads or checks the file. Live delivery and

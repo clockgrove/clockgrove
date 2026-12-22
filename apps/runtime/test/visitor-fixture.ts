@@ -113,7 +113,14 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
           if (item.id === "beacon.chair") return { ...item, group: "glasses" };
         }
         if (item.id === "beacon.glass") return { ...item, group: "glasses" };
-        if (item.id === "beacon.desk") return { ...item, discoverBy: "touch" };
+        if (item.id === "beacon.desk")
+          return {
+            ...item,
+            discoverBy: "touch",
+            ...(variant === "media" && {
+              media: { kind: "recording", transcript: "Carved into the drawer: north is safe." },
+            }),
+          };
         return item;
       }),
     });

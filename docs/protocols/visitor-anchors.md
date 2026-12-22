@@ -58,8 +58,8 @@ without changing the physical revision. Its payload holds `objectId`, `spaceId`,
 `kind` (`recording`, `photograph` or `film`), `text` (the transcript or description,
 nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. The engine
 never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
-missing or unplayable asset changes nothing in the world. The command receipt exposes
-only `kind`. The text reaches visitors through the
+missing or unplayable asset changes nothing in the world. The command receipt and causal inspection
+expose only `kind`. The text reaches visitors through the
 [perception feed](perception-feed.md#found-media).
 
 Declared characters perceive the event like a visitor object use: a recording by
@@ -67,7 +67,9 @@ sound, a photograph or film by sight, from the object's position. Each perceivin
 actor gets a `PerceptionRecorded` citing the event, and at full detail an
 `EpisodeRecorded` under `clockgrove-visitor-media-salience@1`. The drafts are
 computed live with the command and rebuilt from the journal identically, with no
-model call; what a character knows of the medium follows only from that perception.
+model call, each perceived at the event's recorded simulation time; what a character
+knows of the medium follows only from that perception. A full-detail episode's memory
+embedding text holds the medium's words.
 
 ## Shared visitor moderation
 

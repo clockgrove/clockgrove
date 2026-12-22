@@ -37,7 +37,6 @@ import {
   type VisitorMap,
   type VisitorObserver,
   visitorDark,
-  visitorHandle,
   visitorItem,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
@@ -725,6 +724,11 @@ export async function readScenePerceptions(
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, modality)) continue;
       const map = visitors ?? visitor?.policy;
       const item = map?.entities.find(({ id }) => id === objectId);
+      // Name the object only as this listener's senses show it; the words reach them regardless.
+      const shown =
+        map && item
+          ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
+          : objectId;
       emit(event.partitionSequence, event, "media", {
         protocolVersion: 1,
         type: "perception",
@@ -736,7 +740,7 @@ export async function readScenePerceptions(
         spaceId,
         detailLevel: "full",
         description: `${mediaCaptions[kind]} ${text}`,
-        targetId: map && item ? visitorHandle(map, item) : objectId,
+        ...(shown === undefined ? {} : { targetId: shown }),
         media: { kind, text, ...(assetId && { assetId }) },
       });
       continue;

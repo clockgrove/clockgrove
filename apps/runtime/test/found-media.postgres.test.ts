@@ -1,7 +1,17 @@
-import { mediaReceipt, VISITOR_MEDIA } from "@clockgrove/application";
+import {
+  inspectCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  mediaReceipt,
+  VISITOR_MEDIA,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -107,6 +117,21 @@ it("plays a found recording in reach and in light, and every visitor in the room
     expect(played.events.map((event) => event.type)).toEqual([VISITOR_MEDIA]);
     expect(mediaReceipt(played.events[0]!).payload).toEqual({ kind: "recording" });
     expect(await revision()).toBe(before);
+    // Inspection keeps the receipt's view: the words reach others only through the feed's checks.
+    const inspected = await withClient(fixture.environment, (client) =>
+      inspectCommand(authorization, played.events[0]!.commandId, {
+        transactions: new PostgreSqlPersistenceTransactionPort(client),
+        events: (reader) =>
+          new JournalRangeReader(
+            new PostgreSqlJournalRangeSource(client, reader),
+            JOURNAL_EVENT_REGISTRY,
+          ),
+      }),
+    );
+    expect(inspected.events.map(({ type, payload }) => ({ type, payload }))).toEqual([
+      { type: VISITOR_MEDIA, payload: { kind: "recording" } },
+    ]);
+    expect(inspected.receipt).not.toHaveProperty("result");
 
     const heard = await Promise.all(
       visitors.map(async (visitor, index) =>
@@ -127,6 +152,33 @@ it("plays a found recording in reach and in light, and every visitor in the room
       media: { kind: "recording", text: transcript, assetId: "beacon.tape-01" },
     };
     expect(heard).toMatchObject([[perception], [perception], []]);
+
+    // Something that holds no media is an ordinary refusal, recorded like any visitor denial.
+    expect(await play("not-media", "beacon.hammer")).toMatchObject({
+      outcome: "rejected",
+      value: { status: "refused", refusal: { code: "not-media", path: "payload" } },
+      events: [],
+    });
+
+    // A discovered recording reaches every listener, but only its discoverer learns which thing it is.
+    await submit("touch", { action: { kind: "touch" } }, null, identity, "visitor.sense");
+    const desk = `visitor-object-${policy.entities.findIndex(({ id }) => id === "beacon.desk")}`;
+    const listeners = [identity, alice];
+    const marks = await Promise.all(
+      listeners.map(async (visitor) => (await read(visitor, { cursor: "" })).cursor ?? ""),
+    );
+    expect(await play("desk", desk)).toMatchObject({ outcome: "committed" });
+    const words = "Carved into the drawer: north is safe.";
+    const [own, other] = await Promise.all(
+      listeners.map(async (visitor, index) =>
+        (await read(visitor, { cursor: marks[index]! })).frames.filter(
+          (frame) => "resolverVersion" in frame && frame.resolverVersion === "visitor-media@1",
+        ),
+      ),
+    );
+    expect(own).toMatchObject([{ targetId: desk, media: { kind: "recording", text: words } }]);
+    expect(other).toMatchObject([{ media: { kind: "recording", text: words } }]);
+    expect(other![0]).not.toHaveProperty("targetId");
 
     // The engine checks only an asset id's form, never the file.
     const malformed = {

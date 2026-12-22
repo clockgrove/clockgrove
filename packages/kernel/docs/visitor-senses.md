@@ -80,7 +80,8 @@ by a public operand. It checks, in order:
 2. The entity declares `media` (`not-media`).
 3. Its world entity is neither broken nor consumed (`unplayable`).
 4. A declared `playerId` is also within reach, neither broken nor consumed
-   (`no-player`, naming the player).
+   (`no-player`, naming the player only as the visitor's
+   senses show it, otherwise "player").
 5. With `needsLight`, the room is not dark for this visitor (`too-dark`).
 
 Success returns the canonical object ID, the kind, the transcript or description

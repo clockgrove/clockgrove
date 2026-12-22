@@ -88,7 +88,7 @@ function unexpected(): never {
   throw new Error("Unexpected I/O or model call");
 }
 
-async function play(target: string) {
+async function play(target: string, policy: VisitorMap = map) {
   const request = fixtureRequest({ ...FIXTURE_SCOPE, ...visitor, spaceId } as never, "play", []);
   const identity = { ...visitor, worldMembershipId: "member" };
   const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -115,7 +115,7 @@ async function play(target: string) {
       },
     } as never,
     {
-      visitors: { policy: map, contentHash: "pack" },
+      visitors: { policy, contentHash: "pack" },
       behavior: {
         behaviorFor: async () => ({ contentHash: "pack", policy: { version: "1" } }) as never,
       },
@@ -173,8 +173,10 @@ it("lets a character learn found media only by perceiving it, live and rebuilt a
   const live = append.perceptions?.perceptions ?? [];
   const sourceEventId = page[0]!.eventId;
 
+  // The snapshot before the play is older than the play: replay perceives at the event's time.
+  const earlier = createWorldState({ ...state, simulationTime: 90n } as never);
   async function rebuild(actorId: string) {
-    const baseline = { state, coveredPartitionSequence: 0n };
+    const baseline = { state: earlier, coveredPartitionSequence: 0n };
     return rebuildActorCognition(
       {
         tenantId: state.tenantId,
@@ -204,7 +206,7 @@ it("lets a character learn found media only by perceiving it, live and rebuilt a
             coveredStreamSequence: 1n,
             continuationOpen: false,
             packContentHash: "pack",
-            stored: encodePartitionState({ state, randomState: "[1,[]]", schedules: [] }),
+            stored: encodePartitionState({ state: earlier, randomState: "[1,[]]", schedules: [] }),
           }),
         },
         perceptionBaseline: async () => ({
@@ -236,4 +238,20 @@ it("lets a character learn found media only by perceiving it, live and rebuilt a
   ]);
   expect(live.map((entry) => entry.draft)).toEqual(witness.drafts);
   expect((await rebuild("away")).drafts).toEqual([]);
+});
+
+it("names a required player in a refusal only as the visitor's senses show it", async () => {
+  const withPlayer = (discoverBy?: "listen") => ({
+    ...map,
+    entities: [
+      { ...map.entities[0]!, media: { kind: "recording" as const, transcript, playerId: "deck" } },
+      { id: "deck", name: "Tape deck", description: "A deck", ...(discoverBy && { discoverBy }) },
+    ],
+  });
+  expect((await play("Tape", withPlayer())).append.stableResult).toMatchObject({
+    refusal: { code: "no-player", reason: "You need a working Tape deck within reach." },
+  });
+  expect((await play("Tape", withPlayer("listen"))).append.stableResult).toMatchObject({
+    refusal: { code: "no-player", reason: "You need a working player within reach." },
+  });
 });

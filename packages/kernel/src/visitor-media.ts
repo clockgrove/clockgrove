@@ -1,6 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import type { MobilityState } from "./mobility.js";
-import { resolveVisitorTarget, visitorDark, visitorHandle } from "./visitor-senses.js";
+import { resolveVisitorTarget, visitorDark, visitorHandle, visitorItem } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 type Here = Parameters<typeof resolveVisitorTarget>[2];
@@ -45,12 +45,16 @@ export function decideVisitorMedia(
     const player = policy.entities.find((item) => item.id === media.playerId);
     const reached =
       player && resolveVisitorTarget(policy, current, visitor, visitorHandle(policy, player));
-    if (!reached?.ok || reached.objectId !== media.playerId || !works(media.playerId))
+    if (!reached?.ok || reached.objectId !== media.playerId || !works(media.playerId)) {
+      // Name the player only as this visitor's senses show it: never an undiscovered private name.
+      const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+      const shown = player && visitorItem(policy, visitor, player, lit)?.name;
       return {
         ok: false,
         code: "no-player",
-        reason: `You need a working ${player?.name ?? "player"} within reach.`,
+        reason: `You need a working ${shown ?? "player"} within reach.`,
       } as const;
+    }
   }
   if (media.needsLight && visitorDark(policy, visitor.spaceId, current.state, visitor.senses))
     return { ok: false, code: "too-dark", reason: "It is too dark to make it out." } as const;

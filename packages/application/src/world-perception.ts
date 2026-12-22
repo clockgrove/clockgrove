@@ -5,7 +5,7 @@ import {
   decodePerceptionRecorded,
   RELATIONSHIP_TYPES,
 } from "@clockgrove/contracts";
-import type { WorldEvent, WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
@@ -46,7 +46,7 @@ import {
 } from "./event-registry.js";
 import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
-import { plainValue } from "./partition-state.js";
+import { PartitionStateIntegrityError, plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
   placeScoredEpisodes,
@@ -616,7 +616,13 @@ type PhysicalSource =
       readonly commandId: string;
     }
   | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string }
-  | { readonly media: VisitorMediaPayload; readonly eventId: string; readonly commandId: string };
+  | {
+      readonly media: VisitorMediaPayload;
+      readonly eventId: string;
+      readonly commandId: string;
+      /** The recorded event's time: live perception was evaluated there. */
+      readonly simulationTime: bigint;
+    };
 
 export function physicalSources(
   page: readonly {
@@ -625,6 +631,7 @@ export function physicalSources(
     readonly type: string;
     readonly privacyClass?: string;
     readonly payload?: unknown;
+    readonly simulationTime?: bigint | string;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
@@ -643,13 +650,16 @@ export function physicalSources(
         eventId: event.eventId,
         commandId: event.commandId,
       });
-    else if (event.type === VISITOR_MEDIA)
+    else if (event.type === VISITOR_MEDIA) {
+      if (event.simulationTime === undefined)
+        throw new PartitionStateIntegrityError("malformed-document");
       sources.push({
         media: decodeVisitorMedia(event),
         eventId: event.eventId,
         commandId: event.commandId,
+        simulationTime: BigInt(event.simulationTime),
       });
-    else if (KERNEL_EVENT_TYPES.has(event.type))
+    } else if (KERNEL_EVENT_TYPES.has(event.type))
       sources.push({
         eventId: event.eventId,
         commandId: event.commandId,
@@ -709,9 +719,16 @@ export function perceivePage(
     } else if ("media" in source) {
       flush();
       const { objectId, spaceId, kind } = source.media;
+      // Perceive at the recorded event's time, as live did, without advancing physical state.
+      if (source.simulationTime < state.simulationTime)
+        throw new PartitionStateIntegrityError("revision-mismatch");
+      const at = createWorldState({
+        ...state,
+        simulationTime: source.simulationTime as WorldState["simulationTime"],
+      });
       perceptions.push(
         ...perceiveVisitorUse(
-          state,
+          at,
           {
             commandId: source.commandId,
             eventId: source.eventId,

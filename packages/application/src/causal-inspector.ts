@@ -22,7 +22,13 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
-import { VISITOR_HEARING, VISITOR_REFEREE, VISITOR_SPEECH, VISITOR_USE } from "./event-registry.js";
+import {
+  VISITOR_HEARING,
+  VISITOR_MEDIA,
+  VISITOR_REFEREE,
+  VISITOR_SPEECH,
+  VISITOR_USE,
+} from "./event-registry.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
@@ -32,7 +38,7 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { speechReceipt } from "./visitor-command.js";
+import { mediaReceipt, speechReceipt } from "./visitor-command.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
@@ -366,14 +372,23 @@ export async function inspectCommand(
               }),
         };
   const { committedEventIds: _eventIds, result, ...identity } = receipt;
-  // The stored result embeds a second copy of every committed event.
-  const speech = events.some((event) => event.type === VISITOR_SPEECH);
+  // The stored result embeds a second copy of every committed event. Speech and found media reach
+  // others only through the perception feed's room, darkness and modality checks.
+  const speech = events.some(
+    (event) => event.type === VISITOR_SPEECH || event.type === VISITOR_MEDIA,
+  );
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
     receipt:
       scene && !partial && !speech && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
-    events: events.map((event) => (event.type === VISITOR_SPEECH ? speechReceipt(event) : event)),
+    events: events.map((event) =>
+      event.type === VISITOR_SPEECH
+        ? speechReceipt(event)
+        : event.type === VISITOR_MEDIA
+          ? mediaReceipt(event)
+          : event,
+    ),
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
     schedules,
     dispatches: links.dispatches,
