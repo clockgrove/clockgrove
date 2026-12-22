@@ -30,6 +30,7 @@ import {
 } from "@clockgrove/kernel";
 import {
   installAuthorization,
+  MemoryR2Bucket,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlDueWorkReader,
@@ -72,6 +73,9 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+
+// As deployed, snapshots over the inline limit (Wickerfold's) spill to blob storage.
+const snapshotBucket = new MemoryR2Bucket();
 
 // Journal parity: a Wave 1 scenario's plans (main and each variant) run through the simulator's own
 // scenario engine with a kernel driver that sends every kernel call through the world-command use
@@ -255,7 +259,7 @@ class JournalDriver implements ScenarioKernelDriver {
     const client = this.client!;
     const ports = {
       snapshots: new PostgreSqlSnapshotStore(client),
-      artifacts: new PostgreSqlArtifactStore(client),
+      artifacts: new PostgreSqlArtifactStore(client, { bucket: snapshotBucket }),
     };
     try {
       await createPartitionSnapshot(this.world.authorization, partitionScope(this.world), ports);
@@ -666,7 +670,7 @@ export class ParityCluster {
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
           snapshots: new PostgreSqlSnapshotStore(client),
-          artifacts: new PostgreSqlArtifactStore(client),
+          artifacts: new PostgreSqlArtifactStore(client, { bucket: snapshotBucket }),
         };
         try {
           const started = performance.now();
