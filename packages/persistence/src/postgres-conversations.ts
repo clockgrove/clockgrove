@@ -831,11 +831,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
 
   async claimTurn(
     participant: ConversationParticipant,
-    fiber: TurnFiber,
+    activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
   ): Promise<TurnFiber | undefined> {
-    if (TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
+    if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
+    // A redelivered activation may predate a checkpoint or even the completed turn.
+    const fiber = await this.fiberOf(
+      participant,
+      activation.scope,
+      activation.sessionId,
+      activation.messageId,
+    );
+    if (fiber === undefined || TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
