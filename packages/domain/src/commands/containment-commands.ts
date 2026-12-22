@@ -138,6 +138,37 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       consumerId: objectId.optional(),
     })
     .readonly(),
+  "plot.grant": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      granteeActorId: objectId,
+      // Empty revokes the grantee's grant; the event lists the uses sorted.
+      uses: z
+        .array(z.enum(["harvest", "water"]))
+        .max(2)
+        .refine((uses) => new Set(uses).size === uses.length),
+    })
+    .readonly(),
+  "plot.water": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      fromObjectId: objectId,
+      quantity: positive,
+    })
+    .readonly(),
+  "plot.harvest": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      toObjectId: objectId,
+      quantity: positive,
+    })
+    .readonly(),
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
   "resource.transfer": transfer.readonly(),

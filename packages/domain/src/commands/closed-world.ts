@@ -31,6 +31,10 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   "surface.interact": null,
   "surface.repair": null,
   // A purchase's grant is an outside cause the journal records; a refund removes.
+  // Watering removes water; harvesting is an ordinary transfer out of the plant.
+  "plot.grant": null,
+  "plot.water": null,
+  "plot.harvest": null,
   "purchase.grant": null,
   "purchase.refund": null,
 };

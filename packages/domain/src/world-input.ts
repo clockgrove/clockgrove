@@ -24,6 +24,7 @@ import {
   type LifecycleSeasonalHook,
   type LifecycleState,
 } from "./lifecycle/lifecycle.js";
+import type { PlotState, PlotsPolicy } from "./plots.js";
 import { validateWorldPromises } from "./promises.js";
 import {
   type FixedPointVector,
@@ -102,6 +103,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "plots",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -130,6 +132,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
     ...(rawPolicy.boundaryExchanges === undefined
       ? {}
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
+    ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined
@@ -220,6 +223,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "lifecycle",
       "processes",
       "boundaryExchanges",
+      "plots",
       "surfaces",
     ],
   );
@@ -252,6 +256,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       ? {}
       : { confrontationMemories: raw.confrontationMemories }),
     ...(raw.boundaryExchanges === undefined ? {} : { boundaryExchanges: raw.boundaryExchanges }),
+    ...(raw.plots === undefined ? {} : { plots: raw.plots as readonly PlotState[] }),
     schemaVersion: 1,
     ...(raw.surfaces === undefined
       ? {}
@@ -425,7 +430,7 @@ function ecologyPolicy(input: unknown, path: string): EcologyPolicy {
         objectId: decodeOpaqueId(plant.objectId, "ObjectId", `${at}.objectId`),
         growingLightBands: list(plant.growingLightBands, `${at}.growingLightBands`, text),
         stages: list(plant.stages, `${at}.stages`, (stageValue, stageAt) => {
-          const stage = object(stageValue, ["name", "thresholdMs"], stageAt, ["yield"]);
+          const stage = object(stageValue, ["name", "thresholdMs"], stageAt, ["yield", "spoils"]);
           const yieldPolicy =
             stage.yield === undefined
               ? undefined
@@ -438,6 +443,7 @@ function ecologyPolicy(input: unknown, path: string): EcologyPolicy {
               : {
                   yield: { quantity: integer(yieldPolicy.quantity, `${stageAt}.yield.quantity`) },
                 }),
+            ...(stage.spoils === undefined ? {} : { spoils: stage.spoils as true }),
           };
         }),
       };

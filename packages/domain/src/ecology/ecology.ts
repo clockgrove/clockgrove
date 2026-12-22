@@ -19,6 +19,8 @@ export interface EcologyStage {
   readonly thresholdMs: bigint;
   /** Food produced once when this noninitial stage is reached, held by the plant. */
   readonly yield?: Readonly<{ quantity: number }>;
+  /** On entering this noninitial stage, all food the plant holds is removed; never with `yield`. */
+  readonly spoils?: true;
 }
 
 export interface EcologyPlant {
@@ -95,6 +97,8 @@ export type EcologyEventData =
         stageIndex: number;
         stageName: string;
         yield?: Readonly<{ quantity: number }>;
+        /** The food a spoiling stage removed; absent when the plant held none. */
+        spoiled?: Readonly<{ quantity: number }>;
       }>;
     }>
   | Readonly<{
@@ -283,7 +287,12 @@ export function validateEcologyPolicy(
     let totalYield = 0n;
     for (const [stageIndex, stageEntry] of stages.entries()) {
       const stageAt = `${at}.stages[${stageIndex}]`;
-      const stage = exactObject(stageEntry, ["name", "thresholdMs"], stageAt, ["yield"]);
+      const stage = exactObject(stageEntry, ["name", "thresholdMs"], stageAt, ["yield", "spoils"]);
+      if (stage.spoils !== undefined) {
+        if (stage.spoils !== true) fail(`${stageAt}.spoils`, "expected true when present");
+        if (stageIndex === 0) fail(`${stageAt}.spoils`, "the initial stage cannot spoil");
+        if (stage.yield !== undefined) fail(`${stageAt}.spoils`, "a stage cannot yield and spoil");
+      }
       if (stage.yield !== undefined) {
         if (stageIndex === 0) fail(`${stageAt}.yield`, "the initial stage cannot yield");
         const yieldPolicy = exactObject(stage.yield, ["quantity"], `${stageAt}.yield`);

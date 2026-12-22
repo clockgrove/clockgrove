@@ -102,6 +102,13 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  type PlotEventData,
+  type PlotState,
+  type PlotsPolicy,
+  validatePlotState,
+  validatePlots,
+} from "./plots.js";
+import {
   type PromiseEventData,
   validateWorldPromise,
   validateWorldPromises,
@@ -190,6 +197,8 @@ export interface WorldBehaviorPolicy {
   /** Optional graded surface memory (scratches, worn paths); absent keeps the canonical encoding. */
   readonly surfaces?: SurfacePolicy;
   readonly boundaryExchanges?: readonly BoundaryExchange[];
+  /** Optional owned plots over ecology plants ([plots](../docs/plots.md)). */
+  readonly plots?: PlotsPolicy;
   readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
@@ -306,6 +315,8 @@ export interface WorldState {
   /** Present exactly when the policy declares `surfaces`. */
   readonly surfaces?: SurfaceState;
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
+  /** Present exactly when the policy declares `plots`, in policy order. */
+  readonly plots?: readonly PlotState[];
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -455,6 +466,7 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{ guideId: string; invitationId: string; reason: string }>;
             }>
           | BoundaryExchangeEventData
+          | PlotEventData
           | PurchaseEventData
           | ProcessCommandEventData
           | SettlementEventData
@@ -491,6 +503,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "processes",
   "surfaces",
   "boundaryExchanges",
+  "plots",
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
@@ -635,6 +648,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
     });
   }
   if (Object.hasOwn(policy, "ecology")) validateEcologyPolicy(policy.ecology, policy.environment);
+  if (Object.hasOwn(policy, "plots")) validatePlots(policy.plots, policy.ecology);
   if (Object.hasOwn(policy, "wellbeing"))
     validateWellbeingPolicy(policy.wellbeing, policy.environment);
   if (Object.hasOwn(policy, "utility")) {
@@ -746,6 +760,7 @@ export function validateWorldState(state: WorldState): void {
     validateConfrontationMemories(state.confrontationMemories);
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
+  if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
@@ -1193,6 +1208,64 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ),
       });
     }
+    case "plot.granted": {
+      const payload = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === payload.plotId);
+      requireEntity(state, payload.granteeActorId);
+      if (cursor === undefined || payload.granteeActorId === payload.actorId)
+        throw new DomainValidationError("event.plotId", "invalid plot grant");
+      const grants = cursor.grants.filter((entry) => entry.actorId !== payload.granteeActorId);
+      if (payload.uses.length > 0)
+        grants.push({ actorId: payload.granteeActorId, uses: payload.uses });
+      grants.sort((left, right) =>
+        left.actorId === right.actorId ? 0 : left.actorId < right.actorId ? -1 : 1,
+      );
+      const plots = state.plots!.map((entry) => (entry === cursor ? { ...entry, grants } : entry));
+      validatePlotState(plots);
+      return createWorldState({ ...advanced, plots });
+    }
+    case "plot.watered": {
+      const payload = event.payload;
+      const ecology = requireEcology(state);
+      const plant = ecology.plants.find((entry) => entry.objectId === payload.plantId);
+      const holder = requireEntity(state, payload.fromObjectId);
+      if (
+        state.plots?.some((entry) => entry.plotId === payload.plotId) !== true ||
+        plant === undefined ||
+        plant.integratedAt !== event.simulationTime
+      )
+        throw new DomainValidationError("event.plantId", "invalid plot watering");
+      requireBasisPoints(payload.wetness, "event.wetness");
+      if (payload.wetness < plant.wetness)
+        throw new DomainValidationError("event.wetness", "watering cannot dry a plant");
+      if (
+        !Number.isSafeInteger(payload.quantity) ||
+        payload.quantity <= 0 ||
+        holder.resource?.kind !== "water" ||
+        holder.resource.quantity < payload.quantity
+      )
+        throw new DomainValidationError("event.quantity", "expected held water units");
+      return createWorldState({
+        ...advanced,
+        entities: state.entities.map((entity) =>
+          entity === holder
+            ? {
+                ...entity,
+                resource: {
+                  ...holder.resource!,
+                  quantity: holder.resource!.quantity - payload.quantity,
+                },
+              }
+            : entity,
+        ),
+        ecology: {
+          ...ecology,
+          plants: ecology.plants.map((entry) =>
+            entry === plant ? { ...entry, wetness: payload.wetness } : entry,
+          ),
+        },
+      });
+    }
     case "resource.purchase-granted":
     case "resource.purchase-refunded": {
       const payload = event.payload;
@@ -1610,6 +1683,25 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                 ...entity,
                 resource: { ...entity.resource!, quantity: entity.resource!.quantity + quantity },
               },
+        );
+      }
+      if (event.payload.spoiled !== undefined) {
+        const entity = requireEntity(state, plant.objectId);
+        if (
+          event.payload.yield !== undefined ||
+          event.payload.stageIndex !== plant.stage + 1 ||
+          entity.resource?.kind !== "food" ||
+          entity.resource.quantity <= 0 ||
+          event.payload.spoiled.quantity !== entity.resource.quantity
+        )
+          throw new DomainValidationError(
+            "event.spoiled.quantity",
+            "a spoiling stage removes all of the plant's food on entering the next stage",
+          );
+        entities = state.entities.map((candidate) =>
+          candidate !== entity
+            ? candidate
+            : { ...entity, resource: { ...entity.resource!, quantity: 0 } },
         );
       }
       return createWorldState({

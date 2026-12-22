@@ -1,4 +1,9 @@
 {
+  "test/away-report-scaffold.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Scaffolding: a plot away report narrates material plot events in its window"
+  },
   "test/bellwater.journey.test.ts": {
     "tier": 0,
     "seconds": 2,

@@ -8,6 +8,7 @@ search, persistence, rendering or process execution.
 - [Spatial](docs/spatial.md): frames, regions, anchors and movement records.
 - [Environment](docs/environment.md): environment policy and state.
 - [Ecology](docs/ecology.md): ecology policy and state.
+- [Plots](docs/plots.md): owned plots and grants.
 - [Wellbeing](docs/wellbeing.md): wellbeing policy and state.
 - [Utility](docs/utility.md): utility policy and scripted cognition.
 - [Lifecycle](docs/lifecycle.md): lifecycle policy and state.

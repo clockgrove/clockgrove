@@ -157,6 +157,7 @@ const RESOURCE_TYPES = new Set([
   "resource.spoiled",
   "resource.weather-integrated",
   "growth.stage-changed",
+  "plot.watered",
   "resource.boundary-exchanged",
   "resource.purchase-granted",
   "resource.purchase-refunded",
@@ -208,11 +209,16 @@ export class ResourceLedger {
         break;
       case "growth.stage-changed": {
         const produced = payload.yield as Rec | undefined;
-        if (produced === undefined) return;
+        const spoiled = payload.spoiled as Rec | undefined;
+        if (produced === undefined && spoiled === undefined) return;
         kind = "food";
-        delta = big(produced.quantity);
+        delta = big(produced?.quantity ?? 0) - big(spoiled?.quantity ?? 0);
         break;
       }
+      case "plot.watered":
+        kind = "water";
+        delta = -big(payload.quantity);
+        break;
       case "resource.boundary-exchanged":
         delta = big(payload.quantity) * (payload.direction === "import" ? 1n : -1n);
         break;

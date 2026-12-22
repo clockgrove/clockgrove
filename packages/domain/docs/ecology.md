@@ -37,6 +37,10 @@ The reducer adds the food atomically with the stage change and refuses unsafe am
 stage never repeats, so waiting or emptying the plant never yields again. Transfers may move the
 food to a perishable holder.
 
+A noninitial stage may instead declare `spoils: true` (never with `yield`). Entering it removes all
+the plant's food atomically: the event carries `spoiled: {quantity}`, absent when the plant held
+none.
+
 ## Weather water holders
 
 A water holder must have a water resource and cannot be a plant. `capacity` is a positive safe
@@ -80,7 +84,8 @@ a journaled cause:
 - an ordinary transfer from an existing holder;
 - a declared finite boundary exchange.
 
-Spoilage, evaporation, consumption and discard are journaled removals. Actors and processes use the
+Spoilage, spoiling stages, evaporation, consumption, discard and [plot](plots.md) watering are
+journaled removals. Actors and processes use the
 same transfer validation. The ecology policy has no `sources` field; pack validation refuses one,
 even empty. An unbacked `resource.offer`, an `object.create` with positive resource quantity, and a
 rule that would do either cannot create material. Create an empty holder and transfer into it. The

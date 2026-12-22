@@ -27,7 +27,8 @@ Genesis quantities are the declared initial inventory. A later increase needs on
   ([finite boundary trips](containment.md#finite-boundary-trips));
 - `resource.purchase-granted@1` ([purchase grants](containment.md#purchase-grants)).
 
-`resource.purchase-refunded@1` and boundary exports are checked removals.
+`resource.purchase-refunded@1`, boundary exports, `plot.watered@1` water and spoiling-stage food
+are checked removals.
 
 - `resource.quantity-conservation@1` balances every holder and kind, and the global food and water
   totals, against the command's events. An unjournaled change is refused at
@@ -62,7 +63,8 @@ commands run the same systems for time they pass
 ## Plant growth
 
 - Plant wetness is integrated wherever needs actors are, and before `world.weather.set`, with
-  `integrateNeedsWith`.
+  `integrateNeedsWith`. `plot.water` settles it, then raises it
+  ([plots](../../domain/docs/plots.md)).
 - Millisecond `[t, t+1)` is growing when the light band at `t` is one of the plant's bands and
   wetness at `t` is at least `wetThreshold`.
 - `growth.stage-changed` fires at the first millisecond growing time reaches a stage threshold,
@@ -79,8 +81,8 @@ plant's own food holder once, on entering the stage.
   `policy.ecology.plants[i].stages[j].yield` (prefixed `pack.pack.` at kernel validation).
 - The yield is optional data on `growth.stage-changed@1`, beside the plant id, stage index and
   name. The event advances the plant and credits its holder atomically, with no extra event.
-- Reached stages never yield again; consumed food is not regenerated. Spoilage applies only after
-  transfer to a declared perishable.
+- Reached stages never yield again; consumed food is not regenerated.
+- A `spoils: true` stage removes the plant's food on entry (`spoiled: {quantity}`, omitted at 0).
 
 ## Water holders
 

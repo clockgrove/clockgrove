@@ -85,6 +85,10 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  type PlotGrantPayload,
+  type PlotHarvestPayload,
+  type PlotUse,
+  type PlotWaterPayload,
   PORTAL_COMMAND_TYPES,
   type PortalCommand,
   type PortalCommandType,
@@ -100,6 +104,8 @@ import {
   planSurfaceRepair,
   planSurfaceTraffic,
   plantStageIndex,
+  plotAllows,
+  plotDisagreement,
   portalIsOpen,
   positionAt,
   purchaseCommandId,
@@ -2532,9 +2538,10 @@ function runWorld(
         const quantity = arrivalFood.get(change.objectId);
         if (quantity === undefined) continue;
         const plant = ecologyPolicy?.plants.find((entry) => entry.objectId === change.objectId);
+        const stage = plant?.stages[change.stageIndex];
         arrivalFood.set(
           change.objectId,
-          quantity + (plant?.stages[change.stageIndex]?.yield?.quantity ?? 0),
+          stage?.spoils === true ? 0 : quantity + (stage?.yield?.quantity ?? 0),
         );
       }
       const arrivalViewAt = (objectId: string): WorldState => {
@@ -2779,12 +2786,18 @@ function runWorld(
         entry.stage + 1 !== change.stageIndex
       )
         throw new RangeError("stage change disagrees with the growth integrator");
+      const held = current().entities.find((candidate) => candidate.objectId === entry.objectId);
+      const spoiled =
+        stage.spoils === true && held?.resource?.kind === "food" && held.resource.quantity > 0
+          ? held.resource.quantity
+          : 0;
       emit(
         event("growth.stage-changed", at, {
           objectId: entry.objectId,
           stageIndex: change.stageIndex,
           stageName: stage.name,
           ...(stage.yield === undefined ? {} : { yield: stage.yield }),
+          ...(spoiled === 0 ? {} : { spoiled: { quantity: spoiled } }),
         }),
       );
     }
@@ -3879,12 +3892,28 @@ function registerWorldChecks(
         const stages = new Map(
           initial.ecology?.plants.map((plant) => [plant.objectId, plant.stage]),
         );
+        const spoiling = activePolicy.ecology?.plants.some((plant) =>
+          plant.stages.some((stage) => stage.spoils === true),
+        );
+        // The reducer pins a spoiled quantity to the food held; this catches an omitted one.
+        let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
+          const before = held;
+          if (held !== undefined) held = reduceWorldEvent(held, event);
           if (event.type !== "growth.stage-changed") continue;
           const plant = activePolicy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,
           );
           const stage = plant?.stages[event.payload.stageIndex];
+          if (stage?.spoils !== true && event.payload.spoiled !== undefined)
+            return `events[${index}].payload.spoiled`;
+          if (
+            stage?.spoils === true &&
+            event.payload.spoiled === undefined &&
+            (before?.entities.find((entity) => entity.objectId === event.payload.objectId)?.resource
+              ?.quantity ?? 0) > 0
+          )
+            return `events[${index}].payload.spoiled`;
           if (
             !plant?.stages.some((candidate) => candidate.yield !== undefined) &&
             event.payload.yield === undefined
@@ -6013,12 +6042,18 @@ export function addResourceQuantityChanges(
         change(event.payload.objectId, "water", delta);
         break;
       }
-      case "growth.stage-changed":
-        if (event.payload.yield !== undefined) {
-          const quantity = BigInt(event.payload.yield.quantity);
+      case "growth.stage-changed": {
+        const quantity =
+          BigInt(event.payload.yield?.quantity ?? 0) - BigInt(event.payload.spoiled?.quantity ?? 0);
+        if (event.payload.yield !== undefined || event.payload.spoiled !== undefined) {
           changes.totals.food! += quantity;
           change(event.payload.objectId, "food", quantity);
         }
+        break;
+      }
+      case "plot.watered":
+        changes.totals.water! -= BigInt(event.payload.quantity);
+        change(event.payload.fromObjectId, "water", -BigInt(event.payload.quantity));
         break;
       case "resource.purchase-granted":
       case "resource.purchase-refunded": {
@@ -6524,6 +6559,45 @@ function runContainmentCommand(
     case "resource.transfer":
       emit({ type: "resource.transferred", payload: withoutVersion(payload) });
       break;
+    case "plot.grant": {
+      const p = payload as PlotGrantPayload;
+      const { schemaVersion: _version, ...granted } = p;
+      emit({ type: "plot.granted", payload: { ...granted, uses: [...p.uses].sort() } });
+      break;
+    }
+    case "plot.water": {
+      const p = payload as PlotWaterPayload;
+      const policy = input.pack.pack.policy;
+      const plantId = plotNamed(policy, p.plotId)!.plantId;
+      // Growth and wetness settle to the command instant before the water lands.
+      const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
+        (entry) => entry.objectId === plantId,
+      );
+      if (growth !== undefined)
+        emit({
+          type: "growth.integrated",
+          payload: { ...growth, integratedAt: state.simulationTime },
+        });
+      const before = state.ecology!.plants.find((entry) => entry.objectId === plantId)!;
+      emit({
+        type: "plot.watered",
+        payload: {
+          plotId: p.plotId,
+          actorId: p.actorId,
+          fromObjectId: p.fromObjectId,
+          quantity: p.quantity,
+          plantId,
+          wetness: wateredWetness(policy, growth?.wetness ?? before.wetness, p.quantity),
+        },
+      });
+      break;
+    }
+    case "plot.harvest":
+      emit({
+        type: "resource.transferred",
+        payload: harvestTransfer(input.pack.pack.policy, payload as PlotHarvestPayload),
+      });
+      break;
     case "purchase.grant":
       emit({ type: "resource.purchase-granted", payload: withoutVersion(payload) });
       break;
@@ -6699,6 +6773,8 @@ function passedTimeDisagreement(
     } else if (event.type === "resource.consumed") {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) - event.payload.quantity);
       if (quantities.get(objectId) === 0 && arrived.has(objectId)) arrived.set(objectId, null);
+    } else if (event.type === "growth.stage-changed" && event.payload.spoiled !== undefined) {
+      quantities.set(objectId, 0);
     } else if (event.type === "growth.stage-changed" && event.payload.yield !== undefined) {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) + event.payload.yield.quantity);
     }
@@ -7186,6 +7262,152 @@ function surfaceJournalDisagreement(
   return undefined;
 }
 
+function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
+  return policy.plots?.entries.find((entry) => entry.id === plotId);
+}
+/** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
+function wateredWetness(policy: WorldBehaviorPolicy, wetness: number, quantity: number): number {
+  return Number(
+    clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
+  );
+}
+function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayload) {
+  return {
+    fromObjectId: plotNamed(policy, payload.plotId)!.plantId as ObjectId,
+    toObjectId: payload.toObjectId as ObjectId,
+    kind: "food" as const,
+    quantity: payload.quantity,
+  };
+}
+/** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */
+function heldBy(state: WorldState, objectId: string, actorId: string): WorldEntity | undefined {
+  const holder = state.entities.find((entry) => entry.objectId === objectId);
+  let ancestor: WorldEntity | undefined = holder;
+  const seen = new Set<string>();
+  while (ancestor !== undefined && ancestor.objectId !== actorId && !seen.has(ancestor.objectId)) {
+    if (!active(ancestor)) return undefined;
+    seen.add(ancestor.objectId);
+    ancestor = state.entities.find(
+      (entry) => entry.objectId === ancestor!.containment?.containerId,
+    );
+  }
+  return ancestor?.objectId === actorId && active(holder!) ? holder : undefined;
+}
+/**
+ * The first plot check a command fails ([plots](../../domain/docs/plots.md)): a `plot.*` command,
+ * or a transfer out of a plot's plant by an actor that is neither its owner nor granted `harvest`.
+ */
+function plotRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type === "resource.transfer" || type === "object.give") {
+    const from = (payload as { fromObjectId: string }).fromObjectId;
+    const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
+    return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
+      ? undefined
+      : { path: "uses.harvest", check: "plot.permission@1" };
+  }
+  if (type !== "plot.grant" && type !== "plot.water" && type !== "plot.harvest") return undefined;
+  const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
+  const plot = plotNamed(policy, p.plotId);
+  const plant = state.entities.find((entry) => entry.objectId === plot?.plantId);
+  if (plot === undefined || plant === undefined || !active(plant))
+    return { path: "payload.plotId", check: "plot.plot@1" };
+  const actor = state.entities.find((entry) => entry.objectId === p.actorId);
+  if (
+    actor === undefined ||
+    actor.needs === undefined ||
+    !active(actor) ||
+    actor.movement?.status === "active"
+  )
+    return { path: "payload.actorId", check: "plot.actor@1" };
+  if (effectiveActorId !== p.actorId)
+    return { path: "attribution.effectiveActorId", check: "plot.actor@1" };
+  if (type === "plot.grant") {
+    if (plot.ownerActorId !== p.actorId) return { path: "payload.actorId", check: "plot.owner@1" };
+    const grantee = state.entities.find((entry) => entry.objectId === p.granteeActorId);
+    return grantee?.needs === undefined || p.granteeActorId === p.actorId
+      ? { path: "payload.granteeActorId", check: "plot.actor@1" }
+      : undefined;
+  }
+  const use: PlotUse = type === "plot.water" ? "water" : "harvest";
+  if (!plotAllows(policy, state, plot.id, p.actorId, use))
+    return { path: `uses.${use}`, check: "plot.permission@1" };
+  if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
+    return { path: "payload.actorId", check: "plot.reach@1" };
+  const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
+  const holder = heldBy(state, p[key], actor.objectId);
+  if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
+    return { path: `payload.${key}`, check: "plot.holder@1" };
+  if (type === "plot.water")
+    return holder.resource.quantity < p.quantity
+      ? { path: "payload.quantity", check: "plot.quantity@1" }
+      : undefined;
+  const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
+  if (transferBatchPath(state, transfer) !== undefined)
+    return { path: "payload.toObjectId", check: "plot.holder@1" };
+  return transferAvailablePath(state, transfer) === undefined
+    ? undefined
+    : { path: "payload.quantity", check: "plot.quantity@1" };
+}
+/** `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed. */
+function plotJournalDisagreement(
+  initial: WorldState,
+  final: WorldState,
+  events: readonly WorldSemanticEvent[],
+): string | undefined {
+  const policy = activePolicy;
+  const plantPlot = (id: string) => policy?.plots?.entries.find((entry) => entry.plantId === id);
+  const relevant = events.some(
+    (event) =>
+      event.type === "plot.granted" ||
+      event.type === "plot.watered" ||
+      (event.type === "resource.transferred" &&
+        plantPlot(event.payload.fromObjectId) !== undefined),
+  );
+  if (policy === undefined || !relevant)
+    return relevant
+      ? "events"
+      : canonicalSerialize(initial.plots ?? null) === canonicalSerialize(final.plots ?? null)
+        ? policy === undefined
+          ? undefined
+          : plotDisagreement(policy, final)
+        : "state.plots";
+  const mismatch = plotDisagreement(policy, final);
+  if (mismatch !== undefined) return mismatch;
+  let state = initial;
+  for (const [index, event] of events.entries()) {
+    const actor = event.attribution.effectiveActorId;
+    let problem: string | undefined;
+    if (event.type === "plot.granted") {
+      problem = plotRefusal(state, policy, "plot.grant", event.payload, actor)?.path;
+    } else if (event.type === "plot.watered") {
+      const { plantId, wetness, ...ordinary } = event.payload;
+      problem = plotRefusal(state, policy, "plot.water", ordinary, actor)?.path;
+      const entry = state.ecology?.plants.find((plant) => plant.objectId === plantId);
+      if (
+        plotNamed(policy, ordinary.plotId)?.plantId !== plantId ||
+        entry === undefined ||
+        wetness !== wateredWetness(policy, entry.wetness, ordinary.quantity)
+      )
+        problem ??= "payload.wetness";
+    } else if (event.type === "resource.transferred") {
+      const plot = plantPlot(event.payload.fromObjectId);
+      if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
+        problem = "attribution.effectiveActorId";
+    }
+    if (problem !== undefined) return `events[${index}].${problem}`;
+    state = reduceWorldEvent(state, event);
+  }
+  return canonicalSerialize(state.plots ?? null) === canonicalSerialize(final.plots ?? null)
+    ? undefined
+    : "state.plots";
+}
+
 function boundaryExchangeRefusal(
   state: WorldState,
   policy: WorldBehaviorPolicy,
@@ -7380,6 +7602,9 @@ function registerContainmentChecks(
     "resource.consume": ["resource.consumed"],
     "object.give": ["resource.transferred"],
     "resource.transfer": ["resource.transferred"],
+    "plot.grant": ["plot.granted"],
+    "plot.water": ["growth.integrated", "plot.watered"],
+    "plot.harvest": ["resource.transferred"],
   };
   const authorityChecks = [
     ...CONTAINMENT_COMMAND_TYPES,
@@ -7441,6 +7666,37 @@ function registerContainmentChecks(
         return "payload.objectId";
       const plan = planSettlement(state, move, input.attribution);
       return plan.ok ? undefined : plan.path;
+    }),
+    preconditions.register({
+      name: "plots.state-matches-policy",
+      version: 1,
+      check: ({ state, input }) => plotDisagreement(input.pack.pack.policy, state),
+    }),
+    ...[
+      "plot.actor",
+      "plot.holder",
+      "plot.owner",
+      "plot.permission",
+      "plot.plot",
+      "plot.quantity",
+      "plot.reach",
+    ].map((name) =>
+      registerPre(name, ({ state, payload, input, command }) => {
+        const refused = plotRefusal(
+          state,
+          input.pack.pack.policy,
+          command.type,
+          payload,
+          // A declared process's transfer is re-checked without an attribution: never an owner.
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+        );
+        return refused?.check === `${name}@1` ? refused.path : undefined;
+      }),
+    ),
+    invariants.register({
+      name: "plots.journaled",
+      version: 1,
+      check: ({ initial, state, events }) => plotJournalDisagreement(initial, state, events),
     }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
       command.type === "boundary.exchange"

@@ -120,6 +120,11 @@
     "seconds": 0.1,
     "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
   },
+  "test/plots-scaffold.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Scaffolding: plot grants, watering, harvest gates and spoiling stages"
+  },
   "test/policy-proposal.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,

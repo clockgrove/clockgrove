@@ -19,6 +19,7 @@ import {
   ecologyDisagreement,
   environmentDisagreement,
   initialBoundaryExchanges,
+  initialPlots,
   initialSurfaceState,
   initialWorldProcesses,
   lifecycleDisagreement,
@@ -26,6 +27,7 @@ import {
   type NamedRandomState,
   physicalWorldState,
   plantStageIndex,
+  plotDisagreement,
   projectEffectiveObjectsToWorldState,
   resolveEffectiveObject,
   SCRIPTED_COGNITION_VERSION,
@@ -411,6 +413,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   }
   if (policy.boundaryExchanges !== undefined)
     extras.boundaryExchanges = initialBoundaryExchanges(policy.boundaryExchanges);
+  if (policy.plots !== undefined) extras.plots = initialPlots(policy.plots);
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);
   if (policy.processes !== undefined)
     extras.processes = initialWorldProcesses(policy.processes, epoch);
@@ -531,6 +534,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     worldProcessDisagreement(policy, next) ??
     surfaceDisagreement(policy, next) ??
     boundaryExchangeDisagreement(policy, next) ??
+    plotDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??
     confrontationDisagreement(policy, next);

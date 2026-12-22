@@ -1,0 +1,127 @@
+import { materialWorldEvent } from "@clockgrove/domain";
+
+/** The fields of a committed journal event the report reads; a `WorldEvent` satisfies it. */
+export interface AwayReportEvent {
+  readonly type: string;
+  readonly payload: unknown;
+  readonly simulationTime: bigint;
+}
+
+export interface PlotAwayReportInput {
+  readonly events: readonly AwayReportEvent[];
+  readonly objectIds: readonly string[];
+  /** Exclusive lower bound in simulation milliseconds. */
+  readonly since: bigint;
+  /** Inclusive upper bound in simulation milliseconds. */
+  readonly until: bigint;
+  readonly names?: Readonly<Record<string, string>>;
+}
+
+export interface PlotAwayReport {
+  readonly lines: readonly string[];
+  readonly eventCount: number;
+}
+
+const DAY_MS = 86_400_000n;
+const HOUR_MS = 3_600_000n;
+const MINUTE_MS = 60_000n;
+
+function clock(time: bigint): string {
+  const day = time / DAY_MS + 1n;
+  const into = time % DAY_MS;
+  const pad = (value: bigint): string => String(value).padStart(2, "0");
+  return `Day ${day} ${pad(into / HOUR_MS)}:${pad((into % HOUR_MS) / MINUTE_MS)}`;
+}
+
+function firstMatch(value: unknown, ids: ReadonlySet<string>): string | undefined {
+  if (typeof value === "string") return ids.has(value) ? value : undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  for (const nested of Object.values(value)) {
+    const found = firstMatch(nested, ids);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Readonly<Record<string, unknown>>)[key]
+    : undefined;
+}
+
+function count(value: unknown): string | undefined {
+  const quantity = typeof value === "object" ? field(value, "quantity") : value;
+  return typeof quantity === "number" || typeof quantity === "bigint"
+    ? String(quantity)
+    : undefined;
+}
+
+function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => string): string {
+  const p = event.payload;
+  const kind = typeof field(p, "kind") === "string" ? (field(p, "kind") as string) : "food";
+  switch (event.type) {
+    case "growth.stage-changed": {
+      const plant = name(field(p, "objectId") ?? match);
+      const spoiled = count(field(p, "spoiled"));
+      if (spoiled !== undefined) return `${plant} spoiled; ${spoiled} ${kind} was lost.`;
+      const yielded = count(field(p, "yield"));
+      if (yielded !== undefined) return `${plant} ripened, yielding ${yielded} ${kind}.`;
+      return `${plant} reached ${String(field(p, "stageName") ?? "a new stage")}.`;
+    }
+    case "plot.watered": {
+      const amount = count(field(p, "quantity"));
+      return `${name(field(p, "actorId"))} watered ${name(field(p, "plotId") ?? match)}${
+        amount === undefined ? "" : ` with ${amount} water`
+      }.`;
+    }
+    case "plot.granted": {
+      const uses = field(p, "uses");
+      const list = Array.isArray(uses) ? uses.map(String) : [];
+      const [actor, grantee, plot] = [
+        name(field(p, "actorId")),
+        name(field(p, "granteeActorId")),
+        name(field(p, "plotId") ?? match),
+      ];
+      return list.length === 0
+        ? `${actor} revoked ${grantee}'s use of ${plot}.`
+        : `${actor} allowed ${grantee} to ${list.join(" and ")} ${plot}.`;
+    }
+    case "resource.transferred": {
+      const moved = `${count(field(p, "quantity")) ?? "Some"} ${kind}`;
+      const route = `from ${name(field(p, "fromObjectId"))} to ${name(field(p, "toObjectId"))}`;
+      const actor = field(p, "actorId");
+      return actor === undefined
+        ? `${moved} moved ${route}.`
+        : `${name(actor)} moved ${moved} ${route}.`;
+    }
+    case "resource.weather-integrated":
+      return `${name(field(p, "objectId") ?? match)} collected ${String(field(p, "collected"))} water from rain.`;
+    default:
+      return `${event.type} touched ${name(match)}.`;
+  }
+}
+
+/**
+ * What happened to a player's plot objects in `(since, until]`: one line per material journal
+ * event whose payload names any of `objectIds`, in journal order. Pure and deterministic.
+ */
+export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
+  const ids = new Set(input.objectIds);
+  const names = input.names ?? {};
+  const name = (id: unknown): string =>
+    typeof id === "string" ? (Object.hasOwn(names, id) ? (names[id] as string) : id) : "Someone";
+  const lines: string[] = [];
+  for (const event of input.events) {
+    if (event.simulationTime <= input.since || event.simulationTime > input.until) continue;
+    if (!materialWorldEvent(event)) continue;
+    if (
+      event.type === "resource.weather-integrated" &&
+      !(Number(field(event.payload, "collected")) > 0)
+    )
+      continue;
+    const match = firstMatch(event.payload, ids);
+    if (match === undefined) continue;
+    lines.push(`${clock(event.simulationTime)} ${sentence(event, match, name)}`);
+  }
+  return Object.freeze({ lines: Object.freeze(lines), eventCount: lines.length });
+}
