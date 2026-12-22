@@ -284,10 +284,17 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
     expect(
       await act({ kind: "use", toolId: objectId, targetId: objectId, use: "open" }),
     ).toMatchObject({ turn: 0, refusal: { code: "same-object" } });
-    for (const kind of ["light", "put-out"])
+    for (const kind of ["light", "extinguish"])
       expect(await act({ kind, target: "absent" })).toMatchObject({
         turn: 0,
         refusal: { code: "unknown-target" },
+      });
+    for (const alias of [
+      { kind: "put-out", target: "absent" },
+      { kind: "take", objectId },
+    ])
+      expect(await call(origin, `${id}/act`, guest.token, alias, 400)).toEqual({
+        error: "invalid-action",
       });
     expect(await act({ kind: "listen" })).toMatchObject({ turn: 1, light: "daylight" });
     expect(await act({ kind: "touch" })).toMatchObject({ turn: 2, light: "daylight" });
@@ -297,7 +304,10 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       description: "A claw hammer with a worn ash handle.",
     };
     expect(guest.answer.look.entities).toContainEqual(hammer);
-    expect(await act({ kind: "take", objectId })).toMatchObject({ turn: 3, inventory: [hammer] });
+    expect(await act({ kind: "pickup", objectId })).toMatchObject({
+      turn: 3,
+      inventory: [hammer],
+    });
     expect(await call(origin, `/${visitor.answer.gameId}`, player.credential)).toEqual(
       visitor.answer,
     );
@@ -316,7 +326,7 @@ it("isolates guest and visitor games, explains refusals and resumes a scored gam
       const read = (suffix: string) => call(origin, path + suffix, credential);
       if (credential === player.credential) {
         await call(origin, `${path}/act`, credential, { kind: "move", exit: "up" });
-        await call(origin, `${path}/act`, credential, { kind: "take", objectId });
+        await call(origin, `${path}/act`, credential, { kind: "pickup", objectId });
         await call(origin, `${path}/act`, credential, north);
       }
       const current = await read("");
@@ -488,7 +498,7 @@ it("keeps the denying mobility policy visible only to the world owner", async ({
         authorization: `Bearer ${token}`,
         traceparent: `00-${traceId}-123456789abcdef0-01`,
       },
-      body: JSON.stringify({ kind: "take", objectId }),
+      body: JSON.stringify({ kind: "pickup", objectId }),
     });
     expect(taken.status).toBe(200);
     await taken.json();

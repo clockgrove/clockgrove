@@ -109,6 +109,23 @@ it("accepts a speech hint and refuses ambiguous, oversized or factual narrator f
   }
 });
 
+it("accepts a named gazette and refuses blank, oversized or extra gazette fields", async () => {
+  const gazette = { name: "The Beacon Bell", masthead: "All the news the lamp can light." };
+  expect(parseVisitorPolicy({ ...policy, gazette }).gazette).toEqual(gazette);
+  for (const [change, field, code] of [
+    [{ name: " " }, "name", "INVALID_POLICY"],
+    [{ name: "x".repeat(81) }, "name", "INVALID_POLICY"],
+    [{ masthead: "x".repeat(201) }, "masthead", "INVALID_POLICY"],
+    [{ editor: "Ada" }, "editor", "UNKNOWN_FIELD"],
+  ] as const) {
+    const pack = await source({ ...policy, gazette: { ...gazette, ...change } });
+    expect(await validateWorldPack(pack, ports)).toMatchObject({
+      ok: false,
+      error: { code, path: `manifest.policies[0].gazette.${field}` },
+    });
+  }
+});
+
 it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
   expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
   const opening = "x".repeat(512);
@@ -464,6 +481,46 @@ it("reads a declared proper name or article and refuses a malformed declaration"
       expect.objectContaining({ code: "INVALID_POLICY", path: `visitorPolicy.${field}` }),
     );
   }
+});
+
+it("refuses opening hours on the entry space, where a fresh visitor joins", () => {
+  const lot = {
+    id: "beacon.lot",
+    name: "lot",
+    description: "Bare.",
+    exits: [],
+    denyEntry: "Bare.",
+  };
+  const hours = (spaceId: string) => ({
+    builderRoles: ["builder"],
+    residentRoles: ["resident"],
+    claimable: [],
+    lots: [lot.id],
+    materials: [],
+    recipes: [],
+    settings: [
+      {
+        id: "hours",
+        name: "hours",
+        spaceId,
+        dayLengthMs: 10,
+        options: [{ id: "day", label: "day", opensAtMs: 0, closesAtMs: 5 }],
+        initial: "day",
+        closedReason: "Shut.",
+      },
+    ],
+    quorum: 2,
+  });
+  const parse = (commons: object, spaces: object[]) =>
+    parseVisitorPolicy({ ...policy, spaces: [hall, lot, ...spaces], commons });
+  const shop = { id: "beacon.shop", name: "Shop", description: "Shelves.", exits: [] };
+  expect(parse(hours(shop.id), [shop]).commons?.settings[0]?.spaceId).toBe(shop.id);
+  expect(() => parse(hours(hall.id), [])).toThrowError(
+    expect.objectContaining({
+      code: "INVALID_POLICY",
+      path: "visitorPolicy.commons.settings[0].spaceId",
+    }),
+  );
 });
 
 it("binds cave guards and fixed decisions to the visitor map and distinct item roles", () => {

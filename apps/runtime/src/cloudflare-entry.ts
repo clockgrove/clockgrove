@@ -162,6 +162,7 @@ import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { readCitations, readEdition } from "./gazette.js";
 import {
   type RuntimeIngestionPorts,
   recordSourceGraphRefusal,
@@ -2017,6 +2018,30 @@ function webhookEndpoint(env: RuntimeEnvironment) {
   }
 }
 
+/** A finished in-world day's edition of the world's paper, read from its live public feed. */
+export function guestGazette(env: RuntimeEnvironment) {
+  return (scope: BrowserScope, day: bigint) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      readEdition(guestPaperReader(env, client), scope, day),
+    );
+}
+
+/** Resolves a finished day's published citations for the guest why tools, joined or not. */
+export function guestCitations(env: RuntimeEnvironment) {
+  return (scope: BrowserScope, day: bigint, eventIds: readonly string[]) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      readCitations(guestPaperReader(env, client), scope, day, eventIds),
+    );
+}
+
+function guestPaperReader(env: RuntimeEnvironment, client: PostgreSqlClient) {
+  return new PostgreSqlWorldStatusReader(
+    client,
+    composeWorldOwnerReader(env, client),
+    composeBranchTimelines(env, client),
+  );
+}
+
 /**
  * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
  * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
@@ -3706,6 +3731,8 @@ export default {
             runtime: (inner) => runtimeFetch(inner, env),
             retrySecret: env.RUNTIME_SIGNING_SECRET,
             charge: guestMcpCharge(env),
+            gazette: guestGazette(env),
+            citations: guestCitations(env),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });
