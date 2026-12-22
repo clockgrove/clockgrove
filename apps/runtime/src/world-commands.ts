@@ -99,6 +99,7 @@ import {
   currentVisitorSenses,
   currentVisitorView,
   databaseFailureClass,
+  type HydratedWorldOwner,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
@@ -144,6 +145,16 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
+
+type VisitorLook = ReturnType<typeof lookAsVisitor> & {
+  readonly inventory?: readonly string[];
+  readonly sounds?: readonly string[];
+  readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+  /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
+  readonly people?: readonly ReturnType<typeof publicVisitor>[];
+  /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+  readonly enterable?: readonly string[];
+};
 
 export interface WorldCommandInput {
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -513,24 +524,24 @@ export class PostgreSqlCommandOwner {
     return { version: 1, ...scope, places };
   }
 
-  async look(
+  async look(scope: RuntimeScope, context: TrustedExecutionContext): Promise<VisitorLook> {
+    return (await this.lookWithState(scope, context)).look;
+  }
+
+  /** Keep the scene feed and the visitor's view on the same partition head. */
+  async lookWithState(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-  ): Promise<
-    ReturnType<typeof lookAsVisitor> & {
-      readonly inventory?: readonly string[];
-      readonly sounds?: readonly string[];
-      readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
-      /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
-      readonly people?: readonly ReturnType<typeof publicVisitor>[];
-      /** For a guest looker: the exits a move through would be accepted now, in exit order. */
-      readonly enterable?: readonly string[];
-    }
-  > {
-    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
-      scope,
-      context,
-    );
+  ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
+    const read = await this.visitorRead(scope, context);
+    return { look: await this.projectLook(read, context), stored: read.state };
+  }
+
+  private async projectLook(
+    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+    context: TrustedExecutionContext,
+  ): Promise<VisitorLook> {
+    const { authorization, state, installed, resources, visitor } = read;
     const { personaId } = visitor;
     const guest = isWorldGuest(context);
     const { anchor, possessions } = await currentVisitorView(

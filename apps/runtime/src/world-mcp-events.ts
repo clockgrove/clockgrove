@@ -2,6 +2,9 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
+import { readVisitorEvents } from "./visitor-event-read.js";
+import { registerVisitorEvents } from "./visitor-events.js";
+import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { registerGameEvents } from "./world-mcp-game-events.js";
@@ -32,9 +35,28 @@ const journalReference = fields<BrowserScope & { eventId: string; commandId: str
 export function worldMcpEvents(
   application: WorldMcpApplication,
   credential: string,
+  ownerStream: boolean,
+  subscriber?: Subscriber,
 ): EventsExtension {
+  const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
   // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
-  const extension = new EventsExtension({ checkIntervalMs: 15_000, defaultNextPollMs: 15_000 });
+  const extension = new EventsExtension({
+    checkIntervalMs: ownerStream ? 15_000 : 1000,
+    defaultNextPollMs: ownerStream ? 15_000 : 1000,
+    ...webhooks?.options,
+  });
+  registerVisitorEvents(extension, async (name, args, cursor, max) => {
+    const page = await readVisitorEvents(
+      (request) => application.fetch(request),
+      credential,
+      args,
+      name,
+      cursor,
+      max,
+    );
+    webhooks?.checked(page.cursor);
+    return page;
+  });
   extension.registerEvent("world.journal", {
     description:
       "New world_journal entries of one exact kind in one space. Follow eventId with event_why.",

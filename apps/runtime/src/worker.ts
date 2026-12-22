@@ -446,6 +446,11 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorMap"]>;
+    visitorEvents?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      query: import("./guest-perceptions.js").VisitorEventQuery,
+    ): ReturnType<typeof import("./guest-perceptions.js").readVisitorPage>;
     /** A shared guest's perceptions since its last read (issue 1761). */
     guestPerceptions?(
       scope: RuntimeScope,
@@ -1047,6 +1052,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorContext"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/events")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorEvents"),
+      );
     if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
@@ -1571,11 +1580,15 @@ export class RuntimeWorker {
   private async visitorRead(
     request: Request,
     note: RequestNote,
-    kind: "look" | "visitorMap" | "visitorContext" | "guestPerceptions",
+    kind: "look" | "visitorMap" | "visitorContext" | "guestPerceptions" | "visitorEvents",
   ): Promise<Response> {
     try {
-      const identified = await this.authenticator.identify(request.clone());
-      let body: unknown = await request.json();
+      let input!: import("./guest-perceptions.js").VisitorEventQuery & { scope: unknown };
+      const identified = await this.authenticator.identifyWith(request, async () => {
+        input = (await request.json()) as typeof input;
+        return kind === "visitorEvents" ? input?.scope : input;
+      });
+      let body: unknown = kind === "visitorEvents" ? input.scope : input;
       let eventIds: string[] | undefined;
       if (
         kind === "guestPerceptions" &&
@@ -1599,6 +1612,13 @@ export class RuntimeWorker {
         "command",
       );
       note.authorization = "authorized";
+      if (kind === "visitorEvents") {
+        const read = this.bindings.worldCommands?.visitorEvents;
+        if (!read) throw new WorldOwnerUnavailableError();
+        const result = await read(scope, context, input);
+        note.outcome = "read";
+        return jsonResponse(result, 200);
+      }
       if (kind !== "look") {
         const read = this.bindings.worldCommands?.[kind];
         if (!read) throw new WorldOwnerUnavailableError();
