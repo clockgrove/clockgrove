@@ -255,7 +255,9 @@ the name's declared `proper` or `article` when the pack made one, the
 same entry it would have in `look.entities` in the same light. In the light, each carried
 member of a group gives its own entry, reading as the group's entry. A light source's entry in
 `look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
-player; other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+player, a group's entry while any of its lights burns, and a light in an open container is
+listed with its `lit` though `look.entities` lists only loose things; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted

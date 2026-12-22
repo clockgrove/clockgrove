@@ -131,7 +131,7 @@ Null cursors start live. Decimal journal positions resume.
 First replies relay `howTo`/`suggestions` matching `look` actions.
 Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
-`examine` targets the first visible `objectId=answer.look.entities[0].id`.
+`examine` targets `look`'s first `things` id.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
 Errors return `{ok:false,status,error}`. Winning `look`/`act` append `You have won.`

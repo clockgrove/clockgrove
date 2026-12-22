@@ -38,6 +38,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     return look;
   };
   const lamp = room(home).entities.find((entity) => entity.id === rules.lightId)!;
+  const lights = new Set(policy.entities.filter((item) => item.light).map(({ id }) => id));
   const treasure = room(hazard).entities.find((entity) => entity.id === rules.treasureId)!;
   const issued = (guest: Guest) => ({ issue: () => guest });
 
@@ -102,6 +103,9 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       const { state: s, prompt } = game.view();
       const look = room(s.place);
       const here = (where: SpaceId | "carried") => where === s.place;
+      // Only the lamp lights here, so another declared light source is always out.
+      const lit = (id: string) =>
+        id === lamp.id ? { lit: s.lit } : lights.has(id) ? { lit: false } : {};
       return clonePlain({
         gameId,
         guestId,
@@ -114,9 +118,9 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           // The fixtures from the world, the lamp and the treasure where they are now.
           entities: [
             ...look.entities.filter((entity) => entity.id !== lamp.id && entity.id !== treasure.id),
-            ...(here(s.lamp) ? [{ ...lamp, lit: s.lit }] : []),
+            ...(here(s.lamp) ? [lamp] : []),
             ...(here(s.treasure) ? [treasure] : []),
-          ],
+          ].map((entity) => ({ ...entity, ...lit(entity.id) })),
         },
         // bindExpedition refuses a space marked dark, so every place an expedition has is in daylight.
         light: "daylight",
@@ -129,7 +133,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           name,
           ...nameReading(rest),
           description,
-          ...(id === lamp.id && { lit: s.lit }),
+          ...lit(id),
         })),
         people: [],
         ...(last.length ? { sounds: sounds(last) } : {}),

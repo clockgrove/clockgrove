@@ -26,7 +26,6 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   visitorDark,
-  visitorHandle,
   visitorInventory,
   visitorItem,
   visitorRefereeChoices,
@@ -612,20 +611,57 @@ export function createPrivateGameWorld(
     function why() {
       return clonePlain([...current().earned]);
     }
-    // Each light source says whether it burns; in the dark, the exits the visitor can still take.
+    // Each light source in view says whether it burns, one in an open container too, under the
+    // handle look shows it by; in the dark, the exits the visitor can still take.
     function seenLook(
       look: VisitorLook,
       spaceId: SpaceId,
       state: WorldState,
+      possessions: MobilityState["possessions"],
       senses: VisitorSenses,
     ): GameAnswer["look"] {
       if (!look.ok) return look;
-      const entities = look.entities.map((entity) => {
-        const item = policy.entities.find(
-          (item) => item.light && visitorHandle(policy, item) === entity.id,
+      const visitor = { personaId, senses };
+      const here = new Map(
+        state.entities
+          .filter(
+            (entity) =>
+              entity.spaceId === spaceId &&
+              (!entity.lifecycle || entity.lifecycle.status === "active") &&
+              !possessions.some(({ objectId }) => objectId === entity.objectId),
+          )
+          .map((entity) => [entity.objectId as string, entity]),
+      );
+      // A group's handle burns when any of its lights here does.
+      const lights = new Map<string, boolean>();
+      const contained: Extract<GameAnswer["look"], { ok: true }>["entities"][number][] = [];
+      for (const item of policy.entities) {
+        const entity = here.get(item.id);
+        if (!item.light || !entity) continue;
+        const view = visitorItem(policy, visitor, item, true);
+        if (!view) continue;
+        const burns = senses.burning.some((id) => id === item.id);
+        lights.set(view.id, (lights.get(view.id) ?? false) || burns);
+        if (!entity.containment?.containerId || item.group) continue;
+        // lookAsVisitor lists only loose things; a light in an open container is in view too.
+        const reached = resolveVisitorTarget(
+          policy,
+          { state, possessions },
+          { ...visitor, spaceId },
+          view.id,
         );
-        return item ? { ...entity, lit: senses.burning.some((id) => id === item.id) } : entity;
-      });
+        if (reached.ok && reached.objectId === item.id)
+          contained.push({
+            ...view,
+            description: view.description + describeUseCondition(entity.useCondition),
+          });
+      }
+      const entities = [
+        ...look.entities,
+        ...contained.filter(({ id }) => !look.entities.some((entity) => entity.id === id)),
+      ].map((entity) =>
+        lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
+      );
       if (!visitorDark(policy, spaceId, state, senses)) return { ...look, entities };
       const room = policy.spaces.find(({ id }) => id === spaceId)!;
       const exits = room.exits
@@ -666,6 +702,7 @@ export function createPrivateGameWorld(
           lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
           spaceId,
           state,
+          possessions,
           senses,
         ),
         light: !policy.spaces.find((space) => space.id === spaceId)?.dark

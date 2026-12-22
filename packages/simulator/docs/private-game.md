@@ -127,7 +127,9 @@ Lighting a burning light or putting out a dark one is refused `light-unchanged` 
 is already lit." or "The Lamp is not lit."), in caves and expeditions too.
 A light source's entry in `look.entities`, `inventory` and `scene().things` carries `lit`,
 true while it burns for this player, so the change shows in the same answer, in daylight too.
-Other entries have no `lit`.
+A group's entry is lit while any of its lights burns, and a light in an open container joins
+`look.entities` with its `lit`. Caves and expeditions mark every declared light source, only
+their own light ever lit. Other entries have no `lit`.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.

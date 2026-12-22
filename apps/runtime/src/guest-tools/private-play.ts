@@ -13,7 +13,7 @@ export function lookThings(body: Record<string, unknown>) {
 
 /** How a private-game tool answers: the picked result, or the game's refusal as the tool's error. */
 export function privateAnswers(fail: (text: string) => void) {
-  async function answer(response: Response, pick: (body: Fields) => Fields) {
+  async function answer(response: Response, pick: (body: Fields) => Fields | Promise<Fields>) {
     const raw = await response.text();
     let body: unknown = raw;
     try {

@@ -150,8 +150,9 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       name: entity.name,
       ...nameReading(entity),
       description: entity.description,
-      // A loose lantern is out: the cave puts it out whenever it leaves a hand.
-      ...(entity.id === lightId && { lit: burning }),
+      // A loose lantern is out: the cave puts it out whenever it leaves a hand. Only the lantern
+      // lights here, so another declared light source is always out.
+      ...((entity.id === lightId || entity.light) && { lit: entity.id === lightId && burning }),
     });
     return {
       look: {

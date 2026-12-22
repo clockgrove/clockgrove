@@ -29,7 +29,11 @@ beforeAll(async () => {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.gallery" })),
-    entities: policy.entities.map((item) => {
+    // The grouped stones first, so the first entity a lit look shows is a group's handle.
+    entities: [
+      ...policy.entities.filter(({ id }) => id === "beacon.chair" || id === "beacon.glass"),
+      ...policy.entities.filter(({ id }) => id !== "beacon.chair" && id !== "beacon.glass"),
+    ].map((item) => {
       if (item.id === "beacon.hammer") return { ...item, light: true };
       if (item.id === "beacon.larder") return { ...item, discoverBy: "listen" };
       if (item.id === "beacon.chair" || item.id === "beacon.glass")
@@ -119,6 +123,7 @@ async function guest(world: World) {
   const act = (action: object) => call("act", { ...as, action });
   return {
     act,
+    started: value as { answer: { look: { entities: { id: string }[] } }; suggestions: object[] },
     /** A look whose listed actions name only ids it lists, and whose examines all answer. */
     async look() {
       const { error, value: view } = await call("look", as);
@@ -149,6 +154,20 @@ it("plays a cave over /mcp where look and act agree and a light says whether it 
   // grouped stones under no id an action names.
   let view = await player.look();
   expect(view.answer.light).toBe("daylight");
+  // Entry 4: the opening examine names the first thing look lists, not the group's handle that
+  // leads the answer's entities, and act answers it.
+  const [first] = view.things as { id: string; description: string }[];
+  expect(player.started.answer.look.entities[0]!.id).toMatch(/^visitor-group-/u);
+  expect(view.things.map(({ id }: { id: string }) => id)).not.toContain(
+    player.started.answer.look.entities[0]!.id,
+  );
+  const opening = { kind: "examine", objectId: first!.id };
+  expect(player.started.suggestions).toContainEqual(opening);
+  expect(view.actions).toContainEqual(opening);
+  const examined = await player.act(opening);
+  expect(examined.error).toBe(false);
+  expect(examined.value.observation).toBe(first!.description);
+  expect(examined.value.turn).toBe(0);
   expect(hammer(view.things)).toBe(false);
   expect(hammer(view.answer.look.entities)).toBe(false);
   expect(kinds(view)).toEqual(expect.arrayContaining(["listen", "touch", "light"]));
@@ -160,9 +179,22 @@ it("plays a cave over /mcp where look and act agree and a light says whether it 
   // Entry 1: lighting and putting out the carried hammer in daylight flips its flag in the act
   // answer and in the next look. Entry 2: the redundant twin is refused and spends no turn.
   expect((await player.act({ kind: "pickup", objectId: "beacon.hammer" })).value.turn).toBe(1);
+  // Entry 1: a light in the open chest is still in view, so every act answer says it is out.
+  const put = await player.act({
+    kind: "put",
+    objectId: "beacon.hammer",
+    containerId: "beacon.chest",
+  });
+  expect(put.value).toMatchObject({ turn: 2 });
+  expect(hammer(put.value.look.entities)).toBe(false);
+  expect(hammer((await player.act({ kind: "listen" })).value.look.entities)).toBe(false);
+  view = await player.look();
+  expect(hammer(view.things)).toBe(false);
+  expect(view.actions).toContainEqual({ kind: "pickup", objectId: "beacon.hammer" });
+  expect((await player.act({ kind: "pickup", objectId: "beacon.hammer" })).value.turn).toBe(3);
   for (const [kind, lit, turn, reason] of [
-    ["light", true, 2, "The Hammer is already lit."],
-    ["extinguish", false, 3, "The Hammer is not lit."],
+    ["light", true, 4, "The Hammer is already lit."],
+    ["extinguish", false, 5, "The Hammer is not lit."],
   ] as const) {
     const changed = await player.act({ kind, target: "beacon.hammer" });
     expect(changed.error).toBe(false);
@@ -183,8 +215,8 @@ it("plays a cave over /mcp where look and act agree and a light says whether it 
   // Entry 3: with the light out, the dark gallery's act answers name the remembered way back,
   // the exits the next look lists.
   for (const [action, turn] of [
-    [{ kind: "move", exit: "north" }, 4],
-    [{ kind: "listen" }, 5],
+    [{ kind: "move", exit: "north" }, 6],
+    [{ kind: "listen" }, 7],
   ] as const) {
     const moved = await player.act(action);
     expect(moved.error).toBe(false);
