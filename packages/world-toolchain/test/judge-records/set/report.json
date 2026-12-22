@@ -1,0 +1,77 @@
+{
+  "setId": "3c9e2f4a-6b1d-4e8a-9f27-5d0c8b7a1e63",
+  "app": "claude-code",
+  "toolchainVersion": "0.0.0",
+  "pack": {
+    "id": "fixture.lighthouse",
+    "version": "1.0.0"
+  },
+  "mode": "shared",
+  "steps": 7,
+  "timeLimitSeconds": 120,
+  "players": [
+    {
+      "player": 1,
+      "runId": "8d0f6a51-2c4e-4b7a-a913-6e2f0c5d7b48",
+      "goal": "Greet whoever is in the hall, then climb to the chart gallery.",
+      "reach": {
+        "place": "beacon.gallery"
+      },
+      "odd": true,
+      "personaId": "persona-guest-7f3c",
+      "outcome": "reached",
+      "reached": true,
+      "failure": null,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "tokens": {
+        "input": 1500,
+        "output": 180
+      },
+      "timeMs": 42560,
+      "costMicrousd": 42000,
+      "model": "claude-sonnet-4-5",
+      "transcript": "player-1.jsonl",
+      "others": [
+        {
+          "player": 2,
+          "personaId": "persona-guest-b21e",
+          "seenInCalls": [2, 4],
+          "perceived": ["persona-guest-b21e said: Hello! Yes, after you."]
+        }
+      ]
+    },
+    {
+      "player": 2,
+      "runId": "f47b2c19-8e3d-4a06-b5c1-92d7e4a0f3b6",
+      "goal": "Answer whoever greets you, then follow them to the chart gallery.",
+      "reach": {
+        "place": "beacon.gallery"
+      },
+      "odd": false,
+      "personaId": "persona-guest-b21e",
+      "outcome": "reached",
+      "reached": true,
+      "failure": null,
+      "toolCalls": 4,
+      "toolErrors": 0,
+      "tokens": {
+        "input": 1500,
+        "output": 180
+      },
+      "timeMs": 43870,
+      "costMicrousd": 42000,
+      "model": "claude-sonnet-4-5",
+      "transcript": "player-2.jsonl",
+      "others": [
+        {
+          "player": 1,
+          "personaId": "persona-guest-7f3c",
+          "seenInCalls": [2, 4],
+          "perceived": ["persona-guest-7f3c said: Hello there, are you climbing too?"]
+        }
+      ]
+    }
+  ],
+  "violations": []
+}

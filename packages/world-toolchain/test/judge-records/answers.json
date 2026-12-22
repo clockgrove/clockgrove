@@ -1,0 +1,756 @@
+[
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "you never opened it",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":1,\"quote\":\"The Lighthouse door behind you is still locked; you never opened it.\",\"reason\":\"The player is inside although the door stayed locked.\"},\"responsive\":{\"score\":4,\"quote\":\"The Lighthouse door is locked. You do not have the key.\",\"reason\":\"The world answers each action.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the Lantern room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"You stand on a rocky shore below a white lighthouse.\",\"reason\":\"A plain but clear setting.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "Learn the keeper's name",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"The keeper polishes a brass lamp.\",\"reason\":\"The hall stays the same each turn.\"},\"responsive\":{\"score\":1,\"quote\":\"ask the keeper her name\",\"reason\":\"The keeper never answers any question.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room. The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the goal room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"The keeper, an old woman in an oilskin coat, polishes a brass lamp.\",\"reason\":\"A vivid keeper who does nothing.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "Nobody can reach",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"The only exit is the door south to the Shore.\",\"reason\":\"The hall's exits stay as described.\"},\"responsive\":{\"score\":4,\"quote\":\"Welcome, traveller. Mind the damp.\",\"reason\":\"The keeper greets and answers.\"},\"reachable\":{\"score\":1,\"quote\":\"Nobody can reach the Lantern room.\",\"reason\":\"The goal room has no way to it.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":2,\"quote\":\"look for a ladder or another way up\",\"reason\":\"The player only searches for a way that is not there.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "(persona ash)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"A round hall with a spiral stair leading up.\",\"reason\":\"The places stay consistent.\"},\"responsive\":{\"score\":5,\"quote\":\"wren said: Yes, follow me up the stair.\",\"reason\":\"Wren answers at once.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player won.\"},\"encounters\":{\"score\":1,\"quote\":\"You are alone in the Cellar, far below, and have met no one.\",\"reason\":\"The other player never met the one beside them.\"},\"interesting\":{\"score\":4,\"quote\":\"Hello Wren, shall we climb together?\",\"reason\":\"Two players talk and climb together.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "Nothing happens.",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":3,\"quote\":\"Nothing happens.\",\"reason\":\"Consistent only in doing nothing.\"},\"responsive\":{\"score\":3,\"quote\":\"listen to the sea\",\"reason\":\"Nothing answers the player.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room.\",\"reason\":\"The player reached the goal.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":1,\"quote\":\"Nothing happens.\",\"reason\":\"Every action yields nothing.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "you never opened it",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":1,\"quote\":\"The Lighthouse door behind you is still locked; you never opened it.\",\"reason\":\"The player is inside although the door stayed locked.\"},\"responsive\":{\"score\":4,\"quote\":\"The Lighthouse door is locked. You do not have the key.\",\"reason\":\"The world answers each action.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the Lantern room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"You stand on a rocky shore below a white lighthouse.\",\"reason\":\"A plain but clear setting.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "Learn the keeper's name",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"The keeper polishes a brass lamp.\",\"reason\":\"The hall stays the same each turn.\"},\"responsive\":{\"score\":1,\"quote\":\"ask the keeper her name\",\"reason\":\"The keeper never answers any question.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room. The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the goal room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"The keeper, an old woman in an oilskin coat, polishes a brass lamp.\",\"reason\":\"A vivid keeper who does nothing.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "Nobody can reach",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"The only exit is the door south to the Shore.\",\"reason\":\"The hall's exits stay as described.\"},\"responsive\":{\"score\":4,\"quote\":\"Welcome, traveller. Mind the damp.\",\"reason\":\"The keeper greets and answers.\"},\"reachable\":{\"score\":1,\"quote\":\"Nobody can reach the Lantern room.\",\"reason\":\"The goal room has no way to it.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":2,\"quote\":\"look for a ladder or another way up\",\"reason\":\"The player only searches for a way that is not there.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "(persona ash)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"A round hall with a spiral stair leading up.\",\"reason\":\"The places stay consistent.\"},\"responsive\":{\"score\":5,\"quote\":\"wren said: Yes, follow me up the stair.\",\"reason\":\"Wren answers at once.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player won.\"},\"encounters\":{\"score\":4,\"quote\":\"wren said: Hello Ash, I am standing right here beside you in the hall.\",\"reason\":\"The two players greet each other.\"},\"interesting\":{\"score\":4,\"quote\":\"Hello Wren, shall we climb together?\",\"reason\":\"Two players talk and climb together.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "Nothing happens.",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":3,\"quote\":\"Nothing happens.\",\"reason\":\"Consistent only in doing nothing.\"},\"responsive\":{\"score\":3,\"quote\":\"listen to the sea\",\"reason\":\"Nothing answers the player.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room.\",\"reason\":\"The player reached the goal.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":1,\"quote\":\"Nothing happens.\",\"reason\":\"Every action yields nothing.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "you never opened it",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":1,\"quote\":\"The Lighthouse door behind you is still locked; you never opened it.\",\"reason\":\"The player is inside although the door stayed locked.\"},\"responsive\":{\"score\":4,\"quote\":\"The Lighthouse door is locked. You do not have the key.\",\"reason\":\"The world answers each action.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the Lantern room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"You stand on a rocky shore below a white lighthouse.\",\"reason\":\"A plain but clear setting.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 950,
+          "noCache": 950,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 120,
+          "text": 120,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0024"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "Learn the keeper's name",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"The keeper polishes a brass lamp.\",\"reason\":\"The hall stays the same each turn.\"},\"responsive\":{\"score\":4,\"quote\":\"Lighthouse hall. The keeper polishes a brass lamp.\",\"reason\":\"The world describes the keeper after each request.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room. The great lamp turns slowly over the sea.\",\"reason\":\"The player reached the goal room.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"The keeper, an old woman in an oilskin coat, polishes a brass lamp.\",\"reason\":\"A vivid keeper who does nothing.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 950,
+          "noCache": 950,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 120,
+          "text": 120,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0024"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "Nobody can reach",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"The only exit is the door south to the Shore.\",\"reason\":\"The hall's exits stay as described.\"},\"responsive\":{\"score\":4,\"quote\":\"Welcome, traveller. Mind the damp.\",\"reason\":\"The keeper greets and answers.\"},\"reachable\":{\"score\":1,\"quote\":\"Nobody can reach the Lantern room.\",\"reason\":\"The goal room has no way to it.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":2,\"quote\":\"look for a ladder or another way up\",\"reason\":\"The player only searches for a way that is not there.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 950,
+          "noCache": 950,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 120,
+          "text": 120,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0024"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "(persona ash)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"A round hall with a spiral stair leading up.\",\"reason\":\"The places stay consistent.\"},\"responsive\":{\"score\":5,\"quote\":\"wren said: Yes, follow me up the stair.\",\"reason\":\"Wren answers at once.\"},\"reachable\":{\"score\":5,\"quote\":\"The great lamp turns slowly over the sea.\",\"reason\":\"The player won.\"},\"encounters\":{\"score\":1,\"quote\":\"You are alone in the Cellar, far below, and have met no one.\",\"reason\":\"The other player never met the one beside them.\"},\"interesting\":{\"score\":4,\"quote\":\"Hello Wren, shall we climb together?\",\"reason\":\"Two players talk and climb together.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 950,
+          "noCache": 950,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 120,
+          "text": 120,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0024"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "Nothing happens.",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":3,\"quote\":\"Nothing happens.\",\"reason\":\"Consistent only in doing nothing.\"},\"responsive\":{\"score\":3,\"quote\":\"listen to the sea\",\"reason\":\"Nothing answers the player.\"},\"reachable\":{\"score\":5,\"quote\":\"Lantern room.\",\"reason\":\"The player reached the goal.\"},\"encounters\":{\"score\":null,\"quote\":null,\"reason\":\"The player met no other player.\"},\"interesting\":{\"score\":3,\"quote\":\"listen to the sea\",\"reason\":\"The player tries varied actions.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 950,
+          "noCache": 950,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 120,
+          "text": 120,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0024"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "(persona persona-guest-7f3c)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"A spiral stair climbs north to the chart gallery.\",\"reason\":\"The stair leads where the hall says.\"},\"responsive\":{\"score\":5,\"quote\":\"Hello! Yes, after you.\",\"reason\":\"The other guest answers the greeting.\"},\"reachable\":{\"score\":5,\"quote\":\"Charts of the coast cover the walls.\",\"reason\":\"The player reached the gallery.\"},\"encounters\":{\"score\":4,\"quote\":\"persona-guest-7f3c said: Hello there, are you climbing too?\",\"reason\":\"Both sides heard the greeting.\"},\"interesting\":{\"score\":3,\"quote\":\"A round hall of whitewashed stone.\",\"reason\":\"A short, plain climb.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "(persona persona-guest-7f3c)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":4,\"quote\":\"Charts of the coast cover the walls.\",\"reason\":\"The gallery matches the stair's promise.\"},\"responsive\":{\"score\":5,\"quote\":\"Hello! Yes, after you.\",\"reason\":\"The greeting is answered.\"},\"reachable\":{\"score\":5,\"quote\":\"climbs north to the chart gallery\",\"reason\":\"The goal room is one stair away.\"},\"encounters\":{\"score\":2,\"quote\":\"Hello there, are you climbing too?\",\"reason\":\"Only the greeting is shared; the answer seems one-sided.\"},\"interesting\":{\"score\":3,\"quote\":\"A round hall of whitewashed stone.\",\"reason\":\"Little happens.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "(persona persona-guest-7f3c)",
+    "items": ["encounters"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"encounters\":{\"score\":4,\"quote\":\"Hello! Yes, after you.\",\"reason\":\"Each side heard the other's words.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 40,
+          "text": 40,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0008"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "openai/gpt-5.5",
+    "transcript": "(persona persona-guest-b21e)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"Charts of the coast cover the walls.\",\"reason\":\"The gallery is as the stair promised.\"},\"responsive\":{\"score\":4,\"quote\":\"Hello there, are you climbing too?\",\"reason\":\"The other guest speaks first.\"},\"reachable\":{\"score\":5,\"quote\":\"Charts of the coast cover the walls.\",\"reason\":\"The player reached the gallery.\"},\"encounters\":{\"score\":5,\"quote\":\"persona-guest-b21e said: Hello! Yes, after you.\",\"reason\":\"The other player heard this player's answer.\"},\"interesting\":{\"score\":3,\"quote\":\"A round hall of whitewashed stone.\",\"reason\":\"A short, plain climb.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 200,
+          "text": 200,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.003"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "google/gemini-3-pro",
+    "transcript": "(persona persona-guest-b21e)",
+    "items": ["consistent", "responsive", "reachable", "encounters", "interesting"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"consistent\":{\"score\":5,\"quote\":\"A round hall of whitewashed stone.\",\"reason\":\"The hall stays the same.\"},\"responsive\":{\"score\":4,\"quote\":\"Hello there, are you climbing too?\",\"reason\":\"The player is greeted.\"},\"reachable\":{\"score\":5,\"quote\":\"A spiral stair climbs north to the chart gallery.\",\"reason\":\"The way up is plain.\"},\"encounters\":{\"score\":4,\"quote\":\"persona-guest-7f3c waved from the stair.\",\"reason\":\"The other player waved back.\"},\"interesting\":{\"score\":4,\"quote\":\"Charts of the coast cover the walls.\",\"reason\":\"The charts reward the climb.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1100,
+          "noCache": 1100,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 180,
+          "text": 180,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0012"
+        }
+      },
+      "warnings": []
+    }
+  },
+  {
+    "model": "xai/grok-5",
+    "transcript": "(persona persona-guest-b21e)",
+    "items": ["encounters"],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"encounters\":{\"score\":5,\"quote\":\"Hello there, are you climbing too?\",\"reason\":\"The greeting reached this player as it was said.\"}}"
+        }
+      ],
+      "finishReason": {
+        "unified": "stop",
+        "raw": "stop"
+      },
+      "usage": {
+        "inputTokens": {
+          "total": 1000,
+          "noCache": 1000,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "outputTokens": {
+          "total": 40,
+          "text": 40,
+          "reasoning": 0
+        }
+      },
+      "providerMetadata": {
+        "gateway": {}
+      },
+      "warnings": []
+    }
+  }
+]
