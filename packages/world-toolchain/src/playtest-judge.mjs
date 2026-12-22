@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -129,42 +130,37 @@ async function replaceTogether(files) {
   }
 }
 
-/** @param {number} pid */
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return /** @type {any} */ (error)?.code === "EPERM";
-  }
-}
-
 /**
- * Runs save while this process alone holds the set's judgement lock, so two judge commands on one
- * set replace its judgement and report one pair after the other, never interleaved. A lock whose
- * process has ended is taken over; one held past a minute fails the save.
- * @param {string} directory @param {() => Promise<boolean>} save @returns {Promise<boolean>}
+ * Runs judge while this process alone holds the set's `.judgement.lock`, created exclusively
+ * before any gateway request and removed when judge ends or the command is interrupted, so two
+ * judge commands on one set never run at once. When the lock already exists, judge never runs.
+ * @param {string} directory @param {() => Promise<number>} judge @returns {Promise<number>}
  */
-async function lockedSave(directory, save) {
+async function locked(directory, judge) {
   const lock = join(directory, ".judgement.lock");
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    try {
-      await writeFile(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      break;
-    } catch (error) {
-      if (/** @type {any} */ (error)?.code !== "EEXIST" || Date.now() > deadline) return false;
-      const holder = Number(await readFile(lock, "utf8").catch(() => ""));
-      if (Number.isSafeInteger(holder) && holder > 0 && !alive(holder)) {
-        await rm(lock, { force: true }).catch(() => {});
-        continue;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
   try {
-    return await save();
+    await writeFile(lock, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code !== "EEXIST") {
+      console.error("Could not save the judgement.");
+      return 1;
+    }
+    console.error(
+      `Refused: ${lock} exists, so another judge command may be running on this set. Delete it if no other judge command is running on that set.`,
+    );
+    return 2;
+  }
+  const signals = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
+  const interrupted = () => {
+    rmSync(lock, { force: true });
+    console.error("Interrupted; the judgement was not saved.");
+    process.exit(130);
+  };
+  for (const signal of signals) process.on(signal, interrupted);
+  try {
+    return await judge();
   } finally {
+    for (const signal of signals) process.off(signal, interrupted);
     await rm(lock, { force: true }).catch(() => {});
   }
 }
@@ -367,6 +363,19 @@ async function judgeSet(directory, judges, tieBreak, connect) {
     console.error("Could not read the set's player transcripts.");
     return 1;
   }
+  return locked(directory, () =>
+    judgeLocked(directory, report, judges, tieBreak, calibration, transcripts, connect),
+  );
+}
+
+/**
+ * @param {string} directory @param {any} report @param {string[]} judges @param {string} tieBreak
+ * @param {Map<string, {caught: string[], missed: string[]}>} calibration
+ * @param {{player: number, transcript: string, text: string}[]} transcripts
+ * @param {(key: Map<string, Total>) => Promise<Assess>} connect
+ */
+async function judgeLocked(directory, report, judges, tieBreak, calibration, transcripts, connect) {
+  const all = [...judges, tieBreak];
   /** @type {Map<string, Total>} */
   const totals = new Map(all.map((id) => [id, emptyTotal()]));
   const assess = await connect(totals);
@@ -443,12 +452,10 @@ async function judgeSet(directory, judges, tieBreak, connect) {
   };
   report.judges = all.map((id) => totals.get(id));
   if (
-    !(await lockedSave(directory, () =>
-      replaceTogether([
-        [join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`],
-        [join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`],
-      ]),
-    ))
+    !(await replaceTogether([
+      [join(directory, "judgement.json"), `${JSON.stringify(judgement, null, 2)}\n`],
+      [join(directory, "report.json"), `${JSON.stringify(report, null, 2)}\n`],
+    ]))
   ) {
     console.error("Could not save the judgement.");
     return 1;

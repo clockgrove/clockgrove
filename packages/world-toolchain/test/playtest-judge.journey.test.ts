@@ -213,18 +213,26 @@ it("judges a group playtest set only with calibrated judges of other families, r
   });
   expect(judgement.players[0].dimensions.encounters).toMatchObject({ disputed: true, final: 4 });
 
-  // Two judgements saved at once on one set leave each judge's cost beside its own judgement.
-  const swapped = [setId, "--judge", B, "--judge", A, "--tie-break", C];
-  for (const result of await Promise.all([judge(...onSet), judge(...swapped)]))
-    expect(result).toMatchObject({ code: 0, stderr: "" });
-  const pair = await Promise.all(
-    ["judgement.json", "report.json"].map(async (name) =>
-      JSON.parse(await readFile(join(folder, name), "utf8")),
+  // A run leaves no lock behind; while one exists, the command refuses before any gateway request.
+  const lock = join(folder, ".judgement.lock");
+  await expect(readFile(lock)).rejects.toMatchObject({ code: "ENOENT" });
+  const kept = await Promise.all(
+    ["judgement.json", "report.json"].map((name) => readFile(join(folder, name), "utf8")),
+  );
+  await writeFile(log, "");
+  await writeFile(lock, "");
+  expect(await judge(...onSet)).toMatchObject({
+    code: 2,
+    stdout: "",
+    stderr: `Refused: playtests/${setId}/.judgement.lock exists, so another judge command may be running on this set. Delete it if no other judge command is running on that set.\n`,
+  });
+  expect(await requests()).toBe("");
+  expect(
+    await Promise.all(
+      ["judgement.json", "report.json"].map((name) => readFile(join(folder, name), "utf8")),
     ),
-  );
-  expect(pair[1].judges).toEqual(
-    [...pair[0].judges, pair[0].tieBreak].map((id: string) => pair[0].costs[id]),
-  );
+  ).toEqual(kept);
+  await rm(lock);
 
   // A read-only report.json is replaced whole beside its judgement, never left behind it.
   await chmod(join(folder, "report.json"), 0o444);
