@@ -13,7 +13,15 @@ import {
   decodeRunWalk,
   type RunInspectRequest,
 } from "@clockgrove/contracts";
-import { type DecisionAdapter, installLocalSpend } from "@clockgrove/model-gateway";
+import {
+  createModelGateway,
+  type DecisionAdapter,
+  InMemoryModelBudget,
+  installLocalSpend,
+  type ModelAliasDefinition,
+  PRODUCTION_ALIASES,
+  ScriptedModelProvider,
+} from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
@@ -30,6 +38,7 @@ import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
+import { installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
@@ -48,11 +57,68 @@ type SpendBinding = { fetch(request: Request): Promise<Response> };
 declare module "cloudflare:workers" {
   interface WorkerBindings {
     readonly LOCAL_SPEND?: SpendBinding;
+    readonly LOCAL_REFEREE_SCRIPT?: string;
   }
 }
 
 // Each isolate, including one woken by an alarm without an HTTP request, shares the host account.
 if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
+
+if (workerEnv.LOCAL_REFEREE_SCRIPT) {
+  const rulings = new Map(Object.entries(JSON.parse(workerEnv.LOCAL_REFEREE_SCRIPT)));
+  // Use the normal gateway limits and the owner's existing reservation and settlement.
+  const alias: ModelAliasDefinition = {
+    ...PRODUCTION_ALIASES[0]!,
+    alias: "local.referee",
+    policyVersion: "local.referee@1",
+    routes: [
+      {
+        id: "local",
+        provider: "scripted",
+        model: "scripted/referee",
+        credential: null,
+        priceUsdPerMTok: { input: 0, output: 0 },
+      },
+    ],
+  };
+  installLocalReferee({
+    alias,
+    gateway(action) {
+      const proposal = rulings.get(action);
+      if (!proposal || typeof proposal !== "object") return undefined;
+      if ("refused" in proposal) {
+        const code = proposal.refused;
+        switch (code) {
+          case "referee-off":
+            return { code, reason: "The referee is off for this game." };
+          case "referee-budget":
+            return { code, reason: "The referee has no budget left for this action." };
+          case "referee-unavailable":
+            return { code, reason: "The referee could not decide this action." };
+          default:
+            return undefined;
+        }
+      }
+      return createModelGateway({
+        aliases: [alias],
+        adapters: {
+          scripted: new ScriptedModelProvider({
+            local: [
+              {
+                kind: "reply",
+                chunks: [JSON.stringify({ proposal })],
+                inputTokens: 0,
+                outputTokens: 0,
+              },
+            ],
+          }),
+        },
+        budget: new InMemoryModelBudget(() => 0),
+        accounting: "settle-with-turn",
+      });
+    },
+  });
+}
 
 type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
