@@ -187,7 +187,7 @@ it("a long session with a full summary and history keeps getting answers on the 
     );
   const cost = lastStep.cost ?? Number.NaN;
   const second = (await withEvidence(8_192)).reserveMicrousd;
-  expect([lastStep.reserve, cost, second]).toEqual([94_084, 16_400, 126_288]);
+  expect([lastStep.reserve, cost, second]).toEqual([95_016, 16_400, 127_220]);
   expect(lastStep.reserve + second).toBeLessThanOrEqual(250_000);
 
   // The same second step when its primary route fails: the fallback reserves its own worst case
@@ -249,9 +249,9 @@ it("a long session with a full summary and history keeps getting answers on the 
       outcomeCode: "cost_budget_exhausted",
       usage: { costMicrousd: 0 },
     },
-    asked: [126_288],
+    asked: [127_220],
     routes: [route],
-    turnHeld: 142_688,
+    turnHeld: 143_620,
     record: { decision: "budget_refused", attempts: [[route, "unavailable"]] },
   });
   // A store that cannot answer the fallback's reservation is not a spent budget: the step rejects
@@ -260,16 +260,16 @@ it("a long session with a full summary and history keeps getting answers on the 
   const storeDown = new Error("store unavailable");
   expect(await fallbackCase(4_096, storeDown)).toMatchObject({
     answer: { rejected: storeDown },
-    asked: [109_904],
+    asked: [110_836],
     routes: [route],
     record: { decision: "exhausted", attempts: [[route, "unavailable"]] },
   });
-  // 16,400 settled + 109,904 for the primary + 109,904 for the fallback = 236,208.
+  // 16,400 settled + 110,836 for the primary + 110,836 for the fallback = 238,072.
   expect(await fallbackCase(4_096)).toMatchObject({
     answer: { text: "From the fallback.", usage: { costMicrousd: 16_400 } },
-    asked: [109_904],
+    asked: [110_836],
     routes: [route, "anthropic/claude-opus-5-5"],
-    turnHeld: 236_208,
+    turnHeld: 238_072,
     record: {
       decision: "fallback",
       attempts: [
@@ -307,7 +307,8 @@ it("a long session with a full summary and history keeps getting answers on the 
     status: "failed",
     code: "input_too_large",
     retryable: false,
-    inputTokens: 999_000, // 998,976 bytes + 8 for the message + 16 for framing
+    // 998,976 bytes + 233 for the personal details rule + 8 for the message + 16 for framing
+    inputTokens: 999_233,
     maxInputTokens: 998_976,
   });
   expect(provider.calls).toHaveLength(TURNS + 1);
