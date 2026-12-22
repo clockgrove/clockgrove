@@ -45,6 +45,23 @@ the feed; acknowledging a complete page starts no delivery.
 
 Transient cues apply only to live delivery and retain their expiration.
 
+## Found media
+
+Each accepted `visitor.media` event (see `visitor-anchors.md`) reaches every visitor
+in the room where it was played, the player included, who perceives its modality:
+`sound` for a recording, `sight` for a photograph or film. Nobody sees in the dark.
+Under an installed perception policy a visitor needs full detail at the room origin.
+Media never travels through exits. The frame has resolver `visitor-media@1` and
+reason `space-contents`.
+
+`description` holds a caption ("A recording plays:", "A photograph shows:" or "A film
+plays:") followed by the text, so a text-only client gets every fact. `targetId` is the
+object's public handle. `media` carries `kind`, `text` and `assetId` when the pack gave
+one. A client plays the author's file by that id. Without one, it may make the media from
+the text, the object's current state (the room description's `visibleState`) and the
+world's reference media. The engine never reads or checks the file. Live delivery and
+replay use the same check.
+
 ## Live presence
 
 After resume, send `who_is_here` with no parameters for a fresh roster and live updates on this connection.

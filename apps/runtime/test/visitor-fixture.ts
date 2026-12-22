@@ -26,18 +26,26 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-type VisitorVariant = "sight" | "sound" | "sensory-targets" | "dark" | "pebble-day" | "pebble-dark";
+type VisitorVariant =
+  | "sight"
+  | "sound"
+  | "sensory-targets"
+  | "dark"
+  | "media"
+  | "pebble-day"
+  | "pebble-dark";
 
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
-  if (variant === "sensory-targets" || variant === "dark" || pebble) {
+  const dark = variant === "dark" || variant === "media";
+  if (variant === "sensory-targets" || dark || pebble) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
-      ...((variant === "dark" || variant === "pebble-dark") && {
+      ...((dark || variant === "pebble-dark") && {
         spaces: visitors.spaces.map((space) =>
           space.id === "beacon.hall" ? { ...space, dark: true, lights: ["beacon.gallery"] } : space,
         ),
@@ -87,8 +95,20 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
               }
             : item;
         }
+        if (dark && item.id === "beacon.hammer") return { ...item, light: true };
+        // The asset is deliberately absent from the manifest: the engine never reads the file.
+        if (variant === "media" && item.id === "beacon.chest") {
+          return {
+            ...item,
+            media: {
+              kind: "recording",
+              transcript: "Day nine. The river took the lower passage.",
+              assetId: "beacon.tape-01",
+              needsLight: true,
+            },
+          };
+        }
         if (variant === "dark") {
-          if (item.id === "beacon.hammer") return { ...item, light: true };
           if (item.id === "beacon.axe-01") return { ...item, discoverBy: "listen" };
           if (item.id === "beacon.chair") return { ...item, group: "glasses" };
         }
