@@ -157,15 +157,19 @@ combines agent, world and judges. Missing evidence reads `unknown`, or
 Run `clockgrove world playtest compare <before> <after>` to compare two sets.
 Each argument is a directory of run files or a `setId` in `playtests/`. A case
 is one pack ID and app. For each case and overall, a table gives win rate,
-action calls to a win, score reached, share of `act` calls refused, refusals
-per code and repeated calls whose answers changed only the turn. A measure is
-improved or worse only when the means differ by more than twice the combined
-standard error of both sets. Otherwise it is within noise. Fewer than three
-values on either side reads `too few repeats`. Runs without calls are named
-as never played and kept out of every measure. Each case also lists how many
-runs reached each score. A worse case names the first losing after-run and its
-first refused call, else its last call. Last comes each set's cost row as in
-`playtest cost`. Worse results still exit 0.
+`act` calls up to the first win, score reached, share of all `act` calls
+refused, refusals per code and repeated calls whose answers changed only the
+turn. In a case, a measure is improved or worse only when the means differ by
+more than twice the combined standard error of both sets. Otherwise it is
+within noise. Fewer than three values on either side reads `too few repeats`.
+The overall judgement combines the case judgements, so a change in how many
+runs each case has is not read as a change, and reads `mixed` when cases
+disagree. Runs with no answer showing a started game are named as never
+played and kept out of every measure. Each case also lists how many runs
+reached each score, with equal counts merged into ranges. A worse case names
+the first losing after-run and its first refused action that no before-run
+refused, else its first refused call, else its last call. Last comes each
+set's cost row as in `playtest cost`. Worse results still exit 0.
 
 Each file records a `games` array with one `{gameId, world}` entry per distinct
 game started. The top-level `gameId` and `costs.world` describe the first game.

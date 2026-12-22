@@ -4,7 +4,7 @@
 // `act move hut` refused no-exit, then deposit refused policy-denied), plus run 1affde93-… whose
 // agent never played.
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -17,13 +17,13 @@ const worse = [
   "win rate\t1.00 (3/3)\t0.00 (0/3)\tworse",
   "action calls to a win\t5.00 (n=3)\t-\ttoo few repeats",
   "score reached\t1.00 (n=3)\t0.00 (n=3)\tworse",
-  "refused share\t0.00 (n=3)\t0.40 (n=3)\tworse",
+  "refused share\t0.00 (0/15)\t0.40 (6/15)\tworse",
   "refused no-exit\t0.00 (n=3)\t1.00 (n=3)\tworse",
   "refused policy-denied\t0.00 (n=3)\t1.00 (n=3)\tworse",
   "repeated calls that changed nothing\t0.00 (n=3)\t0.00 (n=3)\twithin noise",
   "never played before: none",
   "never played after: 1affde93-3d91-4e4e-8eeb-273cc05bc418",
-  "scores reached before: 0: 3, 1: 3",
+  "scores reached before: 0-1: 3",
   "scores reached after: 0: 3, 1: 0",
 ];
 
@@ -64,4 +64,91 @@ it("judges a set against itself within noise and a removed exit as worse, naming
       "",
     ].join("\n"),
   );
+});
+
+type Call = { name?: string; input?: { action?: { exit?: string } }; answer?: unknown };
+type Run = { calls: Call[]; [field: string]: unknown };
+
+it("counts acts to the first win, pools refusals, matches cases and names the new refusal", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "playtest-compare-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  await installToolchain(cwd);
+  const records = join(import.meta.dirname, "playtest-records");
+  const read = async (side: string) =>
+    Promise.all(
+      (await readdir(join(records, side))).map(async (file) =>
+        JSON.parse(await readFile(join(records, side, file), "utf8")),
+      ),
+    ) as Promise<Run[]>;
+  const [before, after] = [
+    await read("before"),
+    (await read("after")).filter((r) => r.calls.length),
+  ];
+  const [first] = before;
+  const template = after[0]?.calls[5];
+  if (!first || !template) throw new Error("missing records");
+  const refused = (exit: string): Call => {
+    const call = structuredClone(template);
+    if (call.input?.action) call.input.action.exit = exit;
+    return call;
+  };
+  const detour = (run: Run) => {
+    run.calls.splice(
+      run.calls.findIndex((c) => c.input?.action?.exit === "hut"),
+      0,
+      refused("cellar"),
+    );
+    return run;
+  };
+  const write = async (set: string, runs: Run[]) => {
+    await mkdir(join(cwd, set));
+    for (const [n, run] of runs.entries())
+      await writeFile(
+        join(cwd, set, `${n}.json`),
+        JSON.stringify({ ...run, runId: `${set}-${n}` }),
+      );
+  };
+  const failedStart = {
+    ...first,
+    won: false,
+    calls: [{ name: "start_game", input: {}, answer: null }],
+  };
+  await write("b", [
+    ...before.map((run) =>
+      detour({ ...structuredClone(run), calls: [...run.calls, refused("attic")] }),
+    ),
+    failedStart,
+    { ...first, maximumScore: 4294967296 },
+  ]);
+  await write(
+    "a",
+    after.map((run) => detour(structuredClone(run))),
+  );
+  const inCase = (run: Run, id: string) => ({ ...run, pack: { id } });
+  await write("mixB", [
+    ...before.map((r) => inCase(r, "w")),
+    ...[...after, ...after].map((r) => inCase(r, "l")),
+  ]);
+  await write("mixA", [
+    ...[...before, ...before].map((r) => inCase(r, "w")),
+    ...after.map((r) => inCase(r, "l")),
+  ]);
+  const compare = async (a: string, b: string) =>
+    (
+      await promisify(execFile)(
+        process.execPath,
+        ["node_modules/.bin/clockgrove", "world", "playtest", "compare", a, b],
+        { cwd },
+      )
+    ).stdout;
+
+  const out = await compare("b", "a");
+  expect(out).toContain("win rate\t1.00 (4/4)\t0.00 (0/3)\tworse");
+  expect(out).toContain("action calls to a win\t5.75 (n=4)\t-\ttoo few repeats");
+  expect(out).toContain("refused share\t0.23 (6/26)\t0.50 (9/18)\tworse");
+  expect(out).toContain("never played before: b-3\n");
+  expect(out).toContain("scores reached before: 0-1: 4, 2-4294967296: 0");
+  expect(out).toMatch(/went wrong: run a-0 call 7 act \{[^\n]*"exit":"hut"\}\} refused no-exit/);
+  const mixed = (await compare("mixB", "mixA")).split("Case overall")[1];
+  expect(mixed).toContain("win rate\t0.33 (3/9)\t0.67 (6/9)\twithin noise");
 });

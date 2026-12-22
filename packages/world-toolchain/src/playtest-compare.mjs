@@ -5,14 +5,20 @@ import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
 /** @typedef {{name?: string, input?: unknown, answer?: any}} Call */
 /** @typedef {{runId: string, setId?: string, app?: string, pack?: {id?: string}, calls?: Call[], won?: boolean, actions?: number, score?: unknown, maximumScore?: unknown}} Run */
+/** @typedef {{index: number, call: Call, key: string, code: string}} Refusal */
 /**
  * @typedef {{
  *   runId: string, won: boolean, actions: number | null, score: number | null, maximum: number | null,
- *   refusedShare: number | null, refused: Map<string, number>, repeats: number,
- *   wrong: {index: number, call: Call, code: string | null}
+ *   acts: number, refusedShare: number | null, refused: Map<string, number>, repeats: number,
+ *   refusals: Refusal[], last: {index: number, call: Call}
  * }} Played
  */
-/** @typedef {{name: string, higher: boolean, value: (run: Played) => number | null}} Measure */
+/**
+ * @typedef {{
+ *   name: string, higher: boolean, value: (run: Played) => number | null,
+ *   pooled?: (runs: Played[]) => [number, number]
+ * }} Measure
+ */
 
 /** @param {string} source */
 async function load(source) {
@@ -54,18 +60,38 @@ function withoutTurn(answer) {
   return JSON.stringify(rest);
 }
 
+/** @param {any} call */
+const answerOf = (call) => call?.answer?.answer ?? call?.answer;
+
+/** A run played when a call's answer shows a started game; a failed or empty start did not.
+ * @param {Run} run */
+const hasPlayed = (run) =>
+  run.won === true ||
+  (run.calls ?? []).some((call) =>
+    [call?.answer, answerOf(call)].some((answer) => typeof answer?.gameId === "string"),
+  );
+
+/** The action an act call tried, without its game and token. @param {Call} call */
+function actionKey(call) {
+  const { gameId: _gameId, token: _token, ...rest } = /** @type {any} */ (call.input ?? {});
+  return `${call.name} ${JSON.stringify(rest)}`;
+}
+
 /** @param {Run} run @returns {Played} */
 function played(run) {
   const calls = run.calls ?? [];
-  const answers = calls.map((call) => call?.answer?.answer ?? call?.answer);
+  const answers = calls.map(answerOf);
   const scores = answers.map((answer) => finite(answer?.score)).filter((score) => score !== null);
   const maxima = [run.maximumScore, ...answers.map((answer) => answer?.maximumScore)]
     .map(finite)
     .filter((maximum) => maximum !== null);
   /** @type {Map<string, number>} */
   const refused = new Map();
+  /** @type {Refusal[]} */
+  const refusals = [];
   let acts = 0;
-  let firstRefused = -1;
+  /** @type {number | null} */
+  let actsToWin = null;
   let repeats = 0;
   calls.forEach((call, index) => {
     const key = `${call.name} ${JSON.stringify(call.input)}`;
@@ -82,26 +108,25 @@ function played(run) {
       repeats++;
     if (call.name !== "act") return;
     acts++;
+    if (actsToWin === null && answers[index]?.outcome === "won") actsToWin = acts;
     const code = refusal(answers[index]);
     if (code === null) return;
     refused.set(code, (refused.get(code) ?? 0) + 1);
-    if (firstRefused < 0) firstRefused = index;
+    refusals.push({ index, call, key: actionKey(call), code });
   });
-  const wrongIndex = firstRefused < 0 ? calls.length - 1 : firstRefused;
+  const won = run.won === true;
   return {
     runId: run.runId,
-    won: run.won === true,
-    actions: run.won === true ? finite(run.actions) : null,
+    won,
+    actions: won ? (actsToWin ?? finite(run.actions)) : null,
     score: scores.length ? Math.max(...scores) : finite(run.score),
     maximum: maxima.length ? Math.max(...maxima) : null,
-    refusedShare: acts ? [...refused.values()].reduce((a, b) => a + b, 0) / acts : null,
+    acts,
+    refusedShare: acts ? refusals.length / acts : null,
     refused,
     repeats,
-    wrong: {
-      index: wrongIndex,
-      call: calls[wrongIndex],
-      code: firstRefused < 0 ? null : refusal(answers[firstRefused]),
-    },
+    refusals,
+    last: { index: calls.length - 1, call: calls[calls.length - 1] },
   };
 }
 
@@ -122,8 +147,12 @@ function judge(measure, before, after) {
   return a.mean > b.mean === measure.higher ? "improved" : "worse";
 }
 
-/** @param {Measure} measure @param {number[]} values */
-function show(measure, values) {
+/** @param {Measure} measure @param {Played[]} runs @param {number[]} values */
+function show(measure, runs, values) {
+  if (measure.pooled) {
+    const [part, whole] = measure.pooled(runs);
+    return whole ? `${(part / whole).toFixed(2)} (${part}/${whole})` : "-";
+  }
   if (!values.length) return "-";
   const mean = (values.reduce((a, b) => a + b, 0) / values.length).toFixed(2);
   if (measure.name === "win rate")
@@ -131,42 +160,90 @@ function show(measure, values) {
   return `${mean} (n=${values.length})`;
 }
 
-/** @param {Played[]} runs @param {number} top */
+/**
+ * Runs reaching at least each whole score from 0 to top. The count only changes just above a
+ * score some run reached, so equal consecutive counts print as one range and the line stays as
+ * long as the recorded progress, whatever the maximum.
+ * @param {Played[]} runs @param {number} top
+ */
 function dropOff(runs, top) {
-  const counts = [];
-  for (let score = 0; score <= top; score++)
-    counts.push(`${score}: ${runs.filter((run) => (run.score ?? -1) >= score).length}`);
-  return counts.join(", ");
+  const reached = runs.map((run) => run.score ?? -1);
+  const starts = [
+    ...new Set([0, ...reached.filter((score) => score >= 0).map((score) => Math.floor(score) + 1)]),
+  ]
+    .filter((start) => start <= top)
+    .sort((a, b) => a - b);
+  return starts
+    .map((start, index) => {
+      const end = index + 1 < starts.length ? starts[index + 1] - 1 : top;
+      const count = reached.filter((score) => score >= start).length;
+      return `${start === end ? start : `${start}-${end}`}: ${count}`;
+    })
+    .join(", ");
 }
 
 /** @param {Run[]} runs */
 const neverPlayed = (runs) =>
   runs
-    .filter((run) => !run.calls?.length)
+    .filter((run) => !hasPlayed(run))
     .map((run) => run.runId)
     .join(", ") || "none";
 
-/** @param {Played[]} runs */
-function wentWrong(runs) {
+/**
+ * Names the first after-run that did not win (else the lowest scoring) and its first refused
+ * action that no before-run of the case had refused too, so a refusal both sets share and
+ * recover from cannot hide the new one. With none, its first refusal, else its last call.
+ * @param {Played[]} after @param {Played[]} before
+ */
+function wentWrong(after, before) {
   const run =
-    runs.find((candidate) => !candidate.won) ??
-    runs.reduce((low, candidate) =>
+    after.find((candidate) => !candidate.won) ??
+    after.reduce((low, candidate) =>
       (candidate.score ?? -Infinity) < (low.score ?? -Infinity) ? candidate : low,
     );
-  const { index, call, code } = run.wrong;
-  const refused = code === null ? "" : ` refused ${code}`;
+  const known = new Set(before.flatMap((earlier) => earlier.refusals.map((r) => r.key)));
+  const refusal = run.refusals.find((r) => !known.has(r.key)) ?? run.refusals[0];
+  const { index, call } = refusal ?? run.last;
+  const refused = refusal ? ` refused ${refusal.code}` : "";
   return `went wrong: run ${run.runId} call ${index + 1} ${call.name} ${JSON.stringify(call.input)}${refused}`;
 }
 
-/** @param {string} key @param {Run[]} before @param {Run[]} after @param {string[]} codes */
-function block(key, before, after, codes) {
-  const sides = [before, after].map((runs) => runs.filter((run) => run.calls?.length).map(played));
+/**
+ * The overall judgement of a measure, from the matched case judgements: a change in how many
+ * runs each case has cannot pass for a change in any case.
+ * @param {string[]} judgements
+ */
+function overall(judgements) {
+  const worse = judgements.filter((j) => j === "worse").length;
+  const improved = judgements.filter((j) => j === "improved").length;
+  if (worse && improved) return `mixed (worse in ${worse}, improved in ${improved} cases)`;
+  if (worse) return "worse";
+  if (improved) return "improved";
+  return judgements.includes("within noise") ? "within noise" : "too few repeats";
+}
+
+/**
+ * @param {string} key @param {Run[]} before @param {Run[]} after @param {string[]} codes
+ * @param {string[][]} [cases] each measure's judgement in every case, for the overall block
+ */
+function block(key, before, after, codes, cases) {
+  const sides = [before, after].map((runs) => runs.filter(hasPlayed).map(played));
+  /** @param {Played[]} runs @param {(run: Played) => number} count @returns {[number, number]} */
+  const pooled = (runs, count) => [
+    runs.reduce((sum, run) => sum + count(run), 0),
+    runs.reduce((sum, run) => sum + run.acts, 0),
+  ];
   /** @type {Measure[]} */
   const measures = [
     { name: "win rate", higher: true, value: (run) => (run.won ? 1 : 0) },
     { name: "action calls to a win", higher: false, value: (run) => run.actions },
     { name: "score reached", higher: true, value: (run) => run.score },
-    { name: "refused share", higher: false, value: (run) => run.refusedShare },
+    {
+      name: "refused share",
+      higher: false,
+      value: (run) => run.refusedShare,
+      pooled: (runs) => pooled(runs, (run) => run.refusals.length),
+    },
     ...codes.map((code) => ({
       name: `refused ${code}`,
       higher: false,
@@ -176,16 +253,21 @@ function block(key, before, after, codes) {
     { name: "repeated calls that changed nothing", higher: false, value: (run) => run.repeats },
   ];
   let worse = false;
-  const rows = measures.map((measure) => {
+  /** @type {string[]} */
+  const judgements = [];
+  const rows = measures.map((measure, index) => {
     const [b, a] = sides.map(
       (runs) => /** @type {number[]} */ (runs.map(measure.value).filter((v) => v !== null)),
     );
-    const judgement = judge(measure, b, a);
+    const judgement = cases ? overall(cases.map((judged) => judged[index])) : judge(measure, b, a);
+    judgements.push(judgement);
     worse ||= judgement === "worse";
-    return [measure.name, show(measure, b), show(measure, a), judgement].join("\t");
+    return [measure.name, show(measure, sides[0], b), show(measure, sides[1], a), judgement].join(
+      "\t",
+    );
   });
   const top = Math.max(0, ...sides.flat().flatMap((run) => [run.score ?? 0, run.maximum ?? 0]));
-  return [
+  const text = [
     `Case ${key}: before ${before.length} runs, after ${after.length} runs`,
     "Measure\tBefore\tAfter\tJudgement",
     ...rows,
@@ -193,8 +275,9 @@ function block(key, before, after, codes) {
     `never played after: ${neverPlayed(after)}`,
     `scores reached before: ${dropOff(sides[0], top)}`,
     `scores reached after: ${dropOff(sides[1], top)}`,
-    ...(worse && key !== "overall" && sides[1].length ? [wentWrong(sides[1])] : []),
+    ...(worse && !cases && sides[1].length ? [wentWrong(sides[1], sides[0])] : []),
   ].join("\n");
+  return { text, judgements };
 }
 
 /** @param {Run} run */
@@ -220,7 +303,7 @@ export async function playtestCompare(args) {
   const [before, after] = sets;
   const codes = new Set();
   for (const run of [...before, ...after])
-    if (run.calls?.length) for (const code of played(run).refused.keys()) codes.add(code);
+    if (hasPlayed(run)) for (const code of played(run).refused.keys()) codes.add(code);
   const sorted = [...codes].sort();
   const keys = [...new Set([...before, ...after].map(caseKey))].sort();
   const blocks = keys.map((key) =>
@@ -231,7 +314,15 @@ export async function playtestCompare(args) {
       sorted,
     ),
   );
-  blocks.push(block("overall", before, after, sorted));
+  blocks.push(
+    block(
+      "overall",
+      before,
+      after,
+      sorted,
+      blocks.map((judged) => judged.judgements),
+    ),
+  );
   const costs = [
     header,
     ...sets.map((runs, index) =>
@@ -241,6 +332,6 @@ export async function playtestCompare(args) {
       ),
     ),
   ];
-  console.log([...blocks, costs.join("\n")].join("\n\n"));
+  console.log([...blocks.map((judged) => judged.text), costs.join("\n")].join("\n\n"));
   return 0;
 }
