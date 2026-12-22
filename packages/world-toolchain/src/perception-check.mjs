@@ -6,7 +6,8 @@
  * any player's answers (a private look's own "you" entry gives no name), and every player's own
  * ids: its personaId and every string under a `guestId` or `personaId` key in its answers.
  * Perceivable on a call: the id of every object with a string `id` anywhere in that answer,
- * every string under a `to` or `placeId` key, the player's own ids, the actor (first
+ * every string under a `to`, `placeId` or `personId` key (so a visitor a perception names keeps
+ * its name perceivable after it left the look), the player's own ids, the actor (first
  * whitespace-delimited token) of each `perceived` string in that answer, and the destination an
  * exit's description names ("It leads to <name>.", as a private look gives it) by name.
  * Narrative scanned: strings under `description`, `text`, `reason`, `observation`, `opening`,
@@ -169,7 +170,8 @@ function read(answer) {
       const id = /** @type {{id?:unknown}} */ (value).id;
       if (typeof id === "string") perceivable.add(id);
     }
-    if ((key === "to" || key === "placeId") && typeof value === "string") perceivable.add(value);
+    if ((key === "to" || key === "placeId" || key === "personId") && typeof value === "string")
+      perceivable.add(value);
     // A private look names an exit's destination only in its description: "It leads to <name>."
     const destination =
       key === "description" &&

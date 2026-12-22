@@ -270,7 +270,8 @@ only the top-level JSON files of its directory, so it skips these. The report re
 `shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
-whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
+whose `people` listed it (`seenInCalls`) and the `perceived` lines about it: the `text` of each
+`items` entry whose `personId` is its `personaId` (a join or movement it was seen making), with what it
 said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
 speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
 `{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
@@ -294,7 +295,8 @@ policy's entities and spaces (the policy is the manifest policy whose resource h
 `clockgrove.visitor-policy`, at any path), every `{id, name}` in a `people` array of any answer
 (a private look's own "you" entry gives no name) and each player's own ids: its `personaId` and
 every string under `guestId` or `personaId` in its answers. Perceivable on a call: every string
-`id` in that answer, strings under `to` or `placeId`, the player's own ids, the actor (first
+`id` in that answer, strings under `to`, `placeId` or `personId` (a visitor a perception is
+about stays perceivable after it left the look), the player's own ids, the actor (first
 token) of each `perceived` line and, by name, the destination an exit's description names
 ("It leads to <name>."). It scans strings under `description`, `text`, `reason`,
 `observation`, `opening`, `message` or `summary`, each `perceived` line

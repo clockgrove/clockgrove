@@ -313,6 +313,12 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   expect(other(second, first).perceived).toContain(`${one} said: Anyone staying?`);
   expect(together.transcripts[first - 1]).toContain("I am staying.");
   expect(together.transcripts[second - 1]).toContain("Anyone staying?");
+  // The hall players were there when 2 and 5 went north, and perceived them going.
+  for (const p of [first, second])
+    for (const k of [2, 5])
+      expect(other(p, k).perceived).toEqual(
+        expect.arrayContaining([expect.stringMatching(/\b(joined|moved into|left)\b/u)]),
+      );
   for (const p of [first, second])
     for (const words of ["Anyone staying?", "I am staying."])
       expect(together.transcripts[p - 1]).toContain(words);

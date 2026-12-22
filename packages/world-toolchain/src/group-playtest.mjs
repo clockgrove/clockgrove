@@ -528,9 +528,12 @@ function seen(other, calls) {
     walk(answer, (key, value) => {
       if (key === "people" && Array.isArray(value))
         listed ||= value.some((person) => person?.id === personaId);
-      if (key === "perceived" && Array.isArray(value))
-        for (const line of value)
-          if (typeof line === "string" && line.includes(personaId)) perceived.push(line);
+      // The world tells whom a join or movement is about by personId, whatever its text calls
+      // them. Only `items` is read, so shared_open's `events` do not count twice.
+      if (key === "items" && Array.isArray(value))
+        for (const item of value)
+          if (item?.personId === personaId && typeof item.text === "string")
+            perceived.push(item.text);
       // The world quotes what others said apart from its descriptions, under its speaker, with
       // its kind: said aloud, whispered or emoted.
       if (key === "speech" && Array.isArray(value))
