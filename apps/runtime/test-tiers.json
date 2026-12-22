@@ -9,6 +9,11 @@
     "seconds": 5.3,
     "claim": "An answered weather conflict commits one confirmed fresh live command while preserving its preview."
   },
+  "test/commons.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 14,
+    "claim": "Two Tallowmere guests build connected rooms, make and name a lamp and pass a vote on the market's hours; replay reproduces the head."
+  },
   "test/activation-cursor.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.9,
