@@ -222,39 +222,66 @@ their runs and recorded games with unknown costs.
 `clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS]`
 runs N players (positive integer) at the same time against one disposable world; `--goals`
 selects this mode and `--runs` is rejected. The goals file is a non-empty JSON array of
-`{"goal": text, "reach": {"place": space id} | {"won": true}}`, every `reach` required and every
-place a space of the pack's visitor policy; player k gets goal
+`{"goal": text, "reach"?: {"place": space id} | {"won": true}, "talk"?: true, "stay"?: N, "odd"?: N}`
+(N a positive integer), each with at least one of `reach`, `talk`, `stay` and `odd` and no other
+key, every place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
 ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
-(the pack must set `sharedGuests: true`). Player 1 is also told to try odd actions the
-world does not model. `--steps` (default 40) is Claude Code's `--max-turns`; `--time-limit`
-(default 600) bounds each session in seconds. Usage errors and an invalid goals file exit 2.
-A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
-reads each world answer and ends the session with `{"continue": false}` at the call that
-reaches the goal, so a player changes nothing in the world after it; the session's result
-event still carries its tokens and cost.
+(the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
+repository does, and the World playtest workflow's defaults play it shared). Player 1 is also
+told to try odd actions the world does not model, with an `odd` part of its goal's `odd` or
+else 3; a player whose goal names `odd` is told too. `--steps` (default 40) is Claude Code's
+`--max-turns`; `--time-limit` (default 600) bounds each session in seconds. Usage errors and an
+invalid goals file exit 2.
 
-Each player ends in one `outcome`: `reached` (an answer showed a `place` with the goal's id or
-its private handle `visitor-place-<index in the policy's spaces>`, a `look` with the place's
-name, as a private move's answer gives it, or a `won` outcome), `stopped` (ended without
+Each part is checked from the player's own calls and the world's answers, with no model:
+
+- `place`: an answer showed a `place` with the goal's id or its private handle
+  `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
+  private move's answer gives it; `won`: a `won` outcome.
+- `talk`: met at the first call by which the player has both spoken (a committed `shared_say`
+  or `shared_whisper`, or a private `act` of kind `say` or `talk` not refused) and heard someone
+  else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
+  `guestId`, not named `you`), another player or a character alike.
+- `stay` N: N waits (`shared_wait` answered `waited`, a private `act` of kind `wait` not
+  refused); with a place, only waits at or after arrival whose answer shows the place count.
+- `odd` N: N attempts (`shared_attempt`, a private `act` of kind `attempt`) that were not tool
+  errors.
+
+A Claude Code `PostToolUse` hook (passed in `--settings`, the only hook the session loads)
+keeps the session's calls in `goal-calls.jsonl` beside its script in the session's temporary
+home and ends the session with `{"continue": false}` at the call after which every part is met,
+so a player changes nothing in the world after it; otherwise the step or time limit ends it.
+The session's result event still carries its tokens and cost.
+
+Each player ends in one `outcome`: `reached` (every part met), `stopped` (ended without
 reaching), `step-limit` (printed "hit the step limit"), `timed-out` or `failed` with the
-`failure` reasons of agent playtests. `reached` is true or false.
+`failure` reasons of agent playtests. `reached` is true only when every part is met; an arrival
+alone does not reach a goal that names more, so such a player ends `stopped`, `step-limit` or
+`timed-out`.
 
 The run writes `playtests/<setId>/report.json` and `playtests/<setId>/player-<k>.jsonl`, every
 stream-json event with credentials, issued tokens and home paths removed. `playtest cost` reads
 only the top-level JSON files of its directory, so it skips these. The report records `setId`,
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
-`violations` and per player `player`, `runId`, `goal`, `reach`, `odd`, `personaId` (from
+`violations` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
+`parts`, `oddActions`, `odd`, `personaId` (from
 `shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
 whose `people` listed it (`seenInCalls`) and the `perceived` lines naming it, with what it
 said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` by the world's
-speech kind.
+speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
+`{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
+`actions` and `tried`. `oddActions` is `[{call, text, status, code, reply}]`: in shared play the
+outcome's status and code and its reason or text; in private play `refused` with the refusal's
+code and reason, else `accepted` with the answer's observation or text.
 
 Each player prints `Player K (goal G[, odd actions]): <outcome>, C tool calls, E tool errors,
-T tokens, S s, $cost`, then `  saw Player J in C calls, P perceptions` for each player it saw.
+T tokens, S s, $cost`, then `  goal: <part> (call N|not met), …` with parts written
+`place <id>`, `win`, `talk`, `stay <stayed>/<turns> turns` or `odd actions <tried>/<actions>`,
+then `  saw Player J in C calls, P perceptions` for each player it saw.
 Each violation prints a `Violation:` line, then `Report: <path>`. The exit is 0 only with no
 failed player, no violation and no interruption; otherwise 1.
 
