@@ -537,12 +537,12 @@ export function openPrivateGames(options: {
   const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
   // A local guest can resume over a long campaign without a refresh service.
-  const mintGuest = () =>
+  const mintGuest = (subject: string = crypto.randomUUID()) =>
     new SignJWT({})
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
-      .setSubject(crypto.randomUUID())
+      .setSubject(subject)
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));
@@ -836,22 +836,26 @@ export function openPrivateGames(options: {
     // Only the local Worker forwards this request after the runtime inspector admits it.
     const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
     const list = request.method === "GET" && path === "/v1/private-games";
-    const start = request.method === "POST" && path === "/v1/private-games";
+    // A trusted program starts a guest's game and later resumes it as that guest (issue 1602).
+    const hostedStart = request.method === "POST" && path === "/v1/private-games/hosted";
+    const start = hostedStart || (request.method === "POST" && path === "/v1/private-games");
     const join = request.method === "POST" && path === "/v1/private-games/join";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
+    const resume = request.method === "POST" && route?.[2] === "resume";
     const complete =
       request.method === "POST" &&
       /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*|[0-9a-f-]{36})\/complete$/u.exec(path);
     const invitations =
       request.method === "POST" &&
       /^\/v1\/private-games\/([^/]+)\/invitations(\/withdraw)?$/u.exec(path);
-    const id = join
-      ? undefined
-      : complete
-        ? complete[1]
-        : invitations
-          ? invitations[1]
-          : route?.[1];
+    const id =
+      join || hostedStart
+        ? undefined
+        : complete
+          ? complete[1]
+          : invitations
+            ? invitations[1]
+            : route?.[1];
     const operation = start
       ? "start"
       : join
@@ -893,7 +897,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || complete || invitations))
+      !(id && (read || write || copy || resume || complete || invitations))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -921,6 +925,33 @@ export function openPrivateGames(options: {
           { error: "shared-game", reason: "A game someone joined can't be copied." },
           409,
         );
+    }
+    let hosting: { host: string; subject: string } | undefined;
+    if (hostedStart || (resume && id)) {
+      const notHost = () =>
+        refused(
+          { code: "not-host", reason: "Only the program that started this game can resume it." },
+          403,
+        );
+      const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
+      const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+      if (!caller || caller.callerKind === "service")
+        return refused(
+          { code: "untrusted-host", reason: "This world does not trust the caller." },
+          401,
+        );
+      if (caller.issuer === guest.issuer) return notHost();
+      const host = await viewerId(caller);
+      if (hostedStart) hosting = { host, subject: crypto.randomUUID() };
+      else if (id) {
+        // Unknown, expired and other callers' games answer alike, so none is revealed.
+        const game = store.hosted(id, host);
+        if (!game) return notHost();
+        if (game.status !== "playing")
+          return refused({ code: "game-finished", reason: "This game has ended." }, 409);
+        hosting = { host, subject: game.subject };
+      }
+      if (hosting) token = await mintGuest(hosting.subject);
     }
     if (source || ((start || join) && auth === null)) token = await mintGuest();
     const credential = token ?? /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
@@ -1385,6 +1416,7 @@ export function openPrivateGames(options: {
               token,
             }),
             name?.trim() ?? null,
+            hosting,
           ) ?? json({ error: "world-full" }, 409)
         );
       }
@@ -1509,6 +1541,17 @@ export function openPrivateGames(options: {
         switch (operation) {
           case "answer":
             return result(inspect ? game.read() : playerAnswer(game.read(), narrator));
+          case "resume": {
+            // Checked again in the store's transaction: a winning move may land after the check above.
+            const now = game.read();
+            if (now.outcome === "won" || game.standing().finished) {
+              return {
+                response: refused({ code: "game-finished", reason: "This game has ended." }, 409),
+                call: callRecord(note, "game-finished"),
+              };
+            }
+            return result({ answer: playerAnswer(now, narrator), identity, token });
+          }
           case "actions":
             return result({ actions: game.availableActions() });
           case "look":

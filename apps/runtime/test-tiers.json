@@ -926,6 +926,11 @@
     "seconds": 12,
     "claim": "A player importing only the packed client wins a private game on a running local world, and decodes daylight, lantern and dark on /v1/private-games."
   },
+  "test/private-game-resume.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "A host process starts a guest's private game with the owner's credential and keeps only its id; after the process ends, a new one resumes it as the same guest and wins, and resume refuses an ended game, another caller's game, a guest token and an untrusted credential with fixed reasons."
+  },
   "test/private-game-referee.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11,

@@ -144,6 +144,19 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+### Hosted guests
+
+A program that hosts guests calls `POST /v1/private-games/hosted` (optional `{name}`) and later
+`POST /v1/private-games/{gameId}/resume` (empty body), both with `Authorization: Bearer` from one
+of the world's trusted issuers; not a service caller, not a guest token. The start answers as a
+guest start; the resume answers `{answer, identity, token}` for the same guest. Each token is
+fresh: keep it in memory only and store just `answer.gameId`. A resume counts as the guest's
+access: it restarts the 14-day interval and records a call. Refusals: 401 `untrusted-host`
+("This world does not trust the caller."); 403 `not-host` ("Only the program that started this
+game can resume it."), also for unknown, expired or another caller's games; 409 `game-finished`
+("This game has ended."). The client calls are `PrivateGameClient.startHosted(hostCredential,
+{name?})` and `PrivateGameClient.resume(gameId, hostCredential)`.
+
 ## Play together
 
 A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
