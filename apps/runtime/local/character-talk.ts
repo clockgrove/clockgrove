@@ -3,6 +3,7 @@ import {
   AiSdkRouteAdapter,
   createModelGateway,
   InMemoryModelBudget,
+  inputTokenBound,
   type ModelAliasDefinition,
   OPUS_5_5_PRICE,
 } from "@clockgrove/model-gateway";
@@ -26,13 +27,31 @@ const ALIAS: ModelAliasDefinition = {
       priceUsdPerMTok: OPUS_5_5_PRICE,
     },
   ],
-  // Decision: a talk request holds at most the pack's bounded persona, speech and knew, 32
-  // memories and a 1,000-character question (simulator `CHARACTER_*` bounds), well inside 32k.
-  maxInputTokens: 32_000,
+  // Decision: the gateway measures UTF-8 bytes, up to 3 per character, plus framing
+  // (`inputTokenBound`). The pack's bounded persona, speech and knew and a 1,000-character
+  // question (simulator `CHARACTER_*` bounds, world-pack-sdk's character bounds) measure under
+  // 36,000 at most; memories fill what is left, newest kept (`characterTalkMessages`).
+  maxInputTokens: 48_000,
   // Decision: a spoken answer of a few sentences; the game keeps at most 1,000 characters of it.
   maxOutputTokens: 400,
   timeouts: { firstByteMs: 15_000, idleMs: 10_000, totalMs: 30_000 },
 };
+
+/**
+ * The system text and message the gateway is sent for one talk: the character's newest memories
+ * that fit the alias's input measure, oldest dropped first. Undefined when even none fit.
+ */
+export function characterTalkMessages(request: CharacterTalkRequest, limit = ALIAS.maxInputTokens) {
+  for (let skip = 0; skip <= request.memories.length; skip++) {
+    const { system, prompt } = characterTalkPrompt({
+      ...request,
+      memories: request.memories.slice(skip),
+    });
+    const messages = [{ role: "user" as const, text: prompt }];
+    if (inputTokenBound({ system, messages }) <= limit) return { system, messages };
+  }
+  return undefined;
+}
 
 /**
  * A private game's characters speak through the local world's gateway, within its spending cap.
@@ -56,7 +75,8 @@ export function characterTalk(
     },
   });
   return async (request) => {
-    const { system, prompt } = characterTalkPrompt(request);
+    const fitted = characterTalkMessages(request);
+    if (!fitted) return { refused: "failed" };
     const result = await gateway.stream({
       alias: ALIAS.alias,
       callId: randomUUID(),
@@ -67,8 +87,7 @@ export function characterTalk(
         actorId: null,
         audience: { kind: "world", id: scope.worldId },
       },
-      system,
-      messages: [{ role: "user", text: prompt }],
+      ...fitted,
     });
     if (result.status === "completed") return { text: result.value };
     return {

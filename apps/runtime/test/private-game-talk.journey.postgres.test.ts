@@ -7,6 +7,7 @@ import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { characterTalkMessages } from "../local/character-talk.js";
 import { call, serve } from "./private-game-http.js";
 import { recordedResponse } from "./referee-scenarios.js";
 
@@ -95,11 +96,14 @@ it("a character answers over /mcp from what it perceived and remembers it across
   // A loopback gateway answers from the request: from memory when it holds the hammer, not
   // knowing when it holds no axe, empty when asked about a storm.
   const bodies: string[] = [];
+  // Asked whether the hammer is still there, the stand-in first undoes the player's last turn.
+  let undo = async () => {};
   const gateway = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     bodies.push(body);
     const question = body.split("The visitor asks you:").at(-1) ?? "";
+    if (question.includes("still there")) await undo();
     const reply = question.includes("storm")
       ? ""
       : question.includes("axe")
@@ -143,10 +147,20 @@ it("a character answers over /mcp from what it perceived and remembers it across
         expect(spoken(await act(ask("Where is the axe?")))).toEqual(["I never saw an axe."]);
         expect(bodies.join("")).not.toContain(PLANTED);
         expect(bodies.join("")).not.toContain("take the Axe");
+        // An undo while the model answers: the reply drew on a turn no longer played, so the
+        // act is refused and nothing is stored.
+        undo = () => call(origin, `/${game.gameId}/undo`, game.token, {});
+        const raced = await client.callTool({
+          name: "act",
+          arguments: { ...game, action: ask("Is the hammer still there?") },
+        });
+        expect(raced.isError).toBe(true);
+        expect(JSON.stringify(raced.content)).toContain("game-changed");
+        undo = async () => {};
         // A failed answer and a spent cap answer the pack's line, and play goes on.
         expect(spoken(await act(ask("Was there a storm?")))).toEqual([grunt]);
         expect(spoken(await act(ask("What did I put down?")))).toEqual([grunt]);
-        expect(bodies).toHaveLength(3);
+        expect(bodies).toHaveLength(4);
         const moved = await act({ kind: "pickup", objectId: "beacon.hammer" });
         expect(moved.inventory).toHaveLength(2);
 
@@ -172,7 +186,29 @@ it("a character answers over /mcp from what it perceived and remembers it across
     },
     Date.now,
     // Loopback tariff (spend.ts): 50 per output token. Each answer reserves 400 tokens (20,000)
-    // and settles the 50 the stand-in reports (2,500): a third reservation fits, a fourth not.
-    { gatewayOrigin: `http://127.0.0.1:${address.port}`, spendCapMicrousd: 26_000 },
+    // and settles the 50 the stand-in reports (2,500): a fourth reservation fits, a fifth not.
+    { gatewayOrigin: `http://127.0.0.1:${address.port}`, spendCapMicrousd: 28_500 },
   );
 }, 240_000);
+
+it("fits a talk to the gateway's input measure at the pack's largest, newest memories kept", () => {
+  // Three UTF-8 bytes a character: the pack's longest persona, speech and knew, and the longest
+  // question, then 32 memories of the longest quoted words.
+  const wide = (length: number) => "語".repeat(length);
+  const request = {
+    characterId: "beacon.pilot",
+    name: wide(80),
+    persona: wide(2000),
+    speech: wide(500),
+    knew: Array.from({ length: 16 }, () => wide(500)),
+    memories: Array.from({ length: 32 }, (_, i) => `${i} said: ${wide(1000)}`),
+    question: wide(1000),
+  };
+  const fitted = characterTalkMessages(request);
+  expect(fitted).toBeDefined();
+  const sent = fitted!.messages[0]!.text;
+  expect(sent).toContain(request.question);
+  expect(sent).toContain("31 said:");
+  expect(sent).not.toContain("- 0 said:");
+  expect(characterTalkMessages({ ...request, memories: [] })).toBeDefined();
+});

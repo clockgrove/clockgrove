@@ -1324,6 +1324,9 @@ export function openPrivateGames(options: {
     let peeked:
       | { input: GameAction & { kind: "referee" }; menu: string; journal?: string }
       | undefined;
+    // A character's words asked before the transaction stand only while the game would still ask
+    // the same: an undo or another turn since that changes what the character knows refuses them.
+    let talked: { input: GameAction & { kind: "talk" }; request: string } | undefined;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1443,7 +1446,10 @@ export function openPrivateGames(options: {
           const answer: CharacterAnswer | undefined = talk
             ? await talk(asked.request).catch(() => ({ refused: "failed" as const }))
             : undefined;
-          if (answer) input = { ...input, answer };
+          if (answer) {
+            talked = { input, request: JSON.stringify(asked.request) };
+            input = { ...input, answer };
+          }
         }
       }
     }
@@ -1546,6 +1552,11 @@ export function openPrivateGames(options: {
           };
         if (operation === "calls") return { call: callRecord(note, "not-understood") };
         const changed = () => {
+          if (talked) {
+            const asked = own(world.resume(issuer, saved.journal)).characterTalk(talked.input);
+            // A talk the game now refuses is refused below, for its own reason.
+            if (asked.ok && JSON.stringify(asked.request) !== talked.request) return true;
+          }
           if (!peeked) return false;
           if (peeked.journal !== undefined) return JSON.stringify(saved.journal) !== peeked.journal;
           const menu = own(world.resume(issuer, saved.journal)).referee(peeked.input);
