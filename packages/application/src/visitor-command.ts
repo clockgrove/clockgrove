@@ -235,6 +235,32 @@ const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly stri
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
 };
 
+/** The bigint fields of a watering's `growth.integrated` payload. */
+const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
+
+/**
+ * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
+ * watering's `growth` carries its bigint fields as decimal strings. `replayCommons` restores them.
+ */
+export function recordedVisitorFact(
+  fact: CommonsFact | VisitorPlotFact,
+): CommonsFact | VisitorPlotFact | Record<string, unknown> {
+  if (fact.action !== "plot-water" || fact.growth === null) return fact;
+  const growth: Record<string, unknown> = { ...fact.growth };
+  for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
+  return { ...fact, growth };
+}
+
+function restoredGrowth(growth: Record<string, unknown>): Record<string, unknown> | undefined {
+  const restored: Record<string, unknown> = { ...growth };
+  for (const field of GROWTH_BIGINTS) {
+    const value = growth[field];
+    if (typeof value !== "string" || !/^(0|[1-9][0-9]*)$/.test(value)) return undefined;
+    restored[field] = BigInt(value);
+  }
+  return restored;
+}
+
 function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined {
   const action = record.action;
   const fields =
@@ -255,8 +281,11 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
           ? Number.isSafeInteger(record.wetness)
           : plotField(field, record[field]),
     )
-  )
-    return record as VisitorPlotFact;
+  ) {
+    if (record.action !== "plot-water" || record.growth === null) return record as VisitorPlotFact;
+    const growth = restoredGrowth(record.growth as Record<string, unknown>);
+    return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
+  }
   return undefined;
 }
 

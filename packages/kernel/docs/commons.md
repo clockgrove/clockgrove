@@ -118,4 +118,7 @@ application decides them with `decideVisitorPlot` under the world's behavior pol
 policy and no builder or resident role is needed, only a joined visitor. A refusal is journaled as
 a commons refusal is. Success commits `{ revision, simulationTime, fact }` with the
 `VisitorPlotFact`, and every reader replays it with `applyVisitorPlotFact` on the whole world
-state rather than `applyCommonsFact`.
+state rather than `applyCommonsFact`. A watering fact's `growth` records `growingMs`,
+`wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
+replay reads them back as bigints. Guests read their plot with `shared_plot`
+([MCP](../../../docs/protocols/mcp.md)), served by `POST /v1/runtime/visitors/plot`.

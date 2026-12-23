@@ -13,24 +13,33 @@ const ACTIONS: Record<string, readonly string[]> = {
   name: ["objectId", "name", "description"],
   propose: ["settingId", "optionId"],
   vote: ["proposalId", "choice"],
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "personaId", "uses"],
+  "plot-water": ["plotId", "quantity"],
+  "plot-harvest": ["plotId", "quantity"],
 };
 
 const fields = [...new Set(Object.values(ACTIONS).flat())];
 
-type Args = Record<string, string | undefined> & { admit?: readonly string[]; ticket?: string };
+type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: string };
+
+function schemaOf(field: string): JsonSchemaType {
+  if (field === "entry") return kind("open", "invited");
+  if (field === "choice") return kind("yes", "no");
+  if (field === "uses") return { type: "array", items: kind("harvest", "water") };
+  if (field === "quantity") return { type: "integer", minimum: 1 };
+  return text;
+}
 
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, or propose and vote on settings such as the market's hours.${after}`,
+  description: `Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot: claim it, water it from its can, harvest into its basket and allow a neighbour (\`personaId\`) to harvest or water it.${after}`,
   properties: {
     token: text,
     kind: kind(...Object.keys(ACTIONS)),
     ...Object.fromEntries(
-      fields.map((field): [string, JsonSchemaType] => [
-        field,
-        field === "entry" ? kind("open", "invited") : field === "choice" ? kind("yes", "no") : text,
-      ]),
+      fields.map((field): [string, JsonSchemaType] => [field, schemaOf(field)]),
     ),
     admit: { type: "array", items: text },
     ticket,

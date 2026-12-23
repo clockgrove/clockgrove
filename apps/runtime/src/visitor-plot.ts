@@ -1,0 +1,242 @@
+import {
+  decodeCanonicalNode,
+  type InstalledVisitorPolicy,
+  plainValue,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import { ContractDecodeError } from "@clockgrove/contracts";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import {
+  type InstalledWorldResources,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { type AwayReportEvent, plotAwayReport } from "@clockgrove/simulator";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+
+/** Recorded bounds: the journal events one read takes after `since`, and the lines it answers. */
+export const PLOT_REPORT_MAX_EVENTS = 4096;
+export const PLOT_REPORT_MAX_LINES = 64;
+
+export interface VisitorPlotQuery {
+  readonly plotId?: unknown;
+  readonly since?: unknown;
+}
+
+export interface VisitorPlotRead {
+  readonly authorization: RuntimeAuthorizationContext;
+  readonly scope: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly timelineId: string;
+    readonly partitionId: string;
+  };
+  readonly head: bigint;
+  readonly state: WorldState;
+  readonly resources: InstalledWorldResources;
+  readonly installed: InstalledVisitorPolicy;
+  readonly personaId: string;
+  /** A persona's public name, as a look shows it. */
+  readonly personaName: (personaId: string) => string;
+}
+
+type Refusal = { readonly ok: false; readonly error: string; readonly reason: string };
+
+const DECIMAL = /^(0|[1-9][0-9]{0,18})$/u;
+
+function behaviorPolicy(resources: InstalledWorldResources): WorldBehaviorPolicy | undefined {
+  for (const { kind, content, path } of resources.resources) {
+    if (kind !== "policies") continue;
+    const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };
+    if (value?.type === "clockgrove.world-behavior-policy")
+      return value.policy as WorldBehaviorPolicy;
+  }
+  return undefined;
+}
+
+type FactPayload = {
+  readonly simulationTime?: unknown;
+  readonly fact?: Readonly<Record<string, unknown>>;
+};
+
+/** A visitor plot fact in the shape the away report reads for the matching kernel event. */
+function factEvent(payload: FactPayload): AwayReportEvent | undefined {
+  const fact = payload.fact;
+  if (typeof payload.simulationTime !== "string" || !DECIMAL.test(payload.simulationTime))
+    return undefined;
+  const simulationTime = BigInt(payload.simulationTime);
+  const actorId = fact?.personaId;
+  switch (fact?.action) {
+    case "plot-claim":
+      return { type: "plot.claimed", simulationTime, payload: { actorId, plotId: fact.plotId } };
+    case "plot-allow":
+      return {
+        type: "plot.granted",
+        simulationTime,
+        payload: {
+          actorId,
+          granteeActorId: fact.helperPersonaId,
+          plotId: fact.plotId,
+          uses: fact.uses,
+        },
+      };
+    case "plot-water":
+      return {
+        type: "plot.watered",
+        simulationTime,
+        payload: { actorId, plotId: fact.plotId, quantity: fact.quantity },
+      };
+    case "plot-harvest":
+      return {
+        type: "resource.transferred",
+        simulationTime,
+        payload: {
+          actorId,
+          fromObjectId: fact.plantId,
+          toObjectId: fact.toObjectId,
+          kind: "food",
+          quantity: fact.quantity,
+        },
+      };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
+ * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
+ * the plot's claim. Answers a refusal for a persona with no plot, or a plot it neither holds nor helps on.
+ */
+export async function readVisitorPlot(
+  client: PostgreSqlClient,
+  read: VisitorPlotRead,
+  query: VisitorPlotQuery,
+) {
+  const { plotId, since } = query;
+  if (plotId !== undefined && (typeof plotId !== "string" || plotId.length > 512))
+    throw new ContractDecodeError("plotId", "expected a plot id");
+  if (since !== undefined && (typeof since !== "string" || !DECIMAL.test(since)))
+    throw new ContractDecodeError("since", "expected a simulation time in decimal milliseconds");
+  const { state, personaId } = read;
+  const policy = behaviorPolicy(read.resources);
+  const cursor = state.plots?.find((entry) =>
+    plotId === undefined
+      ? entry.holderPersonaId === personaId
+      : entry.plotId === plotId &&
+        (entry.holderPersonaId === personaId ||
+          entry.helpers?.some((helper) => helper.personaId === personaId) === true),
+  );
+  const plot = policy?.plots?.entries.find((entry) => entry.id === cursor?.plotId);
+  if (cursor === undefined || plot === undefined || cursor.holderPersonaId === undefined) {
+    const refusal: Refusal =
+      plotId === undefined
+        ? { ok: false, error: "no-plot", reason: "You hold no plot; claim an open one first." }
+        : {
+            ok: false,
+            error: "not-yours",
+            reason: "You neither hold that plot nor help on it.",
+          };
+    return refusal;
+  }
+  const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
+  const publicName = (id: string) => {
+    const entity = entities.get(id);
+    if (entity === undefined) return id;
+    return "article" in entity && typeof entity.article === "string"
+      ? `${entity.article} ${entity.name}`
+      : entity.name;
+  };
+  const objects = [plot.plantId, plot.waterObjectId!, plot.foodObjectId!];
+  const quantity = (id: string) =>
+    state.entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
+  const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
+  const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
+  const person = (id: string) => ({ id, name: read.personaName(id) });
+
+  const { tenantId, worldId, timelineId, partitionId } = read.scope;
+  const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+    AND partition_sequence<=$5`;
+  const head = read.head.toString();
+  const { from, rows } = await withClientTransaction(
+    client,
+    { authorization: read.authorization },
+    async () => {
+      let from = since;
+      if (from === undefined) {
+        const claimed = await client.query(
+          `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
+            WHERE ${scoped} AND event_type='visitor.commons'
+              AND payload->'fact'->>'action'='plot-claim' AND payload->'fact'->>'plotId'=$6
+            ORDER BY partition_sequence DESC LIMIT 1`,
+          [tenantId, worldId, timelineId, partitionId, head, plot.id],
+        );
+        from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
+      }
+      // The latest events of the window, read newest first and reported in journal order.
+      const events = await client.query(
+        `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
+          WHERE ${scoped} AND simulation_time>$6::bigint
+            AND (event_type='visitor.commons' OR payload ? 'kernelEvent')
+          ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}`,
+        [tenantId, worldId, timelineId, partitionId, head, from],
+      );
+      return {
+        from,
+        rows: [...events.rows].reverse() as { event_type: string; payload: unknown }[],
+      };
+    },
+  );
+  const personas = new Set<string>();
+  const events: AwayReportEvent[] = [];
+  for (const row of rows) {
+    if (row.event_type === "visitor.commons") {
+      const event = factEvent(row.payload as FactPayload);
+      if (event === undefined) continue;
+      for (const key of ["actorId", "granteeActorId"]) {
+        const id = (event.payload as Record<string, unknown>)[key];
+        if (typeof id === "string") personas.add(id);
+      }
+      events.push(event);
+    } else {
+      const kernel = plainValue(
+        decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
+      ) as AwayReportEvent;
+      events.push({
+        type: kernel.type,
+        payload: kernel.payload,
+        simulationTime: BigInt(kernel.simulationTime),
+      });
+    }
+  }
+  const report = plotAwayReport({
+    events,
+    objectIds: [plot.id, ...objects],
+    since: BigInt(from),
+    until: state.simulationTime,
+    reader: personaId,
+    names: Object.fromEntries([
+      [plot.id, publicName(plot.plantId)],
+      ...objects.map((id) => [id, publicName(id)]),
+      ...[...personas].map((id) => [id, read.personaName(id)]),
+    ]),
+  });
+  return {
+    ok: true as const,
+    plot: {
+      id: plot.id,
+      name: plot.name,
+      holder: person(cursor.holderPersonaId),
+      helpers: (cursor.helpers ?? []).map(({ personaId: id, uses }) => ({ ...person(id), uses })),
+      crop: {
+        id: plot.plantId,
+        stage: growth === undefined ? null : (stages?.[growth.stage]?.name ?? null),
+        food: quantity(plot.plantId),
+        wetness: growth?.wetness ?? 0,
+      },
+      water: quantity(plot.waterObjectId!),
+      food: quantity(plot.foodObjectId!),
+    },
+    report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },
+  };
+}

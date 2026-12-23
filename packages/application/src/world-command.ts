@@ -132,6 +132,7 @@ import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
   isVisitorPlotAction,
+  recordedVisitorFact,
   visitorAction,
   witnessedSpeech,
   witnessedVisit,
@@ -1592,7 +1593,7 @@ function runKernel(
         {
           revision: next.revision.toString(),
           simulationTime: next.simulationTime.toString(),
-          fact: decision.fact,
+          fact: recordedVisitorFact(decision.fact),
         },
         undefined,
         spaceId,

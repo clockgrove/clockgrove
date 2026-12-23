@@ -15,6 +15,8 @@ export interface PlotAwayReportInput {
   /** Inclusive upper bound in simulation milliseconds. */
   readonly until: bigint;
   readonly names?: Readonly<Record<string, string>>;
+  /** The id of the player reading the report, written as "you" ("You" at a sentence's start). */
+  readonly reader?: string;
 }
 
 export interface PlotAwayReport {
@@ -86,6 +88,8 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
         amount === undefined ? "" : ` with ${amount} water`
       }.`;
     }
+    case "plot.claimed":
+      return `${name(field(p, "actorId"))} claimed ${name(field(p, "plotId") ?? match)}.`;
     case "plot.granted": {
       const uses = field(p, "uses");
       const list = Array.isArray(uses) ? uses.map(String) : [];
@@ -125,7 +129,13 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
   const ids = new Set(input.objectIds);
   const names = input.names ?? {};
   const name = (id: unknown): string =>
-    typeof id === "string" ? (Object.hasOwn(names, id) ? (names[id] as string) : id) : "Someone";
+    typeof id === "string"
+      ? id === input.reader
+        ? "you"
+        : Object.hasOwn(names, id)
+          ? (names[id] as string)
+          : id
+      : "Someone";
   const lines: string[] = [];
   for (const event of input.events) {
     if (event.simulationTime <= input.since || event.simulationTime > input.until) continue;
@@ -137,7 +147,9 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
       continue;
     const match = firstMatch(event.payload, ids);
     if (match === undefined) continue;
-    lines.push(`${clock(event.simulationTime)} ${sentence(event, match, name)}`);
+    const said = sentence(event, match, name);
+    const text = said.startsWith("you ") ? `Y${said.slice(1)}` : said;
+    lines.push(`${clock(event.simulationTime)} ${text}`);
   }
   return Object.freeze({ lines: Object.freeze(lines), eventCount: lines.length });
 }
