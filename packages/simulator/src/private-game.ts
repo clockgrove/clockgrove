@@ -19,6 +19,7 @@ import {
   decideVisitorUse,
   describeUseCondition,
   emptyVisitorSenses,
+  fitDenial,
   type LadenEffects,
   type LiveDecisionRecord,
   LOAD_WORDS,
@@ -1040,7 +1041,8 @@ export function createPrivateGameWorld(
 
   /**
    * `now` with the thing `objectId`, and everything inside it, back where the seed had it: in its
-   * seed container when that still lies there, unheld, with room, and loose otherwise.
+   * seed container when that still lies there, unheld, with room and (carrying) where it fits, and
+   * loose otherwise.
    */
   function recalled(
     now: WorldState,
@@ -1097,7 +1099,9 @@ export function createPrivateGameWorld(
       container.spaceId === seed.spaceId &&
       around.every((id) => !moving.has(id) && !possessions.some((held) => held.objectId === id)) &&
       now.entities.filter((entity) => entity.containment?.containerId === home).length <
-        container.containment.capacity;
+        container.containment.capacity &&
+      // In a carrying world it must fit by size and mass too, else it returns loose.
+      !(policy.carrying && fitDenial(policy, now, decodeOpaqueId(objectId, "ObjectId"), home));
     const entities = now.entities.map((entity) => {
       if (!moving.has(entity.objectId)) return entity;
       const { locationId: _location, movement: _route, ...item } = entity;

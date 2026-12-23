@@ -82,6 +82,8 @@ const SIZE_UNITS: Readonly<Record<string, number>> = {
   hand: 2,
   armful: 8,
   "two-person": 16,
+  // A thing fixed in place cannot be gripped by any number of hands.
+  fixed: Number.POSITIVE_INFINITY,
 };
 const SIZE_RANK = ["palm", "hand", "armful", "two-person", "fixed"];
 const DEFAULT_UNITS = 2;
@@ -194,7 +196,10 @@ export function thingName(policy: VisitorMap, id: string) {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** Whether `thing` fits in `container` by size, and by mass against its `bears` fact. */
+/**
+ * Whether `thing` fits in `container`: by size, and by mass against the `bears` fact of the
+ * container and of every container around it.
+ */
 export function fitDenial(
   policy: CarryingMap,
   state: WorldState,
@@ -204,23 +209,27 @@ export function fitDenial(
   const outer = sizeOf(policy, container);
   const inner = sizeOf(policy, thing);
   const what = thingName(policy, thing);
-  const into = thingName(policy, container);
+  if (inner === "fixed") return `${capital(what)} is fixed in place.`;
   if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))
-    return `${capital(what)} is too big to go in ${into}.`;
-  const bears = factOf(policy, container, "bears");
-  if (
-    typeof bears === "number" &&
-    thingMass(policy, state, container) -
-      mass(policy, container) +
-      thingMass(policy, state, thing) >
-      bears
-  )
-    return `${capital(into)} would not hold the weight of ${what} as well.`;
+    return `${capital(what)} is too big to go in ${thingName(policy, container)}.`;
+  const added = thingMass(policy, state, thing);
+  const parents = new Map(
+    state.entities.map((entity) => [entity.objectId as string, entity.containment?.containerId]),
+  );
+  const seen = new Set<string>();
+  for (let at: string | undefined = container; at && !seen.has(at); at = parents.get(at)) {
+    seen.add(at);
+    const bears = factOf(policy, at, "bears");
+    if (typeof bears !== "number" || contents(state, at).includes(thing)) continue;
+    if (thingMass(policy, state, at) - mass(policy, at) + added > bears)
+      return `${capital(thingName(policy, at))} would not hold the weight of ${what} as well.`;
+  }
   return;
 }
 
 /** Why the load would be too much, in felt words. */
 export function tooMuchWhy(load: Load, alone: Load) {
+  if (alone.things.some((thing) => thing.size === "fixed")) return "it is fixed in place";
   if (alone.band === "too-much")
     return alone.units > load.body.hands * UNITS_PER_HAND
       ? "it needs more hands than you have"
@@ -232,24 +241,34 @@ export function tooMuchWhy(load: Load, alone: Load) {
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
 
-/** Why a load cannot pass through `exit` into `to`, or undefined when it can. */
+/** Ground a rolled thing will not cross: a space whose footing is soft or rough. */
+function looseGround(policy: CarryingMap, space: string) {
+  const footing = factOf(policy, space, "footing");
+  return footing === "soft" || footing === "rough" ? footing : undefined;
+}
+
+/** Why a load cannot pass through `exit` from `from` into `to`, or undefined when it can. */
 function wayProblem(
   policy: CarryingMap,
   load: Load,
   exit: Exit,
+  from: SpaceId,
   to: SpaceId,
 ): CarryingRefusal | undefined {
   const way = exit.way ?? {};
-  const footing = factOf(policy, to, "footing");
+  const here = looseGround(policy, from);
+  const there = looseGround(policy, to);
   for (const thing of load.things) {
     if (!thing.rolled) continue;
     const name = capital(thingName(policy, thing.objectId));
     if (way.width !== "wide")
       return { code: "too-wide", reason: `${name} needs a wide way, and ${exit.name} is not.` };
-    if (footing === "soft" || footing === "rough")
+    if (here)
+      return { code: "no-footing", reason: `${name} will not roll on the ${here} ground here.` };
+    if (there)
       return {
         code: "no-footing",
-        reason: `${name} will not roll on the ${footing} ground beyond ${exit.name}.`,
+        reason: `${name} will not roll on the ${there} ground beyond ${exit.name}.`,
       };
   }
   if (way.climb && !load.effects.climb)
@@ -278,8 +297,9 @@ function wayProblem(
 }
 
 /**
- * Why the visitor cannot take `exit` into `to` with what they hold, with one thing that would
- * work: putting down a named thing, or everything. Undefined when the way allows the load.
+ * Why the visitor cannot take `exit` from `from` into `to` with what they hold, with one thing
+ * that would work: putting down a named thing `canDrop` allows, everything, or staying. Undefined
+ * when the way allows the load.
  */
 export function wayDenial(
   policy: CarryingMap,
@@ -287,26 +307,18 @@ export function wayDenial(
   body: Body,
   held: readonly ObjectId[],
   exit: Exit,
-  to: SpaceId,
+  ways: { readonly from: SpaceId; readonly to: SpaceId },
+  canDrop: (id: ObjectId) => boolean,
 ): CarryingRefusal | undefined {
-  const problem = wayProblem(policy, carriedLoad(policy, state, body, held), exit, to);
-  if (!problem) return;
-  const lighter = held.find(
-    (id) =>
-      !wayProblem(
-        policy,
-        carriedLoad(
-          policy,
-          state,
-          body,
-          held.filter((other) => other !== id),
-        ),
-        exit,
-        to,
-      ),
-  );
+  const problem = (load: readonly ObjectId[]) =>
+    wayProblem(policy, carriedLoad(policy, state, body, load), exit, ways.from, ways.to);
+  const found = problem(held);
+  if (!found) return;
+  const lighter = held.find((id) => canDrop(id) && !problem(held.filter((other) => other !== id)));
   const instead = lighter
     ? `You could put down ${thingName(policy, lighter)} first.`
-    : "You could put down what you carry first.";
-  return { code: problem.code, reason: `${problem.reason} ${instead}` };
+    : held.every(canDrop)
+      ? "You could put down what you carry first."
+      : "You could stay where you are.";
+  return { code: found.code, reason: `${found.reason} ${instead}` };
 }

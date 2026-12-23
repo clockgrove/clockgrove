@@ -18,7 +18,8 @@ has 2 hands and ordinary strength.
 is its own `mass` fact plus everything inside it. A thing without a mass fact weighs nothing.
 
 - **Hands.** Each hand grips `UNITS_PER_HAND` (4) units. A thing held directly takes units by
-  its size: `palm` 1, `hand` 2, `armful` 8 and `two-person` 16. A thing with no size takes 2.
+  its size: `palm` 1, `hand` 2, `armful` 8 and `two-person` 16. A `fixed` thing cannot be
+  gripped at all, so it is always too much. A thing with no size takes 2.
   Things inside a held container add their mass but take no hands.
 - **Carts.** A thing whose `moves` fact is `rolled` is pushed. It takes 8 units, and a quarter
   of its mass (contents included, rounded up) is felt.
@@ -43,17 +44,20 @@ in plain words.
 - **By size.** A container holds only a thing strictly smaller than itself, in the order palm,
   hand, armful, two-person, fixed. A thing with no size counts as hand-sized. A container with
   no size holds any size.
-- **By mass.** The contents' mass may not pass the container's `bears` fact.
+- **By mass.** The contents' mass may not pass the `bears` fact of the container, nor of any
+  container around it.
+- **Fixed.** A `fixed` thing goes in nothing.
 
 The containment `capacity` count still applies.
 
 ## Ways
 
 An exit's `way` is `{width?, bears?, climb?}`; a missing `way` is ordinary width, bears anything
-and is not climbed. `wayDenial(policy, state, body, held, exit, to)` checks, in this order:
+and is not climbed. `wayDenial(policy, state, body, held, exit, {from, to}, canDrop)` checks, in
+this order:
 
-1. **Carts.** A cart needs a `wide` way, and a destination whose `footing` is `firm` or
-   unknown. Refused `too-wide` or `no-footing`.
+1. **Carts.** A cart needs a `wide` way, and ground whose `footing` is `firm` or unknown both
+   where it starts and where it goes. Refused `too-wide` or `no-footing`.
 2. **Climbing.** A heavy load cannot take a `climb` way: `too-laden`.
 3. **Tight ways.** A heavy load cannot squeeze through a `tight` way (`too-laden`). Nor can any
    held thing of armful size or more (`too-wide`).
@@ -69,6 +73,7 @@ In a carrying world, `decideVisitorMobility` refuses:
   own body (a visitor's, or a character's kind) could not carry it with what they hold.
 - **`does-not-fit`** for a put into a container the thing does not fit.
 - **A way refusal** for a `crossSpace` whose optional `exit` names a way the load cannot take.
+  The live world command passes the exit its move resolved, as the private game does.
 
 A carrying world also lets a visitor put a loose thing at hand straight into a container,
 without lifting it first.
@@ -79,4 +84,16 @@ first of these that does:
 1. putting the thing in a named container at hand that takes it;
 2. putting down a named held thing first;
 3. for a way, putting down what is carried;
-4. keeping hold of it (for a gift, keeping it), or leaving it where it is.
+4. keeping hold of it (for a gift, keeping it), leaving it where it is, or (for a way) staying.
+
+A suggestion is checked as the act it names would be: the container is one the visitor's senses
+know, lying loose or held by them, with room, that the thing fits; and the mobility policy allows
+the put or the drop on everything it moves.
+
+## Live worlds
+
+The hosted runtime keeps the pack's plain facts with its authoring declarations at birth.
+For a carrying world, it passes them to the world command as the installed visitor policy's
+`facts`. A heavily laden crossing's `VisitorTransition` carries `laden: true`. A character who
+witnessed it then reads that the visitor moved noisily. A world born before its facts were kept
+has none, and its bodies and things take the defaults.

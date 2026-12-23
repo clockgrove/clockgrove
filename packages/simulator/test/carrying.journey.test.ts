@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import { decideVisitorMobility } from "@clockgrove/kernel";
 import {
   buildWorldPack,
@@ -47,38 +48,51 @@ const FACTS: [string, string, unknown][] = [
   ["beacon.gallery", "footing", "rough"],
 ];
 
-async function play(carrying: boolean) {
+/** What one game changes from the common world: more facts, its policy, or its seed state. */
+interface Variant {
+  readonly facts?: [string, string, unknown][];
+  readonly policy?: (policy: Policy) => Policy;
+  readonly state?: (state: WorldState) => WorldState;
+}
+
+async function play(carrying: boolean, variant: Variant = {}) {
+  const edit = variant.policy ?? ((policy: Policy) => policy);
   const source = await lighthouseSource(
-    (policy): Policy => ({
-      ...policy,
-      ...(carrying && { carrying: true as const }),
-      game: { visitors: { maximum: 2 } },
-      spaces: policy.spaces.map(({ denyEntry: _closed, ...space }) => ({
-        ...space,
-        exits: space.exits.map((exit) => {
-          const way = WAYS[exit.name];
-          return way ? { ...exit, way } : exit;
-        }),
-      })),
-      mobility: {
-        ...policy.mobility!,
-        archetypes: [
-          ...policy.mobility!.archetypes.map((kind) =>
-            kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" as const } : kind,
-          ),
-          { id: "beacon.glass-kind", mobility: "world", container: { open: true } },
-        ],
-      },
-    }),
+    (policy): Policy =>
+      edit({
+        ...policy,
+        ...(carrying && { carrying: true as const }),
+        game: { visitors: { maximum: 2 } },
+        spaces: policy.spaces.map(({ denyEntry: _closed, ...space }) => ({
+          ...space,
+          exits: space.exits.map((exit) => {
+            const way = WAYS[exit.name];
+            return way ? { ...exit, way } : exit;
+          }),
+        })),
+        mobility: {
+          ...policy.mobility!,
+          archetypes: [
+            ...policy.mobility!.archetypes.map((kind) =>
+              kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" as const } : kind,
+            ),
+            { id: "beacon.glass-kind", mobility: "world", container: { open: true } },
+          ],
+        },
+      }),
   );
-  source.manifest.facts = FACTS.map(([subject, fact, value]) => ({
-    subject,
-    fact,
-    status: "confirmed",
-    value,
-  })).sort((a, b) =>
-    a.subject === b.subject ? (a.fact < b.fact ? -1 : 1) : a.subject < b.subject ? -1 : 1,
-  );
+  const facts = new Map(FACTS.map((fact) => [`${fact[0]} ${fact[1]}`, fact]));
+  for (const fact of variant.facts ?? []) facts.set(`${fact[0]} ${fact[1]}`, fact);
+  source.manifest.facts = [...facts.values()]
+    .map(([subject, fact, value]) => ({
+      subject,
+      fact,
+      status: "confirmed",
+      value,
+    }))
+    .sort((a, b) =>
+      a.subject === b.subject ? (a.fact < b.fact ? -1 : 1) : a.subject < b.subject ? -1 : 1,
+    );
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -93,7 +107,11 @@ async function play(carrying: boolean) {
   };
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
-  const world = createPrivateGameWorld({ state: seeded.value.bundle.state, policy }, issuer);
+  const state = seeded.value.bundle.state;
+  const world = createPrivateGameWorld(
+    { state: variant.state ? variant.state(state) : state, policy },
+    issuer,
+  );
   const ada = world.start(issuer);
   const joined = world.join(issuer, ada);
   if (!joined.ok) throw new Error(joined.refusal.reason);
@@ -229,6 +247,84 @@ it("weighs what a body holds by its hands and strength, and refuses too much wit
   const guard = { from: "x", exit: "south", refusal: "Too heavy.", maximumLoad: 5000 };
   expect(caveRefusal(guard, () => false, 9000, [], 0)).toBe("Too heavy.");
   expect(caveRefusal(guard, () => false, 5000, [], 0)).toBeUndefined();
+});
+
+const hidden = (policy: Policy): Policy => ({
+  ...policy,
+  entities: policy.entities.map((item) =>
+    item.id === "beacon.chest" ? { ...item, discoverBy: "listen" } : item,
+  ),
+});
+const noDrop = (policy: Policy): Policy => ({
+  ...policy,
+  mobility: {
+    ...policy.mobility!,
+    bindings: policy.mobility!.bindings.map((binding, at) =>
+      at === 0 ? { ...binding, rules: { ...binding.rules, drop: "deny" as const } } : binding,
+    ),
+  },
+});
+const hammerInChest = (state: WorldState): WorldState => ({
+  ...state,
+  entities: state.entities.map((entity) =>
+    entity.objectId === "beacon.hammer"
+      ? {
+          ...entity,
+          containment: {
+            ...entity.containment!,
+            containerId: decodeOpaqueId("beacon.chest", "ObjectId"),
+          },
+        }
+      : entity,
+  ),
+});
+
+it("names only a way out that works, and holds containers and carts to the whole rule", async () => {
+  // A thing fixed in place is no thing to carry, and a one-handed body cannot grip the glass.
+  const oneHand: Variant["facts"] = [
+    ["visitor", "hands", 1],
+    ["beacon.hammer", "size", "fixed"],
+  ];
+  const seen = actor((await play(true, { facts: oneHand })).ada);
+  expect(refused(seen.take("Hammer"))).toEqual([
+    "too-much",
+    "The hammer is too much for you to carry: it is fixed in place. You could leave it where it is.",
+  ]);
+  expect(refused(seen.take("Glass"))?.[1]).toBe(
+    "The glass is too much for you to carry: it needs more hands than you have. You could put it in the chest.",
+  );
+  // A chest the visitor has not yet discovered is never offered.
+  const unheard = actor((await play(true, { facts: oneHand, policy: hidden })).ada);
+  expect(refused(unheard.take("Glass"))?.[1]).toBe(
+    "The glass is too much for you to carry: it needs more hands than you have. You could leave it where it is.",
+  );
+
+  // A cart starts on firm ground or not at all; and where nothing may be put down, none is offered.
+  const soft = await play(true, { facts: [["beacon.hall", "footing", "soft"]], policy: noDrop });
+  const pusher = actor(soft.ada);
+  expect(pusher.take("Chest").refusal).toBeUndefined();
+  expect(refused(pusher.go("north"))).toEqual([
+    "no-footing",
+    "The chest will not roll on the soft ground here. You could stay where you are.",
+  ]);
+
+  // Every container around a thing bears its weight: the chest holds the glass, and no more.
+  const { ada: session, bo: second } = await play(true, { state: hammerInChest });
+  const ada = actor(session);
+  const hammerId = decodeOpaqueId("beacon.hammer", "ObjectId");
+  expect(second.act({ kind: "pickup", objectId: hammerId }).refusal).toBeUndefined();
+  expect(ada.put("Glass", "Chest").refusal).toBeUndefined();
+  // Called back from Bo, the hammer no longer fits its seed chest and returns loose.
+  expect(session.act({ kind: "recall", objectId: hammerId }).refusal).toBeUndefined();
+  const hammer = ordinarySnapshot(session.snapshot()).state.entities.find(
+    (entity) => entity.objectId === "beacon.hammer",
+  );
+  expect(hammer?.containment?.containerId).toBeUndefined();
+  expect(ada.take("Hammer").refusal).toBeUndefined();
+  expect(refused(ada.put("Hammer", "Glass"))).toEqual([
+    "does-not-fit",
+    "The chest would not hold the weight of the hammer as well. You could keep holding it.",
+  ]);
 });
 
 it("leaves carrying out of a world that does not ask for it", async () => {

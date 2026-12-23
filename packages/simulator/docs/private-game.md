@@ -350,7 +350,8 @@ pack id or name at the entry; a pack id wins over a name. It takes a turn. Befor
 `policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
 nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
 to its seed place, into its seed container when that container, and every one around it, still
-lies there unheld with room, and its contents go with it. A return that would carry anything
+lies there unheld with room (in a carrying world, room it fits by size and mass); otherwise
+it lies loose. Its contents go with it. A return that would carry anything
 whose archetype is not `world`-mobile, or that a binding denies `crossSpace`, out of its room is
 `unavailable`. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
 feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."

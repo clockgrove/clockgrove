@@ -297,40 +297,64 @@ export function decideVisitorMobility(
       return { ...entity, containment: containerId ? { ...base, containerId } : base };
     });
   }
+  /**
+   * Whether this visitor may put `objectId` down, or into `containerId`: both known to their
+   * senses, and the mobility policy allowing the act on it and everything inside it.
+   */
+  function permits(objectId: ObjectId, containerId?: ObjectId) {
+    const ids = new Set([objectId]);
+    for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
+    const things = state.entities.filter((entity) => ids.has(entity.objectId));
+    const into = containerId && entities.get(containerId);
+    const act: MobilityAction = containerId
+      ? { kind: "placeInContainer", objectId, containerId }
+      : { kind: "drop", objectId };
+    return (
+      [objectId, containerId].every(
+        (id) =>
+          !id || !visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses }),
+      ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
+    );
+  }
   /** One thing that would work instead: a container at hand that takes it, or leaving it be. */
   function instead(id: ObjectId, liftable = false) {
     const after = { ...state, entities: placed(undefined) };
-    const bag = state.entities.find((entity) => {
-      const at = entity.objectId;
-      if (at === id || !local(entity) || !profile(entity)?.container?.open) return false;
-      if (!entity.containment) return false;
-      const holder = carriedBy(at);
-      if (holder !== undefined ? holder !== personaId : entity.containment.containerId)
-        return false;
-      if ((children.get(at)?.length ?? 0) >= entity.containment.capacity) return false;
-      if (fitDenial(policy, after, id, at)) return false;
-      if (holder === undefined) return true;
-      const into = {
-        ...after,
-        entities: after.entities.map((each) =>
-          each.objectId === id && each.containment
-            ? { ...each, containment: { ...each.containment, containerId: at } }
-            : each,
-        ),
-      };
-      return (
-        carriedLoad(
-          policy,
-          into,
-          visitorBody,
-          inventory.filter((each) => each !== id),
-        ).band !== "too-much"
-      );
-    });
+    // Only a thing on its own, held or loose, can be put into a container.
+    const bag =
+      !entities.get(id)?.containment?.containerId &&
+      state.entities.find((entity) => {
+        const at = entity.objectId;
+        if (at === id || !local(entity) || !profile(entity)?.container?.open) return false;
+        // A bag the visitor holds, or one lying loose: never one inside another or another's.
+        if (!entity.containment || entity.containment.containerId) return false;
+        const holder = held.get(at);
+        if (holder && (holder.kind !== "persona" || holder.personaId !== personaId)) return false;
+        if ((children.get(at)?.length ?? 0) >= entity.containment.capacity) return false;
+        if (!permits(id, at)) return false;
+        if (fitDenial(policy, after, id, at)) return false;
+        if (!holder) return true;
+        const into = {
+          ...after,
+          entities: after.entities.map((each) =>
+            each.objectId === id && each.containment
+              ? { ...each, containment: { ...each.containment, containerId: at } }
+              : each,
+          ),
+        };
+        return (
+          carriedLoad(
+            policy,
+            into,
+            visitorBody,
+            inventory.filter((each) => each !== id),
+          ).band !== "too-much"
+        );
+      });
     if (bag) return `You could put it in ${thingName(policy, bag.objectId)}.`;
     if (liftable) {
       const lighter = inventory.find(
         (other) =>
+          permits(other) &&
           carriedLoad(policy, after, visitorBody, [
             ...inventory.filter((each) => each !== other),
             id,
@@ -358,7 +382,15 @@ export function decideVisitorMobility(
       .find(({ id }) => id === spaceId)
       ?.exits.find(({ name }) => name === action.exit);
     if (policy.carrying && exit) {
-      const denied = wayDenial(policy, state, visitorBody, inventory, exit, action.spaceId);
+      const denied = wayDenial(
+        policy,
+        state,
+        visitorBody,
+        inventory,
+        exit,
+        { from: spaceId, to: action.spaceId },
+        (id) => permits(id),
+      );
       if (denied) return refuse(denied.code, denied.reason);
     }
     const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };

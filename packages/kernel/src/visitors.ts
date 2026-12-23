@@ -80,6 +80,8 @@ export type VisitorTransition =
       readonly fromSpaceId: SpaceId;
       readonly exit: string;
       readonly spaceId: SpaceId;
+      /** A carrying world's visitor crossed heavily laden, and so loudly. */
+      readonly laden?: true;
     };
 
 type VisitorRefusal = {
