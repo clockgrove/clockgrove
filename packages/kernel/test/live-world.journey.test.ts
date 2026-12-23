@@ -148,8 +148,8 @@ it("keeps each per-thing record in its own row, in any order a policy sets", asy
   const muddy = { ...ecology, surfaces: { zones: [], carried } } as unknown as WorldState;
   const muddyRows = [...worldRows(muddy)];
   expect(muddyRows.filter(([table]) => table === "surface-carried").map(([, key]) => key)).toEqual([
-    `${first}\0mud`,
-    `${second}\0mud`,
+    JSON.stringify([first, "mud"]),
+    JSON.stringify([second, "mud"]),
   ]);
   const store = RowStore.from(muddyRows);
   const transaction = store.begin();
@@ -158,7 +158,20 @@ it("keeps each per-thing record in its own row, in any order a policy sets", asy
     surfaces: { zones: [], carried: [carried[0], { ...carried[1]!, amount: 0 }] },
   } as unknown as WorldState;
   writeWorldRows(transaction, muddy, wiped);
-  expect(transaction.commit().writes).toEqual([["surface-carried", `${second}\0mud`]]);
+  expect(transaction.commit().writes).toEqual([
+    ["surface-carried", JSON.stringify([second, "mud"])],
+  ]);
+
+  // A channel holding NUL still keys exactly: one row per record, and the state round-trips.
+  const nul = [
+    { objectId: first!, channel: "mud", amount: 3 },
+    { objectId: first!, channel: "mud\0x", amount: 2 },
+    { objectId: second!, channel: "\0", amount: 1 },
+  ];
+  const nulState = { ...ecology, surfaces: { zones: [], carried: nul } } as unknown as WorldState;
+  const nulRows = [...worldRows(nulState)];
+  expect(nulRows.filter(([table]) => table === "surface-carried")).toHaveLength(nul.length);
+  same(worldStateFromRows(nulRows), nulState);
 
   // A header naming a table no collection uses is refused, not dropped.
   const [, , value] = rows[0]!;

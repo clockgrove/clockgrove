@@ -913,6 +913,10 @@ export function createPlanExecution(
     const now = state.simulationTime;
     const times = new Set<bigint>();
     // Native runs look ahead on the live world; the advance then adopts or discards what it did.
+    // With a driver, the driver runs the acts and owns the state, so the runner has no live world
+    // to hand on: every act's state comes from outside the runner's lineage, and looking ahead live
+    // would first rebuild every row from that state, costing more than the one decode it saves.
+    // The driven look-ahead stays on the plain kernel, which gives the same result.
     const on = driver === undefined ? liveAtState() : undefined;
     let at = { state, schedules, random };
     let ahead = { cooldowns, heldGroup };

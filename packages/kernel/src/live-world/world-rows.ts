@@ -27,13 +27,13 @@ const field =
     return typeof value === "string" && value.length > 0 ? value : undefined;
   };
 
-/** A carried record is unique by its holder and channel; NUL never occurs in either. */
+/** A carried record is unique by its holder and channel; the key is exact for any two strings. */
 const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
   const objectId = field("objectId")(item);
   const channel = field("channel")(item);
-  return objectId === undefined || channel === undefined || `${objectId}${channel}`.includes("\0")
+  return objectId === undefined || channel === undefined
     ? undefined
-    : `${objectId}\0${channel}`;
+    : JSON.stringify([objectId, channel]);
 };
 
 /** The per-thing collections of a `WorldState`, each with the table its rows live in. */

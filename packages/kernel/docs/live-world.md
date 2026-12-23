@@ -68,7 +68,7 @@ restarts only.
   | `lifecycle` | `lifecycle.entries` | `objectId` |
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
-  | `surface-carried` | `surfaces.carried` | `objectId`, NUL, `channel` |
+  | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
 
 - One header row, `world`/`header`, holds the rest of the state and the tables its collections went
   to. A collection in an order a policy set, not ascending key order, keeps its keys in that order
