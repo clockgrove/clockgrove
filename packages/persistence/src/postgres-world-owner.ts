@@ -388,6 +388,30 @@ export class PostgreSqlWorldOwnerReader {
     return { ...installed, ...metadata };
   }
 
+  /**
+   * The installed pack's plain facts, kept with its authoring declarations at birth: what a
+   * carrying world weighs its visitors' bodies and things by. None for a pack born without them.
+   */
+  installedFacts(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
+  ): Promise<readonly { subject: string; fact: string; value?: unknown }[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
+         WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
+        [scope.tenantId, pack.packId, pack.packVersion, pack.contentHash],
+      );
+      const facts = (result.rows[0] as { facts?: unknown } | undefined)?.facts;
+      if (!Array.isArray(facts)) return [];
+      return facts.flatMap((value) => {
+        const fact = record(value, "installed plain fact");
+        return [{ subject: text(fact, "subject"), fact: text(fact, "fact"), value: fact.value }];
+      });
+    });
+  }
+
   /** Observe only the current member's visitor view at the same cut as the scene. */
   async sceneVisitor(
     authorization: RuntimeAuthorizationContext,

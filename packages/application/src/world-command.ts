@@ -1849,6 +1849,7 @@ function runKernel(
           locked.visitorAnchor!,
           action,
           senses,
+          result.transition?.kind === "moved" ? result.transition.exit : undefined,
         )
       : undefined;
     if (movement && !movement.ok)
@@ -1867,7 +1868,13 @@ function runKernel(
       request,
       locked,
       VISITOR_TRANSITION,
-      result.transition && witnessedVisit(result.transition, state),
+      result.transition &&
+        witnessedVisit(
+          movement?.laden && result.transition.kind === "moved"
+            ? { ...result.transition, laden: true }
+            : result.transition,
+          state,
+        ),
       undefined,
       result.spaceId,
       state.simulationTime,

@@ -1,9 +1,18 @@
 import { fail } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
-export const THING_FACTS = ["mass", "size", "material", "condition", "heldBy", "restsOn"] as const;
+export const THING_FACTS = [
+  "mass",
+  "size",
+  "material",
+  "condition",
+  "heldBy",
+  "restsOn",
+  "bears",
+  "moves",
+] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
-export const PLACE_FACTS = ["light", "weather", "ground", "passages"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "passages", "footing"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
@@ -13,6 +22,9 @@ export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+/** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
+export const FACT_MOVES = ["carried", "rolled"] as const;
+export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
 export type PlainFactValue = number | string | readonly string[];
 
@@ -25,7 +37,7 @@ export interface PlainFactRecord {
   readonly secret?: true;
 }
 
-/** The one body subject: every visitor's body. */
+/** The body of every visitor. A character's body is recorded under its kind: its archetype id. */
 export const VISITOR_BODY = "visitor";
 
 /** Asks a model for the missing plain facts of one thing or place, from its description. */
@@ -68,6 +80,7 @@ function phrase(value: unknown): string | undefined {
 export function factValue(fact: PlainFactName, value: unknown): PlainFactValue | undefined {
   switch (fact) {
     case "mass":
+    case "bears":
       return typeof value === "number" && Number.isSafeInteger(value) && value > 0
         ? value
         : undefined;
@@ -83,6 +96,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "moves":
+      return has(FACT_MOVES, value) ? value : undefined;
+    case "footing":
+      return has(FACT_FOOTINGS, value) ? value : undefined;
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
         return undefined;
@@ -150,14 +167,16 @@ export interface FactSubject {
 }
 
 /**
- * Refuses a fact whose subject is not of its kind in the visitor policy, and returns each entity
- * then each space, in policy order, with the facts of its kind the record lacks.
+ * Refuses a fact whose subject is not of its kind in the visitor policy (a body is `visitor` or
+ * one of `kinds`, the manifest's archetype ids), and returns each entity then each space, in
+ * policy order, with the facts of its kind the record lacks.
  */
 export function checkFacts(
   record: readonly PlainFactRecord[],
   policy:
     | { readonly entities: readonly Described[]; readonly spaces: readonly Described[] }
     | undefined,
+  kinds: ReadonlySet<string> = new Set(),
 ): FactSubject[] {
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
@@ -168,7 +187,7 @@ export function checkFacts(
         ? things.has(entry.subject)
         : kind === "place"
           ? places.has(entry.subject)
-          : entry.subject === VISITOR_BODY;
+          : entry.subject === VISITOR_BODY || kinds.has(entry.subject);
     if (!policy || !known)
       fail("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
   });

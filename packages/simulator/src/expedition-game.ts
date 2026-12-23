@@ -14,9 +14,18 @@ import type {
   GameEvent,
   Guest,
   PrivateGameDefinition,
+  PrivateGamePerson,
   PrivateGameSession,
   Refusal,
 } from "./private-game.js";
+import {
+  CHARACTER_MEMORY_LINES,
+  CHARACTER_TEXT_LIMIT,
+  type CharacterTalkRequest,
+  characterReply,
+  journaledReply,
+  witnessed,
+} from "./private-game-characters.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -27,6 +36,8 @@ import { clonePlain } from "./scenario/support.js";
  * Every answer says how much light is left, and the words say when it burns low or goes out.
  * A fatal action answers `confirm` with the warning; repeating it confirms, anything else
  * cancels. The journal records each structured action, so resume and replay rebuild the game.
+ * The pack's own characters stand where it seeded them: `talk` to one journals its reply, as an
+ * ordinary game's does, and spends a turn but no light, and takes nothing back on undo.
  */
 export function expeditionSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const { policy, state } = definition;
@@ -43,6 +54,34 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   const treasure = room(hazard).entities.find((entity) => entity.id === rules.treasureId)!;
   const sourceName = room(decodeOpaqueId(rules.source, "SpaceId")).name;
   const issued = (guest: Guest) => ({ issue: () => guest });
+  const speakers = new Map((policy.game?.characters ?? []).map((c) => [c.id, c]));
+  const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
+  const called = (id: string | undefined) => {
+    const entity = entityOf(id);
+    return entity ? `the ${entity.name}` : "something";
+  };
+  const inhabitant = (id: string): PrivateGamePerson => {
+    const entity = entityOf(id)!;
+    return { id, name: entity.name, ...nameReading(entity), kind: "inhabitant" };
+  };
+  /** A talk to one of the pack's characters at `place`, or why it is refused. */
+  function talkPlan(action: Extract<GameAction, { kind: "talk" }>, place: SpaceId) {
+    const character = speakers.get(action.characterId);
+    if (!character)
+      return { code: "unknown-character", reason: "No one here answers to that name." } as const;
+    if (character.placeId !== place)
+      return {
+        code: "not-present",
+        reason: `${inhabitant(character.id).name} is not here.`,
+      } as const;
+    const { topic } = action;
+    if (topic !== undefined && (typeof topic !== "string" || topic.length > CHARACTER_TEXT_LIMIT))
+      return {
+        code: "invalid-action",
+        reason: `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`,
+      } as const;
+    return character;
+  }
 
   function command(
     action: GameAction,
@@ -105,6 +144,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     const done: number[] = [];
     const before: number[] = [];
     let turn = 0;
+    // Each active turn's journal position and where the player stood before and after it.
+    const seen: { position: number; from: SpaceId; to: SpaceId }[] = [];
 
     function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
       const { state: s, prompt } = game.view();
@@ -142,7 +183,9 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           description,
           ...lit(id),
         })),
-        people: [],
+        people: [...speakers.values()]
+          .filter(({ placeId }) => placeId === s.place)
+          .map(({ id }) => inhabitant(id)),
         lightLeft: { id: lamp.id, name: lamp.name, left: s.oil, capacity: rules.capacity },
         ...(last.length ? { sounds: sounds(last) } : {}),
         ...extra,
@@ -192,6 +235,16 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         });
         return remember(read(refusal));
       };
+      if (action.kind === "talk" && !limit) {
+        const character = talkPlan(action, s.place);
+        if ("code" in character) {
+          if (!prompt) return read(character);
+          game.act("cancel");
+          return cancel(character);
+        }
+        if (prompt) game.act("cancel");
+        return talkTo(action, character, s.place);
+      }
       if (typeof chosen !== "string") {
         if (!prompt) return read(chosen);
         game.act("cancel");
@@ -224,6 +277,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           done.push(position);
           before.push(turn);
         }
+        seen.push({ position, from: s.place, to: game.view().state.place });
         turn += 1;
       }
       return remember(read());
@@ -240,7 +294,11 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       }
       game.act("undo");
       turn = before.pop() ?? 0;
-      journal.push({ kind: "undo", action: done.pop() ?? null });
+      const undone = done.pop() ?? null;
+      // A talk is no expedition turn, so undo takes back only the expedition's own.
+      const at = seen.findIndex(({ position }) => position === undone);
+      if (at >= 0) seen.splice(at, 1);
+      journal.push({ kind: "undo", action: undone });
       return remember(read());
     }
     function startOver(): GameAnswer {
@@ -248,9 +306,89 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       game = games.start();
       done.length = 0;
       before.length = 0;
+      seen.length = 0;
       turn = 0;
       journal.push({ kind: "start-over" });
       return remember(read());
+    }
+    /** A talk to one of the pack's characters: the caller's answer resolved, or the journaled one. */
+    function talkTo(
+      action: Extract<GameAction, { kind: "talk" }>,
+      character: NonNullable<ReturnType<typeof speakers.get>>,
+      place: SpaceId,
+    ): GameAnswer {
+      const reply =
+        action.reply === undefined
+          ? characterReply(character, action.answer)
+          : journaledReply(action.reply);
+      if (!reply)
+        return read({ code: "invalid-action", reason: "That reply is not a character's answer." });
+      const { characterId, topic } = action;
+      const position = journal.push({
+        kind: "action",
+        action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }), reply },
+        event: { kind: "talked", characterId },
+      });
+      const speaker = inhabitant(characterId);
+      journal.push({
+        kind: "perception",
+        cause: position,
+        perception: { kind: "speech", speaker, text: reply.text },
+      });
+      seen.push({ position, from: place, to: place });
+      turn += 1;
+      return remember(read(undefined, { speech: [{ speaker, text: reply.text }] }));
+    }
+    /**
+     * What `character` saw of the player's active turns that began or ended in its place, oldest
+     * first; an expedition has only daylit places. Things are named as the pack names them.
+     */
+    function memories(character: NonNullable<ReturnType<typeof speakers.get>>) {
+      const where = character.placeId;
+      const lines = seen.flatMap(({ position, from, to }) => {
+        const entry = journal[position - 1];
+        if (entry?.kind !== "action" || (from !== where && to !== where)) return [];
+        const { action } = entry;
+        const saw = (what: string) => [`I saw the visitor ${what}.`];
+        switch (action.kind) {
+          case "move":
+            return to === where && from !== where
+              ? saw("come in")
+              : saw(`leave, going ${action.exit}`);
+          case "pickup":
+            return saw(`take ${called(action.objectId)}`);
+          case "light":
+          case "extinguish":
+            return saw(`${action.kind === "light" ? "light" : "put out"} ${called(lamp.id)}`);
+          case "refill":
+            return saw(`refill ${called(lamp.id)}`);
+          case "talk":
+            return witnessed(entry, character, true, called);
+          default:
+            return [];
+        }
+      });
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
+      const { characterId, topic } = input;
+      const { state: s } = game.view();
+      const talk = { kind: "talk", characterId, ...(topic !== undefined && { topic }) } as const;
+      const character = s.won
+        ? ({ code: "won", reason: "The treasure is home." } as const)
+        : talkPlan(talk, s.place);
+      if ("code" in character)
+        return { ok: false, refusal: { code: character.code, reason: character.reason } } as const;
+      const request: CharacterTalkRequest = {
+        characterId,
+        name: inhabitant(characterId).name,
+        persona: character.persona,
+        speech: character.speech,
+        knew: [...(character.knew ?? [])],
+        memories: memories(character),
+        question: topic ?? "",
+      };
+      return clonePlain({ ok: true, request } as const);
     }
     /**
      * Whether the expedition would take `action` now as a turn: not a refusal, and not a fatal
@@ -259,6 +397,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     function accepts(action: GameAction) {
       const { state: s, prompt, commands } = game.view();
       if (s.won || turn >= SCENARIO_LIMITS.steps) return false;
+      if (action.kind === "talk") return !("code" in talkPlan(action, s.place));
       const chosen = command(action, prompt ? bound.actions(s, true) : commands, s);
       if (typeof chosen !== "string") return false;
       if (prompt?.command === chosen) return true;
@@ -269,6 +408,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       read: () => read(),
       accepts,
       act: (action) => act(action),
+      characterTalk,
       undo,
       startOver,
       why: () =>

@@ -1,4 +1,5 @@
 export * from "./canonical.js";
+export * from "./carrying.js";
 export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";

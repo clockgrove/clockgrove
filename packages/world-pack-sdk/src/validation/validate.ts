@@ -1121,7 +1121,11 @@ export async function validateWorldPackSource(
     clocks.push(parseClockPolicy(decoded, policy.loc));
   });
   // Assigned inside the callback above, which narrowing does not follow.
-  const factSubjects = checkFacts(facts, visitorPolicy as VisitorPolicy | undefined);
+  const factSubjects = checkFacts(
+    facts,
+    visitorPolicy as VisitorPolicy | undefined,
+    new Set(archetypes.map(({ entry }) => entry.id)),
+  );
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;

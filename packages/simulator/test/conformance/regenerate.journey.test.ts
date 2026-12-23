@@ -45,7 +45,11 @@ it(
       const run = () =>
         promisify(execFile)(
           process.execPath,
-          [join(REPO_ROOT, "scripts/regenerate-goldens.mjs"), `--worlds=${worlds}`],
+          [
+            join(REPO_ROOT, "scripts/regenerate-goldens.mjs"),
+            `--worlds=${worlds}`,
+            `--proofs=${worlds}-proofs`,
+          ],
           {
             cwd: REPO_ROOT,
             // The stage's environment never redirects the command: only --worlds does.
@@ -118,6 +122,7 @@ it(
       expect(await snapshot(worlds)).toEqual(broken);
     } finally {
       await rm(worlds, { recursive: true, force: true });
+      await rm(`${worlds}-proofs`, { recursive: true, force: true });
       await rm(packOutputsDirectory(join(worlds, "fixture")), { recursive: true, force: true });
     }
   },

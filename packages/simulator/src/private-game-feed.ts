@@ -17,7 +17,9 @@ export interface FeedObserver {
 
 /** What one act did, by canonical ids. */
 export type WitnessedDeed =
-  | { readonly kind: "move" | "other" }
+  | { readonly kind: "other" }
+  /** `laden`: the mover was heavily laden, and loud with it. */
+  | { readonly kind: "move"; readonly laden?: true }
   | { readonly kind: "pickup" | "drop" | "light" | "extinguish"; readonly objectId: string }
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "use"; readonly toolId: string; readonly targetId: string }
@@ -47,7 +49,10 @@ export interface WitnessedAct {
   readonly after: World;
 }
 
-export type Witnessed = PrivateGamePerception | PrivateGameLightChange;
+export type Witnessed =
+  | PrivateGamePerception
+  | PrivateGameLightChange
+  | { readonly kind: "heard"; readonly text: string };
 
 /** The light at a place: a place the pack does not call dark has daylight. */
 export function placeLight(
@@ -84,6 +89,20 @@ export function witness(
   if (deed.kind === "move") {
     if (to === here && now !== "dark") seen.push({ kind: "arrived", person });
     if (from === here && was !== "dark") seen.push({ kind: "left", person });
+    // A heavy load is loud: heard where the mover is not seen, and through the ways next door.
+    const near = (id: string) =>
+      policy.spaces.some(
+        (space) =>
+          (space.id === here && space.exits.some((exit) => exit.to === id)) ||
+          (space.id === id && space.exits.some((exit) => exit.to === here)),
+      );
+    if (deed.laden) {
+      const heard = (text: string) => seen.push({ kind: "heard", text });
+      if (to === here && now === "dark") heard("You hear someone heavily laden come in.");
+      else if (from === here && was === "dark") heard("You hear someone heavily laden leave.");
+      else if (to !== here && from !== here && near(to))
+        heard("You hear someone heavily laden moving nearby.");
+    }
   } else if (from === here && to === here) {
     if (deed.kind === "say") seen.push({ kind: "speech", speaker: person, text: deed.text });
     else if (deed.kind === "talk") {

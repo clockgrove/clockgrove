@@ -80,7 +80,8 @@ undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
 
-Any private game can have characters, not only a cave. A pack's
+Any private game can have characters, a cave's beside its own hermit and tinker, and an
+expedition's beside its light and treasure. A pack's
 [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
 character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
 and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
@@ -104,6 +105,10 @@ answered from its record without a call. When the game changed what the characte
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
 `game-changed` and nothing is stored. A local world without a key replies with that line
 (`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
+In a private cave, a pack character's talk follows the same path and leaves the cave as it was:
+the tinker does not walk. A character there sees an act in its room when the room is daylit or
+the player's lantern burns, and otherwise hears it. On the shared cave board a pack character is
+listed in `people`, but `talk` to it is refused `policy-denied`; it talks only in a private game.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -319,7 +324,9 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 `changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
-`hearing` or `trying`, and `words` says it as a person would. Both the answer and `GET /score` include `maximumScore` for scored
+`hearing` or `trying`, and `words` says it as a person would. A pack with `carrying` adds
+`load`: `{band, words, effects}`, how laden the player is (`easy`, `heavy` or `too-much`) and
+what that does (`noise`, `climb`, `squeeze`). Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.

@@ -1,0 +1,324 @@
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { VisitorMap } from "./visitors.js";
+
+/** How laden a body is: it carries easily, it is heavily laden, or it would carry too much. */
+export type LoadBand = "easy" | "heavy" | "too-much";
+
+/** A plain fact as the pack records it; only facts with a value are read. */
+export interface CarryingFact {
+  readonly subject: string;
+  readonly fact: string;
+  readonly value?: unknown;
+}
+
+/** A visitor map whose world may opt into carrying, with the pack's plain facts. */
+export type CarryingMap = VisitorMap & { readonly facts?: readonly CarryingFact[] };
+
+type Strength = "weak" | "ordinary" | "strong";
+
+/** The hands and strength of a kind of body: every visitor's, or every character's of one archetype. */
+export interface Body {
+  readonly hands: number;
+  readonly strength: Strength;
+}
+
+/** What being laden does that the rules read. */
+export interface LadenEffects {
+  readonly noise: "quiet" | "loud";
+  readonly climb: boolean;
+  readonly squeeze: boolean;
+}
+
+export interface CarriedThing {
+  readonly objectId: ObjectId;
+  /** Its own mass and everything inside it, in grams; a thing without a mass fact weighs nothing. */
+  readonly mass: number;
+  readonly size?: string;
+  readonly rolled: boolean;
+}
+
+export interface Load {
+  readonly band: LoadBand;
+  /** Grams the body feels: a rolled thing counts a quarter of its mass. */
+  readonly felt: number;
+  /** Grams really carried, contents included, as a way bears them. */
+  readonly mass: number;
+  /** Grip units held; each hand grips `UNITS_PER_HAND`. */
+  readonly units: number;
+  readonly body: Body;
+  readonly things: readonly CarriedThing[];
+  readonly effects: LadenEffects;
+}
+
+export interface CarryingRefusal {
+  readonly code:
+    | "too-much"
+    | "does-not-fit"
+    | "too-laden"
+    | "too-wide"
+    | "no-footing"
+    | "too-heavy-for-way";
+  readonly reason: string;
+}
+
+/** The body kind every visitor shares. A character's kind is its archetype id. */
+export const VISITOR_BODY_KIND = "visitor";
+
+/**
+ * Decision: the easy and heavy edges in grams by strength. Ordinary follows the felt mass bands
+ * of plain facts (5 kg feels weighty, 25 kg heavy); weak halves them roughly and strong doubles them.
+ */
+export const STRENGTH_GRAMS: Readonly<Record<Strength, readonly [number, number]>> = {
+  weak: [5000, 12000],
+  ordinary: [10000, 25000],
+  strong: [20000, 50000],
+};
+
+/** Decision: a hand grips two hand-sized things or four palm-sized ones; an armful takes both. */
+export const UNITS_PER_HAND = 4;
+const SIZE_UNITS: Readonly<Record<string, number>> = {
+  palm: 1,
+  hand: 2,
+  armful: 8,
+  "two-person": 16,
+  // A thing fixed in place cannot be gripped by any number of hands.
+  fixed: Number.POSITIVE_INFINITY,
+};
+const SIZE_RANK = ["palm", "hand", "armful", "two-person", "fixed"];
+const DEFAULT_UNITS = 2;
+const ROLLED_UNITS = 8;
+
+export const LOAD_WORDS: Readonly<Record<LoadBand, string>> = {
+  easy: "You carry what you have easily.",
+  heavy:
+    "You are heavily laden: you move noisily, cannot climb and cannot squeeze through a tight way.",
+  "too-much": "You carry more than you can.",
+};
+
+export function ladenEffects(band: LoadBand): LadenEffects {
+  const laden = band !== "easy";
+  return { noise: laden ? "loud" : "quiet", climb: !laden, squeeze: !laden };
+}
+
+function factOf(policy: CarryingMap, subject: string, fact: string) {
+  return policy.facts?.find((record) => record.subject === subject && record.fact === fact)?.value;
+}
+
+/** The body of a kind: two hands and ordinary strength unless its facts say otherwise. */
+export function bodyOf(policy: CarryingMap, kind: string): Body {
+  const hands = factOf(policy, kind, "hands");
+  const strength = factOf(policy, kind, "strength");
+  return {
+    hands: typeof hands === "number" ? hands : 2,
+    strength: strength === "weak" || strength === "strong" ? strength : "ordinary",
+  };
+}
+
+/** A character's body kind: its archetype id without the version. */
+export function bodyKind(entity: WorldEntity) {
+  return entity.archetypeId.split("@")[0]!;
+}
+
+function mass(policy: CarryingMap, id: string) {
+  const value = factOf(policy, id, "mass");
+  return typeof value === "number" ? value : 0;
+}
+
+function sizeOf(policy: CarryingMap, id: string) {
+  const value = factOf(policy, id, "size");
+  return typeof value === "string" ? value : undefined;
+}
+
+function contents(state: WorldState, id: string): string[] {
+  const inside = state.entities
+    .filter((entity) => entity.containment?.containerId === id)
+    .map((entity) => entity.objectId as string);
+  return inside.flatMap((child) => [child, ...contents(state, child)]);
+}
+
+/** A thing's own mass and its contents', in grams. */
+export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
+  return [id, ...contents(state, id)].reduce((total, each) => total + mass(policy, each), 0);
+}
+
+/** The load of a body holding `held` (inventory roots) in this state. */
+export function carriedLoad(
+  policy: CarryingMap,
+  state: WorldState,
+  body: Body,
+  held: readonly ObjectId[],
+): Load {
+  const things = held.map((objectId) => {
+    const size = sizeOf(policy, objectId);
+    return {
+      objectId,
+      mass: thingMass(policy, state, objectId),
+      ...(size !== undefined && { size }),
+      rolled: factOf(policy, objectId, "moves") === "rolled",
+    };
+  });
+  let felt = 0;
+  let units = 0;
+  for (const thing of things) {
+    felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
+    units += thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
+  }
+  const [easy, heavy] = STRENGTH_GRAMS[body.strength];
+  const band: LoadBand =
+    units > body.hands * UNITS_PER_HAND || felt > heavy
+      ? "too-much"
+      : felt > easy
+        ? "heavy"
+        : "easy";
+  return {
+    band,
+    felt,
+    mass: things.reduce((total, thing) => total + thing.mass, 0),
+    units,
+    body,
+    things,
+    effects: ladenEffects(band),
+  };
+}
+
+/** Whether a way bearing `way.bears` grams takes `carried` grams. The cave game's weight guard reads it too. */
+export function wayBears(way: { readonly bears?: number }, carried: number) {
+  return way.bears === undefined || carried <= way.bears;
+}
+
+/** The pack's name for a thing, as a sentence reads it. */
+export function thingName(policy: VisitorMap, id: string) {
+  const entity = policy.entities.find((item) => item.id === id);
+  if (!entity) return "it";
+  return entity.proper ? entity.name : `${entity.article ?? "the"} ${entity.name.toLowerCase()}`;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * Whether `thing` fits in `container`: by size, and by mass against the `bears` fact of the
+ * container and of every container around it.
+ */
+export function fitDenial(
+  policy: CarryingMap,
+  state: WorldState,
+  thing: ObjectId,
+  container: ObjectId,
+): string | undefined {
+  const outer = sizeOf(policy, container);
+  const inner = sizeOf(policy, thing);
+  const what = thingName(policy, thing);
+  if (inner === "fixed") return `${capital(what)} is fixed in place.`;
+  if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))
+    return `${capital(what)} is too big to go in ${thingName(policy, container)}.`;
+  const added = thingMass(policy, state, thing);
+  const parents = new Map(
+    state.entities.map((entity) => [entity.objectId as string, entity.containment?.containerId]),
+  );
+  const seen = new Set<string>();
+  for (let at: string | undefined = container; at && !seen.has(at); at = parents.get(at)) {
+    seen.add(at);
+    const bears = factOf(policy, at, "bears");
+    if (typeof bears !== "number" || contents(state, at).includes(thing)) continue;
+    if (thingMass(policy, state, at) - mass(policy, at) + added > bears)
+      return `${capital(thingName(policy, at))} would not hold the weight of ${what} as well.`;
+  }
+  return;
+}
+
+/** Why the load would be too much, in felt words. */
+export function tooMuchWhy(load: Load, alone: Load) {
+  if (alone.things.some((thing) => thing.size === "fixed")) return "it is fixed in place";
+  if (alone.band === "too-much")
+    return alone.units > load.body.hands * UNITS_PER_HAND
+      ? "it needs more hands than you have"
+      : "it is too heavy for you";
+  return load.units > load.body.hands * UNITS_PER_HAND
+    ? "your hands are full"
+    : "it is too heavy with what you already carry";
+}
+
+type Exit = VisitorMap["spaces"][number]["exits"][number];
+
+/** Ground a rolled thing will not cross: a space whose footing is soft or rough. */
+function looseGround(policy: CarryingMap, space: string) {
+  const footing = factOf(policy, space, "footing");
+  return footing === "soft" || footing === "rough" ? footing : undefined;
+}
+
+/** Why a load cannot pass through `exit` from `from` into `to`, or undefined when it can. */
+function wayProblem(
+  policy: CarryingMap,
+  load: Load,
+  exit: Exit,
+  from: SpaceId,
+  to: SpaceId,
+): CarryingRefusal | undefined {
+  const way = exit.way ?? {};
+  const here = looseGround(policy, from);
+  const there = looseGround(policy, to);
+  for (const thing of load.things) {
+    if (!thing.rolled) continue;
+    const name = capital(thingName(policy, thing.objectId));
+    if (way.width !== "wide")
+      return { code: "too-wide", reason: `${name} needs a wide way, and ${exit.name} is not.` };
+    if (here)
+      return { code: "no-footing", reason: `${name} will not roll on the ${here} ground here.` };
+    if (there)
+      return {
+        code: "no-footing",
+        reason: `${name} will not roll on the ${there} ground beyond ${exit.name}.`,
+      };
+  }
+  if (way.climb && !load.effects.climb)
+    return { code: "too-laden", reason: `You are too heavily laden to climb ${exit.name}.` };
+  if (way.width === "tight") {
+    if (!load.effects.squeeze)
+      return {
+        code: "too-laden",
+        reason: `You are too heavily laden to squeeze through ${exit.name}.`,
+      };
+    const bulky = load.things.find(
+      (thing) => SIZE_RANK.indexOf(thing.size ?? "hand") >= SIZE_RANK.indexOf("armful"),
+    );
+    if (bulky)
+      return {
+        code: "too-wide",
+        reason: `${capital(thingName(policy, bulky.objectId))} will not fit through ${exit.name}.`,
+      };
+  }
+  if (!wayBears(way, load.mass))
+    return {
+      code: "too-heavy-for-way",
+      reason: `${capital(exit.name)} would not bear all you carry.`,
+    };
+  return;
+}
+
+/**
+ * Why the visitor cannot take `exit` from `from` into `to` with what they hold, with one thing
+ * that would work: putting down a named thing `canDrop` allows, everything, or staying. Undefined
+ * when the way allows the load.
+ */
+export function wayDenial(
+  policy: CarryingMap,
+  state: WorldState,
+  body: Body,
+  held: readonly ObjectId[],
+  exit: Exit,
+  ways: { readonly from: SpaceId; readonly to: SpaceId },
+  canDrop: (id: ObjectId) => boolean,
+): CarryingRefusal | undefined {
+  const problem = (load: readonly ObjectId[]) =>
+    wayProblem(policy, carriedLoad(policy, state, body, load), exit, ways.from, ways.to);
+  const found = problem(held);
+  if (!found) return;
+  const lighter = held.find((id) => canDrop(id) && !problem(held.filter((other) => other !== id)));
+  const instead = lighter
+    ? `You could put down ${thingName(policy, lighter)} first.`
+    : held.every(canDrop)
+      ? "You could put down what you carry first."
+      : "You could stay where you are.";
+  return { code: found.code, reason: `${found.reason} ${instead}` };
+}

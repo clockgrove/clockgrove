@@ -844,8 +844,8 @@ async function readProjection(
 /**
  * What a reviewer reads when runs fail: each failed check with its detail and, for a committed
  * scenario, the outputs directory where the failing Journal run's full output is kept beside the
- * expected one (when this machine kept it; `pnpm run goldens:regenerate` on the starting commit keeps
- * it), with the parts of the output that differ from the reference.
+ * expected one (when this machine kept it; `pnpm run goldens:regenerate --scenario=<name>` on the
+ * starting commit keeps it), with the parts of the output that differ from the reference.
  */
 export function mismatchReview(runs: readonly RunParity[]): string {
   return runs

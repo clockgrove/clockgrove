@@ -36,6 +36,8 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /** The world opts into carrying ([carrying](../docs/carrying.md)). */
+  readonly carrying?: true;
   readonly entrySpaceId: string;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
@@ -43,6 +45,11 @@ export interface VisitorMap {
       readonly lit?: boolean;
       readonly reverse?: string;
       readonly to: string;
+      readonly way?: {
+        readonly width?: "tight" | "ordinary" | "wide";
+        readonly bears?: number;
+        readonly climb?: true;
+      };
     }[];
     readonly dark?: boolean;
     readonly lights?: readonly string[];
@@ -76,6 +83,8 @@ export type VisitorTransition =
       readonly fromSpaceId: SpaceId;
       readonly exit: string;
       readonly spaceId: SpaceId;
+      /** A carrying world's visitor crossed heavily laden, and so loudly. */
+      readonly laden?: true;
     };
 
 type VisitorRefusal = {

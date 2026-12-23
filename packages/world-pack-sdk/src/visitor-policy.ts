@@ -93,11 +93,37 @@ function foundMedia(media: unknown, path: string): FoundMedia {
   };
 }
 
+/** What a passage allows a carrying visitor: how wide it is, the grams it bears, and a climb. */
+export interface VisitorWay {
+  readonly width?: "tight" | "ordinary" | "wide";
+  readonly bears?: number;
+  readonly climb?: true;
+}
+
 interface VisitorExit {
   readonly name: string;
   readonly to: string;
   readonly lit?: boolean;
   readonly reverse?: string;
+  readonly way?: VisitorWay;
+}
+
+function way(value: unknown, path: string): VisitorWay {
+  const raw = exact(value, [], ["width", "bears", "climb"], path, "INVALID_POLICY");
+  if (Object.hasOwn(raw, "width") && !["tight", "ordinary", "wide"].includes(raw.width as string))
+    fail("INVALID_POLICY", `${path}.width`, "expected tight, ordinary or wide");
+  if (Object.hasOwn(raw, "climb") && raw.climb !== true)
+    fail("INVALID_POLICY", `${path}.climb`, "expected true; omit climb otherwise");
+  let bears: number | undefined;
+  if (Object.hasOwn(raw, "bears")) {
+    bears = nonNegativeInteger(raw.bears, `${path}.bears`, "INVALID_POLICY");
+    if (!bears) fail("INVALID_POLICY", `${path}.bears`, "expected positive grams");
+  }
+  return {
+    ...(Object.hasOwn(raw, "width") && { width: raw.width as NonNullable<VisitorWay["width"]> }),
+    ...(bears !== undefined && { bears }),
+    ...(raw.climb === true && { climb: true as const }),
+  };
 }
 
 interface StandingSound {
@@ -132,6 +158,8 @@ export interface VisitorPolicy {
   readonly opening?: string;
   /** Lets guests with no account join the shared space through the world's own `/mcp`. */
   readonly sharedGuests?: boolean;
+  /** What a body carries depends on its hands, its strength and the thing; absent leaves it out. */
+  readonly carrying?: true;
   readonly spaces: readonly (Description & {
     readonly exits: readonly VisitorExit[];
     readonly dark?: boolean;
@@ -228,6 +256,12 @@ function description(record: Rec, path: string, ids: Set<string>): Description {
     ...(article !== undefined && { article }),
     description: text(record.description, `${path}.description`, "INVALID_POLICY"),
   };
+}
+
+function carrying(value: unknown, path: string): true {
+  if (value !== true)
+    fail("INVALID_POLICY", `${path}.carrying`, "expected true; omit carrying otherwise");
+  return true;
 }
 
 function flag(value: unknown, path: string) {
@@ -405,6 +439,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     [
       "opening",
       "sharedGuests",
+      "carrying",
       "mobility",
       "commons",
       "eventPhrasing",
@@ -459,8 +494,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     const names = new Set<string>();
     const exits = list(space.exits, `${at}.exits`).map((item, j) => {
       const loc = `${at}.exits[${j}]`;
-      const exit = exact(item, ["name", "to"], ["lit", "reverse"], loc, "INVALID_POLICY");
+      const exit = exact(item, ["name", "to"], ["lit", "reverse", "way"], loc, "INVALID_POLICY");
       return {
+        ...(Object.hasOwn(exit, "way") ? { way: way(exit.way, `${loc}.way`) } : {}),
         ...(Object.hasOwn(exit, "lit") ? { lit: flag(exit.lit, `${loc}.lit`) } : {}),
         ...(Object.hasOwn(exit, "reverse")
           ? { reverse: text(exit.reverse, `${loc}.reverse`, "INVALID_POLICY") }
@@ -580,6 +616,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     ...(opening !== undefined && { opening }),
     ...(sharedGuests !== undefined && { sharedGuests }),
+    ...(Object.hasOwn(policy, "carrying") && { carrying: carrying(policy.carrying, path) }),
     spaces,
     entities,
     ...(Object.hasOwn(policy, "presentation")
