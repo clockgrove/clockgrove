@@ -235,7 +235,7 @@
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
     "seconds": 9.1,
-    "claim": "Actors form attributed, asymmetric relationships, and the companion’s independent belief decay retains its consolidation receipt",
+    "claim": "Actors form attributed, asymmetric relationships, and the companion\u2019s independent belief decay retains its consolidation receipt",
     "reason": "Measured 9.1 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scenario/rule-firing.journey.test.ts": {
@@ -359,5 +359,10 @@
     "tier": 0,
     "seconds": 3,
     "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike"
+  },
+  "test/held-things.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A thing put in an open container shows in each player's look with what holds it, after a win too; a shut container, the dark or another place hides it, and taking it back leaves its holder alone in the look"
   }
 }

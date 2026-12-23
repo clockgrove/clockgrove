@@ -619,9 +619,16 @@ export interface GameAnswer extends Guest {
   readonly outcome: Turn["outcome"];
   readonly look:
     | Exclude<VisitorLook, { ok: true }>
-    | (SeenLook & {
+    | (Omit<SeenLook, "entities"> & {
         readonly entities: readonly (SeenLook["entities"][number] & {
           readonly lit?: boolean;
+          /** A thing in an open container: what holds it, as look shows that holder. */
+          readonly container?: {
+            readonly id: ObjectId;
+            readonly name: string;
+            readonly proper?: true;
+            readonly article?: string;
+          };
         })[];
       });
   readonly light: PrivateGameLight;
@@ -2053,8 +2060,9 @@ export function createPrivateGameWorld(
           .map((point) => ({ ...point, cause: at(point.cause)! })),
       );
     }
-    // Each light source in view says whether it burns, one in an open container too, under the
-    // handle look shows it by; in the dark, the exits the visitor can still take.
+    // Each light source in view says whether it burns, under the handle look shows it by; a thing
+    // in an open container is in view too and says what holds it; in the dark, the exits the
+    // visitor can still take.
     function seenLook(
       look: VisitorLook,
       spaceId: SpaceId,
@@ -2064,6 +2072,7 @@ export function createPrivateGameWorld(
     ): GameAnswer["look"] {
       if (!look.ok) return look;
       const visitor = { personaId, senses };
+      const dark = visitorDark(policy, spaceId, state, senses);
       const here = new Map(
         state.entities
           .filter(
@@ -2076,7 +2085,6 @@ export function createPrivateGameWorld(
       );
       // A group's handle burns when any of its lights here does.
       const lights = new Map<string, boolean>();
-      const contained: Extract<GameAnswer["look"], { ok: true }>["entities"][number][] = [];
       for (const item of policy.entities) {
         const entity = here.get(item.id);
         if (!item.light || !entity) continue;
@@ -2084,27 +2092,38 @@ export function createPrivateGameWorld(
         if (!view) continue;
         const burns = senses.burning.some((id) => id === item.id);
         lights.set(view.id, (lights.get(view.id) ?? false) || burns);
-        if (!entity.containment?.containerId || item.group) continue;
-        // lookAsVisitor lists only loose things; a light in an open container is in view too.
-        const reached = resolveVisitorTarget(
-          policy,
-          { state, possessions },
-          { ...visitor, spaceId },
-          view.id,
-        );
-        if (reached.ok && reached.objectId === item.id)
-          contained.push({
-            ...view,
-            description: view.description + describeUseCondition(entity.useCondition),
-          });
       }
-      const entities = [
-        ...look.entities,
-        ...contained.filter(({ id }) => !look.entities.some((entity) => entity.id === id)),
-      ].map((entity) =>
+      // lookAsVisitor lists only loose things. One in an open container is in view by the rule
+      // reach uses; in the dark only a light there is, as before.
+      type Entry = Extract<GameAnswer["look"], { ok: true }>["entities"][number];
+      const shown = new Set<string>(look.entities.map(({ id }) => id));
+      const contained: Entry[] = [];
+      const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
+      const items = new Map(policy.entities.map((item) => [item.id as string, item]));
+      for (const item of policy.entities) {
+        const seen = inView?.get(item.id);
+        if (!seen || seen.loose || seen.held || (dark && !item.light)) continue;
+        const view = visitorItem(policy, visitor, item, !dark);
+        if (!view || shown.has(view.id)) continue;
+        shown.add(view.id);
+        const parent = seen.entity.containment?.containerId;
+        const holder = parent && items.get(parent);
+        const shows = holder ? visitorItem(policy, visitor, holder, !dark) : undefined;
+        // Its name as the pack reads it: the holder's own, or none for a group's.
+        const reading = shows?.name === holder?.name ? nameReading(holder!) : {};
+        contained.push({
+          ...view,
+          // A group reads as its group, as look's own entries do.
+          ...(!item.group && {
+            description: view.description + describeUseCondition(seen.entity.useCondition),
+          }),
+          ...(shows && { container: { id: shows.id, name: shows.name, ...reading } }),
+        });
+      }
+      const entities = [...look.entities, ...contained].map((entity) =>
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
-      if (!visitorDark(policy, spaceId, state, senses)) return { ...look, entities };
+      if (!dark) return { ...look, entities };
       const room = policy.spaces.find(({ id }) => id === spaceId)!;
       const exits = room.exits
         .filter(

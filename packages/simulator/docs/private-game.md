@@ -237,6 +237,12 @@ true while it burns for this player, so the change shows in the same answer, in 
 A group's entry is lit while any of its lights burns, and a light in an open container joins
 `look.entities` with its `lit`. Caves and expeditions mark every declared light source, only
 their own light ever lit. Other entries have no `lit`.
+A thing in an open container (its archetype's `container.open`, or a lid standing open) is in
+view as reach has it, at any depth: in the light it joins `look.entities`, after the loose things,
+with `container: {id, name}` (and the holder's `proper` or `article`) naming what holds it as look
+shows that holder; a holder look does not show leaves `container` out. A shut container hides what
+it holds, the dark hides everything but a light, and another player's place is out of sight. This
+holds on every answer, the one that wins the game included.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.
