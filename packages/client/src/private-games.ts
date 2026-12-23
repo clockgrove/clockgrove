@@ -101,6 +101,24 @@ function normalizedAction(value: unknown, path: string) {
   }
 }
 
+/** A character's answer as a talk's journal entry keeps it. */
+function characterReply(value: unknown, path: string) {
+  const source = literal(record(value, path).source, ["model", "fallback"] as const, path);
+  return source === "model"
+    ? fields({ text, source: choice(source) })(value, path)
+    : fields({ text, source: choice(source), why: choice("off", "budget", "failed") })(value, path);
+}
+
+/** A journaled action: a talk also carries the answer it got, which no client submits. */
+function journaledAction(value: unknown, path: string) {
+  return record(value, path).kind === "talk"
+    ? fields({ kind: choice("talk"), characterId: string }, { topic: text, reply: characterReply })(
+        value,
+        path,
+      )
+    : normalizedAction(value, path);
+}
+
 function observation(value: unknown, path: string) {
   const kind = literal(record(value, path).kind, ["status", "inventory", "examine"] as const, path);
   return kind === "examine"
@@ -653,7 +671,7 @@ function entry(value: unknown, path: string) {
       )(value, path);
     case "action": {
       const result = fields(
-        { kind: choice(kind), action: normalizedAction },
+        { kind: choice(kind), action: journaledAction },
         { ...visit, ruling: decodeRefereeRuling, ...by },
       )(value, path);
       if (result.ruling && result.action.kind !== "referee")
