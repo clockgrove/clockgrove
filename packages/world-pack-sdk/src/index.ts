@@ -45,7 +45,13 @@ export {
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";
+export type {
+  GameFact,
+  HoldingPiece,
+  PrivateGameCharacter,
+  PrivateGameHoldings,
+  PrivateGameRules,
+} from "./game.js";
 export {
   characterEntityMovable,
   movableCharacterMessage,

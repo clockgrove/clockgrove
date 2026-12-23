@@ -32,7 +32,15 @@ export type WitnessedDeed =
       readonly reply: string;
       readonly character: PrivateGamePerson;
     }
-  | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson };
+  | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson }
+  /** A held piece shown or passed to one visitor; `piece` is its reading, for that visitor only. */
+  | {
+      readonly kind: "show" | "pass";
+      readonly piece: string;
+      readonly recipient: PrivateGamePerson;
+    }
+  /** A held piece played for everyone at the place. */
+  | { readonly kind: "play"; readonly piece: string };
 
 interface World {
   readonly state: WorldState;
@@ -114,6 +122,18 @@ export function witness(
           ? { kind: "speech", speaker: person, text: deed.text, private: true }
           : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
       );
+    else if (deed.kind === "show" || deed.kind === "pass") {
+      const verb = deed.kind === "show" ? "showed" : "passed";
+      seen.push({
+        kind: "act",
+        person,
+        text:
+          observer.id === deed.recipient.id
+            ? `${who} ${verb} you ${deed.piece}.`
+            : `${who} ${verb} ${deed.recipient.name} something hidden.`,
+      });
+    } else if (deed.kind === "play")
+      seen.push({ kind: "act", person, text: `${who} played ${deed.piece}.` });
     else if (lit) {
       const text = told();
       if (text) seen.push({ kind: "act", person, text: `${who} ${text}.` });

@@ -95,6 +95,7 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor a
  * `give` handed its thing to, as `who` names a visitor. `answered` is what a talk's character
  * said when the talk journals no `reply`: a cave's hermit or tinker, who answer by its rules.
+ * `played` reads the piece a `play` put down; a shown or passed piece is never read.
  */
 export function witnessed(
   entry: ActionEntry,
@@ -105,6 +106,7 @@ export function witnessed(
   who = "the visitor",
   recipient?: string,
   answered?: string,
+  played?: string,
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
@@ -150,6 +152,12 @@ export function witnessed(
       return [`${capitalized(who)} said: ${quoted(action.text)}`];
     case "whisper":
       return perceived("whisper to someone");
+    case "show":
+      return perceived("show someone something hidden");
+    case "pass":
+      return perceived("pass someone something hidden");
+    case "play":
+      return played === undefined ? [] : perceived(`play ${played}`);
     case "talk": {
       const mine = action.characterId === me.id;
       const whom = mine ? "me" : called(action.characterId);

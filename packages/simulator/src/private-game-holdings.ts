@@ -1,0 +1,104 @@
+import type { NamedRandomState } from "@clockgrove/domain";
+import { drawNamedRandomStream, restoreNamedRandomState } from "@clockgrove/kernel";
+import type { PrivateGameHoldings } from "@clockgrove/world-pack-sdk";
+
+/** Who holds which pieces, by guest id and in the order dealt, and the pieces still undealt. */
+export interface Holdings {
+  readonly hands: ReadonlyMap<string, readonly string[]>;
+  readonly pile: readonly string[];
+}
+
+// A journal names where its shuffle began; replay draws at most this far to get there.
+const SKIPPED_DRAWS_LIMIT = 100_000;
+const SPAN = 2 ** 32;
+
+/** A uniform index below `bound`, drawing again past the largest whole multiple of it. */
+function index(state: NamedRandomState, stream: string, bound: number) {
+  const limit = Math.floor(SPAN / bound) * bound;
+  for (let next = state; ; ) {
+    const { randomState, draw } = drawNamedRandomStream(next, stream);
+    const value = Number(BigInt.asUintN(32, draw.rawValue));
+    if (value < limit) return { state: randomState, value: value % bound };
+    next = randomState;
+  }
+}
+
+/** The pieces in the order a Fisher–Yates shuffle from `state` leaves them, and the state after. */
+function shuffle(state: NamedRandomState, rules: PrivateGameHoldings) {
+  const order = rules.pieces.map(({ id }) => id);
+  let now = state;
+  for (let top = order.length - 1; top > 0; top--) {
+    const drawn = index(now, rules.stream, top + 1);
+    now = drawn.state;
+    [order[top], order[drawn.value]] = [order[drawn.value]!, order[top]!];
+  }
+  return { order, state: now };
+}
+
+/**
+ * Deals a world's games from its recorded random state. `next` shuffles a new game from where the
+ * last one left the stream; `at` shuffles again from the recorded state for the draw a journal names.
+ */
+export function holdingDealer(rules: PrivateGameHoldings, recorded: string | undefined) {
+  if (recorded === undefined)
+    throw new Error("A game with holdings deals from the world's recorded random state");
+  const genesis = restoreNamedRandomState(recorded);
+  const stream = genesis[rules.stream];
+  if (!stream) throw new Error(`The recorded random state has no stream ${rules.stream}`);
+  const first = Number(stream.draws);
+  let state = genesis;
+  return {
+    next() {
+      const draw = Number(state[rules.stream]!.draws);
+      const shuffled = shuffle(state, rules);
+      state = shuffled.state;
+      return { draw, pile: shuffled.order };
+    },
+    at(draw: unknown) {
+      if (!Number.isSafeInteger(draw) || (draw as number) < first)
+        throw new Error("Inconsistent game journal");
+      const skipped = (draw as number) - first;
+      if (skipped > SKIPPED_DRAWS_LIMIT) throw new Error("Inconsistent game journal");
+      let at = genesis;
+      for (let n = 0; n < skipped; n++) at = drawNamedRandomStream(at, rules.stream).randomState;
+      return shuffle(at, rules).order;
+    },
+  };
+}
+
+/** `holdings` after `guestId` is dealt up to `deal` pieces from the top of the pile. */
+export function dealTo(holdings: Holdings, guestId: string, deal: number): Holdings {
+  return {
+    hands: new Map(holdings.hands).set(guestId, holdings.pile.slice(0, deal)),
+    pile: holdings.pile.slice(deal),
+  };
+}
+
+/** `holdings` after `guestId` leaves: their pieces go under the pile, unseen. */
+export function returnHand(holdings: Holdings, guestId: string): Holdings {
+  const hands = new Map(holdings.hands);
+  const hand = hands.get(guestId) ?? [];
+  hands.delete(guestId);
+  return { hands, pile: [...holdings.pile, ...hand] };
+}
+
+/** `holdings` after `from` gives up `pieceId`, to `to` when passed, out of the game when played. */
+export function movePiece(
+  holdings: Holdings,
+  from: string,
+  pieceId: string,
+  to?: string,
+): Holdings {
+  const hands = new Map(holdings.hands);
+  hands.set(
+    from,
+    (hands.get(from) ?? []).filter((id) => id !== pieceId),
+  );
+  if (to !== undefined) hands.set(to, [...(hands.get(to) ?? []), pieceId]);
+  return { hands, pile: holdings.pile };
+}
+
+/** A piece as a sentence reads it. */
+export function pieceReading(rules: PrivateGameHoldings, pieceId: string) {
+  return `the ${rules.pieces.find(({ id }) => id === pieceId)!.name}`;
+}

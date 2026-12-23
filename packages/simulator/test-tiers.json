@@ -49,6 +49,11 @@
     "seconds": 1,
     "claim": "Private hints and their journal entries disclose only observed exit names"
   },
+  "test/holdings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A game's pack deals each visitor hidden pieces from the world's recorded random stream, tells others only how many, refuses an act for want of a piece to the one refused alone, lets a piece be shown, passed or played so others learn only it, replays the deal exactly, and a planted piece never reaches another visitor's answers, feeds, scene or a character's memories"
+  },
   "test/private-game-characters.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -215,7 +220,7 @@
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
     "seconds": 9.1,
-    "claim": "Actors form attributed, asymmetric relationships, and the companion\u2019s independent belief decay retains its consolidation receipt",
+    "claim": "Actors form attributed, asymmetric relationships, and the companion’s independent belief decay retains its consolidation receipt",
     "reason": "Measured 9.1 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scenario/rule-firing.journey.test.ts": {

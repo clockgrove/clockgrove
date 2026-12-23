@@ -92,6 +92,14 @@ import {
   visitorName,
 } from "./private-game-characters.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
+import {
+  dealTo,
+  type Holdings,
+  holdingDealer,
+  movePiece,
+  pieceReading,
+  returnHand,
+} from "./private-game-holdings.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -136,6 +144,14 @@ export type GameAction =
       readonly characterId: string;
     }
   | { readonly kind: "wait" }
+  /** In a game with holdings: show one held piece to, or pass it to, the visitor `personId` here. */
+  | {
+      readonly kind: "show" | "pass";
+      readonly pieceId: string;
+      readonly personId: string;
+    }
+  /** In a game with holdings: play one held piece for everyone here to see. */
+  | { readonly kind: "play"; readonly pieceId: string }
   /** On a shared cave board, call back a thing another visitor carries, from home. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
@@ -209,6 +225,8 @@ type CharacterFact =
     }
   | { readonly kind: "waited" }
   | { readonly kind: "recalled"; readonly objectId: string }
+  | { readonly kind: "showed" | "passed" }
+  | { readonly kind: "played"; readonly pieceId: string }
   /** The expedition command a structured action played. */
   | {
       readonly kind: "expedition";
@@ -283,6 +301,8 @@ const unknownCharacter = {
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
   readonly state: WorldState;
+  /** The seeded world's serialized random state; a game with holdings deals from it. */
+  readonly randomState?: string;
   readonly policy: VisitorMap & {
     readonly opening?: string;
     readonly game?: PrivateGameRules;
@@ -324,7 +344,12 @@ export type GameEvent =
       readonly by?: string;
     }
   | ({ readonly kind: "hint"; readonly cause: number } & Hint)
-  | ({ readonly kind: "started"; readonly name?: string } & Guest)
+  | ({
+      readonly kind: "started";
+      readonly name?: string;
+      /** With holdings: the draw index of the holdings stream where this game's shuffle began. */
+      readonly deal?: { readonly draw: number };
+    } & Guest)
   | ({ readonly kind: "joined" } & GameVisitor)
   | {
       readonly kind: "action";
@@ -400,6 +425,8 @@ interface Turn extends MobilityState {
   readonly tool?: ObjectId;
   /** What that action showed of itself, for whoever could see or hear it. */
   readonly witnessed?: Omit<Parameters<typeof witness>[2], "before" | "after">;
+  /** In a game with holdings: every visitor's hand and the undealt pile. */
+  readonly holdings?: Holdings;
 }
 
 /** What a game's visitors share: the world, its journal, its score and its turns. */
@@ -508,6 +535,22 @@ export interface GameAnswer extends Guest {
     readonly band: LoadBand;
     readonly words: string;
     readonly effects: LadenEffects;
+  };
+  /**
+   * In a game with holdings: the visitor's own pieces and, when the pack lets others count them,
+   * how many each other visitor here holds.
+   */
+  readonly holding?: {
+    readonly pieces: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly description?: string;
+    }[];
+    readonly others?: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly count: number;
+    }[];
   };
 }
 
@@ -825,7 +868,17 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
   }
 }
 
-const characterFacts = new Set(["talked", "said", "whispered", "gave", "waited", "recalled"]);
+const characterFacts = new Set([
+  "talked",
+  "said",
+  "whispered",
+  "gave",
+  "waited",
+  "recalled",
+  "showed",
+  "passed",
+  "played",
+]);
 function isGameFact(
   event: GameFact | CharacterFact | RefereeEvent | RecallEvent,
 ): event is GameFact {
@@ -836,6 +889,10 @@ function isGameFact(
  * A visitor as the others know them: a handle by join order, counting visitors who left, so a
  * handle is never reused; never their guest id.
  */
+function withoutDeal({ deal: _deal, ...entry }: Extract<GameEvent, { kind: "started" }>) {
+  return entry;
+}
+
 function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
   return {
     id: `visitor-person-${ordinal}`,
@@ -867,6 +924,8 @@ export function createPrivateGameWorld(
   const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
   const hasSounds = !!policy.standingSounds?.length;
   const characters = policy.game?.characters ?? [];
+  const holdingRules = policy.game?.holdings;
+  const dealer = holdingRules && holdingDealer(holdingRules, definition.randomState);
   const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
   /** A character as `people` and speakers show them. */
   const inhabitant = (id: string): PrivateGamePerson => {
@@ -949,19 +1008,44 @@ export function createPrivateGameWorld(
   // The visitor whose view a contested act's replay collects after every turn; none otherwise.
   let collecting: string | undefined;
 
-  function open({ gameId, guestId, name }: Guest & { readonly name?: string }, turns?: Turn[]) {
+  function open(
+    {
+      gameId,
+      guestId,
+      name,
+      deal,
+    }: Guest & { readonly name?: string; readonly deal?: { readonly draw: unknown } },
+    turns?: Turn[],
+  ) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     decodeOpaqueId(gameId, "GameId");
+    // A new game shuffles from where the last left the stream; a journal's from where it says.
+    let shuffled: { readonly draw: number; readonly pile: readonly string[] } | undefined;
+    if (dealer && !turns)
+      shuffled = deal ? { draw: deal.draw as number, pile: dealer.at(deal.draw) } : dealer.next();
     const table: Table = {
       gameId,
-      turns: turns ?? [{ ...origin, places: new Map([[guestId, firstPlace]]) }],
+      turns: turns ?? [
+        {
+          ...origin,
+          places: new Map([[guestId, firstPlace]]),
+          ...(shuffled && {
+            holdings: dealTo(
+              { hands: new Map(), pile: shuffled.pile },
+              guestId,
+              holdingRules!.deal,
+            ),
+          }),
+        },
+      ],
       journal: [
         {
           kind: "started",
           gameId,
           guestId,
           ...(name !== undefined && { name }),
+          ...(shuffled && { deal: { draw: shuffled.draw } }),
         },
       ],
       costs: [],
@@ -1018,6 +1102,7 @@ export function createPrivateGameWorld(
     table.turns.push({
       ...top,
       places: new Map(top.places).set(guestId, firstPlace),
+      ...(top.holdings && { holdings: dealTo(top.holdings, guestId, holdingRules!.deal) }),
     });
     const position = table.journal.push({
       kind: "joined",
@@ -1157,6 +1242,7 @@ export function createPrivateGameWorld(
         discoveries: top.senses.discoveries.filter((found) => found.personaId !== personaId),
         crossings: top.senses.crossings.filter((crossing) => crossing.personaId !== personaId),
       },
+      ...(top.holdings && { holdings: returnHand(top.holdings, guestId) }),
     };
     table.turns.push(turn);
     table.journal.push({
@@ -1441,6 +1527,20 @@ export function createPrivateGameWorld(
       const body = bodyOf(policy, VISITOR_BODY_KIND);
       return carriedLoad(policy, state, body, visitorInventory(possessions, personaId));
     }
+    /** The visitor's own pieces, and what the pack lets them tell of the others' holdings here. */
+    function held(holdings: Holdings, spaceId: SpaceId): NonNullable<GameAnswer["holding"]> {
+      const rules = holdingRules!;
+      const pieces = (holdings.hands.get(guestId) ?? []).map((id) => {
+        const { name, description } = rules.pieces.find((piece) => piece.id === id)!;
+        return { id, name, ...(description !== undefined && { description }) };
+      });
+      if (rules.outside !== "count" || departed) return { pieces };
+      const counted = others(spaceId).map((member) => ({
+        ...personOf(member),
+        count: holdings.hands.get(member.guestId)?.length ?? 0,
+      }));
+      return { pieces, others: counted.map(({ id, name, count }) => ({ id, name, count })) };
+    }
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
@@ -1448,7 +1548,7 @@ export function createPrivateGameWorld(
       ruling?: RefereeAnswer,
       speech?: readonly PrivateGameSpeech[],
     ): GameAnswer {
-      const { spaceId, state, possessions, outcome, earned, senses } = current();
+      const { spaceId, state, possessions, outcome, earned, senses, holdings } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
       const answer = {
@@ -1494,6 +1594,7 @@ export function createPrivateGameWorld(
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
         ...(policy.carrying && { load: loadAnswer(loadOf(state, possessions)) }),
+        ...(holdings && { holding: held(holdings, spaceId) }),
       };
       const facts = policy.facts?.length
         ? answerFacts(
@@ -1745,6 +1846,14 @@ export function createPrivateGameWorld(
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
+      let { holdings } = before;
+      // A piece the visitor does not hold, another visitor's too, is refused alike.
+      const hand = holdings?.hands.get(guestId) ?? [];
+      const notHeld = {
+        ok: false,
+        code: "not-held",
+        reason: "You hold no such piece.",
+      } as const;
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
@@ -1952,6 +2061,29 @@ export function createPrivateGameWorld(
           };
           break;
         }
+        case "show":
+        case "pass": {
+          if (!holdings || !hand.includes(input.pieceId)) return notHeld;
+          const recipient = addressee(input.personId, spaceId);
+          if (!recipient.ok) return recipient;
+          action = { kind, pieceId: input.pieceId, personId: input.personId };
+          event = { kind: kind === "show" ? "showed" : "passed" };
+          if (kind === "pass")
+            holdings = movePiece(holdings, guestId, input.pieceId, recipient.member.guestId);
+          deed = {
+            kind,
+            piece: pieceReading(holdingRules!, input.pieceId),
+            recipient: recipient.person,
+          };
+          break;
+        }
+        case "play":
+          if (!holdings || !hand.includes(input.pieceId)) return notHeld;
+          action = { kind, pieceId: input.pieceId };
+          event = { kind: "played", pieceId: input.pieceId };
+          holdings = movePiece(holdings, guestId, input.pieceId);
+          deed = { kind, piece: pieceReading(holdingRules!, input.pieceId) };
+          break;
         case "talk": {
           const character = characters.find(({ id }) => id === input.characterId);
           if (!character) return unknownCharacter;
@@ -2148,6 +2280,13 @@ export function createPrivateGameWorld(
         default:
           throw new Error("Unknown game action");
       }
+      // The pack's needs read only the acting visitor's own pieces, and are told only to them.
+      const need =
+        before.holdings &&
+        holdingRules?.needs?.find(
+          (rule) => matches(rule.when, event) && !hand.includes(rule.piece),
+        );
+      if (need) return { ok: false, code: "needs-piece", reason: need.refusal } as const;
       return {
         ok: true,
         before,
@@ -2165,6 +2304,7 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        holdings,
       } as const;
     }
     /**
@@ -2236,6 +2376,7 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        holdings,
       } = result;
       const by = together() ? { by: guestId } : {};
       const cause = journal.push({
@@ -2417,6 +2558,7 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
         ...(used && { tool: used }),
+        ...(holdings && { holdings }),
       });
       lastSeen = turns.length - 1;
       for (const member of members) {
@@ -2554,7 +2696,18 @@ export function createPrivateGameWorld(
             ? (names[Number(deed.recipient.id.slice("visitor-person-".length)) - 1] ??
               visitorName(deed.recipient.name))
             : undefined;
-        return remembered(entry, character, sight, reading, turn.tool, who, recipient);
+        const piece = deed?.kind === "play" ? deed.piece : undefined;
+        return remembered(
+          entry,
+          character,
+          sight,
+          reading,
+          turn.tool,
+          who,
+          recipient,
+          undefined,
+          piece,
+        );
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
     }
@@ -2710,7 +2863,8 @@ export function createPrivateGameWorld(
       // The visitor's own entries and positions; `snapshot().journal` keeps the whole record.
       history: () =>
         ownJournal(journal, guestId).entries.map(({ shared, entry }) => ({
-          entry: clonePlain(entry),
+          // Where the shuffle began would let a visitor work out every hand.
+          entry: clonePlain(entry.kind === "started" ? withoutDeal(entry) : entry),
           place: places.get(shared),
         })),
       perceptions: (after = 0) =>
