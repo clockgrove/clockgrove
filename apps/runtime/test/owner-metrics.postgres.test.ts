@@ -32,6 +32,9 @@ const journal = (
   ["command_schedules_written", family, schedules],
   ["command_dispatches_written", family, dispatches],
 ];
+/** A batched act's points (`postgres-place-journal.ts`): one batch call, so no lock wait of its own. */
+const batched = (family: string, events: number, schedules: number, dispatches: number) =>
+  journal(family, events, schedules, dispatches).filter(([name]) => name !== "lock_wait_ms");
 /** The points of one settled mailbox entry: wait, service and its resource counters. */
 const settled = (
   kind: string,
@@ -98,7 +101,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         )
           .split(",")
           .map(Number);
-        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. Each
+        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. The
+        // clock commands go into the place's batches (issue 1968), written outside their entries. Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
         // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
         // and catch-up step's routine decisions read the scripted memory, so each writes one more
@@ -106,10 +110,10 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         const points = await drain();
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...journal("clock", policy!, 0, 0),
-          ...settled("command", 1, 0, policy!, [7, 40]),
-          ...journal("clock", resume!, 0, 0),
-          ...settled("command", 1, 0, resume!, [3, 25]),
+          ...batched("clock", policy!, 0, 0),
+          ...settled("command", 0, 0, 0, [5, 19]),
+          ...batched("clock", resume!, 0, 0),
+          ...settled("command", 0, 0, 0, [0, 0]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
           ["alarm_lateness_ms", "planned", any],
           ["projection_lag_ms", "partition-state", 1_100_000, 1_100_000],
@@ -156,8 +160,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         await owner.hibernateSpace();
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...journal("clock", 1, 0, 0),
-          ...settled("command", 1, 0, 1, [7, 40]),
+          ...batched("clock", 1, 0, 0),
+          ...settled("command", 0, 0, 0, [5, 19]),
         ]);
       });
     },

@@ -11,6 +11,7 @@ import type {
   MediaKind,
 } from "./ports.js";
 import type { UsedTokens } from "./tickets.js";
+import type { PageAnswer, PageAnswers } from "./upload.js";
 
 /** A link to a kept item lasts 5 minutes: enough to start a download. */
 export const LINK_EXPIRES_IN_S = 300;
@@ -546,6 +547,43 @@ export function groveUsedTokens(
 
     async sweep(atMs) {
       for await (const entry of files.find({ prefix: "used/" }, limit()))
+        if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
+          await sweepHash(files, entry.hash);
+    },
+  };
+}
+
+/**
+ * Answers of page uploads, shared by every desk on the store and kept across restarts until each
+ * expires. An answer names its own ticket, so no two answers share a blob, and an expired one is
+ * dropped by a sweep of its own hash, as used token claims are.
+ */
+export function grovePageAnswers(
+  store: BlobStore,
+): PageAnswers & { sweep(atMs: number): Promise<void> } {
+  const files = openFiles(store);
+  const name = (ticket: string) => `answers/${sha256(encoder.encode(ticket))}`;
+  return {
+    async record(answer, untilMs) {
+      await files.put(JSON.stringify(answer), {
+        name: name(answer.ticket),
+        contentType: "application/json",
+        expiresAt: new Date(untilMs),
+        ...limit(),
+      });
+    },
+
+    async read(ticket, atMs) {
+      const entry = await files.latest(name(ticket), limit());
+      if (entry === undefined || (entry.expiresAt?.getTime() ?? 0) <= atMs) return undefined;
+      const answer = JSON.parse(
+        new TextDecoder().decode(await readAll(await files.read(entry, limit()))),
+      ) as PageAnswer;
+      return answer.ticket === ticket ? answer : undefined;
+    },
+
+    async sweep(atMs) {
+      for await (const entry of files.find({ prefix: "answers/" }, limit()))
         if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
           await sweepHash(files, entry.hash);
     },

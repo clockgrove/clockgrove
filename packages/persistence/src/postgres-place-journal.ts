@@ -17,6 +17,7 @@ import type {
 } from "@clockgrove/application";
 import {
   commandFamily,
+  encodeCanonicalNode,
   encodePartitionCognition,
   isVisitorCommand,
   JournalRevisionConflictError,
@@ -24,6 +25,7 @@ import {
   NO_METRICS,
   recordMetric,
   VISITOR_HEARING,
+  VISITOR_MOBILITY,
   VISITOR_SENSE,
 } from "@clockgrove/application";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -31,6 +33,7 @@ import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cogni
 import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
+import { possessionsAt } from "./postgres-visitors.js";
 import {
   decodeLockedPartitionState,
   dueLearners,
@@ -58,10 +61,14 @@ interface PlaceMemory {
   /** The stored continuation once every stepped act is written. */
   continuation: WrittenPlace["continuation"];
   readonly routingEpoch: bigint;
-  readonly clockPolicy: TimelineClockPolicy;
-  /** `partition_states.clock_policy` as PostgreSQL prints it: a batch's fence, as it was read. */
-  readonly clockPolicyText: string | null;
+  /** The clock policy once every stepped act is written: a clock control changes it. */
+  clockPolicy: TimelineClockPolicy;
+  /** `partition_states.clock_policy` once every stepped act is written, as JSON text. */
+  clockPolicyText: string | null;
   readonly cognition: EncodedPartitionCognition | undefined;
+  /** Each object's holder by its latest `visitor.mobility` event in the place, which only visitor
+   * acts write; they run alone, so these change only with a reload. */
+  readonly possessions: Possessions;
   /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
   encodedDocument: unknown;
   /** `greatest(clock_admitted_horizon, simulation_time)` as read; simulation time only grows. */
@@ -88,9 +95,14 @@ interface WrittenPlace {
   readonly continuation: { readonly hash: string; readonly commandId: string } | null;
   /** The clock facts the place has once written here, which an alarm must cover whatever follows. */
   readonly clock: PlaceClockState;
+  /** The stored clock policy, a fence by value, and the policy it holds. */
+  readonly clockPolicyText: string | null;
+  readonly clockPolicy: TimelineClockPolicy;
 }
 
-/** The clock facts that change with an act; policy and admitted horizon change only alone. */
+type Possessions = NonNullable<LockedPartitionState["holdings"]>["possessions"];
+
+/** The clock facts that change with an act; the admitted horizon changes only alone. */
 type PlaceClockState = Pick<
   PlaceClockFacts,
   "simulationTime" | "revision" | "continuation" | "nextDueAt"
@@ -352,6 +364,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         (act.fence !== undefined &&
           (act.fence.routingEpoch !== memory.routingEpoch ||
             act.fence.authorityEpoch !== memory.routingEpoch)) ||
+        // A caller's clock-policy version is met by the policy once every stepped act is written:
+        // if a write before this act's fails, this act fails with it, and nothing of it is seen.
         (clockPolicyVersion !== undefined && clockPolicyVersion !== memory.clockPolicy.version)
       )
         return alone();
@@ -364,6 +378,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       try {
         append = step({
           ...locked,
+          ...(readsPossessions(request.command.type)
+            ? { holdings: { possessions: memory.possessions, presentPersonas: [] } }
+            : {}),
           policyProposalAuthorized: false,
           clockPolicy: memory.clockPolicy,
         });
@@ -380,6 +397,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         headSequence: memory.headSequence,
         continuation: memory.continuation,
         clock: clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
+        clockPolicyText: memory.clockPolicyText,
+        clockPolicy: memory.clockPolicy,
       };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
@@ -491,21 +510,26 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
   /**
    * The clock facts an alarm plan covers: the committed place's, with the earliest deadline and any
-   * open continuation of the acts still waiting for their write. Whether those writes commit or fail,
-   * the alarm wakes no later than the place it leaves behind needs. `undefined` as for `clockFacts`.
+   * open continuation of the acts still waiting for their write, under the committed clock policy
+   * and, while a clock control waits for its write, under the policy it sets too. Whether those
+   * writes commit or fail, the earliest of their plans wakes no later than the place left behind
+   * needs. `undefined` as for `clockFacts`.
    */
   alarmFacts(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
-  ): PlaceClockFacts | undefined {
+  ): readonly PlaceClockFacts[] | undefined {
     const stepped = this.clockFacts(scope);
     const memory = this.#memory;
     if (stepped === undefined || memory === undefined) return undefined;
-    const committed = factsOf(memory, memory.written.clock);
-    return {
+    const committed = factsOf(memory, memory.written.clock, memory.written.clockPolicy);
+    const covered = {
       ...committed,
       continuation: committed.continuation || stepped.continuation,
       nextDueAt: leastDue([committed.nextDueAt, stepped.nextDueAt]),
     };
+    return memory.clockPolicyText === memory.written.clockPolicyText
+      ? [covered]
+      : [covered, { ...covered, policy: memory.clockPolicy }];
   }
 
   /**
@@ -618,11 +642,19 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             key,
           );
           const clockPolicy = await readTimelineClockPolicy(client, key);
-          const cognition = await asWorldOwner(
+          const [cognition, possessions] = await asWorldOwner(
             client,
             request.authorization,
             request.command.target,
-            () => readPartitionCognition(client, key),
+            async () =>
+              [
+                await readPartitionCognition(client, key),
+                await possessionsAt(
+                  client,
+                  { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
+                  false,
+                ),
+              ] as const,
           );
           const locked = decodeLockedPartitionState(
             row.aggregate,
@@ -649,6 +681,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             clockPolicy,
             clockPolicyText: (row.clock_policy as string | null) ?? null,
             cognition,
+            possessions,
             encodedDocument,
             admittedHorizon: BigInt(row.horizon as string),
             remembered,
@@ -658,6 +691,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
               headSequence,
               continuation: continuationOf(continuation),
               clock: clockStateOf(locked, encodedDocument, simulationTime),
+              clockPolicyText: (row.clock_policy as string | null) ?? null,
+              clockPolicy,
             },
           } satisfies PlaceMemory;
         },
@@ -702,7 +737,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
               headSequence: memory.written.headSequence.toString(),
               continuationHash: memory.written.continuation?.hash ?? null,
               continuationCommandId: memory.written.continuation?.commandId ?? null,
-              clockPolicy: memory.clockPolicyText,
+              clockPolicy: memory.written.clockPolicyText,
               packContentHash: memory.locked.packContentHash ?? null,
               lockTimeoutMs: String(WORLD_COMMAND_TIMEOUTS.lockTimeoutMs),
               // Every act was stepped on this placement, whatever fence its caller named.
@@ -731,14 +766,34 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
     this.actsWritten += live.length;
-    for (const act of live)
-      recordMetric(this.#metrics, {
+    for (const act of live) {
+      const point = {
         tenantId: act.request.authorization.tenantId,
         worldId: act.request.command.target.worldId,
-        name: "journal_latency_ms",
         label: commandFamily(act.request.command),
+      };
+      recordMetric(this.#metrics, {
+        ...point,
+        name: "journal_latency_ms",
         value: Date.now() - started,
       });
+      // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
+      const { append } = act;
+      const { done, put } = append.schedules ?? { done: [], put: [] };
+      const inputs = append.inputs === undefined ? {} : { count: append.inputs };
+      for (const [name, value] of [
+        ["command_events_written", append.events.length],
+        ["command_projection_rows_written", append.state === undefined ? 0 : 1],
+        ["command_schedules_written", done.length + put.length],
+        ["command_dispatches_written", append.dispatches?.length ?? 0],
+      ] as const)
+        recordMetric(this.#metrics, {
+          ...point,
+          name,
+          value,
+          ...(name === "command_events_written" ? inputs : {}),
+        });
+    }
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
     for (const [index, act] of live.entries()) {
       const result = answerOf(act, results[index]!);
@@ -864,7 +919,11 @@ function encodeAct(act: QueuedAct): string {
       : "";
   const graph =
     committed && append.graph !== undefined ? `,"graph":${JSON.stringify(append.graph)}` : "";
-  return `{"authority":${authority},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append)}${cognition}${graph}}`;
+  const clockPolicy =
+    committed && append.clockPolicy !== undefined
+      ? `,"clockPolicy":${JSON.stringify(encodeCanonicalNode(append.clockPolicy))}`
+      : "";
+  return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append)}${cognition}${graph}${clockPolicy}}`;
 }
 
 function hex(bytes: Uint8Array): string {
@@ -898,17 +957,25 @@ function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
   );
 }
 
-/** The place's clock facts, with the clock policy and admitted horizon of its memory. */
-function factsOf(memory: PlaceMemory, clock: PlaceClockState): PlaceClockFacts {
+/** The place's clock facts, with the admitted horizon of its memory and, unless given, its policy. */
+function factsOf(
+  memory: PlaceMemory,
+  clock: PlaceClockState,
+  policy: TimelineClockPolicy = memory.clockPolicy,
+): PlaceClockFacts {
   return {
     ...clock,
-    policy: memory.clockPolicy,
+    policy,
     horizon:
       memory.admittedHorizon > clock.simulationTime ? memory.admittedHorizon : clock.simulationTime,
   };
 }
 
 function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
+  if (append.outcome === "committed" && append.clockPolicy !== undefined) {
+    memory.clockPolicy = append.clockPolicy;
+    memory.clockPolicyText = JSON.stringify(encodeCanonicalNode(append.clockPolicy));
+  }
   const state = append.state;
   if (append.outcome !== "committed" || state === undefined) return;
   memory.headSequence += BigInt(append.events.length);
@@ -1003,16 +1070,19 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.route !== undefined &&
     request.authorityDecision.outcome === "allow" &&
     request.authorityDecision.inputs.promotion === undefined &&
-    type !== "actor.policy-propose" &&
-    type !== "DisableRule" &&
-    type !== "EnableRule" &&
-    type !== "EcologyIntervention" &&
-    type !== "object.retire" &&
-    type !== "object.create" &&
-    type !== "world.space.move" &&
-    !type.startsWith("containment.") &&
-    !type.startsWith("world.component.") &&
-    !type.startsWith("world.entity.")
+    type !== "actor.policy-propose"
+  );
+}
+
+/** The acts that read the place's possessions, as today's journal hands them over. */
+function readsPossessions(type: string): boolean {
+  return (
+    type.startsWith("containment.") ||
+    type === "object.retire" ||
+    type === "object.create" ||
+    type === "world.space.move" ||
+    type.startsWith("world.component.") ||
+    type.startsWith("world.entity.")
   );
 }
 
@@ -1020,14 +1090,15 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
 function batchableAppend(request: JournalExecuteRequest, append: WorldCommandAppend): boolean {
   const route = request.route!;
   return (
-    append.clockPolicy === undefined &&
     append.visitorDenial === undefined &&
     append.events.every(
       (event) =>
         event.partitionId === route.partitionId &&
         event.streamId === route.streamId &&
         event.type !== VISITOR_SENSE &&
-        event.type !== VISITOR_HEARING,
+        event.type !== VISITOR_HEARING &&
+        // A holder changes: the memory's possessions would be behind it.
+        event.type !== VISITOR_MOBILITY,
     )
   );
 }

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type Desk, MAX_BYTES } from "./desk.js";
 import type { Pictures } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
+import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
 const JSON_LIMIT = 16 * 1024;
 /** Decision: a picture request holds two answers of a busy place, each far under 100 KiB. */
@@ -133,8 +134,14 @@ export function createDeskServer(
     return presented !== "" && timingSafeEqual(digest(presented), ownerDigest);
   };
 
-  async function intake(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const admitted = await desk.admit(bearer(request));
+  const page = loadUploadPage();
+
+  async function intake(
+    request: IncomingMessage,
+    response: ServerResponse,
+    fromPage = false,
+  ): Promise<void> {
+    const admitted = await desk.admit(bearer(request), { page: fromPage });
     if ("error" in admitted) {
       // The unread body is not drained for a sender without a ticket.
       response.setHeader("connection", "close");
@@ -178,10 +185,18 @@ export function createDeskServer(
     send(response, 404, { error: "not-found" });
   }
 
-  // Draws only from the answers the caller sends and the world's own look file; reads no secret.
+  // Draws only from the answers the caller sends and the world's own look file, and only for the
+  // holder of the world's pass allowing a picture while the budget lasts; a refusal reads no body.
   async function picture(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const pictures = options.pictures;
     if (pictures === undefined) return send(response, 404, { error: "not-found" });
+    const may = await desk.mayMake(bearer(request), "picture");
+    if (may !== "allowed") {
+      response.setHeader("connection", "close");
+      return may === "budget-spent"
+        ? send(response, 402, { error: "media-budget-spent" })
+        : send(response, 403, { error: "media-not-allowed" });
+    }
     const body = await readJson(request, PICTURE_JSON_LIMIT);
     if (body === undefined) {
       response.setHeader("connection", "close");
@@ -197,6 +212,18 @@ export function createDeskServer(
     const path = new URL(request.url ?? "/", "http://desk").pathname;
     const method = request.method;
     if (method === "POST" && path === "/intake") return intake(request, response);
+    if (method === "POST" && path === "/upload/intake") return intake(request, response, true);
+    if (method === "POST" && path === "/upload/answer") {
+      const answer = await desk.pageAnswer(bearer(request));
+      return answer === undefined
+        ? send(response, 401, { error: "invalid-request" })
+        : send(response, 200, answer);
+    }
+    const file = method === "GET" ? page.get(path) : undefined;
+    if (file !== undefined) {
+      response.writeHead(200, { ...PAGE_HEADERS, "content-type": file.type });
+      return void response.end(file.body);
+    }
     if (path.startsWith("/owner/")) return owner(request, response, path);
     if (method === "POST" && path === "/appeals") {
       const appeal = await desk.appeal(field(await readJson(request), "appealToken"));
@@ -218,6 +245,12 @@ export function createDeskServer(
         : send(response, 200, link);
     }
     if (method === "POST" && path === "/pictures") return picture(request, response);
+    if (method === "POST" && path === "/budget") {
+      const budget = await desk.budget(bearer(request));
+      return budget === undefined
+        ? send(response, 401, { error: "invalid-request" })
+        : send(response, 200, budget);
+    }
     if (method === "POST" && path === "/erase") {
       return (await desk.erase(bearer(request)))
         ? send(response, 200, { erased: true })

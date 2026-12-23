@@ -21,6 +21,9 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 | Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `filters` (below), `iat`, `exp`, `jti` | at most 600 s |
 | Link request | world | `media-link+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
+| Answer request | world | `media-answer+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (sender), `ticket` (an upload ticket's `jti`), `iat`, `exp`, `jti` | at most 300 s |
+| Media pass | world | `media-pass+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `media` (allowed kinds, space-separated), `iat`, `exp`, `jti` | at most 600 s |
+| Budget request | world | `media-budget+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
 | Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
 | Appeal token | desk | `media-appeal+jwt` | `clockgrove-media-desk` | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `world`, `refusal`, `category`, `mode`, `iat`, `exp`, `jti` | 30 days |
 
@@ -29,7 +32,7 @@ Rules for the tokens the world signs:
 - An upload ticket's `filters` is `{ "violence": boolean, "hate": boolean, "words": [string, …] | null }`, exactly those keys: the world author's [filters](#the-authors-filters), with `words` the author's bad-language list (each word 1 to 256 characters) or `null` when that filter is off.
 - The claim set must match exactly; an extra or missing claim refuses the token. A link or erase request must carry `sub`, though the desk does not read its value.
 - `exp - iat` must not exceed the lifetime, `iat` must not be in the future, and the clock tolerance is 0.
-- Each `jti` is accepted once. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
+- Each `jti` is accepted once, except a media pass's, used for every picture while it lives, and a budget request's, which makes and keeps nothing. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
 - A token is at most 4,096 characters and each string claim at most 256 (decision in `src/tickets.ts`: no claim the world signs needs more).
 - An upload ticket is spent when the desk reads it, even if the file is then refused.
 
@@ -159,12 +162,34 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /links` | `Bearer <link request>` | none | `200 { url, expiresInS }`, or `401 { error: "invalid-request" }` |
 | `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }`, or `401 { error: "invalid-request" }` |
-| `POST /pictures` | none | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; see [Pictures](#pictures) |
+| `GET /upload`, `/upload/page.css`, `/upload/page.js`, `/upload/say.js` | none | none | the [upload page](#the-upload-page) and its own files |
+| `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
+| `POST /upload/answer` | `Bearer <answer request>` | none | `200 { status: "waiting" }`, `200 { status: "passed", receipt }`, `200 { status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
+| `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
+| `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd }` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
 
 Any `/owner/` path without the owner token answers `401 { error: "unauthorized" }`. `createDeskServer` throws on an owner token shorter than 16 characters (`MIN_OWNER_TOKEN_LENGTH`). A missing bearer never matches; a present one is compared by SHA-256 digest in constant time. A request without a valid ticket, or with a body past the cap, is answered with `connection: close` and its body is not read further. An unknown route is `404 { error: "not-found" }`.
+
+## The upload page
+
+A player whose app can't send a file (a chat app, a plain browser) is given a link to the desk's one-time upload page, `<desk>/upload#<upload ticket>`. The ticket rides in the fragment, which a browser never sends, so it reaches no server log and no `Referer`. The link works once, because the ticket's `jti` is used once. It works only for that player, because the answer is kept under the ticket's `sub`. It runs out with the ticket, after at most 600 s.
+
+The page reads the ticket's `kind` and `keep` and says, in plain words (`src/upload/say.js`):
+
+- where the file goes: only to this desk, which the world's owner runs, and what the desk does with it under `keep`;
+- which services check it;
+- who will see it: the player and the world's owner, or, under `words`, who can read its words.
+
+It offers two native, labelled file inputs: one to choose a file, and one with `capture` that opens the phone's camera or recorder to make one on the spot. A live `role="status"` region says whether the file is being checked, has passed, was refused (with the desk's own sentence), or whether the link was already used or has run out. Once a file is sent, the form goes.
+
+The page holds nothing else. It loads only its own stylesheet and scripts, under `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`, with `referrer-policy: no-referrer`, no cookie and no outside address. A test checks this without launching a browser, which `pnpm check` refuses outside `scripts/browser-host/`.
+
+A file sent from the page goes to `POST /upload/intake`. That is `/intake` with one addition: once the ticket has been read, the desk keeps its answer for the world, a pass with its receipt or a refusal with its category and sentence, before it answers the page. Since the ticket is spent at that point, a `busy`, `photos-off` or `budget` refusal is kept too. Answers go through the `PageAnswers` port: `memoryPageAnswers()` for one process, or `grovePageAnswers(store)` in the kept store as `answers/<sha256 of jti>`, expiring with its GroveStore expiry. `main.ts` sweeps expired answers every minute, along with the used tokens. An answer is kept for 24 hours (`PAGE_ANSWER_MS`; decision: as long as the holding place keeps a file, a day for the player to bring it in from their app).
+
+The world reads an answer with an answer request signed by its own key, posted to `POST /upload/answer`. The desk gives the answer only when the request's `iss` and `sub` are the ticket's. Any other request, or a ticket not yet answered, reads `waiting`. The world then takes the receipt exactly as if the player had brought it ([world side](../../../docs/protocols/media-desk.md)).
 
 ## Ports and adapters
 
@@ -350,5 +375,5 @@ The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-medi
 
 ### Words first
 
-The client SDK's `MediaDeskPictures` (`turn(answer, before)`) hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address: no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
+The desk draws only for the holder of the world's media pass naming `picture` while the owner's budget is unspent, and checks both before it reads the request, so a refused one makes and spends nothing ([what a visitor is shown](../../../docs/protocols/media-desk.md#what-a-visitor-is-shown)). The client SDK's `MediaDeskPictures` keeps the latest Settings read (`useSettings(view)`) and sends its pass. `turn(answer, before)` hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address) or the latest read does not allow pictures (in both, no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
 
