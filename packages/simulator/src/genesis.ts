@@ -47,6 +47,7 @@ import {
 } from "@clockgrove/domain";
 import {
   canonicalBytes,
+  checkWholeWorld,
   createDeterministicIdSource,
   createWorldSchedules,
   executeWorldKernel,
@@ -864,6 +865,18 @@ async function execute(
     randomState = outcome.result.updatedRandomState;
     events.push(...outcome.result.events);
     decisionTraces.push(...outcome.result.decisionDrafts);
+  }
+
+  // Acts check only their place, so the seeded world, which a born world starts from, passes every
+  // state check over the whole of it here.
+  if (behaviorPack !== null) {
+    const refused = checkWholeWorld(state, behaviorPack, schedules as readonly unknown[]);
+    if (refused !== undefined)
+      refuse(
+        "INVALID_INITIAL_STATE",
+        "manifest",
+        `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
+      );
   }
 
   const serializedRandom = serializeNamedRandomState(randomState);

@@ -45,6 +45,7 @@ import {
   LiveWorld,
   learnedCognition,
   learningOn,
+  openLiveWorld,
   PERCEIVABLE_EVENT_TYPES,
   perceptionStateAtEvent,
   RESOURCE_CONSERVATION_INVARIANT,
@@ -427,8 +428,10 @@ export function createPlanExecution(
     if (live?.state === state) return live;
     if (live !== undefined && lineage.has(state)) live.adopt(state);
     else {
-      // The run's state came from elsewhere (a restart, a seed): keep it live from here.
-      live = LiveWorld.from(state);
+      // The run's state came from elsewhere (a restart, a seed): keep it live from here, once every
+      // state check has run over the whole of it.
+      live =
+        behavior === null ? LiveWorld.from(state) : openLiveWorld(state, behavior.behaviorPack);
       state = live.state;
     }
     lineage.add(state);

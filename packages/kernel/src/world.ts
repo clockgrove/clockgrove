@@ -68,6 +68,7 @@ import {
   type EcologyPolicy,
   EnvironmentValidationError,
   ecologyDisagreement,
+  ecologyPlaceDisagreement,
   entityIsActive,
   environmentDisagreement,
   expectedCrossings,
@@ -183,12 +184,13 @@ import {
   planLifecycleAt,
 } from "./lifecycle/plan.js";
 import type { RowAccessReport } from "./live-world/rows.js";
-import type {
-  LivePlace,
-  LiveRows,
-  PlaceSeeds,
-  StagedPlace,
-  StagedRows,
+import {
+  type LivePlace,
+  type LiveRows,
+  LiveWorld,
+  type PlaceSeeds,
+  type StagedPlace,
+  type StagedRows,
 } from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
 import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
@@ -601,6 +603,13 @@ function surfaceChecked(type: string): boolean {
  */
 let activeSurfaceStates: Map<bigint, WorldState> | undefined;
 
+/**
+ * Whether the act being executed runs on a place, part of the live world, rather than on the whole
+ * state. A check that would compare a whole declared list with the state then compares only what the
+ * place holds; the whole comparison runs when a world is born or restarted (`checkWholeWorld`).
+ */
+let activePlace = false;
+
 function withProcessVerdicts<T>(
   verdicts: Map<CommandId, ValidatedProcessVerdict> | undefined,
   run: () => T,
@@ -782,9 +791,7 @@ function partitionState(input: WorldKernelInput, live: LiveState | undefined): W
 /**
  * The place an act reads, for the acts that read only the things they name and those things'
  * place: moving an object within its space (#1964). A pack with declared processes may react
- * anywhere, and `ecology.state-matches-policy@1` compares the whole of the pack's declared plants,
- * perishables and water holders with the state, so those packs' acts run on the whole state until
- * that check reads only what an act touched (#1964, i10).
+ * anywhere, so its acts run on the whole state.
  */
 function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const stimulus = input.input;
@@ -792,7 +799,7 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const command = stimulus.command as { readonly type: string; readonly payload: unknown };
   if (command.type !== "object.move_within_space") return undefined;
   const policy = input.pack.pack.policy;
-  if ((policy.processes?.length ?? 0) > 0 || policy.ecology !== undefined) return undefined;
+  if ((policy.processes?.length ?? 0) > 0) return undefined;
   const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
   if (typeof objectId !== "string") return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
@@ -3940,14 +3947,21 @@ function registerWorldChecks(
     preconditions.register({
       name: ECOLOGY_CHECK,
       version: 1,
-      check: ({ state, input }) => ecologyDisagreement(input.pack.pack.policy, state),
+      check: ({ state, input }) =>
+        (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          input.pack.pack.policy,
+          state,
+        ),
     }),
     invariants.register({
       name: ECOLOGY_CHECK,
       version: 1,
       check: ({ initial, state, events }) => {
         if (activePolicy === undefined) return undefined;
-        const disagreement = ecologyDisagreement(activePolicy, state);
+        const disagreement = (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          activePolicy,
+          state,
+        );
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>
@@ -5579,6 +5593,197 @@ function checkRegisteredWorldInvariants(
   }
 }
 
+/** The checks an input's state passes when it is decoded, before the registered checks. */
+const INPUT_STATE_CHECKS = [
+  "input.state-valid",
+  "input.pack-valid",
+  "input.confrontations-match-policy",
+  "input.scripted-cognition-matches-policy",
+  "input.decision-queue",
+] as const;
+
+/** A command type no check names, so `ordered` gives only the checks of every command. */
+const EVERY_COMMAND = "";
+
+const wholeWorldListeners = new Set<(check: string, things: number) => void>();
+
+/**
+ * Reports each check `checkWholeWorld` runs, with the number of things it ran over, until the
+ * returned function is called. For tests and measurements; it decides nothing.
+ */
+export function observeWholeWorldChecks(
+  listener: (check: string, things: number) => void,
+): () => void {
+  const own = (check: string, things: number) => listener(check, things);
+  wholeWorldListeners.add(own);
+  return () => {
+    wholeWorldListeners.delete(own);
+  };
+}
+
+/**
+ * Every check that reads a world's state, by name: the input checks on a decoded state, then each
+ * registered precondition and invariant not tied to particular commands (`name@version`). A check
+ * tied to a command checks that act, not the world, and runs with each act.
+ */
+export function worldStateChecks(): readonly string[] {
+  if (!WORLD_KERNEL.ok) return [];
+  const definition = WORLD_KERNEL.kernel.definition;
+  return Object.freeze([
+    ...INPUT_STATE_CHECKS,
+    ...[
+      ...definition.preconditions.ordered(EVERY_COMMAND),
+      ...definition.invariants.ordered(EVERY_COMMAND),
+    ].map((check) => `${check.name}@${check.version}`),
+  ]);
+}
+
+/**
+ * Runs every state check (`worldStateChecks`) over the whole of `state`, as an act's input would be
+ * checked and as its result would be, with no events. An act on a place checks only its place, so
+ * this runs where the whole world is in hand: when a pack's seed world is built (genesis, which a
+ * world's birth runs too) and when an owner opens a live world on a restart (`openLiveWorld`).
+ * `schedules`, when given, is the world's decision queue, checked against its actors. Total: the
+ * first refusal is returned, never thrown.
+ */
+export function checkWholeWorld(
+  state: WorldState,
+  pack: WorldBehaviorPack,
+  schedules?: readonly unknown[],
+): Refusal | undefined {
+  if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
+  const definition = WORLD_KERNEL.kernel.definition;
+  let things = 0;
+  const ran = (check: string): void => {
+    for (const listener of wholeWorldListeners) listener(check, things);
+  };
+  let whole: WorldState;
+  try {
+    whole = createWorldState(state);
+  } catch (error) {
+    return refusal(
+      "invalid-input",
+      error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
+    );
+  }
+  things = whole.entities.length;
+  ran("input.state-valid");
+  try {
+    validateWorldBehaviorPack(pack);
+  } catch (error) {
+    return error instanceof EnvironmentValidationError
+      ? refusal("invalid-input", `pack.pack.${error.path}`, error.check)
+      : refusal("invalid-input", "pack.pack");
+  }
+  ran("input.pack-valid");
+  const policy = pack.policy;
+  const encounterProblem = confrontationDisagreement(policy, whole);
+  if (encounterProblem !== undefined)
+    return refusal("invalid-input", `partition.${encounterProblem}`);
+  ran("input.confrontations-match-policy");
+  const scriptedProblem = scriptedCognitionDisagreement(policy, whole);
+  if (scriptedProblem !== undefined)
+    return refusal("invalid-input", `partition.${scriptedProblem}`);
+  ran("input.scripted-cognition-matches-policy");
+  if (schedules !== undefined) {
+    try {
+      validateDecisionQueue(
+        whole,
+        createScheduleQueue(schedules as readonly ScheduledItem<WorldScheduledPayload>[]),
+        livingActorsOf(whole),
+      );
+    } catch {
+      return refusal("invalid-input", "schedules");
+    }
+    ran("input.decision-queue");
+  }
+  const command = Object.freeze({
+    commandId: "whole-world" as CommandId,
+    type: EVERY_COMMAND,
+    payload: Object.freeze({}),
+  }) as unknown as WorldPrecondition["command"];
+  const input = Object.freeze({
+    pack: Object.freeze({ pack }),
+    schedules: schedules ?? [],
+  }) as unknown as WorldKernelInput;
+  const context: WorldPrecondition = Object.freeze({
+    input,
+    command,
+    payload: command.payload,
+    state: whole,
+    versions: undefined as unknown as WorldPrecondition["versions"],
+  });
+  const subject = Object.freeze({ payload: {}, initial: whole, state: whole, events: [] });
+  const previousSurfaceStates = activeSurfaceStates;
+  const previousPlace = activePlace;
+  activeSurfaceStates = undefined;
+  activePlace = false;
+  try {
+    return withProcessVerdicts(undefined, () =>
+      withActivePolicy(policy, () => {
+        for (const precondition of definition.preconditions.ordered(EVERY_COMMAND)) {
+          const name = `${precondition.name}@${precondition.version}`;
+          let offending: string | undefined;
+          try {
+            offending = precondition.check(context);
+          } catch {
+            return refusal("check-error", "precondition", name);
+          }
+          if (offending !== undefined) return refusal("precondition-failed", offending, name);
+          ran(name);
+        }
+        for (const invariant of definition.invariants.ordered(EVERY_COMMAND)) {
+          const name = `${invariant.name}@${invariant.version}`;
+          let offending: string | undefined;
+          try {
+            offending = invariant.check(subject);
+          } catch {
+            return refusal("check-error", "invariant", name);
+          }
+          if (offending !== undefined) return refusal("invariant-violated", offending, name);
+          ran(name);
+        }
+        return undefined;
+      }),
+    );
+  } finally {
+    activeSurfaceStates = previousSurfaceStates;
+    activePlace = previousPlace;
+  }
+}
+
+/** A world a state check refuses, so its live world was not opened; `refusal` says which. */
+export class WholeWorldRefused extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(`the world is refused at ${refusal.path}${refusal.check ? ` (${refusal.check})` : ""}`);
+    this.name = "WholeWorldRefused";
+  }
+}
+
+/**
+ * Opens a live world on a restart: from a state, or from rows such as a snapshot's, that its owner
+ * did not keep live. Every state check runs over the whole of it once (`checkWholeWorld`), since
+ * the acts that follow on a place check only their place. Throws `WholeWorldRefused`.
+ */
+export function openLiveWorld(
+  source: WorldState | Parameters<typeof LiveWorld.fromRows>[0],
+  pack: WorldBehaviorPack,
+  schedules?: readonly unknown[],
+): LiveWorld {
+  let live: LiveWorld;
+  try {
+    live =
+      Symbol.iterator in Object(source)
+        ? LiveWorld.fromRows(source as Parameters<typeof LiveWorld.fromRows>[0])
+        : LiveWorld.from(source as WorldState);
+  } catch {
+    throw new WholeWorldRefused(refusal("invalid-input", "partition.state"));
+  }
+  const refused = checkWholeWorld(live.state, pack, schedules);
+  if (refused !== undefined) throw new WholeWorldRefused(refused);
+  return live;
+}
+
 /**
  * The existing pure transition seam, specialized to the first physical-behavior capability and
  * routed through the production registry, executor, reducers and invariants. Total: refusals are
@@ -5643,6 +5848,7 @@ export function executeWorldKernel(
                     const place = placeOf(seeds);
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
+                    activePlace = onPlace;
                     return Object.freeze({
                       state: place.state,
                       ...(place.whole === true ? { whole: true } : {}),
@@ -5678,6 +5884,8 @@ export function executeWorldKernel(
         : undefined;
     const previousSurfaceStates = activeSurfaceStates;
     activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+    const previousPlace = activePlace;
+    activePlace = false;
     let outcome;
     try {
       outcome = withProcessVerdicts(verdicts, () =>
@@ -5685,6 +5893,7 @@ export function executeWorldKernel(
       );
     } finally {
       activeSurfaceStates = previousSurfaceStates;
+      activePlace = previousPlace;
     }
     if (!outcome.ok) {
       if (onPlace && checked) {

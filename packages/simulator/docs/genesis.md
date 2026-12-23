@@ -35,6 +35,11 @@ actor id order.
 When the behaviour policy declares optional sections, the state also carries their records. The domain
 `*Disagreement` helpers check each; a disagreement is `INVALID_INITIAL_STATE` at `manifest`.
 
+After the seed commands, the seeded world and its schedules pass every state check over the whole
+world (`checkWholeWorld`, [live rows](../../kernel/docs/live-world.md#whole-state-checks)), since
+an act on a place checks only its place. A refusal is `INVALID_INITIAL_STATE` at `manifest`, naming
+the check and its path. A world's birth runs this same seed run.
+
 - `environment`: `deriveEnvironmentState(policy.environment, epoch)`. `weather.rainIntensity` stays 0
   until a seed command or the kernel changes it.
 - `ecology`: one `perishables` entry per policy holder, in policy order. `arrivedAt` is the epoch when the

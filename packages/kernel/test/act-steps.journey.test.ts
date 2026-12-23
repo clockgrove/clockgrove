@@ -384,7 +384,7 @@ it("a collection a policy orders keeps its order on a place", async () => {
   place.release();
 });
 
-it("a pack that declares ecology runs its acts on the whole state, as the whole kernel does", async () => {
+it("a pack that declares ecology runs an act elsewhere on its place, checking only the place's records", async () => {
   const world = await ecologyWorld(CEDAR_SPEC);
   const sample = world.state.entities.find(
     (entity) => entity.needs === undefined && entity.resource === undefined,
@@ -395,9 +395,11 @@ it("a pack that declares ecology runs its acts on the whole state, as the whole 
     spaceId: "elsewhere",
     physics: { movable: true, mass: 320, material: "granite", shape: "sphere", breakable: false },
   };
-  const live = LiveWorld.from(
-    createWorldState({ ...world.state, entities: [...world.state.entities, stone] } as WorldState),
-  );
+  const state = createWorldState({
+    ...world.state,
+    entities: [...world.state.entities, stone],
+  } as WorldState);
+  const live = LiveWorld.from(state);
   const attribution = decodeAttributionEnvelope({
     ...world.template.attribution,
     principalId: "visitor",
@@ -432,10 +434,26 @@ it("a pack that declares ecology runs its acts on the whole state, as the whole 
   };
   const whole = executeWorldKernel(move, { mode: "production" });
   if (!whole.ok) throw new Error(`${whole.error.path}`);
+  const declared = world.template.pack.pack.policy.ecology!;
+  expect(declared.plants.length + declared.perishables.length).toBeGreaterThan(0);
   const onLive = executeWorldKernel(move, { mode: "production", live });
   if (!onLive.ok) throw new Error(`${onLive.error.path}`);
-  const { access: _access, ...kept } = onLive.result;
+  expect(live.steps().materialized).toBe(0);
+  const { access, ...kept } = onLive.result;
   same(kept, whole.result);
+  // Test mode runs the act on the whole state too and refuses it if the two differ.
+  const checked = LiveWorld.from(state);
+  const named = { ...move, partition: { ...move.partition, state: checked.current } };
+  expect(executeWorldKernel(named, { mode: "test", live: checked })).toMatchObject({ ok: true });
+  // It ran on its place: the only ecology rows read are those of the place's own things, and no
+  // declared plant, perishable or water holder elsewhere is read.
+  const ecologyTables = ["plant", "perishable", "water"];
+  const things = access!.reads.filter(([table]) => table === "thing").map(([, key]) => key);
+  const records = access!.reads.filter(([table]) => ecologyTables.includes(table));
+  expect(records.length).toBeGreaterThan(0);
+  expect(records.filter(([, key]) => !things.includes(key))).toEqual([]);
+  const elsewhere = [...declared.plants, ...declared.perishables, ...(declared.waterHolders ?? [])];
+  expect(elsewhere.filter((item) => things.includes(item.objectId))).toEqual([]);
 });
 
 it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {

@@ -155,10 +155,12 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
   do the same, so serialise a spread copy of such a result, never the result itself.
 - The world kernel runs on a place the acts that read only the things they name and those things'
-  place: `object.move_within_space`, unless the pack declares processes or ecology (whose check
-  compares every declared plant, perishable and water holder with the state, until part 4 scopes
-  it). Every check runs on the place, and the decision queue is checked whole: the place holds
-  every actor and every thing a scheduled item names. Outside production, `executeWorldKernel` also runs each act on a place on
+  place: `object.move_within_space`, unless the pack declares processes, which may react anywhere.
+  Every check runs on the place, and the decision queue is checked whole: the place holds every
+  actor and every thing a scheduled item names. On a place, `ecology.state-matches-policy@1`
+  compares only the plant, perishable and water records the place holds with their declarations,
+  in declared order, and asks each declared thing in the place to have its record
+  (`ecologyPlaceDisagreement`); it does not read the declarations of things elsewhere. Outside production, `executeWorldKernel` also runs each act on a place on
   the whole state and refuses it at `options.live.place` if the two differ.
 - `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
   `needs.changed` run on the place of the things they name; any other event, or one the place
@@ -173,6 +175,30 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 
 `test/act-steps.journey.test.ts` counts the steps of one act, its undo, one replayed event and one
 look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+
+## Whole-state checks
+
+An act on a place checks only its place, so every check that reads a world's state runs over the
+whole of it where the whole world is in hand. `worldStateChecks()` names them: the checks an input's
+state passes when it is decoded (`input.state-valid`, `input.pack-valid`,
+`input.confrontations-match-policy`, `input.scripted-cognition-matches-policy` and, given the
+schedules, `input.decision-queue`), then every registered precondition and invariant not tied to
+particular commands. A check tied to a command checks that act and runs with it.
+
+- `checkWholeWorld(state, pack, schedules?)` runs each of them over the whole state, invariants with
+  no events (the state compared with itself), and returns the first refusal.
+- When a pack's seed world is built, the seed run (`seedGenesis`, `previewSeedProjection`) runs it on
+  the seeded world and its schedules, and refuses with `INVALID_INITIAL_STATE` at `manifest`. A
+  world's birth runs the same seed run.
+- On a restart, an owner opens its live world with `openLiveWorld(stateOrRows, pack, schedules?)`,
+  which builds it and runs the checks, throwing `WholeWorldRefused` with the refusal. The
+  simulator's scenario runner opens every live world it builds this way. `LiveWorld.from` stays for
+  tests and tools without a pack.
+- `observeWholeWorldChecks(listener)` reports each check run and the number of things it ran over,
+  for tests and measurements. `test/whole-state-checks.journey.test.ts` in the simulator shows each
+  moment runs every check, and that a restart refuses a world one check refuses.
+
+Acts on the whole state keep every check over the whole state.
 
 Still whole-state, for later parts of #1964: acts not named above, the header row (which holds
 every collection not rowed, such as lifecycle households), the schedule queue an owner passes with
