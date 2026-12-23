@@ -106,5 +106,12 @@ it("lets a guest join a hosted game by invitation, each visitor acting and perce
     ]);
   expect(await reads(bo.body.token)).toContain(marker);
   expect(await reads(ada.body.token)).not.toContain(marker);
-  expect((await call(`${id}/perceptions`, ada.body.token)).body).toEqual({ perceptions: [] });
+  // Ada perceives only Bo joining her in the hall and leaving it, not where he went.
+  const boPerson = { id: "visitor-person-2", name: "Bo", kind: "visitor" };
+  expect((await call(`${id}/perceptions`, ada.body.token)).body).toEqual({
+    perceptions: [
+      { position: 2, cause: 2, perception: { kind: "arrived", person: boPerson } },
+      { position: 3, cause: 3, perception: { kind: "left", person: boPerson } },
+    ],
+  });
 });

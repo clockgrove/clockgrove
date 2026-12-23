@@ -273,10 +273,15 @@ it("tells a visitor who another visitor took a thing from, through a contested a
   expect(store.inspectJournal(gameId)!.length).toBe(after);
   expect(after).toBeGreaterThan(recorded);
 
-  // Bo's turn never moves Ada's event cursors: they count only her own journal.
-  expect(await observe(gameId, ada.token, "place=1")).toEqual(place);
-  expect(await observe(gameId, ada.token, "")).toEqual(outcome);
-  expect(await observe(gameId, ada.token, `after=${outcome.position}`)).toEqual(outcome);
+  // Ada's event cursors count only her own journal, where Bo's turn is one entry: what she saw
+  // of his pickup.
+  const seen = { position: 4 };
+  expect(await observe(gameId, ada.token, "place=1")).toEqual({ ...place, ...seen });
+  expect(await observe(gameId, ada.token, "")).toEqual({ ...outcome, ...seen });
+  expect(await observe(gameId, ada.token, `after=${outcome.position}`)).toEqual({
+    ...outcome,
+    ...seen,
+  });
   expect((await observe(gameId, bo.token, "")).position).toBeLessThan(after);
 });
 
