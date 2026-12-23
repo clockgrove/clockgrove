@@ -9,6 +9,7 @@ const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
 const UPLOAD_TYPE = "media-ticket+jwt";
 const REQUEST_TYPES = { link: "media-link+jwt", erase: "media-erase+jwt" } as const;
+const ANSWER_TYPE = "media-answer+jwt";
 const RECEIPT_TYPE = "media-receipt+jwt";
 const APPEAL_TYPE = "media-appeal+jwt";
 const UPLOAD_LIFETIME_S = 600;
@@ -35,6 +36,13 @@ export interface WorldRequest {
   readonly item: string;
   readonly jti: string;
   readonly exp: number;
+}
+/** The world asks, for its sender, what the desk answered an upload through the page. */
+export interface AnswerRequest {
+  readonly world: string;
+  readonly sender: string;
+  /** The upload ticket's `jti`. */
+  readonly ticket: string;
 }
 export interface AppealClaims {
   readonly world: string;
@@ -70,6 +78,7 @@ export function memoryUsedTokens(): UsedTokens {
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
   verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
+  verifyAnswerRequest(token: string): Promise<AnswerRequest>;
   signReceipt(receipt: {
     readonly world: string;
     readonly sender: string;
@@ -214,6 +223,22 @@ export function createTicketBook(options: {
         item: text(payload.item, "item"),
         jti,
         exp,
+      };
+      await useOnce(jti, exp, at);
+      return request;
+    },
+
+    async verifyAnswerRequest(token) {
+      const { payload, jti, exp, at } = await verifyWorldSigned(
+        token,
+        ANSWER_TYPE,
+        REQUEST_LIFETIME_S,
+        ["iss", "aud", "sub", "ticket", "iat", "exp", "jti"],
+      );
+      const request: AnswerRequest = {
+        world: text(payload.iss, "iss"),
+        sender: text(payload.sub, "sub"),
+        ticket: text(payload.ticket, "ticket"),
       };
       await useOnce(jti, exp, at);
       return request;
