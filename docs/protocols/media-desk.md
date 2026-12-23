@@ -37,3 +37,8 @@ An erase names an item the world keeps, or brings the desk's receipt for it inst
 ## What the world keeps
 
 `clockgrove.media_desk_items` holds, per item, the tenant, world, item id, the sender's principal, the kind, its state, the words and when the state was recorded. The state is `kept` (the desk keeps the file), `words` (the desk erased the file; the words stay) or `erased`. An `erased` row is a marker with no words: its key refuses the item's receipt from then on, atomically with the receipt's insert. A marker goes after 8 days, a day past the longest any receipt for the item can live, when the sender next erases something. Its row-level policy shows, adds and removes a row only under the sender's own runtime context; the runtime role cannot change a row, so a change of state is a delete and an insert in one transaction.
+
+## Pictures
+
+A world's author can describe how its pictures look in `picture/look.json` in the world's own repository; the owner points the desk at that directory with `MEDIA_DESK_LOOK_DIR`. The world, the engine and the world pack never read it. A player's client sends the desk the answers the game already gave it and gets back a picture of what that player perceives, drawn from those answers alone, with alt text ([pictures](../../apps/media-desk/docs/media-desk.md#pictures)). The client shows the words first; with media off or the desk down, the words come without a picture.
+
