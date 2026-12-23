@@ -178,10 +178,18 @@ export function createDeskServer(
     send(response, 404, { error: "not-found" });
   }
 
-  // Draws only from the answers the caller sends and the world's own look file; reads no secret.
+  // Draws only from the answers the caller sends and the world's own look file, and only for the
+  // holder of the world's pass allowing a picture while the budget lasts; a refusal reads no body.
   async function picture(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const pictures = options.pictures;
     if (pictures === undefined) return send(response, 404, { error: "not-found" });
+    const may = await desk.mayMake(bearer(request), "picture");
+    if (may !== "allowed") {
+      response.setHeader("connection", "close");
+      return may === "budget-spent"
+        ? send(response, 402, { error: "media-budget-spent" })
+        : send(response, 403, { error: "media-not-allowed" });
+    }
     const body = await readJson(request, PICTURE_JSON_LIMIT);
     if (body === undefined) {
       response.setHeader("connection", "close");
@@ -218,6 +226,12 @@ export function createDeskServer(
         : send(response, 200, link);
     }
     if (method === "POST" && path === "/pictures") return picture(request, response);
+    if (method === "POST" && path === "/budget") {
+      const budget = await desk.budget(bearer(request));
+      return budget === undefined
+        ? send(response, 401, { error: "invalid-request" })
+        : send(response, 200, budget);
+    }
     if (method === "POST" && path === "/erase") {
       return (await desk.erase(bearer(request)))
         ? send(response, 200, { erased: true })

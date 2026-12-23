@@ -482,6 +482,9 @@ export interface OwnedPlace {
   readonly stepped?: () => void;
 }
 
+/** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
+type ClockRun = Readonly<{ earned?: bigint; policyVersion: bigint }>;
+
 /** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
 type AlarmFacts = Pick<
   ClockOwnerState,
@@ -971,29 +974,40 @@ export class PostgreSqlCommandOwner {
     // Work that writes outside a batch runs once every queued act is written, and the place's
     // memory is read afresh after it.
     const apart = <T>(work: () => Promise<T>) => (place ? place.journal.exclusive(work) : work());
+    if (input.previewStep)
+      return apart(() => this.submitAt(input, context, trustedWallTime, ownerGeneration));
+    // A clock or rule control needs no catch-up before it, and goes into the next batch.
     if (
-      input.previewStep ||
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
       isRuleControlCommand(input.command.type)
     )
-      return apart(() => this.submitAt(input, context, trustedWallTime, ownerGeneration));
+      return this.submitAt(
+        input,
+        context,
+        trustedWallTime,
+        ownerGeneration,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        place,
+      );
     const budget = newCatchUpBudget();
     for (;;) {
       const remembered =
         place && this.earnedInMemory(place.journal, input.scope, trustedWallTime());
       const run =
-        remembered !== undefined
-          ? (remembered ?? undefined)
-          : await apart(() =>
-              this.catchUpToEarned(
-                input.scope,
-                trustedWallTime(),
-                ownerGeneration,
-                budget,
-                context.correlationId,
-              ),
-            );
+        remembered ??
+        (await apart(() =>
+          this.catchUpToEarned(
+            input.scope,
+            trustedWallTime(),
+            ownerGeneration,
+            budget,
+            context.correlationId,
+          ),
+        ));
       try {
         return await this.submitAt(
           input,
@@ -1009,6 +1023,7 @@ export class PostgreSqlCommandOwner {
       } catch (error) {
         if (run === undefined) throw error;
         if (error instanceof WorldTimeWorkPendingError) {
+          if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
           await apart(() =>
             this.boundaryStep(
@@ -1456,7 +1471,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
-    run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
+    run?: ClockRun,
     kernel?: WorldKernel,
     previewPrefix?: readonly unknown[],
     previewRoots?: readonly CommandId[],
@@ -1517,7 +1532,7 @@ export class PostgreSqlCommandOwner {
         ...(input.clockCommand === undefined
           ? {}
           : { clockCommand: input.clockCommand, trustedWallTime }),
-        ...(run === undefined ? {} : { runAt: run.earned }),
+        ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
         route: {
           partitionId: canonical.partitionId,
@@ -1616,19 +1631,22 @@ export class PostgreSqlCommandOwner {
    * The time a client act runs at, from the place's memory, as `catchUpToEarned` decides it when no
    * work is due: `undefined` when the memory cannot say (not loaded, or work due or a continuation
    * open), so the caller catches up through PostgreSQL. A paused clock runs at the stored time.
+   * Either way the act is fenced by the policy version it was decided under: memory may hold a clock
+   * control not yet written, and if that write fails the act is decided again.
    */
   private earnedInMemory(
     journal: PostgreSqlPlaceJournal,
     scope: RuntimeScope,
     wallTime: bigint,
-  ): Readonly<{ earned: bigint; policyVersion: bigint }> | null | undefined {
+  ): ClockRun | undefined {
     const facts = journal.clockFacts(scope);
     if (facts === undefined) return undefined;
-    if (!facts.policy.running) return null;
+    const policyVersion = facts.policy.version;
+    if (!facts.policy.running) return { policyVersion };
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
     if (facts.continuation || (facts.nextDueAt !== null && facts.nextDueAt <= earned))
       return undefined;
-    return earned > facts.simulationTime ? { earned, policyVersion: facts.policy.version } : null;
+    return earned > facts.simulationTime ? { earned, policyVersion } : { policyVersion };
   }
 
   async catchUpToEarned(
@@ -1978,8 +1996,18 @@ export class PostgreSqlCommandOwner {
   ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
     // A place's memory holds what the clock row would say once written, and the earliest deadline
     // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
+    // While a clock control waits for its write, the plan covers the place under either policy, so
+    // no reconciliation before that write's own removes the wake it needs (firing early is harmless).
     const facts = place?.alarmFacts(scope);
-    if (facts !== undefined) return alarmPlanOf(facts, wallTime);
+    if (facts !== undefined)
+      return facts
+        .map((each) => alarmPlanOf(each, wallTime))
+        .reduce((earliest, plan) =>
+          plan.nextAlarmAt !== null &&
+          (earliest.nextAlarmAt === null || plan.nextAlarmAt < earliest.nextAlarmAt)
+            ? { ...plan, policyVersion: earliest.policyVersion }
+            : earliest,
+        );
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     return alarmPlanOf(owner, wallTime);
