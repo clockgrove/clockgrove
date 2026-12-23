@@ -89,7 +89,9 @@ export async function handleGuestMcpRequest(
   }
   const base = `${new URL(request.url).origin}/v1/private-games`;
   const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
-    const headers = new Headers({ "content-type": "application/json" });
+    // A tool's own headers (a personal-details ticket) go with the call.
+    const headers = new Headers(init.headers);
+    headers.set("content-type", "application/json");
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
     if (guest.games === undefined)
       return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));

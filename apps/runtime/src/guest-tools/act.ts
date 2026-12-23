@@ -1,6 +1,7 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
+import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { findSensitiveText } from "../sensitive-text.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
@@ -15,6 +16,7 @@ import {
   message,
   object,
   text,
+  ticket,
 } from "./schema.js";
 import { SharedRefusal } from "./shared-play.js";
 
@@ -123,7 +125,7 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.${KEYED}`
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
             name === "act"
@@ -132,6 +134,7 @@ defineGuestTool({
                     ...game,
                     action: { oneOf: [...action.oneOf, attempt] },
                     key,
+                    ticket,
                   }) as object),
                   required: ["gameId", "token", "action"],
                 } as JsonSchemaType)
@@ -140,11 +143,16 @@ defineGuestTool({
           annotations: { readOnlyHint: false },
         },
         async (args) => {
-          const { gameId, token, action, key } = args as {
+          const { gameId, token, action, key, ticket } = args as {
             gameId: string;
             token: string;
             action: Record<string, string>;
             key?: string;
+            ticket?: string;
+          };
+          const post = {
+            method: "POST",
+            ...(ticket !== undefined && { headers: { [PERSONAL_DETAILS_HEADER]: ticket } }),
           };
           // Sorted keys: the same action sends the same body, which is the key's request.
           const body = JSON.stringify(
@@ -205,7 +213,7 @@ defineGuestTool({
           // A key goes with it, so an action the door lets through is answered once.
           if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
             const query = id === undefined ? "" : `?actionId=${id}`;
-            const response = await call(`/${gameId}/act${query}`, token, { method: "POST", body });
+            const response = await call(`/${gameId}/act${query}`, token, { ...post, body });
             return answer(response, (body) => body);
           }
           const seen = await call(`/${gameId}/look`, token);
@@ -231,7 +239,7 @@ defineGuestTool({
           // it since the caller's last turn, so the refusal names that change; else it is unknown.
           const contested =
             unknown !== undefined && !read
-              ? await call(`/${gameId}/act?${keyed}contested=1`, token, { method: "POST", body })
+              ? await call(`/${gameId}/act?${keyed}contested=1`, token, { ...post, body })
               : undefined;
           const unknownId =
             unknown !== undefined &&
@@ -257,7 +265,7 @@ defineGuestTool({
           const response =
             contested ??
             (await call(`/${gameId}/act${keyed && `?${keyed.slice(0, -1)}`}`, token, {
-              method: "POST",
+              ...post,
               body,
             }));
           if (id !== undefined && response.status === 409) {
