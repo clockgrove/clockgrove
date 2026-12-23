@@ -7,12 +7,17 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | Thing: a visitor-policy `entities[].id` | `mass` | positive integer grams |
 | | `size` | `palm`, `hand`, `armful`, `two-person`, `fixed` |
 | | `material`, `condition`, `heldBy`, `restsOn` | a phrase |
-| Body: `visitor`, every visitor's body | `hands` | integer 0 to 16 |
+| | `bears` | positive integer grams a container holds |
+| | `moves` | `carried`, `rolled` (pushed on wheels, like a cart) |
+| Body: `visitor`, every visitor's body, or a manifest archetype id, every character's of that kind | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `weather`, `ground`, `passages` | a phrase |
+| | `footing` | `firm`, `soft`, `rough` |
+
+A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,

@@ -4,6 +4,11 @@
     "seconds": 2,
     "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
   },
+  "test/carrying.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

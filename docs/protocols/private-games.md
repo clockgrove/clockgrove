@@ -289,7 +289,9 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 `changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
-`hearing` or `trying`, and `words` says it as a person would. Both the answer and `GET /score` include `maximumScore` for scored
+`hearing` or `trying`, and `words` says it as a person would. A pack with `carrying` adds
+`load`: `{band, words, effects}`, how laden the player is (`easy`, `heavy` or `too-much`) and
+what that does (`noise`, `climb`, `squeeze`). Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.

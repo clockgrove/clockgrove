@@ -247,6 +247,22 @@ actor’s name if possible, otherwise the target’s, using neutral words for ov
 names. If the type leaves too little room for even neutral words, replace it with
 “An event” and apply the same name choices again.
 
+## Carrying
+
+`carrying: true` opts the world into [carrying](../../kernel/docs/carrying.md): what a body
+holds depends on its hands, its strength and each thing's mass and size, read from the pack's
+[plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
+`INVALID_POLICY` at `.carrying`.
+
+An exit may add `way: {width?, bears?, climb?}`:
+
+- `width` is `tight`, `ordinary` (the default) or `wide`.
+- `bears` is the positive integer grams the way takes.
+- `climb: true` marks a way that must be climbed.
+
+A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
+and firm footing.
+
 ## Object mobility
 
 An optional `mobility` record has three lists.

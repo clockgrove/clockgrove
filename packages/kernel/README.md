@@ -24,6 +24,7 @@ Import from `@clockgrove/kernel` (entry `src/index.ts`). Main entrypoints:
 - [Component evidence](docs/evidence.md): component fixtures and evidence report files.
 - [Executor, reducers and invariants](docs/executor.md): registries, revision policy, refusal codes.
 - [Containment and resource conservation](docs/containment.md): objects, containers, resource totals.
+- [Carrying](docs/carrying.md): bodies, load bands, what fits in containers and what a way takes.
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.

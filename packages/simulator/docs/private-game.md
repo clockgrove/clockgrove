@@ -199,15 +199,16 @@ carry none.
 
 | Subject | sight | touch | smell | hearing |
 | --- | --- | --- | --- | --- |
-| thing | size, material, condition, heldBy, restsOn | mass, size, material, condition | material, condition | none |
+| thing | size, material, condition, heldBy, restsOn, bears, moves | mass, size, material, condition | material, condition | none |
 | visitor body | hands, reach, strength | none | none | none |
-| place | light, weather, ground, passages | ground | weather | weather, passages |
+| place | light, weather, ground, passages, footing | ground, footing | weather | weather, passages |
 
 Sight reaches nothing in a place dark to the visitor. Things in view and carried things
 reach sight, touch and smell; other visitors' bodies reach sight. A group tells nothing.
 If the `visitor` body declares `senses`, the senses it lacks reach nothing. Mass is told
 as it feels, from `featherlight` to `immovable`, never in grams, one band lighter for a
-strong body and one heavier for a weak one.
+strong body and one heavier for a weak one. A container's `bears` is told the same way, as
+what it would hold.
 
 A secret fact is never told by a sense. A `pickup` of a thing still carried or in view
 afterwards adds its secret mass, size, material and condition to that answer only, with
@@ -217,6 +218,25 @@ afterwards adds its secret mass, size, material and condition to that answer onl
 starts with the thing's or the place's description, and `touch`, `smell` and `listen` say
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
+
+## Carrying
+
+In a world with `carrying: true`, every answer of an ordinary game carries `load`:
+
+- `band`: `easy`, `heavy` or `too-much`.
+- `words`: the band in plain words.
+- `effects`: `{noise, climb, squeeze}`.
+
+A move passes its exit to the crossing, so the exit's way is read against what the visitor
+carries. Pickups, puts and gifts are weighed against the body
+([carrying](../../kernel/docs/carrying.md)). Each refusal (`too-much`, `does-not-fit`,
+`too-laden`, `too-wide`, `no-footing`, `too-heavy-for-way`) says why and names one thing that
+would work.
+
+A heavily laden visitor is loud. Other visitors who cannot see the move hear it: a visitor in
+a dark room the mover enters or leaves, and a visitor in a room next to where the mover
+arrives. Each gets a `heard` perception: "You hear someone heavily laden come in.", "... leave."
+or "... moving nearby.".
 
 ## Placement and resume
 

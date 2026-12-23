@@ -1,7 +1,17 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import { validateWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  bodyKind,
+  bodyOf,
+  type CarryingMap,
+  carriedLoad,
+  fitDenial,
+  thingName,
+  tooMuchWhy,
+  VISITOR_BODY_KIND,
+  wayDenial,
+} from "./carrying.js";
 import { type VisitorSenses, visitorTargetDenial } from "./visitor-senses.js";
-import type { VisitorMap } from "./visitors.js";
 
 type Holder =
   | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
@@ -23,7 +33,13 @@ export type MobilityAction =
       readonly containerId: ObjectId;
     }
   | { readonly kind: "give"; readonly objectId: ObjectId; readonly recipient: Holder }
-  | { readonly kind: "crossSpace"; readonly spaceId: SpaceId; readonly frameId: SpatialFrameId };
+  | {
+      readonly kind: "crossSpace";
+      readonly spaceId: SpaceId;
+      readonly frameId: SpatialFrameId;
+      /** The exit taken from the visitor's room, whose way a carrying world reads. */
+      readonly exit?: string;
+    };
 
 type Rule = MobilityAction["kind"] | "moveWithinSpace";
 interface Binding {
@@ -60,7 +76,7 @@ interface InstalledSpace extends SpaceReference {
   readonly parent: SpaceReference | null;
 }
 
-type InstalledMap = VisitorMap & {
+type InstalledMap = CarryingMap & {
   readonly spaceDefinitions: readonly InstalledSpace[];
 };
 
@@ -81,6 +97,8 @@ const verbs = {
   moveWithinSpace: "move objects within this room",
   crossSpace: "carry objects between rooms",
 };
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function archetype(entity: WorldEntity) {
   return entity.archetypeId.split("@")[0]!;
@@ -256,6 +274,75 @@ export function decideVisitorMobility(
       return refuse("space-only", "That object must stay in this room.");
   }
 
+  const visitorBody = bodyOf(policy, VISITOR_BODY_KIND);
+  /** Who holds the inventory root that `id` is in, if a visitor does. */
+  function carriedBy(id: ObjectId): WorldPersonaId | undefined {
+    let at: WorldEntity | undefined = entities.get(id);
+    const seen = new Set<ObjectId>();
+    while (at && !seen.has(at.objectId)) {
+      seen.add(at.objectId);
+      const holder = held.get(at.objectId);
+      if (holder) return holder.kind === "persona" ? holder.personaId : undefined;
+      const parent = at.containment?.containerId;
+      at = parent ? entities.get(parent) : undefined;
+    }
+    return;
+  }
+  /** The entities after the acting thing moves into `containerId`, or out of any container. */
+  function placed(containerId: ObjectId | undefined) {
+    if (action.kind === "crossSpace") return state.entities;
+    return state.entities.map((entity) => {
+      if (entity.objectId !== action.objectId || !entity.containment) return entity;
+      const { containerId: _parent, ...base } = entity.containment;
+      return { ...entity, containment: containerId ? { ...base, containerId } : base };
+    });
+  }
+  /** One thing that would work instead: a container at hand that takes it, or leaving it be. */
+  function instead(id: ObjectId, liftable = false) {
+    const after = { ...state, entities: placed(undefined) };
+    const bag = state.entities.find((entity) => {
+      const at = entity.objectId;
+      if (at === id || !local(entity) || !profile(entity)?.container?.open) return false;
+      if (!entity.containment) return false;
+      const holder = carriedBy(at);
+      if (holder !== undefined ? holder !== personaId : entity.containment.containerId)
+        return false;
+      if ((children.get(at)?.length ?? 0) >= entity.containment.capacity) return false;
+      if (fitDenial(policy, after, id, at)) return false;
+      if (holder === undefined) return true;
+      const into = {
+        ...after,
+        entities: after.entities.map((each) =>
+          each.objectId === id && each.containment
+            ? { ...each, containment: { ...each.containment, containerId: at } }
+            : each,
+        ),
+      };
+      return (
+        carriedLoad(
+          policy,
+          into,
+          visitorBody,
+          inventory.filter((each) => each !== id),
+        ).band !== "too-much"
+      );
+    });
+    if (bag) return `You could put it in ${thingName(policy, bag.objectId)}.`;
+    if (liftable) {
+      const lighter = inventory.find(
+        (other) =>
+          carriedLoad(policy, after, visitorBody, [
+            ...inventory.filter((each) => each !== other),
+            id,
+          ]).band !== "too-much",
+      );
+      if (lighter) return `You could put down ${thingName(policy, lighter)} first.`;
+    }
+    return inventory.includes(id)
+      ? "You could keep holding it."
+      : "You could leave it where it is.";
+  }
+
   function accept(entities: readonly WorldEntity[], next: readonly Possession[]) {
     return { ok: true, ...evidence, state: { ...state, entities }, possessions: next } as const;
   }
@@ -267,6 +354,13 @@ export function decideVisitorMobility(
       inventory.some((id) => entities.get(id)?.containment?.containerId)
     )
       return refuse("invalid-crossing", "The carried objects cannot enter this room.");
+    const exit = policy.spaces
+      .find(({ id }) => id === spaceId)
+      ?.exits.find(({ name }) => name === action.exit);
+    if (policy.carrying && exit) {
+      const denied = wayDenial(policy, state, visitorBody, inventory, exit, action.spaceId);
+      if (denied) return refuse(denied.code, denied.reason);
+    }
     const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
     const result = accept(
       state.entities.map((entity) => {
@@ -293,7 +387,12 @@ export function decideVisitorMobility(
       parent !== (action.kind === "pickup" ? undefined : action.containerId)
     )
       return refuse("wrong-placement", "That object is not available at that location.");
-  } else if (parent || !inventory.includes(object.objectId)) {
+  } else if (
+    parent ||
+    (!inventory.includes(object.objectId) &&
+      // A carrying world lets a visitor heave a loose thing straight into a container at hand.
+      !(policy.carrying && action.kind === "placeInContainer" && !held.has(object.objectId)))
+  ) {
     return refuse("not-held", "You are not carrying that object.");
   }
 
@@ -322,6 +421,61 @@ export function decideVisitorMobility(
       (children.get(container.objectId)?.length ?? 0) >= container.containment.capacity
     )
       return refuse("full", "That container is full.");
+    if (policy.carrying && action.kind === "placeInContainer") {
+      const misfit = fitDenial(policy, state, object.objectId, container.objectId);
+      if (misfit) return refuse("does-not-fit", `${misfit} ${instead(object.objectId)}`);
+      if (carriedBy(container.objectId) === personaId) {
+        const after = { ...state, entities: placed(container.objectId) };
+        if (
+          carriedLoad(
+            policy,
+            after,
+            visitorBody,
+            inventory.filter((id) => id !== object.objectId),
+          ).band === "too-much"
+        )
+          return refuse(
+            "too-much",
+            `That would be too much for you to carry. ${instead(object.objectId)}`,
+          );
+      }
+    }
+  }
+  if (policy.carrying && (action.kind === "pickup" || action.kind === "removeFromContainer")) {
+    const after = { ...state, entities: placed(undefined) };
+    const load = carriedLoad(policy, after, visitorBody, [...inventory, object.objectId]);
+    if (load.band === "too-much") {
+      const alone = carriedLoad(policy, after, visitorBody, [object.objectId]);
+      const what = thingName(policy, object.objectId);
+      return refuse(
+        "too-much",
+        `${capital(what)} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(object.objectId, alone.band !== "too-much")}`,
+      );
+    }
+  }
+  if (policy.carrying && action.kind === "give") {
+    const recipient = action.recipient;
+    const character = recipient.kind === "character" && entities.get(recipient.objectId);
+    const kind = character ? bodyKind(character) : VISITOR_BODY_KIND;
+    const theirs = possessions.flatMap(({ objectId, holder }) =>
+      (holder.kind === "persona" &&
+        recipient.kind === "persona" &&
+        holder.personaId === recipient.personaId) ||
+      (holder.kind === "character" &&
+        recipient.kind === "character" &&
+        holder.objectId === recipient.objectId)
+        ? [objectId]
+        : [],
+    );
+    if (
+      (recipient.kind === "persona" || character) &&
+      carriedLoad(policy, state, bodyOf(policy, kind), [...theirs, object.objectId]).band ===
+        "too-much"
+    )
+      return refuse(
+        "too-much",
+        `They cannot carry ${thingName(policy, object.objectId)} as well. You could keep it instead.`,
+      );
   }
 
   const next = possessions.filter((p) => p.objectId !== object.objectId);

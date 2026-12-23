@@ -25,7 +25,9 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  FACT_FOOTINGS,
   FACT_LIGHTS,
+  FACT_MOVES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
