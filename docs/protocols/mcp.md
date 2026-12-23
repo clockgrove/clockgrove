@@ -104,7 +104,9 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
-- `join_game {invitation,name?}` answers likewise; `invite`/`withdraw_invitation {invitation}` serve the starter.
+- `join_game {invitation,name?}` answers likewise; `invite`/`withdraw_invitation {invitation}` serve the visitor who leads the game.
+- `leave_game` posts `.../{gameId}/leave`; `remove_visitor {personId}` posts `.../{gameId}/remove` for the leading visitor
+  ([leaving](private-games.md#leaving-and-removal)).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
