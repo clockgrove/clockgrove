@@ -78,5 +78,9 @@
   {
     "baseline": "4b18af72b0b7b649a110239f50dbd4f4208f4c1d6b15b9cc22381f4e0f4505d0",
     "upgrade": "41e8d2ea1c509a166a339b98d1ab5a7d7ac3198f864dbf8236e5c8cbc7c9323b"
+  },
+  {
+    "baseline": "9a8d9b24baf2e8aee74f53fbdf505fea940e82212be4f641068e5b690d4deba8",
+    "upgrade": "46037179b64b78a7009419f593442a91e0e92b68a20d8beb1daec51212425af4"
   }
 ]
