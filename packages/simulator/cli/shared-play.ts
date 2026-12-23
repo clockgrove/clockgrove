@@ -198,54 +198,97 @@ export function checkSharedPlay(
       path: "game.visitors",
       message: `${message} Route: ${route.map((step) => told(policy, step)).join(", ") || "none"}.`,
     },
-    { position, route, ...(trapped.from && { how: trapHow(policy, trapped.from.node, trapped) }) },
+    {
+      position,
+      route,
+      ...(trapped.from && { how: trapHow(policy, identity, trapped.from.node, trapped) }),
+    },
   );
 }
 
-/** Where each declared thing can be: held by a visitor, or lying in a place. */
-function thingFacts(policy: PrivateGameDefinition["policy"], { position: { turn } }: Node) {
+/**
+ * Where each declared thing can be: the room it is in, held there or loose, lying loose in a place,
+ * or held by a visitor; and the room each visitor is in, a visitor no binding names standing for
+ * any such visitor, as they are interchangeable.
+ */
+function placeFacts(
+  policy: PrivateGameDefinition["policy"],
+  identity: (guest: string) => string | null,
+  { position: { turn, guests } }: Node,
+) {
   const holderOf = new Map(
     turn.possessions.flatMap(({ objectId, holder }) =>
       holder.kind === "persona" ? [[objectId as string, String(holder.personaId)] as const] : [],
     ),
   );
-  return turn.state.entities.flatMap(({ objectId, spaceId, containment }) => {
+  const things = turn.state.entities.flatMap(({ objectId, spaceId, containment }) => {
     if (containment?.kind !== "object") return [];
     if (!policy.entities.some(({ id }) => id === objectId)) return [];
     const heldBy = holderOf.get(objectId);
-    return [JSON.stringify(heldBy ? [objectId, "held", heldBy] : [objectId, "at", spaceId])];
+    const room = heldBy ? turn.places.get(heldBy) : spaceId;
+    return [
+      JSON.stringify(["thing", objectId, "in", room]),
+      JSON.stringify(
+        heldBy ? ["thing", objectId, "held", heldBy] : ["thing", objectId, "at", room],
+      ),
+    ];
   });
+  const visitors = guests.map((guest) =>
+    JSON.stringify(["visitor", identity(guest) ?? "", turn.places.get(guest)]),
+  );
+  return [...things, ...visitors];
 }
 
 /**
- * Why the act from `before` to `after` loses the shared game: where the things could be by the
- * actions of the visitors present before it, and never by the actions of those who remain after.
+ * Why the act from `before` to `after` loses the shared game: the rooms each thing could be in,
+ * held or loose, and each remaining visitor could reach, by the actions of the visitors present
+ * before it, and never by the actions of those who remain after.
  */
-function trapHow(policy: PrivateGameDefinition["policy"], before: Node, after: Node) {
+function trapHow(
+  policy: PrivateGameDefinition["policy"],
+  identity: (guest: string) => string | null,
+  before: Node,
+  after: Node,
+) {
   const reach = (from: Node) => {
     const nodes = new Set([from]);
     for (const node of nodes) for (const next of node.next) nodes.add(next);
-    return new Set([...nodes].flatMap((node) => thingFacts(policy, node)));
+    return new Set([...nodes].flatMap((node) => placeFacts(policy, identity, node)));
   };
   const ahead = reach(after);
-  const lost = new Map<string, { places: string[]; holders: string[] }>();
+  const things = new Map<string, { rooms: string[]; places: string[]; holders: string[] }>();
+  const visitors = new Map<string, string[]>();
   for (const fact of [...reach(before)].sort()) {
     if (ahead.has(fact)) continue;
-    const [id, kind, at] = JSON.parse(fact) as [string, string, string];
-    const thing = lost.get(id) ?? { places: [], holders: [] };
-    lost.set(id, thing);
+    const parsed = JSON.parse(fact) as string[];
+    if (parsed[0] === "visitor") {
+      const [, kind, room] = parsed as [string, string, string];
+      visitors.set(kind, [...(visitors.get(kind) ?? []), placeName(policy, room)]);
+      continue;
+    }
+    const [, id, kind, at] = parsed as [string, string, string, string];
+    const thing = things.get(id) ?? { rooms: [], places: [], holders: [] };
+    things.set(id, thing);
     if (kind === "held") thing.holders.push(at);
+    else if (kind === "in") thing.rooms.push(placeName(policy, at));
     else thing.places.push(placeName(policy, at));
   }
   const or = (names: string[]) =>
     names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]!;
-  const lasting = [...lost].map(([id, { places, holders }]) => {
+  const lasting = [...things].map(([id, { rooms, places, holders }]) => {
+    const loose = places.filter((place) => !rooms.includes(place));
     const never = [
-      ...(places.length ? [`lie in ${or(places)}`] : []),
+      ...(rooms.length ? [`be in ${or(rooms)}`] : []),
+      // A room it can never be in is a room it can never lie in either.
+      ...(loose.length ? [`lie in ${or(loose)}`] : []),
       ...(holders.length ? [`be held by ${or(holders)}`] : []),
     ];
     return `The ${thingName(policy, id)} can never again ${never.join(", nor ")}.`;
   });
+  for (const guest of [...after.position.guests].sort()) {
+    const rooms = visitors.get(identity(guest) ?? "");
+    if (rooms) lasting.push(`${guest} can never reach ${or(rooms)}.`);
+  }
   return {
     lost: [{ goal: "win", kind: "win" }],
     lasting,

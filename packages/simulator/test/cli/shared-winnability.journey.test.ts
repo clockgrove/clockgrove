@@ -43,7 +43,7 @@ it("names where a departing finder leaves the other visitor trapped, and the rou
       "guest-1 moves ledge, guest-1 leaves.",
   );
   const lasting =
-    "The stone can never again lie in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2.";
+    "The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2.";
   expect(result).toEqual({
     how: {
       lost: [{ goal: "win", kind: "win" }],
@@ -95,12 +95,16 @@ it("finds the stone by whatever its found condition allows, the referee too", as
 
 it("finds the visitor trapped by a gift they can neither carry away nor put down", async () => {
   const { exitCode, refusal, result } = await check("gift");
-  // Only guest-1 could take the lantern back from guest-2 and put it down.
-  const lasting = "The lantern can never again lie in hut, nor be held by guest-1.";
+  // Only guest-1 could take the lantern back from guest-2 and put it down, leaving guest-2 free
+  // to walk out to the mouth; the lantern itself never leaves the hut.
+  const lasting = [
+    "The lantern can never again lie in hut, nor be held by guest-1.",
+    "guest-2 can never reach mouth.",
+  ];
   expect((result as { how: unknown }).how).toEqual({
     lost: [{ goal: "win", kind: "win" }],
-    lasting: [lasting],
-    words: `After it, the win can no longer be reached. ${lasting}`,
+    lasting,
+    words: `After it, the win can no longer be reached. ${lasting.join(" ")}`,
   });
   expect(exitCode).toBe(1);
   expect(refusal?.code).toBe("TRAPPED");

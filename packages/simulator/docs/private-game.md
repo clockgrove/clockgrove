@@ -198,8 +198,10 @@ its identity: it may start or join, and a route it starts begins with `{ visitor
 may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
 Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
 at `game.visitors`, a `message` that names the position and route, and a `result` like this
-one, its route shortened. `how` says what the last act lost: the win, and in `lasting` where
-each thing could be by the actions of the visitors present before it, and can never be after.
+one, its route shortened. `how` says what the last act lost: the win, and in `lasting` the rooms
+each thing could be in (held or loose), how it could lie or be held, and the rooms each remaining
+visitor could reach, by the actions of the visitors present before it, and never after. A visitor
+left holding the gift lantern gets "guest-2 can never reach mouth.".
 
 ```json
 {
@@ -210,8 +212,8 @@ each thing could be by the actions of the visitors present before it, and can ne
   },
   "how": {
     "lost": [{ "goal": "win", "kind": "win" }],
-    "lasting": ["The stone can never again lie in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."],
-    "words": "After it, the win can no longer be reached. The stone can never again lie in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."
+    "lasting": ["The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."],
+    "words": "After it, the win can no longer be reached. The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."
   },
   "route": [
     { "visitor": "guest-2", "join": true },
