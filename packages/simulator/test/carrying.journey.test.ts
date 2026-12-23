@@ -354,3 +354,31 @@ it("leaves carrying out of a world that does not ask for it", async () => {
   expect(ada.go("north").refusal).toBeUndefined();
   expect(ada.go("up").refusal).toBeUndefined();
 });
+
+it("never offers a carried container to a thing a chain holds here", async () => {
+  const chain = {
+    id: "beacon.hammer-chain",
+    kind: "chain" as const,
+    on: { entityId: "beacon.hammer" },
+    to: "beacon.desk",
+    word: "anchor",
+    withstands: 50,
+    fastened: true,
+  };
+  const chained = (policy: Policy): Policy => ({
+    ...policy,
+    game: { ...policy.game!, fastenings: [chain] },
+  });
+  const small: Variant["facts"] = [
+    ["beacon.chest", "size", "hand"],
+    ["beacon.chest", "mass", 1000],
+  ];
+  const ada = actor((await play(true, { facts: small, policy: chained })).ada);
+  expect(ada.take("Glass").refusal).toBeUndefined();
+  // The Hammer does not fit the chest on the floor, and the glass in hand would carry its chain
+  // off: neither is offered.
+  const [code, reason] = refused(ada.put("Hammer", "Chest")) ?? [];
+  expect(code).toBe("does-not-fit");
+  expect(reason).toMatch(/You could leave it where it is\.$/);
+  expect(refused(ada.put("Hammer", "Glass"))?.[0]).toBe("fastened");
+});

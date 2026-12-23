@@ -61,6 +61,8 @@ export interface VisitorMobility {
   readonly acceptsGifts: readonly string[];
   /** Containers a fastening holds shut or has let open, by object id, whatever their archetype says. */
   readonly lids?: readonly { readonly objectId: string; readonly open: boolean }[];
+  /** Things a fastened chain, nail or lock holds to another, as each tie's two ends. */
+  readonly ties?: readonly { readonly objectId: string; readonly to: string }[];
 }
 
 /** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
@@ -327,6 +329,13 @@ export function decideVisitorMobility(
       ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
     );
   }
+  /** Whether a fastened tie has one end in `id` or what it holds and the other end outside. */
+  function tiedAcross(id: ObjectId) {
+    const along = new Set<string>([id]);
+    for (const each of along)
+      for (const child of children.get(each as ObjectId) ?? []) along.add(child);
+    return (mobility?.ties ?? []).some(({ objectId, to }) => along.has(objectId) !== along.has(to));
+  }
   /** One thing that would work instead: a container at hand that takes it, or leaving it be. */
   function instead(id: ObjectId, liftable = false) {
     const after = { ...state, entities: placed(undefined) };
@@ -344,6 +353,8 @@ export function decideVisitorMobility(
         if (!permits(id, at)) return false;
         if (fitDenial(policy, after, id, at)) return false;
         if (!holder) return true;
+        // A thing tied to another goes into nothing carried, or the tie would walk off with it.
+        if (tiedAcross(id)) return false;
         const into = {
           ...after,
           entities: after.entities.map((each) =>

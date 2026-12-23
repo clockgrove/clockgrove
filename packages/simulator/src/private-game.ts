@@ -981,13 +981,22 @@ export function createPrivateGameWorld(
     (fastening): fastening is Fastening & { readonly on: { readonly entityId: string } } =>
       "entityId" in fastening.on && fastening.to === undefined,
   );
+  /** The chains, nails and locks that hold one thing to another. */
+  const ties = fastenings.filter(
+    (
+      fastening,
+    ): fastening is Fastening & {
+      readonly on: { readonly entityId: string };
+      readonly to: string;
+    } => "entityId" in fastening.on && fastening.to !== undefined,
+  );
   const seenPolicies = new WeakMap<object, typeof policy>();
   /**
    * The policy as a turn's fastenings leave it: a fastened container stands shut and an opened or
    * broken one open, for every reach, look and move the kernel decides.
    */
   function seenPolicy(turn: Pick<Turn, "latches">): typeof policy {
-    if (!lids.length || !policy.mobility) return policy;
+    if ((!lids.length && !ties.length) || !policy.mobility) return policy;
     const known = seenPolicies.get(turn);
     if (known) return known;
     const seen = {
@@ -998,6 +1007,9 @@ export function createPrivateGameWorld(
           objectId: fastening.on.entityId,
           open: conditionOf(turn, fastening) !== "fastened",
         })),
+        ties: ties
+          .filter((fastening) => conditionOf(turn, fastening) === "fastened")
+          .map((fastening) => ({ objectId: fastening.on.entityId, to: fastening.to })),
       },
     };
     seenPolicies.set(turn, seen);
@@ -1768,6 +1780,12 @@ export function createPrivateGameWorld(
         before.state.entities.find(({ objectId }) => objectId === id)?.spaceId === before.spaceId
       );
     }
+    /** Whether `id` is in this visitor's place, carried or not: the only things a hold is told of. */
+    function within(before: Seat, id: string) {
+      return (
+        before.state.entities.find(({ objectId }) => objectId === id)?.spaceId === before.spaceId
+      );
+    }
     /** The containers around `objectId`, innermost first. */
     function enclosing(before: Seat, objectId: string) {
       const around: string[] = [];
@@ -2089,16 +2107,17 @@ export function createPrivateGameWorld(
           if (!object.ok) return object;
           const container = resolve(input.containerId);
           if (!container.ok) return container;
+          // What holds a thing is told only of one here: elsewhere the move refuses as ever.
+          const near = within(before, object.objectId) && within(before, container.objectId);
           // A thing held to another goes into nothing carried, or the tie would walk off with it.
-          const tied = liesHere(before, container.objectId)
-            ? undefined
-            : tieAcross(before, object.objectId);
+          const tied =
+            !near || liesHere(before, container.objectId)
+              ? undefined
+              : tieAcross(before, object.objectId);
           if (tied) return holdRefusal(before, tied);
           // Every fastened lid around the container keeps it shut, the outermost too.
-          const lid = shutLid(before, [
-            container.objectId,
-            ...enclosing(before, container.objectId),
-          ]);
+          const lid =
+            near && shutLid(before, [container.objectId, ...enclosing(before, container.objectId)]);
           if (lid) return holdRefusal(before, lid);
           const result = decideVisitorMobility(policy, before, visitor, {
             kind: "placeInContainer",
@@ -2131,7 +2150,8 @@ export function createPrivateGameWorld(
               ? state.entities.find((entity) => entity.objectId === objectId)?.containment
                   ?.containerId
               : undefined;
-          if (kind === "pickup") {
+          // What holds a thing is told only of one here: elsewhere the move refuses as ever.
+          if (kind === "pickup" && within(before, objectId)) {
             // A thing held to another, or holding one, stays; so does one shut in any fastened
             // container around it.
             const held =
@@ -2219,8 +2239,8 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
-          // A thing held to another, or holding one, is not handed over.
-          const tied = tieAcross(before, object.objectId);
+          // A thing held to another, or holding one, is not handed over; told only of one here.
+          const tied = within(before, object.objectId) && tieAcross(before, object.objectId);
           if (tied) return holdRefusal(before, tied);
           const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(

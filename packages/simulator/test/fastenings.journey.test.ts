@@ -517,6 +517,28 @@ it("keeps a tied thing out of anything carried, whether fastened in it or put in
   );
 });
 
+it("tells what holds a thing only of one in reach: never of one left in another room", async () => {
+  const glass = id("beacon.glass");
+  const { ada, join } = await lighthouse([chairChain], [], (policy) =>
+    container("beacon.glass-kind", true)(darkened("beacon.gallery")(policy)),
+  );
+  const bo = join();
+  const boId = ada.read().people.find(({ name }) => name === "Bo")!.id;
+  done(ada, { kind: "pickup", objectId: glass });
+  done(ada, { kind: "move", exit: "north" });
+  done(bo, { kind: "move", exit: "north" });
+  // The Chair, chained to the Desk back in the hall, is out of reach: nothing of its chain is told.
+  for (const action of [
+    { kind: "put", objectId: chair, containerId: glass },
+    { kind: "pickup", objectId: chair },
+    { kind: "give", objectId: chair, characterId: boId },
+  ] as GameAction[]) {
+    const refused = refusal(ada, action);
+    expect(refused?.code, JSON.stringify(action)).not.toBe("fastened");
+    expect(refused?.reason, JSON.stringify(action)).not.toMatch(/chain|keyhole|lock/i);
+  }
+});
+
 it("a sealed container keeps what is in a container inside it, and an inherited id seals too", async () => {
   const { word: _word, ...lock } = chestLock;
   const sealed = { ...lock, keyId: "beacon.axe-01", sealed: true };
