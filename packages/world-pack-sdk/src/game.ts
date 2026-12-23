@@ -1,6 +1,7 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { type Fastening, parseFastenings } from "./fastenings.js";
+import { parseRounds, type RoundRules } from "./rounds.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -106,6 +107,8 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Secret orders settled together, round by round; an ordinary game only. */
+  readonly rounds?: RoundRules;
   /** Bodies may be harmed; each player must agree to it when they start or join. */
   readonly harm?: true;
   readonly fastenings?: readonly Fastening[];
@@ -468,6 +471,7 @@ export function parseGame(
       "hints",
       "visitors",
       "characters",
+      "rounds",
       "harm",
       "fastenings",
       "knowHow",
@@ -620,6 +624,7 @@ export function parseGame(
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
+    ...(Object.hasOwn(game, "rounds") && { rounds: parseRounds(game.rounds, `${path}.rounds`) }),
     ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
     ...(Object.hasOwn(game, "characters") && {
       characters: characters(game.characters, knowHowIds),

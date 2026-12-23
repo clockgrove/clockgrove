@@ -360,6 +360,11 @@
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
   },
+  "test/rounds.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A pack declares rounds; visitors' orders stay secret until the round settles, change or withdraw until everyone commits or time is up, settle together by the pack's sequence and clash rule whatever their arrival order, explain themselves to each visitor, and survive a restart while days pass at no cost"
+  },
   "test/know-how.journey.test.ts": {
     "tier": 0,
     "seconds": 3,

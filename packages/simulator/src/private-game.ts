@@ -897,6 +897,11 @@ export interface PlayableGameSession extends PrivateGameSession {
   /** What the visitor perceived after their own journal position `after`. */
   perceptions(after?: number): PrivateGameFeedEntry[];
   /**
+   * The thing `operand` (an id, a name or an issued handle) names for this visitor now, as their
+   * act would resolve it; undefined when it names nothing they reach. A single-visitor game omits it.
+   */
+  target?(operand: string): string | undefined;
+  /**
    * The changes to the thing `objectId` (a pack id) and to what it came from, or with none every
    * change in the game. The game's starter and the thing's claimer get every one; any other
    * visitor gets those their own acts made or their feed perceived, and what the thing shows.
@@ -5853,6 +5858,12 @@ export function createPrivateGameWorld(
               )
             : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
+      },
+      target(operand) {
+        if (departed) return undefined;
+        const before = current();
+        const found = resolveVisitorTarget(policy, before, visitorOf(before), operand);
+        return found.ok ? found.objectId : undefined;
       },
       contested(input) {
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
