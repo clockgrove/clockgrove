@@ -729,8 +729,8 @@ export function openGameStore(db: GameSql, now: () => number) {
      * `next` uses the invitation, adds `viewer` as a member named `next.name`, saves the journal,
      * refreshes the game and logs `call` with `response`. Without `next` nothing is written and
      * `response` is answered. A used, withdrawn, expired or unknown invitation is
-     * `invitation-refused`; a caller already in the game is `already-member` and the invitation
-     * stays unused.
+     * `invitation-refused`; a finished game is `game-finished`; a caller already in the game is
+     * `already-member` and the invitation stays unused.
      */
     async join(
       invitation: string,
@@ -748,7 +748,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           name: string | null;
         };
       },
-    ): Promise<Response | "invitation-refused" | "already-member"> {
+    ): Promise<Response | "invitation-refused" | "already-member" | "game-finished"> {
       const digest = await invitationDigest(invitation);
       return access((time) => {
         const found = invitationGame(digest)?.game_id;
@@ -761,8 +761,8 @@ export function openGameStore(db: GameSql, now: () => number) {
           if (player) recordActivity(found, player.status);
           return "already-member";
         }
-        // A finished game refuses as any unusable invitation does.
-        if (game.status !== "playing") return "invitation-refused";
+        // A finished game says so: its invitation is still unused, but nobody more joins.
+        if (game.status !== "playing") return "game-finished";
         const prior = game.state;
         const { response, call, next } = run(visitorView(JSON.parse(prior), viewer), found);
         if (!next) return response;

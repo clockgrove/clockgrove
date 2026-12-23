@@ -218,7 +218,24 @@ defineGuestTool({
           const unknown = read
             ? String(action.characterId ?? action.objectId)
             : unlistedOperand(action, look);
-          if (unknown !== undefined) {
+          const keyed = id === undefined ? "" : `actionId=${id}&`;
+          // An operand the look no longer lists reaches the world only when another visitor took
+          // it since the caller's last turn, so the refusal names that change; else it is unknown.
+          const contested =
+            unknown !== undefined && !read
+              ? await call(`/${gameId}/act?${keyed}contested=1`, token, { method: "POST", body })
+              : undefined;
+          const unknownId =
+            unknown !== undefined &&
+            (!contested ||
+              (contested.status === 422 &&
+                message(
+                  await contested
+                    .clone()
+                    .json()
+                    .catch(() => undefined),
+                )?.error === "unknown-id"));
+          if (unknownId) {
             const text = JSON.stringify({
               ok: false,
               status: 422,
@@ -229,11 +246,12 @@ defineGuestTool({
             if (id === undefined) fail(text);
             return kept({ content: [{ type: "text" as const, text }], isError: true });
           }
-          const response = await call(
-            id === undefined ? `/${gameId}/act` : `/${gameId}/act?actionId=${id}`,
-            token,
-            { method: "POST", body },
-          );
+          const response =
+            contested ??
+            (await call(`/${gameId}/act${keyed && `?${keyed.slice(0, -1)}`}`, token, {
+              method: "POST",
+              body,
+            }));
           if (id !== undefined && response.status === 409) {
             const refusal = message(
               await response

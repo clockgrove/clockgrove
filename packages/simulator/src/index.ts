@@ -60,6 +60,7 @@ export {
   type RefereeProposal,
   type RefereeRuling,
 } from "./private-game.js";
+export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,
   ScenarioBundle,

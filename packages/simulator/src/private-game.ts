@@ -290,6 +290,8 @@ interface Member extends GameVisitor {
   forget(): void;
   /** Take in what the visitor's place shows after another visitor's turn. */
   observe(): void;
+  /** The ids this visitor's own answers showed, and, in a contested replay, their view after each turn. */
+  views(): ReadonlySet<string>;
 }
 
 /** A turn as one visitor stands in it. */
@@ -383,6 +385,12 @@ export interface PrivateGameSession {
   act(action: GameAction, decisions?: readonly LiveDecisionRecord[], rebind?: boolean): GameAnswer;
   /** Whether a cave or an expedition would take `action` now; an ordinary game answers its own. */
   accepts?(action: GameAction): boolean;
+  /**
+   * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
+   * refusal names that change; only a shared ordinary game answers, and it changes nothing. Each
+   * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
+   */
+  contested?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -672,6 +680,8 @@ export function createPrivateGameWorld(
 
   // Each session answers for one visitor of its table.
   const tables = new WeakMap<PrivateGameSession, Table>();
+  // The visitor whose view a contested act's replay collects after every turn; none otherwise.
+  let collecting: string | undefined;
 
   function open({ gameId, guestId, name }: Guest & { readonly name?: string }, turns?: Turn[]) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
@@ -986,7 +996,18 @@ export function createPrivateGameWorld(
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
+    // Every id this visitor's own answers showed and, only in a contested act's replay, every id in
+    // their view after each turn another visitor took since they joined: the only ids a contested
+    // act may name. Nothing here is recorded.
+    const shown = new Set<string>();
+    const collects = collecting === guestId;
+    function show({ look, found, inventory }: GameAnswer, into: Set<string>) {
+      if (look.ok) for (const { id } of look.entities) into.add(id);
+      for (const { id } of [...(found ?? []), ...inventory]) into.add(id);
+      return into;
+    }
     function remember(position: number, answer: GameAnswer) {
+      show(answer, shown);
       if (answer.look.ok) places.set(position, answer.look.name);
       return notice(answer);
     }
@@ -1011,8 +1032,14 @@ export function createPrivateGameWorld(
             ? "The game is over: it was won."
             : "Undo or start over to play again.",
         };
-      if (turns.length > SCENARIO_LIMITS.steps)
-        return { code: "turn-limit", reason: "Undo or start over to continue." };
+      // The turns as they stood at the turn being viewed: a refusal's cause is decided at each.
+      if ((viewing === undefined ? turns.length : viewing + 1) > SCENARIO_LIMITS.steps)
+        return {
+          code: "turn-limit",
+          reason: together()
+            ? "The game is over: it reached its turn limit."
+            : "Undo or start over to continue.",
+        };
       return undefined;
     }
     const handles = new WeakMap<
@@ -1530,11 +1557,25 @@ export function createPrivateGameWorld(
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
           if (listener.guestId === guestId) changes.push(change);
-          causes.push({
-            cause: position,
-            event: { kind: hearing.kind, soundId: hearing.soundId },
-            by: listener.guestId,
-          });
+          // A sound change is the actor's doing: its cause is the actor's own hearing of it, or
+          // the action when the actor was out of range.
+          const own = listener.guestId === guestId;
+          const known = causes.find(
+            ({ event }, index) =>
+              index > 0 &&
+              event.kind === hearing.kind &&
+              "soundId" in event &&
+              event.soundId === hearing.soundId,
+          );
+          if (known) {
+            if (own) known.cause = position;
+          } else {
+            causes.push({
+              cause: own ? position : cause,
+              event: { kind: hearing.kind, soundId: hearing.soundId },
+              by: guestId,
+            });
+          }
         }
       }
       const earned = [...before.earned];
@@ -1682,6 +1723,16 @@ export function createPrivateGameWorld(
         ),
       };
     }
+    /** Replay the stored game, collecting this visitor's view after each turn since they joined. */
+    function viewsSinceJoining(): ReadonlySet<string> {
+      collecting = guestId;
+      try {
+        const replay = tables.get(restore(table.journal));
+        return replay!.members.find((member) => member.guestId === guestId)!.views();
+      } finally {
+        collecting = undefined;
+      }
+    }
     function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned, senses } = current();
       return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
@@ -1690,6 +1741,18 @@ export function createPrivateGameWorld(
       read: () => read(),
       standing: () => standing(table),
       act,
+      contested(input) {
+        const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
+        const operands = Object.entries(input).filter(([field]) => fields.includes(field));
+        if (operands.some(([, value]) => typeof value !== "string")) return false;
+        let now: ReadonlySet<string> = show(read(), new Set(shown));
+        // Only here, and only when the visitor's own answers do not cover it, replay the game to
+        // collect their view after every turn since they joined. It records nothing.
+        if (operands.some(([, value]) => !now.has(value as string))) now = viewsSinceJoining();
+        if (operands.some(([, value]) => !now.has(value as string))) return false;
+        const result = decide(input);
+        return !result.ok && explained(input, result).reason !== result.reason;
+      },
       referee,
       undo,
       startOver,
@@ -1807,8 +1870,11 @@ export function createPrivateGameWorld(
         route = undefined;
       },
       observe: () => {
-        notice(read());
+        const answer = read();
+        if (collects) show(answer, shown);
+        notice(answer);
       },
+      views: () => show(read(), new Set(shown)),
     };
     members.push(member);
     tables.set(game, table);

@@ -1310,6 +1310,11 @@
     "seconds": 5.3,
     "claim": "A guest plays the expedition fixture over /mcp: every answer carries how much light is left, the low warning and the light going out are said, a dark treasure pickup is refused as too dark, refill is offered by the light and the source's name, and the stone is brought home."
   },
+  "test/guest-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Two guests play the cave over /mcp: they part, one lights the lantern by the hum three places away, the other hears it stop in her feed, both win, their recaps differ as their perceptions did, and a reopened Worker replays both."
+  },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,
     "seconds": 0.5,
