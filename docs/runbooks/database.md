@@ -103,6 +103,8 @@ The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, close
 
 Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Canonical state and journal reads skip it: a later termination only causes a retry.
 
+A repeated world act opens no authority connection: the Worker remembers who is asking, and the act's own `clockgrove_runtime` transaction confirms it with `clockgrove.caller_membership_stamp` (`SECURITY DEFINER`, runtime role only, the caller's own tenant and principal), a SHA-256 over the membership, identity link, principal and workspace rows (each with its `xmin`), timeline and world readiness that the readers' answer depends on ([who is asking, remembered](../protocols/runtime-world-commands.md#who-is-asking-remembered)).
+
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
 
 ## Transaction-local runtime authorization
