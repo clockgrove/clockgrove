@@ -1,0 +1,369 @@
+import type { JournalExecuteResult, JournalPostCommitNotifier } from "@clockgrove/application";
+import { executeWorldCommand, JournalRevisionConflictError } from "@clockgrove/application";
+import type { CommandEnvelope } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  type PostgreSqlClient,
+  PostgreSqlPlaceJournal,
+  type PostgreSqlPlaceJournalTestHooks,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
+import { describe, expect, it } from "vitest";
+import {
+  applyMigrations,
+  withDisposableDatabase,
+  // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+} from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import {
+  commandCounts,
+  commandRequest,
+  type DatabaseFixture,
+  type ProvisionedPartition,
+  provisionTestWorld,
+  type TestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+// Issue 1968: a place's owner keeps the place in memory and saves its acts in batches, one call to
+// `clockgrove.commit_place_batch` each. The expected side is today's per-command journal on its own
+// database, fed the same acts in the order the batches wrote them.
+
+type Act = CommandEnvelope<string, unknown>;
+
+function act(world: TestWorld, key: string, type: string, payload: unknown): Act {
+  const { tenantId, worldId, timelineId } = world.birth.world;
+  return {
+    schemaVersion: 1,
+    commandId: decodeOpaqueId(key, "CommandId"),
+    type,
+    target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+    expected: {},
+    issuedAt: world.birth.clock.wallEpoch,
+    context: { version: 1, correlationId: `correlation-${key}`, requestId: key },
+    attribution: { effectiveActorId: "integration-test", causalRootActionId: `action-${key}` },
+    payload,
+  } as unknown as Act;
+}
+
+const MINUTE = 60_000n;
+/** Weather, time passing and refusals (a negative rain intensity, time running backwards). */
+function mixedActs(world: TestWorld, prefix: string, count: number): Act[] {
+  const start = BigInt(world.birth.state.simulationTime);
+  return Array.from({ length: count }, (_, index) => {
+    const key = `${prefix}-${index}`;
+    if (index % 3 === 0)
+      return act(world, key, "world.advance", {
+        schemaVersion: 1,
+        targetTime: start + BigInt(index + 1) * MINUTE,
+        maxInputs: 64,
+        maxEvents: 256,
+      });
+    if (index % 7 === 1)
+      return act(world, key, "world.weather.set", { schemaVersion: 2, rainIntensity: -5 });
+    if (index % 7 === 2)
+      return act(world, key, "world.advance", {
+        schemaVersion: 1,
+        targetTime: start,
+        maxInputs: 64,
+        maxEvents: 256,
+      });
+    return act(world, key, "world.weather.set", {
+      schemaVersion: 2,
+      rainIntensity: (index * 997) % 10_000,
+    });
+  });
+}
+
+function weather(world: TestWorld, prefix: string, count: number): Act[] {
+  return Array.from({ length: count }, (_, index) =>
+    act(world, `${prefix}-${index}`, "world.weather.set", {
+      schemaVersion: 2,
+      rainIntensity: 1000 + index * 1000,
+    }),
+  );
+}
+
+/** Every statement a client sends, in order. */
+function recording(client: PostgreSqlClient) {
+  const statements: string[] = [];
+  return {
+    statements,
+    client: {
+      query: (text: string, values?: readonly unknown[]) => {
+        statements.push(text);
+        return client.query(text, values);
+      },
+    } satisfies PostgreSqlClient,
+  };
+}
+
+const LOAD = "AS aggregate";
+const BATCH = "clockgrove.commit_place_batch";
+
+async function claim(fixture: DatabaseFixture, provisioned: ProvisionedPartition, owner: string) {
+  const { target, route } = provisioned.partition;
+  const scope = { ...target, spaceId: route.spaceId };
+  return withClient(fixture.environment, async (client) => {
+    const commands = new PostgreSqlCommandOwner(client);
+    return commands.claimClockOwner(scope, owner, await commands.clockOwnerGeneration(scope));
+  });
+}
+
+function submit(provisioned: ProvisionedPartition, journal: PostgreSqlPlaceJournal, command: Act) {
+  return executeWorldCommand(commandRequest(provisioned, command), {
+    journal,
+    behavior: provisioned.behavior,
+  });
+}
+
+function untimed(value: unknown): string {
+  return JSON.stringify(value, (key, item: unknown) =>
+    key === "recordedAt" || key === "event_bytes"
+      ? undefined
+      : typeof item === "bigint"
+        ? `${item}n`
+        : item,
+  );
+}
+
+/** Canonical rows, without timestamps or transaction stamps, as one comparable text. */
+function canonicalRows(truth: (sql: string) => Promise<string>) {
+  const rows = (table: string, order: string) =>
+    `(SELECT coalesce(jsonb_agg(to_jsonb(t) - coalesce((SELECT array_agg(column_name::text)
+        FROM information_schema.columns WHERE table_schema = 'clockgrove' AND table_name = '${table}'
+         AND (data_type LIKE 'timestamp%' OR data_type = 'xid8' OR column_name IN ('transaction_id', 'journal_position', 'trace_id'))), '{}')
+        ORDER BY ${order}), '[]'::jsonb) FROM clockgrove.${table} AS t)`;
+  return truth(
+    `SELECT jsonb_build_object(
+       'receipts', ${rows("command_receipts", "t.command_id")},
+       'decisions', ${rows("authority_decisions", "t.command_id")},
+       'events', ${rows("events", "t.partition_sequence, t.event_id")},
+       'dispatches', ${rows("event_dispatches", "t.event_id")},
+       'schedules', ${rows("partition_schedules", "t.schedule_id")},
+       'state', ${rows("partition_states", "t.partition_id")})::text`,
+  );
+}
+
+describe("a place keeps itself in memory and saves acts in batches", () => {
+  it("writes acts that arrive during a write as one next batch, with the rows today's journal writes", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
+        await applyMigrations(expectedFixture.tools, expectedFixture.environment);
+        const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+        const expected = await provisionTestWorld(expectedFixture, world, "principal-place");
+        const generation = await claim(fixture, provisioned, "owner-a");
+        await claim(expectedFixture, expected, "owner-a");
+        const acts = mixedActs(world, "mixed", 30);
+        const order: string[] = [];
+        // Each write is held open until the test lets it go; `started` resolves as one begins.
+        let gate = Promise.withResolvers<void>();
+        let started = Promise.withResolvers<void>();
+        const hooks: PostgreSqlPlaceJournalTestHooks = {
+          beforeWrite: async (ids) => {
+            order.push(...ids);
+            const held = gate.promise;
+            started.resolve();
+            await held;
+          },
+        };
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+        const answers = await withClient(fixture.environment, async (raw) => {
+          const { client, statements } = recording(raw);
+          const journal = new PostgreSqlPlaceJournal(client, {
+            ownerGeneration: generation,
+            testHooks: hooks,
+          });
+          // Each wave of acts arrives while the previous write is in flight.
+          const all: Promise<unknown>[] = [];
+          for (let wave = 0; wave < acts.length; wave += 6) {
+            for (const command of acts.slice(wave, wave + 6))
+              all.push(submit(provisioned, journal, command));
+            await started.promise;
+            await settle();
+            const open = gate;
+            gate = Promise.withResolvers<void>();
+            started = Promise.withResolvers<void>();
+            open.resolve();
+            await started.promise;
+          }
+          gate.resolve();
+          const settled = await Promise.all(all);
+          // The place was read once; every write was exactly one statement, the batch function.
+          expect(statements.filter((text) => text.includes(LOAD))).toHaveLength(1);
+          const writes = statements.filter((text) => text.includes(BATCH));
+          expect(writes).toHaveLength(journal.batches.length);
+          expect(statements.filter((text) => /^\s*(BEGIN|COMMIT)/iu.test(text))).toHaveLength(2);
+          // The first act is written alone; every act of a wave arrives while the previous write is
+          // held open, so each wave is exactly the next batch.
+          expect(journal.batches).toEqual([1, 5, 6, 6, 6, 6]);
+          return settled;
+        });
+        const byId = new Map(acts.map((command) => [command.commandId, command]));
+        expect(order).toHaveLength(acts.length);
+        const lone = await withClient(expectedFixture.environment, async (client) => {
+          const results: unknown[] = [];
+          for (const id of order)
+            results.push(
+              await executeWorldCommand(commandRequest(expected, byId.get(id as never)!), {
+                journal: new PostgreSqlWorldCommandJournal(client),
+                behavior: expected.behavior,
+              }),
+            );
+          return results;
+        });
+        const answerOf = new Map(order.map((id, index) => [id, lone[index]]));
+        // Timestamps are not part of an answer's promise; everything else is byte for byte.
+        expect(untimed(answers)).toBe(
+          untimed(acts.map((command) => answerOf.get(command.commandId))),
+        );
+        const outcomes = new Set(
+          (answers as JournalExecuteResult[]).map((answer) => answer.outcome ?? "committed"),
+        );
+        expect([...outcomes].sort()).toEqual(["committed", "rejected"]);
+        const got = JSON.parse(await canonicalRows(truthOf(fixture)));
+        const want = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
+        expect(untimed(got)).toBe(untimed(want));
+      });
+    });
+  });
+
+  it("answers and notifies nobody before commit, and a failed write leaves nothing and reloads", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const truth = truthOf(fixture);
+      const born = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const notified: string[] = [];
+      const notifier: JournalPostCommitNotifier = {
+        notify: async (result) => {
+          notified.push(String((result.value as { commandId?: string }).commandId ?? "act"));
+        },
+      };
+      let release = () => {};
+      let held: Promise<void> = Promise.resolve();
+      let fail = false;
+      await withClient(fixture.environment, async (raw) => {
+        const { client, statements } = recording(raw);
+        const journal = new PostgreSqlPlaceJournal(client, {
+          ownerGeneration: generation,
+          notifier,
+          testHooks: { beforeWrite: () => held, failBeforeCommit: () => fail },
+        });
+        const [first, second, third] = weather(world, "held", 3);
+        held = new Promise((resolve) => {
+          release = resolve;
+        });
+        const answered: string[] = [];
+        const pending = [first!, second!, third!].map((command) =>
+          submit(provisioned, journal, command).then((answer) => {
+            answered.push(command.commandId);
+            return answer;
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(answered).toEqual([]);
+        expect(notified).toEqual([]);
+        for (const command of [first!, second!, third!])
+          expect(await commandCounts(truth, command.commandId)).toBe("0|0|0");
+        release();
+        await Promise.all(pending);
+        expect(answered).toEqual([first!.commandId, second!.commandId, third!.commandId]);
+        expect(notified).toHaveLength(3);
+        const before = await canonicalRows(truth);
+        // The write fails inside the batch function: no act is answered, notified or stored.
+        fail = true;
+        const failing = weather(world, "failing", 3);
+        const refused = await Promise.allSettled(
+          failing.map((command) => submit(provisioned, journal, command)),
+        );
+        expect(refused.map((outcome) => outcome.status)).toEqual([
+          "rejected",
+          "rejected",
+          "rejected",
+        ]);
+        expect(notified).toHaveLength(3);
+        expect(await canonicalRows(truth)).toBe(before);
+        // The memory was thrown away: the next act reads the place again and commits on it.
+        fail = false;
+        const loads = statements.filter((text) => text.includes(LOAD)).length;
+        const [next] = weather(world, "after-failure", 1);
+        const answer = await submit(provisioned, journal, next!);
+        expect(statements.filter((text) => text.includes(LOAD)).length).toBe(loads + 1);
+        const revision = await truth("SELECT revision FROM clockgrove.partition_states");
+        expect(BigInt(revision)).toBeGreaterThan(born);
+        expect(answer.value).toMatchObject({ status: "committed", revision });
+      });
+    });
+  });
+
+  it("reloads when the place moved on without it, and of two owners at once only the newest commits", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const born = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const first = await claim(fixture, provisioned, "owner-a");
+      await withClient(fixture.environment, async (rawA) => {
+        const a = recording(rawA);
+        const ownerA = new PostgreSqlPlaceJournal(a.client, { ownerGeneration: first });
+        const [one, lone, two] = weather(world, "moved", 3);
+        await submit(provisioned, ownerA, one!);
+        // Another writer moves the head: A's next batch is refused as stale, A reloads and re-steps.
+        await withClient(fixture.environment, (client) =>
+          executeWorldCommand(commandRequest(provisioned, { ...lone!, expected: {} }), {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            behavior: provisioned.behavior,
+          }),
+        );
+        const moved = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+        expect(moved).toBeGreaterThan(born);
+        const answer = await submit(provisioned, ownerA, two!);
+        const revision = await truth("SELECT revision FROM clockgrove.partition_states");
+        expect(BigInt(revision)).toBeGreaterThan(moved);
+        expect(answer.value).toMatchObject({ status: "committed", revision });
+        expect(a.statements.filter((text) => text.includes(LOAD))).toHaveLength(2);
+        expect(a.statements.filter((text) => text.includes(BATCH))).toHaveLength(3);
+
+        // Owner B takes the place while A still holds its memory; both write at once.
+        const second = await claim(fixture, provisioned, "owner-b");
+        expect(second).toBe(first + 1n);
+        await withClient(fixture.environment, async (rawB) => {
+          const ownerB = new PostgreSqlPlaceJournal(rawB, { ownerGeneration: second });
+          const [fromA, fromB] = [weather(world, "race-a", 1)[0]!, weather(world, "race-b", 1)[0]!];
+          const [raceA, raceB] = await Promise.allSettled([
+            submit(provisioned, ownerA, fromA),
+            submit(provisioned, ownerB, fromB),
+          ]);
+          expect(raceB).toMatchObject({
+            status: "fulfilled",
+            value: {
+              value: {
+                status: "committed",
+                revision: await truth("SELECT revision FROM clockgrove.partition_states"),
+              },
+            },
+          });
+          expect(raceA.status).toBe("rejected");
+          const reason = (raceA as PromiseRejectedResult).reason;
+          expect(reason).toBeInstanceOf(JournalRevisionConflictError);
+          expect(reason).toMatchObject({
+            kind: "owner-generation",
+            expected: first,
+            actual: second,
+          });
+          expect(await commandCounts(truth, fromA.commandId)).toBe("0|0|0");
+          expect(await commandCounts(truth, fromB.commandId)).toBe("1|1|1");
+          expect(a.statements.filter((text) => text.includes(LOAD))).toHaveLength(3);
+        });
+      });
+    });
+  });
+});

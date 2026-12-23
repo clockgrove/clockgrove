@@ -62,5 +62,9 @@
   {
     "baseline": "504c457e5f7c4720534741d9cc4bb13563d1aecb73da0c467c755ef3346ce814",
     "upgrade": "fa3f5e19f3e0013d1dfe764b6b5d2c4537a8fa23766d974fdf36bc4fa6c67e4e"
+  },
+  {
+    "baseline": "f4e9dee147bc28347c7a8494c5d170861535a8af56bea01ec11505e20f6f6c21",
+    "upgrade": "89566e2cf557b4a59ff91251645fadec491fef8ee6f2535ecaa6a61acd365dc6"
   }
 ]
