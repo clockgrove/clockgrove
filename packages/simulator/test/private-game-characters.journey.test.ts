@@ -333,4 +333,8 @@ it("remembers a gift it saw by the recipient's name, and each visitor's name as 
   ]);
   const { prompt } = characterTalkPrompt(asked.request);
   expect(prompt.split("\n").some((line) => line.startsWith("- I saw a lantern"))).toBe(false);
+  // The model is sent each visitor as an alias, never the name they chose.
+  expect(prompt).toContain("- I saw visitor 1 give the Axe to visitor 2.");
+  expect(prompt).not.toContain("Ana");
+  expect(prompt).not.toContain('"Bo"');
 });

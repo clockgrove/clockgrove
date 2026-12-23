@@ -425,7 +425,8 @@ each accepted action that started or ended in its place, oldest first. If the pl
 that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
 the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
 game the actor is always "the visitor"; in a shared game each visitor is named as the others
-know them ("Ana", or "Visitor n"). Other visitors there hear a talk as two `speech` perceptions,
+know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, and
+`characterTalkPrompt` sends each as "visitor 1", "visitor 2" and so on, so no name reaches a model. Other visitors there hear a talk as two `speech` perceptions,
 the question (when there is one) and the reply; visitors elsewhere hear neither. Things
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.

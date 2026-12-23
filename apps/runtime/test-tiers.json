@@ -755,7 +755,7 @@
   "test/personal-details-admission.postgres.test.ts": {
     "tier": 0,
     "seconds": 1.9,
-    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member"
+    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member; a private game's guest is admitted as the world's system principal"
   },
   "test/personal-details.journey.test.ts": {
     "tier": 0,
@@ -924,7 +924,7 @@
   "test/hosted-shared-private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 3.5,
-    "claim": "A deployed world's Worker lets a guest join a started game by invitation, each visitor acting and reading only their own perceptions."
+    "claim": "A deployed world's Worker lets a guest join a started game by invitation, each visitor acting and reading only their own perceptions; words others hear wait for the world's personal-details door."
   },
   "test/private-game-client.journey.postgres.test.ts": {
     "tier": 0,
@@ -940,6 +940,11 @@
     "tier": 0,
     "seconds": 11,
     "claim": "The packed client gets AI referee rulings from a recorded gateway stand-in, refuses them with the referee off or out of budget, and replays them without a model."
+  },
+  "test/private-game-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Over /mcp a private game's character answers from what it perceived and remembers it across a restart, never sends a fact only the player saw, and answers the pack's line with models off, a failed call or a spent cap; each answer is journaled and scores nothing."
   },
   "test/private-game-copy.journey.postgres.test.ts": {
     "tier": 0,

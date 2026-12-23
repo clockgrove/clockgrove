@@ -1,0 +1,146 @@
+import type { ShadowDecider } from "@clockgrove/application";
+
+export type { ShadowDecider };
+
+import type { RefusalCategory } from "./refusals.js";
+
+export type MediaKind = "photo" | "sound";
+export type WorldMode = "invited" | "open";
+export interface CallOptions {
+  readonly signal: AbortSignal;
+}
+/** Every paid call reports what it cost, in millionths of a US dollar; 0 when free. */
+export interface Costed {
+  readonly costMicrousd: number;
+}
+/** The size of one call's input: its bytes, and for a recording its length in seconds. */
+export interface CallSize {
+  readonly bytes: number;
+  readonly durationS?: number;
+}
+/**
+ * A paid adapter states the most one call can cost, from the size of its input and the output
+ * limit it sends. While a budget is set the desk reserves that much before each call and never
+ * calls an adapter that states no maximum.
+ */
+export interface CostCeiling {
+  maxCostMicrousd?(size: CallSize): number | undefined;
+}
+/** A region as fractions of the image's width and height, 0..1, origin top-left. */
+export interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+export type MatchResult = { readonly status: "clear" } | { readonly status: "match" };
+/** The known-illegal-image adapter. `ready` false: the desk accepts no photos. A failure throws. */
+export interface KnownImageMatcher extends CostCeiling {
+  readonly ready: boolean;
+  match(bytes: Uint8Array, options: CallOptions): Promise<MatchResult & Costed>;
+  /** The partner's reporting path for a match; the desk passes no content. */
+  report(match: { readonly world: string; readonly at: string }): Promise<void>;
+}
+export interface ImageFindings {
+  /** Nudity or sexual content, at any age. */
+  readonly sexualContent: boolean;
+  readonly bankCard: boolean;
+  /** Passport, ID card or driving licence. */
+  readonly idDocument: boolean;
+  /** A child is shown. */
+  readonly child: boolean;
+  readonly faces: readonly Box[];
+  readonly plates: readonly Box[];
+  /** Readable text lines in the image. */
+  readonly text: readonly string[];
+}
+/** Sees only the cleaned JPEG. A failure throws. */
+export interface ImageClassifier extends CostCeiling {
+  classify(
+    jpeg: Uint8Array,
+    options: CallOptions,
+  ): Promise<{ readonly findings: ImageFindings } & Costed>;
+}
+/** `maxCostMicrousd` covers any `instructions` up to `MAX_INSTRUCTION_BYTES`. */
+export interface Describer extends CostCeiling {
+  describe(
+    jpeg: Uint8Array,
+    options: CallOptions & { readonly instructions: string },
+  ): Promise<{ readonly text: string } & Costed>;
+}
+export interface Transcriber extends CostCeiling {
+  transcribe(m4a: Uint8Array, options: CallOptions): Promise<{ readonly text: string } & Costed>;
+}
+
+/** The engine's judge, with the most one of its calls can cost (the gateway's reservation). */
+export interface Judge extends ShadowDecider, CostCeiling {}
+export const MAX_INSTRUCTION_BYTES = 2048;
+
+export interface KeptItem {
+  readonly id: string;
+  readonly kind: MediaKind;
+  readonly contentType: "image/jpeg" | "audio/mp4";
+}
+/** An unfinished item in the store's holding place, with when the store wrote it (ms epoch). */
+export interface HeldItem {
+  readonly id: string;
+  readonly at: number;
+}
+/**
+ * The owner's store. A write lands in a holding place, apart from kept items, where nothing can be
+ * read or linked; only `finish` makes it a kept item.
+ */
+export interface Keeper {
+  /**
+   * Writes under `id` into the holding place. `id` is a random id the desk chose before the write,
+   * so whatever happens to the answer the desk can always erase by it.
+   */
+  keep(id: string, kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
+  /**
+   * Makes a held item a kept item; the desk calls it after the receipt is signed and saved. It is
+   * a conditional commit: it makes a kept item only if the held item is still there at the moment
+   * it commits, in one step of the store. Once `erase` has confirmed `id` absent, a finish still in
+   * flight can never make a kept item, however late it lands.
+   */
+  finish(id: string): Promise<void>;
+  /** Every item in the holding place, finished items never included. */
+  list(): Promise<readonly HeldItem[]>;
+  /**
+   * Erases `id` only while it is held, in one step of the store: a finished item is left as it
+   * is, so a listing that went stale while an item finished can never erase a kept item. Resolves
+   * once the store confirms nothing is held under `id`.
+   */
+  eraseHeld(id: string): Promise<void>;
+  /** A short-lived link to a finished item; undefined for an unfinished or missing id. */
+  link(id: string): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
+  /**
+   * Resolves only once the store confirms nothing is left under `id`, in either place, absent ids
+   * included.
+   */
+  erase(id: string): Promise<void>;
+}
+export interface DeskCounts {
+  readonly held: number;
+  readonly passed: number;
+  readonly matched: number;
+  readonly refused: Readonly<Partial<Record<RefusalCategory, number>>>;
+}
+export interface Appeal {
+  readonly id: string;
+  readonly refusal: string;
+  readonly world: string;
+  readonly sender: string;
+  readonly category: RefusalCategory;
+  readonly mode: WorldMode;
+  readonly at: string;
+  readonly status: "open" | "upheld" | "overturned";
+}
+export interface LedgerState {
+  readonly counts: DeskCounts;
+  readonly spentMicrousd: number;
+  readonly appeals: readonly Appeal[];
+}
+export interface Ledger {
+  load(): Promise<LedgerState | undefined>;
+  save(state: LedgerState): Promise<void>;
+}

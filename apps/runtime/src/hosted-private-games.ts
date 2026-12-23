@@ -1,11 +1,13 @@
 // A deployed world's private games (issue 1691): the definition the deploy publishes to the world's
 // assets bucket, played in one SQLite-backed Durable Object per definition digest. Guests need no
-// PostgreSQL; the world's own trusted issuers still verify its players' tokens.
+// PostgreSQL to play; the world's own trusted issuers still verify its players' tokens, and the
+// personal-details judge's usage admission is asked of the world's PostgreSQL (issue 1939).
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
+import type { PersonalDetailsPort } from "./personal-details.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames } from "./private-games.js";
 import {
@@ -105,6 +107,13 @@ export class PrivateGameHost {
       };
     },
     private readonly environment: PrivateGameEnvironment,
+    /**
+     * The personal-details door for one published definition's games (issue 1939), composed by the
+     * Worker; absent, nothing is judged.
+     */
+    private readonly personalDetails?: (
+      definition: PrivateGameDefinition,
+    ) => PersonalDetailsPort<{ readonly principalId: string }>,
   ) {}
 
   private get store() {
@@ -159,6 +168,7 @@ export class PrivateGameHost {
         ? (JSON.parse(env.TRUSTED_ISSUER_KEYS) as Record<string, string>)
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
+      ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
     // No identity links and no owner inspection are hosted: owner-only routes answer 501.
     const { fetch, verifyToken } = games.bind(async () => undefined);

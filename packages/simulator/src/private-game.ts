@@ -2487,6 +2487,9 @@ export function createPrivateGameWorld(
         knew: [...(character.knew ?? [])],
         memories: memories(character),
         question: topic ?? "",
+        ...(maximum > 1 && {
+          visitors: members.map((_, index) => visitorName(personOf(members, index).name)),
+        }),
       };
       return clonePlain({ ok: true, request } as const);
     }
