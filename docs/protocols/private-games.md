@@ -413,6 +413,16 @@ Once the player is authenticated, every string in a request body, the `Clockgrov
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422
 `sensitive-text` with no turn, refusal entry or call record ([sensitive text](sensitive-text.md)).
 
+After that screen and the body's validation, and before any referee call or store write, text
+others will hear waits for the [personal-details](personal-details.md#private-games) judge: `say`
+and `whisper` text and a `talk` topic, in a game with more than one visitor or with a character
+where the visitor is. A held act records nothing: no turn, refusal entry, journal entry, perception
+or call record, and a keyed act keeps no answer under its `actionId`, so the resend with the ticket
+goes ahead. The `actionId` stays reserved while the judge decides: a retry under it meanwhile
+answers `duplicate-action`. An `actionId` the game already committed answers `duplicate-action`
+without being judged.
+Other text, and a `referee` action's text in every game, is judged in the background.
+
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
 or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not
@@ -621,7 +631,8 @@ does not extend a game's lifetime.
 
 A deployed world's Worker serves `/v1/private-games` with the same player routes and
 answers as the local world. It handles these routes before the runtime's authentication.
-PostgreSQL is not involved.
+PostgreSQL is not involved. The deployed world does not yet bind the personal-details door for
+private games, so, as locally, nothing there is judged.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,

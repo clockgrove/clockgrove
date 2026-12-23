@@ -75,6 +75,25 @@ Text only its sender sees does not wait: a conversation title, a `visitor.refere
 not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
 `personal-details-seen`, with the world, the principal and the kinds, never the text.
 
+### Private games
+
+`POST /v1/private-games/{gameId}/act` ([private games](private-games.md#play)) uses the same
+door: the same verdict, deadline, usage admission, opt-out, answers, tickets and correction. After
+the sensitive-text screen and the body's validation, and before any referee call, store write or
+call record, it holds `say` and `whisper` text and a `talk` topic in a game with more than one
+visitor or with a character where the visitor is. A held act records nothing, and a keyed act keeps
+no answer under its action id, so the resend with the ticket goes ahead. The action id stays
+reserved while the judge decides, so a retry under it meanwhile answers `duplicate-action`, and
+`act` over `/mcp` waits for the first call's answer. An action id the game already committed
+answers `duplicate-action` without being judged again. The players of one game are
+invited whatever `sharedGuests` says, so a confirmable kind asks the sender to confirm once. The
+names and places are the game definition's visitor-policy entity and space names, and the judge's
+space is the world's first space. The ticket names the player's game identity, the world and the
+text. In a game with one visitor and no character where they are, that text, and a `referee` action's text in
+every game, is sender-only and judged in the background. The local world binds no
+personal-details door, and the deployed world does not yet bind it for private games, so nothing
+is judged there.
+
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
 players are invited. The policy's entity and space names are the world's own names and places.
 `PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
@@ -119,7 +138,7 @@ ignored and the text is judged as usual.
 The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
 `say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
 `personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper` and
-`shared_commons`; and `personalDetailsTicket` beside the command
+`shared_commons`; `ticket` on the guest MCP's private-game `act`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
 `code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id
 it chose) only once the command commits. A guest command held after an earlier attempt that may
@@ -142,9 +161,11 @@ the ticket names can use it.
 
 - Judge, questions and verdict: `packages/application/src/personal-details.ts`.
 - Example set and its report: `packages/application/src/personal-details-cases.ts`.
-- Doors, tickets and the judge's model call: `apps/runtime/src/personal-details.ts`, called from
-  `apps/runtime/src/worker.ts`; the world's names and the open rule:
+- Doors and tickets: `apps/runtime/src/personal-details.ts`, called from
+  `apps/runtime/src/worker.ts`; the judge's model call:
+  `apps/runtime/src/personal-details-decider.ts`; the world's names and the open rule:
   `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
+- The private-game door: `apps/runtime/src/private-games.ts`.
 
 The rule for the words the engine's own models write is in
 [the model gateway](../../packages/model-gateway/docs/model-gateway.md).
