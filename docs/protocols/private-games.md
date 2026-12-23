@@ -178,6 +178,15 @@ after any turn since they joined, whoever took it, and another member's turn sin
 impossible, so its refusal names that change; otherwise it answers 422
 `unknown-id` and records nothing. Event cursors count the caller's own journal.
 
+An answer's `people` lists the other visitors in your place as `{id, name, kind: "visitor"}`.
+The id is a handle for this game, never their guest id. `say` is heard word for word by
+everyone in the place. `whisper` with `personId` and `text` reaches only that visitor in the
+same place. Their entry is marked `private: true`, and others there perceive that a whisper
+happened. `give` with `characterId` set to a visitor's handle hands them a carried thing where
+the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
+`speech` and `light` entries for what the visitor could see or hear in their place. Acts
+appear only when the place is lit.
+
 ## List retained games
 
 Send `GET /v1/private-games` with the linked world owner's bearer token. The same
@@ -361,6 +370,7 @@ Use public handles for objects. All operands are strings.
 | referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |
 | say | text (at most 1000 characters) |
+| whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
 | recall | objectId (a shared cave board only) |

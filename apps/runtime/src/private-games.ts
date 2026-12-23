@@ -211,6 +211,19 @@ export function action(value: unknown): GameAction | undefined {
       )
         return { kind, text: value.text };
       return;
+    case "whisper":
+      if (
+        fields === 3 &&
+        "personId" in value &&
+        typeof value.personId === "string" &&
+        value.personId &&
+        "text" in value &&
+        typeof value.text === "string" &&
+        value.text &&
+        value.text.length <= 1000
+      )
+        return { kind, personId: value.personId, text: value.text };
+      return;
     case "give":
       if (
         fields === 3 &&

@@ -135,7 +135,7 @@ const REDACTED = "redacted";
 
 /** Hide what the player said or asked about from a viewer without conversation access. */
 export function redactAction(action: GameAction): GameAction {
-  if (action.kind === "say") return { ...action, text: REDACTED };
+  if (action.kind === "say" || action.kind === "whisper") return { ...action, text: REDACTED };
   if (action.kind === "talk" && action.topic !== undefined) return { ...action, topic: REDACTED };
   // A referee action's free-text description is the player's words too, refused or ruled.
   if (action.kind === "referee") return { ...action, action: REDACTED };
