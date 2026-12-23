@@ -44,6 +44,8 @@ import {
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameCharacter,
   type PrivateGameRules,
+  playedCharacter,
+  playedCharacterMessage,
 } from "@clockgrove/world-pack-sdk";
 import {
   actionScene,
@@ -864,6 +866,9 @@ export function createPrivateGameWorld(
     );
     const why = characterEntityMovable(entity, policy.mobility?.bindings, archetype);
     if (why) throw new Error(movableCharacterMessage(entity, why));
+    // Nor one a cave or an expedition plays by its own rules, such as an item a visitor carries.
+    const played = policy.game && playedCharacter(policy.game, id);
+    if (played) throw new Error(playedCharacterMessage(entity, played));
   }
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)

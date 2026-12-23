@@ -672,16 +672,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         const { action } = entry;
         const answered =
           action.kind === "talk" && !action.reply
-            ? journal
-                .flatMap((line) =>
-                  line.kind === "perception" &&
-                  line.cause === turn.action &&
-                  line.perception.kind === "speech" &&
-                  line.perception.speaker.id === action.characterId
-                    ? [line.perception.text]
-                    : [],
-                )
-                .join(" ") || undefined
+            ? caveAnswer(turn.action, action.characterId)
             : undefined;
         const recipient =
           action.kind === "give"
@@ -702,6 +693,24 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         );
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    /**
+     * What the cave's own character said or did in answer to the talk at `cause`: the hermit's
+     * speech, or the tinker's response when cornered, the first act the turn records of him.
+     */
+    function caveAnswer(cause: number, characterId: string) {
+      const told = journal.filter(
+        (line): line is Extract<GameEvent, { kind: "perception" }> =>
+          line.kind === "perception" && line.cause === cause,
+      );
+      const said = told.flatMap(({ perception: p }) =>
+        p.kind === "speech" && p.speaker.id === characterId ? [p.text] : [],
+      );
+      if (said.length) return said.join(" ");
+      const acted = told.find(
+        ({ perception: p }) => p.kind === "act" && p.person.id === characterId,
+      );
+      return acted?.perception.kind === "act" ? acted.perception.text : undefined;
     }
     function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
       const { characterId, topic } = input;

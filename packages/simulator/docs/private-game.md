@@ -480,7 +480,12 @@ resumed.view().commands; // includes "go seep"
 `world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
 of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
 describes. Its journal records each action with the expedition command it played, so resume and
-replay rebuild the game and refuse a journal whose commands differ.
+replay rebuild the game and refuse a journal whose commands differ. A character the pack lists in
+`game.characters` beside the expedition stands in its seeded place, is listed in `people` there
+and answers `talk` with `characterTalk` and the same reply, journal and replay as in an ordinary
+game. The talk takes a turn but burns no light, cancels a pending warning as any other action
+does, and undo never takes it back. The character remembers each active turn that began or ended
+in its place, all seen, as expedition places are daylit.
 
 The pack places a light at the entry and a treasure at the hazard. Text commands use item
 names and exit names, so `world.expedition` needs both items visible and distinctly named. The
@@ -721,7 +726,8 @@ cave stands in its seeded room and answers `talk` as in an ordinary game, with
 `characterTalk` and the same reply, journal and replay; the turn leaves the cave unchanged and
 asks for no cave choice. It remembers each of the player's active turns that began or ended in its
 room, seen where the room is daylit or the player's lantern burns there, else heard, and a talk to
-the hermit or tinker there with their answer. A topic over 1000 characters is refused
+the hermit or tinker there with their answer: the hermit's speech, or the tinker's response when
+cornered. A topic over 1000 characters is refused
 `invalid-action`. `characterTalk` refuses the hermit and the tinker with `policy-denied`, as
 they answer by the cave's own rules. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her

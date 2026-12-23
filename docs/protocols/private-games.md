@@ -80,7 +80,8 @@ undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
 
-Any private game can have characters, a cave's beside its own hermit and tinker. A pack's
+Any private game can have characters, a cave's beside its own hermit and tinker, and an
+expedition's beside its light and treasure. A pack's
 [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
 character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
 and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
