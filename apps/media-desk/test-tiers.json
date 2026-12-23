@@ -68,5 +68,10 @@
     "tier": 0,
     "seconds": 1.5,
     "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
+  },
+  "test/parts.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
   }
 }

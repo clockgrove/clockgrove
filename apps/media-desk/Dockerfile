@@ -1,0 +1,21 @@
+# The media desk's container image, built by a world's deploy from Clockgrove's own pinned source
+# (docs/runbooks/media-desk-deploy.md). The build context is the repository's root; what it leaves
+# out is in Dockerfile.dockerignore beside this file. The desk's dependencies are installed as their
+# own unmodified packages, never bundled, so the LGPL parts that `@clockgrove/assetgrove-make` and
+# `heic-decode` bring stay replaceable, and their notices ship with the image.
+FROM node:26.15.0-bookworm-slim
+ENV CI=true NODE_ENV=production
+WORKDIR /clockgrove
+RUN corepack enable
+COPY . .
+# No package's install script runs: every native part the desk uses (sharp's libvips, esbuild)
+# comes as its own prebuilt platform package.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+  && mkdir -p /usr/share/doc/clockgrove-media-desk \
+  && cp -r apps/media-desk/NOTICE.md apps/media-desk/licenses LICENSE THIRD_PARTY_NOTICES.md \
+    /usr/share/doc/clockgrove-media-desk/
+USER node
+WORKDIR /clockgrove/apps/media-desk
+EXPOSE 8080
+# The desk's own start command, as `pnpm --filter @clockgrove/media-desk start` runs it.
+CMD ["node", "--import", "../../packages/simulator/cli/typescript-hooks.mjs", "src/main.ts"]
