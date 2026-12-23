@@ -1,6 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import type { EcologyPolicy } from "./ecology/ecology.js";
+import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -11,10 +11,19 @@ const name = z
   .refine((value) => value.trim() === value);
 export const PLOT_USES = ["harvest", "water"] as const;
 export type PlotUse = (typeof PLOT_USES)[number];
+/** The most helpers one open plot may have. */
+export const PLOT_MAX_HELPERS = 64;
 const sortedUnique = (values: readonly string[]) =>
   values.every((value, index) => index === 0 || values[index - 1]! < value);
 const uses = z.array(z.enum(PLOT_USES)).min(1).max(PLOT_USES.length).refine(sortedUnique);
-const entry = z.strictObject({ id: name, name, plantId: name, ownerActorId: name });
+const entry = z.strictObject({
+  id: name,
+  name,
+  plantId: name,
+  ownerActorId: name.optional(),
+  waterObjectId: name.optional(),
+  foodObjectId: name.optional(),
+});
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
   wetnessPerWaterUnit: z
@@ -29,22 +38,81 @@ const policySchema = z.strictObject({
     .refine((entries) => new Set(entries.map((plot) => plot.plantId)).size === entries.length),
 });
 const grant = z.strictObject({ actorId: name, uses });
+const helper = z.strictObject({ personaId: name, uses });
 const stateSchema = z
   .array(
-    z.strictObject({
-      plotId: name,
-      grants: z
-        .array(grant)
-        .max(64)
-        .refine((grants) => sortedUnique(grants.map((value) => value.actorId))),
-    }),
+    z
+      .strictObject({
+        plotId: name,
+        grants: z
+          .array(grant)
+          .max(64)
+          .refine((grants) => sortedUnique(grants.map((value) => value.actorId))),
+        holderPersonaId: name.optional(),
+        // Canonical form: the key is absent when no one helps.
+        helpers: z
+          .array(helper)
+          .min(1)
+          .max(PLOT_MAX_HELPERS)
+          .refine((helpers) => sortedUnique(helpers.map((value) => value.personaId)))
+          .optional(),
+      })
+      .refine(
+        (plot) =>
+          plot.helpers === undefined ||
+          (plot.holderPersonaId !== undefined &&
+            plot.helpers.every((value) => value.personaId !== plot.holderPersonaId)),
+        { path: ["helpers"] },
+      ),
   )
   .max(64);
 
 export type PlotDeclaration = z.infer<typeof entry>;
 export type PlotsPolicy = z.infer<typeof policySchema>;
 export type PlotGrant = Readonly<{ actorId: string; uses: readonly PlotUse[] }>;
-export type PlotState = Readonly<{ plotId: string; grants: readonly PlotGrant[] }>;
+export type PlotHelper = Readonly<{ personaId: string; uses: readonly PlotUse[] }>;
+/** `holderPersonaId` and `helpers` appear only on open plots; `helpers` is absent when empty. */
+export type PlotState = Readonly<{
+  plotId: string;
+  grants: readonly PlotGrant[];
+  holderPersonaId?: string;
+  helpers?: readonly PlotHelper[];
+}>;
+type GrowthIntegration = Extract<EcologyEventData, { type: "growth.integrated" }>["payload"];
+/**
+ * A visitor's decided plot action ([plots](../docs/plots.md#open-plots-and-visitors)). `personaId`
+ * is the acting visitor persona; no fact names an actor.
+ */
+export type VisitorPlotFact =
+  | Readonly<{ action: "plot-claim"; personaId: string; plotId: string }>
+  | Readonly<{
+      action: "plot-allow";
+      personaId: string;
+      plotId: string;
+      helperPersonaId: string;
+      /** Empty revokes the helper. */
+      uses: readonly PlotUse[];
+    }>
+  | Readonly<{
+      action: "plot-water";
+      personaId: string;
+      plotId: string;
+      plantId: string;
+      fromObjectId: string;
+      quantity: number;
+      /** The plant's wetness after watering, already capped. */
+      wetness: number;
+      /** The growth integration to the decision instant, or null when already settled. */
+      growth: GrowthIntegration | null;
+    }>
+  | Readonly<{
+      action: "plot-harvest";
+      personaId: string;
+      plotId: string;
+      plantId: string;
+      toObjectId: string;
+      quantity: number;
+    }>;
 export interface PlotGrantPayload {
   readonly schemaVersion: 1;
   readonly plotId: string;
@@ -103,12 +171,20 @@ export function validatePlots(
   ecology: EcologyPolicy | undefined,
 ): asserts value is PlotsPolicy {
   validate(policySchema, value, "policy.plots");
-  for (const [index, plot] of (value as PlotsPolicy).entries.entries())
+  for (const [index, plot] of (value as PlotsPolicy).entries.entries()) {
     if (!ecology?.plants.some((plant) => plant.objectId === plot.plantId))
       throw new EnvironmentValidationError(
         `policy.plots.entries[${index}].plantId`,
         "a plot's plant must be an ecology plant",
       );
+    const open = plot.ownerActorId === undefined;
+    for (const key of ["waterObjectId", "foodObjectId"] as const)
+      if ((plot[key] === undefined) === open)
+        throw new EnvironmentValidationError(
+          `policy.plots.entries[${index}].${key}`,
+          open ? "an open plot names its water and food holders" : "an owned plot names no holders",
+        );
+  }
 }
 export function validatePlotState(value: unknown): asserts value is readonly PlotState[] {
   validate(stateSchema, value, "state.plots");
@@ -132,23 +208,55 @@ export function plotDisagreement(
   for (const [index, plot] of plots.entries.entries()) {
     const cursor = state.plots[index]!;
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
-    if (cursor.grants.some((value) => value.actorId === plot.ownerActorId))
+    const open = plot.ownerActorId === undefined;
+    if (cursor.grants.some((value) => open || value.actorId === plot.ownerActorId))
       return `state.plots[${index}].grants`;
+    if (!open && cursor.holderPersonaId !== undefined)
+      return `state.plots[${index}].holderPersonaId`;
+    if (!open && cursor.helpers !== undefined) return `state.plots[${index}].helpers`;
   }
   return undefined;
 }
-/** Genesis: the first plot whose owner is not an actor (an entity with needs), else undefined. */
+/**
+ * Genesis: the first plot whose owner is not an actor (an entity with needs), or, for an open plot,
+ * whose water or food holder is not an entity of that resource in the plant's space and outside
+ * every actor; else undefined.
+ */
 export function plotOwnerDisagreement(
   policy: WorldBehaviorPolicy,
   state: WorldState,
 ): string | undefined {
-  for (const [index, plot] of (policy.plots?.entries ?? []).entries())
-    if (
-      !state.entities.some(
-        (entity) => entity.objectId === plot.ownerActorId && entity.needs !== undefined,
+  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const insideActor = (id: string) => {
+    const seen = new Set<string>();
+    for (let at = entity(id); at !== undefined && !seen.has(at.objectId); ) {
+      seen.add(at.objectId);
+      at = entity(at.containment?.containerId);
+      if (at?.needs !== undefined) return true;
+    }
+    return false;
+  };
+  for (const [index, plot] of (policy.plots?.entries ?? []).entries()) {
+    const at = `policy.plots.entries[${index}]`;
+    if (plot.ownerActorId !== undefined) {
+      if (entity(plot.ownerActorId)?.needs === undefined) return `${at}.ownerActorId`;
+      continue;
+    }
+    const spaceId = entity(plot.plantId)?.spaceId;
+    for (const [key, kind] of [
+      ["waterObjectId", "water"],
+      ["foodObjectId", "food"],
+    ] as const) {
+      const holder = entity(plot[key]);
+      if (
+        holder === undefined ||
+        holder.resource?.kind !== kind ||
+        holder.spaceId !== spaceId ||
+        insideActor(holder.objectId)
       )
-    )
-      return `policy.plots.entries[${index}].ownerActorId`;
+        return `${at}.${key}`;
+    }
+  }
   return undefined;
 }
 /** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */
@@ -188,6 +296,8 @@ export function describePlotRefusal(
       : entry.id === context.plotId,
   );
   if (plot === undefined) return `There is no plot ${context.plotId ?? context.fromObjectId}.`;
+  if (plot.ownerActorId === undefined)
+    return `Plot ${plot.name} is open to visitors; growers cannot tend it.`;
   const owned = `Plot ${plot.name} belongs to ${plot.ownerActorId}`;
   switch (refusal.check) {
     case "plot.permission@1":

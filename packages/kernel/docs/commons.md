@@ -105,3 +105,9 @@ the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
 `proposals: [{ id, settingId, optionId, yes, no }]`. Guests use the MCP tool `shared_commons`
 ([MCP](../../../docs/protocols/mcp.md)).
+
+## Visitor plots
+
+Visitors also farm open plots: they claim one, water and harvest it, and let a neighbour help.
+`decideVisitorPlot` decides those actions against the world state, not the commons state; see
+[open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
