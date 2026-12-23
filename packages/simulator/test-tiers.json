@@ -36,7 +36,7 @@
   },
   "test/cli/humming-cave.journey.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 5.8,
     "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
   },
   "test/cli/shared-winnability.journey.test.ts": {
@@ -56,7 +56,7 @@
   },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
-    "seconds": 1,
+    "seconds": 5.2,
     "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap"
   },
   "test/hint-exits.journey.test.ts": {
@@ -155,7 +155,7 @@
   },
   "test/conformance/conformance.test.ts": {
     "tier": 0,
-    "seconds": 7.2,
+    "seconds": 7.9,
     "claim": "Every committed pack validates, builds reproducibly, seeds genesis and keeps engine sources free of pack names"
   },
   "test/conformance/decision-points.journey.test.ts": {
@@ -347,7 +347,7 @@
   },
   "test/wickerfold.journey.test.ts": {
     "tier": 0,
-    "seconds": 13,
+    "seconds": 7.6,
     "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
   },
   "test/wickerfold-open-plots.journey.test.ts": {
