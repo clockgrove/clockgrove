@@ -126,6 +126,20 @@ type MemoryClock = {
   ): Readonly<{ earned?: bigint; policyVersion: bigint }> | null | undefined;
 };
 
+/** The owner's due work on a place's memory, and today's catch-up and alarm through PostgreSQL. */
+type PlaceClock = {
+  withEarnedClock<T>(
+    scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0],
+    wallTime: () => bigint,
+    ownerGeneration: bigint,
+    correlationId: undefined,
+    place: { journal: PostgreSqlPlaceJournal } | undefined,
+    act: (run: Readonly<{ earned?: bigint; policyVersion: bigint }> | undefined) => Promise<T>,
+  ): Promise<T>;
+  clockAlarmPlan: PostgreSqlCommandOwner["clockAlarmPlan"];
+  advanceClock: PostgreSqlCommandOwner["advanceClock"];
+};
+
 const LOAD = "AS aggregate";
 const BATCH = "clockgrove.commit_place_batch";
 
@@ -775,6 +789,120 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           ).toBe("-");
           expect(await commandCounts(truth, "unwritten")).toBe("0|0|0");
         });
+      });
+    });
+  });
+  it("steps the due work a running clock leaves on its memory and batches it, keeping the memory, with the rows today's path writes", async () => {
+    // Decision of 2026-12-23: on a running world each act leaves its characters' reactions due at
+    // its own time. A client act that finds them due, and an alarm, step them on the memory.
+    const world = await testWorld();
+    const WALL = 1_700_000_000_000n;
+    const clientActs = weather(world, "running", 10);
+    /** The same acts and alarms through the place's memory, or through today's path. */
+    const run = (fixture: DatabaseFixture, inPlace: boolean) =>
+      withClient(fixture.environment, async (ownerClient) => {
+        const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+        const generation = await claim(fixture, provisioned, "owner-a");
+        const { target, route } = provisioned.partition;
+        const scope = { ...target, spaceId: route.spaceId };
+        const lone = new PostgreSqlWorldCommandJournal(ownerClient);
+        await submit(provisioned, lone, {
+          ...act(world, "running-policy", "SetClockPolicy", {
+            schemaVersion: 1,
+            simulationMillisecondsPerWallMillisecond: 1,
+            catchUpCapMs: 1_000_000n,
+          }),
+        });
+        await submit(
+          provisioned,
+          lone,
+          act(world, "running-resume", "ResumeWorld", { schemaVersion: 1 }),
+        );
+        return withClient(fixture.environment, async (raw) => {
+          const { client, statements } = recording(raw);
+          const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+          const place = inPlace ? { journal } : undefined;
+          const owner = new PostgreSqlCommandOwner(ownerClient) as unknown as PlaceClock;
+          const answers: unknown[] = [];
+          const clientAct = async (command: Act, wall: bigint) => {
+            const request = commandRequest(provisioned, command);
+            answers.push(
+              await owner.withEarnedClock(
+                scope,
+                () => wall,
+                generation,
+                undefined,
+                place,
+                (clock) =>
+                  executeWorldCommand(
+                    clock?.earned === undefined ? request : { ...request, runAt: clock.earned },
+                    {
+                      journal: place
+                        ? journal.forAct({}, clock?.policyVersion)
+                        : new PostgreSqlWorldCommandJournal(
+                            ownerClient,
+                            undefined,
+                            {},
+                            undefined,
+                            undefined,
+                            clock?.policyVersion,
+                            generation,
+                          ),
+                      behavior: provisioned.behavior,
+                    },
+                  ),
+              ),
+            );
+          };
+          const alarm = async (wall: bigint, id: string) => {
+            const plan = await owner.clockAlarmPlan(scope, wall, generation, place?.journal);
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+              const step = await owner.advanceClock(
+                scope,
+                wall,
+                {
+                  activationId: id,
+                  policyVersion: plan.policyVersion,
+                  admit: attempt === 0,
+                  ownerGeneration: generation,
+                },
+                place,
+              );
+              answers.push(step.commands);
+              if (step.status !== "advanced") break;
+            }
+          };
+          for (const [index, command] of clientActs.entries()) {
+            await clientAct(command, WALL + 1_000n * BigInt(index + 1));
+            if (index === 4) await alarm(WALL + 5_500n, "running-alarm");
+          }
+          await alarm(WALL + 60_000n, "running-late-alarm");
+          return {
+            answers,
+            loads: statements.filter((text) => text.includes(LOAD)).length,
+            lone: statements.filter((text) => text.includes("begin_command")).length,
+            rollbacks: statements.filter((text) => /^\s*ROLLBACK/iu.test(text)).length,
+            acts: journal.actsWritten,
+          };
+        });
+      });
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
+        await applyMigrations(expectedFixture.tools, expectedFixture.environment);
+        const got = await run(fixture, true);
+        const want = await run(expectedFixture, false);
+        // The place was read once and never dropped: every due step and act went into a batch.
+        // An act that meets a boundary is tried alone, writes nothing, and the memory stays.
+        expect(got.loads).toBe(1);
+        expect(got.lone).toBeGreaterThan(0);
+        expect(got.rollbacks).toBe(got.lone);
+        expect(got.acts).toBeGreaterThan(clientActs.length);
+        expect(want.acts).toBe(0);
+        expect(untimed(got.answers)).toBe(untimed(want.answers));
+        const rows = JSON.parse(await canonicalRows(truthOf(fixture)));
+        const expected = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
+        expect(untimed(rows)).toBe(untimed(expected));
       });
     });
   });

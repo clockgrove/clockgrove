@@ -1,4 +1,6 @@
 import type {
+  DueSchedule,
+  DueWorkReader,
   EncodedPartitionCognition,
   EncodedScheduleItem,
   EncodedWorldContinuation,
@@ -8,12 +10,15 @@ import type {
   JournalExecuteResult,
   JournalPostCommitNotifier,
   LockedPartitionState,
+  PendingWorldWork,
+  RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
   WorldLearningRead,
+  WorldPartitionScope,
 } from "@clockgrove/application";
 import {
   commandFamily,
@@ -71,8 +76,8 @@ interface PlaceMemory {
   readonly possessions: Possessions;
   /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
   encodedDocument: unknown;
-  /** `greatest(clock_admitted_horizon, simulation_time)` as read; simulation time only grows. */
-  readonly admittedHorizon: bigint;
+  /** `greatest(clock_admitted_horizon, simulation_time)` as read or since admitted; it only grows. */
+  admittedHorizon: bigint;
   /** Reads remembered beside this memory (`remember`), thrown away with it. */
   readonly remembered: Map<string, Promise<unknown>>;
   /** Where the next batch to be written starts from: revision, head and stored continuation. */
@@ -120,6 +125,7 @@ interface QueuedAct {
   readonly eventlessContinuation: EventlessContinuationCommit | undefined;
   readonly startingEntities: LockedPartitionState["document"]["state"]["entities"];
   readonly notifier: JournalPostCommitNotifier | undefined;
+  readonly act: PlaceActOptions;
   readonly resolve: (result: JournalExecuteResult) => void;
   readonly reject: (error: unknown) => void;
 }
@@ -145,12 +151,17 @@ export class PlaceBatchStaleError extends Error {
 export type PlaceConnection = <T>(work: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
 /** What one act brings beside its request: whom its commit notifies, the placement its caller was
- * routed under, and a signal for the moment it is stepped into memory. */
+ * routed under, a signal for the moment it is stepped into memory, and what counts its round trips. */
 export interface PlaceActOptions {
   readonly notifier?: JournalPostCommitNotifier;
   readonly fence?: Readonly<{ routingEpoch: bigint; authorityEpoch: bigint }>;
   /** Called once the act is stepped and queued for the next write; never for an act run alone. */
   readonly stepped?: () => void;
+  /**
+   * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
+   * its owner counts what the journal sends on its behalf.
+   */
+  readonly meter?: (client: PostgreSqlClient) => PostgreSqlClient;
 }
 
 /**
@@ -158,6 +169,10 @@ export interface PlaceActOptions {
  * `PostgreSqlWorldOwnerReader.clockOwner` reads, for a live timeline.
  */
 export interface PlaceClockFacts {
+  /** Where the place's partition is, and the placement the memory was read under. */
+  readonly partitionId: string;
+  readonly streamId: string;
+  readonly routingEpoch: bigint;
   readonly policy: TimelineClockPolicy;
   readonly simulationTime: bigint;
   readonly revision: bigint;
@@ -197,7 +212,7 @@ export interface PostgreSqlPlaceJournalTestHooks {
  * queue is empty, and the memory is reloaded after it.
  */
 export class PostgreSqlPlaceJournal implements WorldCommandJournal {
-  readonly #connect: PlaceConnection;
+  readonly #open: PlaceConnection;
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
   #memory: PlaceMemory | undefined;
@@ -227,12 +242,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   ) {
     this.#metrics = options.metrics ?? NO_METRICS;
     if (typeof client === "function") {
-      this.#connect = client;
+      this.#open = client;
       this.#client = undefined;
     } else {
-      this.#connect = (work) => work(client);
+      this.#open = (work) => work(client);
       this.#client = client;
     }
+  }
+
+  /** A connection for `act`'s work, counted by its meter. */
+  #connect<T>(
+    act: Pick<PlaceActOptions, "meter"> | undefined,
+    work: (client: PostgreSqlClient) => Promise<T>,
+  ): Promise<T> {
+    const meter = act?.meter;
+    return this.#open((client) => work(meter === undefined ? client : meter(client)));
   }
 
   /**
@@ -243,6 +267,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   readonly batches: number[] = [];
   batchesWritten = 0;
   actsWritten = 0;
+  /** How many times this journal read the place from PostgreSQL. */
+  loads = 0;
 
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -285,11 +311,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         ),
       recordUtilityAnswer: (request, answer) =>
         this.#serialized(() =>
-          this.#connect((client) => this.#lone(client, act).recordUtilityAnswer(request, answer)),
+          this.#connect(act, (client) =>
+            this.#lone(client, act).recordUtilityAnswer(request, answer),
+          ),
         ),
       recordRefereeAnswer: (request, answer) =>
         this.#serialized(() =>
-          this.#connect((client) => this.#lone(client, act).recordRefereeAnswer(request, answer)),
+          this.#connect(act, (client) =>
+            this.#lone(client, act).recordRefereeAnswer(request, answer),
+          ),
         ),
     };
   }
@@ -348,7 +378,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       while (this.#alone) await this.#alone.catch(() => undefined);
       let memory: PlaceMemory;
       try {
-        memory = await this.#load(request);
+        memory = await this.#load(request, act);
       } catch (error) {
         // Not a ready live place (a branch, say): today's journal decides it, as it always has.
         if (error instanceof JournalRouteNotFoundError) return alone();
@@ -425,6 +455,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
               : undefined,
           startingEntities: locked.document.state.entities,
           notifier: act.notifier,
+          act,
           resolve,
           reject,
         });
@@ -449,7 +480,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /** Records a utility answer as today's journal does, alone, after every act before it is written. */
   recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown): Promise<void> {
     return this.#serialized(() =>
-      this.#connect((client) =>
+      this.#connect(undefined, (client) =>
         this.#lone(client, this.options).recordUtilityAnswer(request, answer),
       ),
     );
@@ -552,9 +583,86 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     return remembered;
   }
 
-  #load(request: JournalExecuteRequest): Promise<PlaceMemory> {
+  /**
+   * The due work of the place as its memory holds it, every stepped act applied: what `fallback`
+   * would read once those acts are written. Due work built from it names the revision the memory
+   * holds, so it steps on the memory and goes into the next batch (issue 1968, decision of
+   * 2026-12-23). While the memory cannot say (not loaded, another place, an act alone or a load
+   * under way), `fallback` reads PostgreSQL, and an act built from that read runs alone unless the
+   * memory meets it.
+   */
+  dueWork(fallback: DueWorkReader): DueWorkReader {
+    const held = (scope: WorldPartitionScope) => {
+      const memory = this.#memory;
+      return memory === undefined ||
+        this.#alone !== undefined ||
+        this.#loading !== undefined ||
+        memory.scope.tenantId !== scope.tenantId ||
+        memory.scope.worldId !== scope.worldId ||
+        memory.scope.timelineId !== scope.timelineId ||
+        memory.scope.partitionId !== scope.partitionId
+        ? undefined
+        : memory;
+    };
+    return {
+      pendingWork: (
+        authorization: RuntimeAuthorizationContext,
+        scope: WorldPartitionScope,
+      ): Promise<PendingWorldWork | undefined> => {
+        const memory = held(scope);
+        if (memory === undefined) return fallback.pendingWork(authorization, scope);
+        const { locked } = memory;
+        return Promise.resolve({
+          revision: locked.revision,
+          simulationTime: memory.simulationTime,
+          nextDueAt: clockStateOf(locked, memory.encodedDocument, memory.simulationTime).nextDueAt,
+          ...(locked.continuation === undefined ? {} : { continuation: locked.continuation }),
+        });
+      },
+      dueSchedules: (
+        authorization: RuntimeAuthorizationContext,
+        scope: WorldPartitionScope,
+        through: bigint,
+      ): Promise<readonly DueSchedule[]> => {
+        const memory = held(scope);
+        if (memory === undefined) return fallback.dueSchedules(authorization, scope, through);
+        // The memory's schedules are pending and in the due index's order.
+        return Promise.resolve(
+          memory.locked.schedules
+            .filter((schedule) => BigInt(schedule.dueAt) <= through)
+            .map(({ scheduleId, idempotencyKey, dueAt }) => ({
+              scheduleId,
+              idempotencyKey,
+              dueAt: BigInt(dueAt),
+            })),
+        );
+      },
+    };
+  }
+
+  /**
+   * Records a horizon the owner admitted (`clock_admitted_horizon`, which no batch fences and no
+   * step reads) in the place's memory, so its alarm plans count it as PostgreSQL does.
+   */
+  admitted(
+    scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
+    horizon: bigint,
+  ): void {
+    const memory = this.#memory;
+    if (
+      memory !== undefined &&
+      memory.scope.tenantId === scope.tenantId &&
+      memory.scope.worldId === scope.worldId &&
+      memory.scope.timelineId === scope.timelineId &&
+      memory.scope.spaceId === scope.spaceId &&
+      horizon > memory.admittedHorizon
+    )
+      memory.admittedHorizon = horizon;
+  }
+
+  #load(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
     if (this.#memory) return Promise.resolve(this.#memory);
-    this.#loading ??= this.#read(request).finally(() => {
+    this.#loading ??= this.#read(request, act).finally(() => {
       this.#loading = undefined;
     });
     return this.#loading;
@@ -562,7 +670,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
   /** Reads the place: what a lone command reads under its locks, in one read-only transaction whose
    * one snapshot holds the place and every fact read with it. */
-  async #read(request: JournalExecuteRequest): Promise<PlaceMemory> {
+  async #read(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
     const route = request.route!;
     const scope: PlaceScope = {
       tenantId: request.authorization.tenantId,
@@ -577,7 +685,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       timelineId: request.command.target.timelineId,
       partitionId: route.partitionId,
     };
-    const memory = await this.#connect((client) =>
+    const memory = await this.#connect(act, (client) =>
       withClientTransaction(
         client,
         {
@@ -699,6 +807,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       ),
     );
     this.#memory = memory;
+    this.loads += 1;
     return memory;
   }
 
@@ -723,7 +832,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
       // One statement, sent alone: its own transaction, holding every act of the batch.
-      const { rows } = await this.#connect((client) =>
+      // Counted on the act that leads it: every act's entry settles only after its answer.
+      const { rows } = await this.#connect(live[0]!.act, (client) =>
         client.query(
           `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::text) AS results`,
           [
@@ -816,17 +926,20 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     visitorPolicy?: InstalledVisitorPolicy["policy"],
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
-    return this.#serialized(() =>
-      this.#connect((client) =>
-        this.#lone(client, act, clockPolicyVersion).executeWorldCommand(
-          request,
-          step,
-          learning,
-          changesetId,
-          previewStep,
-          visitorPolicy,
+    return this.#serialized(
+      () =>
+        this.#connect(act, (client) =>
+          this.#lone(client, act, clockPolicyVersion).executeWorldCommand(
+            request,
+            step,
+            learning,
+            changesetId,
+            previewStep,
+            visitorPolicy,
+          ),
         ),
-      ),
+      // Inside an enclosing transaction the caller's own writes may stand beside the throw.
+      this.#client === undefined || !joinsWorldCommandGroup(this.#client),
     );
   }
 
@@ -848,9 +961,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     );
   }
 
-  /** Runs `operation` alone: once every act stepped before it is written, with nothing beside it,
-   * and with the memory thrown away, since it may change the place. */
-  async #serialized<T>(operation: () => Promise<T>): Promise<T> {
+  /**
+   * Runs `operation` alone: once every act stepped before it is written, with nothing beside it,
+   * and with the memory thrown away, since it may change the place. With `keepOnThrow` (a lone act),
+   * an operation that throws wrote nothing: the memory it found stays, as current as it was, and a
+   * change by any other writer still refuses the next batch as stale.
+   */
+  async #serialized<T>(operation: () => Promise<T>, keepOnThrow = false): Promise<T> {
     while (this.#alone) await this.#alone.catch(() => undefined);
     const run = (async () => {
       while (this.#writing || this.#queue.length > 0) {
@@ -858,8 +975,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         await this.#writing?.catch(() => undefined);
       }
       await this.#loading?.catch(() => undefined);
+      const kept = keepOnThrow ? this.#memory : undefined;
       this.forget();
-      return operation();
+      try {
+        return await operation();
+      } catch (error) {
+        if (kept !== undefined && this.#memory === undefined)
+          this.#memory = { ...kept, incarnation: this.#incarnation };
+        throw error;
+      }
     })();
     this.#alone = run;
     try {
@@ -965,6 +1089,9 @@ function factsOf(
 ): PlaceClockFacts {
   return {
     ...clock,
+    partitionId: memory.scope.partitionId,
+    streamId: memory.scope.streamId,
+    routingEpoch: memory.routingEpoch,
     policy,
     horizon:
       memory.admittedHorizon > clock.simulationTime ? memory.admittedHorizon : clock.simulationTime,
