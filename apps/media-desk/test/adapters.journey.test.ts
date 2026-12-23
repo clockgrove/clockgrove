@@ -234,6 +234,8 @@ describe("production adapters, offline against recorded answers", () => {
         bankCard: false,
         idDocument: false,
         child: true,
+        violence: true,
+        hateSymbol: false,
         faces: [
           { left: 0.1, top: 0.15, width: 0.2, height: 0.3 },
           { left: 0.6, top: 0.1, width: 0.18, height: 0.25 },
@@ -288,6 +290,8 @@ describe("production adapters, offline against recorded answers", () => {
       bankCard: false,
       idDocument: false,
       child: false,
+      violence: false,
+      hateSymbol: false,
       faces: [],
       plates: [{ left: 0, top: 0, width: 1, height: 1 }],
       text: [],
