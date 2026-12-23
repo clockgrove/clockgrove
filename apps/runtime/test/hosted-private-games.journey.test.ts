@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
 import {
@@ -165,6 +166,16 @@ it("serves a published private game to guests across restarts, and only on its o
   // The local world's player routes and answers.
   const turn = probe.act.turn;
   expect(await call(id, token)).toMatchObject({ gameId: probe.gameId, turn });
+  // An examination answers from the current view, by one sense, without spending a turn.
+  const listen = { kind: "examine", sense: "listen" };
+  const listened = await call(`${id}/act`, token, listen, 200, "examine");
+  expect(decodePrivateGameAnswer(listened)).toMatchObject({
+    turn,
+    observation: expect.any(String),
+  });
+  expect(await call(`${id}/act`, token, { kind: "examine", objectId: "absent" }, 422)).toEqual({
+    error: "unknown-id",
+  });
   expect(await call(`${id}/act`, token, { kind: "touch" }, 200, "touch")).toMatchObject({
     turn: turn + 1,
   });

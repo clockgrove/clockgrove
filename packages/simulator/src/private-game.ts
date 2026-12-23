@@ -40,11 +40,18 @@ import {
   characterEntityMovable,
   type GameFact,
   movableCharacterMessage,
+  type PlainFactRecord,
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameCharacter,
   type PrivateGameRules,
 } from "@clockgrove/world-pack-sdk";
-import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";
+import {
+  actionScene,
+  type availableActions,
+  type SceneThing,
+  sceneItems,
+  visitedRooms,
+} from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { called, capitalized } from "./cave-commands.js";
@@ -62,6 +69,7 @@ import {
   observations,
   selectHint,
 } from "./hints.js";
+import { answerFacts, type KnownFact, triedFacts } from "./plain-facts.js";
 import {
   CHARACTER_MEMORY_LINES,
   CHARACTER_TEXT_LIMIT,
@@ -268,6 +276,8 @@ export interface PrivateGameDefinition {
   readonly policy: VisitorMap & {
     readonly opening?: string;
     readonly game?: PrivateGameRules;
+    /** The validated pack's plain facts, present only when it declares some. */
+    readonly facts?: readonly PlainFactRecord[];
     readonly spaceDefinitions: readonly (Space & {
       readonly frame: { readonly frameId: string };
     })[];
@@ -481,6 +491,8 @@ export interface GameAnswer extends Guest {
   /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
   readonly burningLanterns?: readonly string[];
   readonly ruling?: RefereeAnswer;
+  /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
+  readonly facts?: readonly KnownFact[];
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -1139,6 +1151,14 @@ export function createPrivateGameWorld(
     const ordinal = ordinalOf(journal, guestId);
     const self = personOf({ ...(name !== undefined && { name }), ordinal });
     let seen = observations();
+    // Each seat's issued handles, kept so every answer and scene of one turn agree on them.
+    const handles = new WeakMap<
+      Seat,
+      {
+        readonly issued: ReadonlyMap<string, ObjectId>;
+        readonly lost: ReadonlySet<string>;
+      }
+    >();
     let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
     let route: GameAction[] | undefined;
@@ -1395,7 +1415,7 @@ export function createPrivateGameWorld(
       const { spaceId, state, possessions, outcome, earned, senses } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
-      return clonePlain({
+      const answer = {
         gameId,
         guestId,
         turn: turns.filter((turn) => turn.actor === guestId).length,
@@ -1437,7 +1457,16 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
-      });
+      };
+      const facts = policy.facts?.length
+        ? answerFacts(
+            policy,
+            { personaId, senses, spaceId, state },
+            shownThings(answer),
+            answer.people,
+          )
+        : [];
+      return clonePlain({ ...answer, ...(facts.length ? { facts } : {}) });
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
@@ -1487,13 +1516,6 @@ export function createPrivateGameWorld(
         };
       return undefined;
     }
-    const handles = new WeakMap<
-      Seat,
-      {
-        readonly issued: ReadonlyMap<string, ObjectId>;
-        readonly lost: ReadonlySet<string>;
-      }
-    >();
     /**
      * The handle the world issues each thing here that the visitor's resolution reaches (in a world
      * with hidden things, or a light) when its public id does not resolve to exactly it (another
@@ -2391,10 +2413,12 @@ export function createPrivateGameWorld(
       journal.push({ kind: "start-over" });
       return remember(journal.length, read());
     }
-    function scene() {
-      const before = current();
+    /**
+     * What the scene works from: the state without other visitors' holdings, which look leaves
+     * out, and the handle the scene issues each thing (`null` for one no handle reaches).
+     */
+    function sceneView(before: Seat) {
       const { spaceId, senses, possessions } = before;
-      // Another visitor's holdings are out of reach, as look leaves them out.
       const own = new Set<string>(visitorInventory(possessions, personaId));
       const state = {
         ...before.state,
@@ -2404,13 +2428,37 @@ export function createPrivateGameWorld(
         ),
       };
       const visitor = { personaId, spaceId, senses };
+      const { issued: byHandle, lost } = handlesOf(before);
+      const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
+      for (const [handle, id] of byHandle) issued.set(id, handle);
+      return { state, visitor, issued: (itemId: string) => issued.get(itemId) };
+    }
+    /** Each thing the scene shows with this answer, under the handle the scene issues it. */
+    function shownThings(answer: Pick<GameAnswer, "look" | "inventory">) {
+      if (!answer.look.ok) return [];
+      const { state, visitor, issued } = sceneView(current());
+      const perceived = new Set([
+        ...seen.names.keys(),
+        ...answer.look.entities.map(({ id }) => id),
+      ]);
+      return sceneItems(
+        answer.look,
+        answer.inventory,
+        perceived,
+        policy,
+        state,
+        visitor,
+        issued,
+      ).map(({ item, id }) => ({ entity: item.id, shown: id }));
+    }
+    function scene() {
+      const before = current();
+      const { spaceId } = before;
+      const { state, visitor, issued } = sceneView(before);
       const answer = read();
       const exits = answer.look.ok
         ? new Set(answer.look.exits.map(({ name }) => name))
         : rooms.exits(spaceId);
-      const { issued: byHandle, lost } = handlesOf(before);
-      const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
-      for (const [handle, id] of byHandle) issued.set(id, handle);
       const offered = actionScene(
         answer,
         exits,
@@ -2418,7 +2466,7 @@ export function createPrivateGameWorld(
         policy,
         state,
         visitor,
-        (itemId) => issued.get(itemId),
+        issued,
         protectedItems,
         decide,
       );
@@ -2530,7 +2578,22 @@ export function createPrivateGameWorld(
     const game: PlayableGameSession = {
       read: () => read(),
       standing: () => standing(table),
-      act,
+      act(action) {
+        if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
+        // Only a lift of the very thing the handle names, within the visitor's reach, reveals its
+        // secrets: one the world carried out, or refused because the thing is fixed in place. They
+        // are told under the handle the scene shows the thing by, whatever name was sent.
+        const target = resolverOf(current())(action.objectId);
+        const reached = target.ok
+          ? shownThings(read()).find(({ entity }) => entity === target.objectId)
+          : undefined;
+        const answer = act(action);
+        const tried =
+          reached && (answer.refusal === undefined || answer.refusal.code === "anchored")
+            ? triedFacts(policy, reached.entity, reached.shown)
+            : [];
+        return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
+      },
       contested(input) {
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
         const operands = Object.entries(input).filter(([field]) => fields.includes(field));
