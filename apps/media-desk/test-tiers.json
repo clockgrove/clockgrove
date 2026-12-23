@@ -48,5 +48,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+  },
+  "test/upload-page.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "The upload page serves only its own files with no tracking, labelled native controls and a live status, says in plain words where the file goes, who sees it and how its check went, and keeps a page upload's answer for its own world and player only while the link works once."
   }
 }

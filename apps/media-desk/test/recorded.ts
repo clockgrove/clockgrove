@@ -126,13 +126,13 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   };
 
   type Key = Parameters<SignJWT["sign"]>[0];
-  const sign = (claims: Record<string, unknown>, typ: string, key: Key) => {
+  const sign = (claims: Record<string, unknown>, typ: string, key: Key, sender = "player-7") => {
     const iat = Math.floor(Date.now() / 1000);
     return new SignJWT(claims)
       .setProtectedHeader({ alg: "EdDSA", typ })
       .setIssuer("wickerfold")
       .setAudience("clockgrove-media-desk")
-      .setSubject("player-7")
+      .setSubject(sender)
       .setIssuedAt(iat)
       .setExpirationTime(iat + 300)
       .setJti(crypto.randomUUID())
@@ -156,6 +156,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
+  /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
+  const answerRequest = (ticket: string, sender?: string, forged = false) =>
+    sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
   return {
     deps,
     calls,
@@ -164,6 +167,7 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     tickets,
     worldTicket,
     worldRequest,
+    answerRequest,
     worldKey,
     deskKey: deskPrivateKey,
   };
