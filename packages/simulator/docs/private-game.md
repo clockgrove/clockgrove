@@ -290,6 +290,9 @@ a dark room the mover enters or leaves, and a visitor in a room next to where th
 arrives. Each gets a `heard` perception: "You hear someone heavily laden come in.", "... leave."
 or "... moving nearby.".
 
+A thing with a `mass` and a `material` cracks, breaks into pieces and is mended through
+`hit`, `drop`, `put` and `mend`; see [breakage](breakage.md).
+
 ## Placement and resume
 
 To put a held object in an open container, send `{ kind: "put", objectId, containerId }`.

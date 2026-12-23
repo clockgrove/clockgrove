@@ -9,6 +9,11 @@
     "seconds": 2,
     "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
   },
+  "test/breakage.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
