@@ -21,6 +21,8 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { sceneHistory } from "../src/scene-perception-history.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -193,6 +195,57 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       expect(worldStateHash(replay.state)).toBe(
         worldStateHash(decodePartitionState(committed!.stored).state),
       );
+
+      // The scene feed and the rule pass fold the bring too, so the moves after it replay on the
+      // state that holds the thing.
+      const head = heard.events[0]!.partitionSequence;
+      let scene: { revision: bigint; entities: readonly { objectId: string }[] } | undefined;
+      for await (const _ of sceneHistory(
+        client,
+        authorization,
+        { ...target, ...route, ...identity },
+        undefined,
+        0n,
+        head,
+        { describe: false, cues: [] },
+        (state) => void (scene = state),
+      ));
+      expect(scene?.revision).toBe(replay.state.revision);
+      expect(scene?.entities.map((entity) => entity.objectId)).toEqual(
+        expect.arrayContaining([objectId, broughtObjectId(sound)]),
+      );
+      const reached: { state?: RulePassState } = {};
+      const owner = { reached, submit: () => Promise.reject(new Error("unexpected rule command")) };
+      const artifacts = new PostgreSqlArtifactStore(client);
+      const pass = (partitionSequence: bigint) =>
+        recordCommittedRuleFirings(client, artifacts, { scope, partitionSequence }, owner, false);
+      const beforeBring = brought.events[0]!.partitionSequence - 1n;
+      while ((await pass(beforeBring)).continue);
+      const atBring = await replayToSequence(
+        system,
+        scope,
+        beforeBring,
+        committed!.packContentHash,
+        {
+          events: new JournalRangeReader(
+            new PostgreSqlJournalRangeSource(client, system),
+            JOURNAL_EVENT_REGISTRY,
+          ),
+          snapshots,
+          artifacts,
+          birth: new PostgreSqlWorldProvisioningStore(client),
+          decodeResource,
+        },
+      );
+      reached.state = {
+        scope,
+        packHash: committed!.packContentHash,
+        coveredSequence: beforeBring,
+        state: atBring.state,
+      };
+      while ((await pass(head)).continue);
+      expect(reached.state.coveredSequence).toBe(head);
+      expect(worldStateHash(reached.state.state)).toBe(worldStateHash(replay.state));
       await createPartitionSnapshot(system, scope, {
         snapshots,
         artifacts: new PostgreSqlArtifactStore(client),
