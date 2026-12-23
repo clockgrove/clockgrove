@@ -160,10 +160,8 @@ Otherwise `guests-not-shared`.
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}` waits.
-- `shared_commons {kind,...}` [builds/makes/votes](../../packages/kernel/docs/commons.md#on-a-live-world);
-  `plot-claim {plotId}`, `plot-water`/`plot-harvest {plotId,quantity}`, `plot-allow {plotId,personaId,uses}` farm an [open plot](../../packages/domain/docs/plots.md#open-plots-and-visitors).
-- `shared_plot {plotId?,since?}` (holder or helper) returns `{plot:{id,name,holder,helpers,crop:{id,stage,food,wetness},water,food},report:{since,lines}}`:
-  [away report](../../packages/simulator/docs/away-report.md) after `since` (simulation ms, default the claim), at most 4,096 events read, last 64 lines; else `no-plot`/`not-yours`.
+- `shared_commons {kind,...}` [builds/makes/votes/farms](../../packages/kernel/docs/commons.md#on-a-live-world).
+- `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots).
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.

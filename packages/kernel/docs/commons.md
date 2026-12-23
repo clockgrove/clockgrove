@@ -120,5 +120,10 @@ a commons refusal is. Success commits `{ revision, simulationTime, fact }` with 
 `VisitorPlotFact`, and every reader replays it with `applyVisitorPlotFact` on the whole world
 state rather than `applyCommonsFact`. A watering fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
-replay reads them back as bigints. Guests read their plot with `shared_plot`
-([MCP](../../../docs/protocols/mcp.md)), served by `POST /v1/runtime/visitors/plot`.
+replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp.md)),
+served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
+answers `no-plot` or `not-yours`. It returns
+`{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food}, report: {since, lines}}`.
+`report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
+`since` (simulation milliseconds; default the claim). It reads at most 4,096 events and keeps the
+last 64 lines.
