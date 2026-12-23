@@ -23,14 +23,7 @@ import { SharedRefusal } from "./shared-play.js";
 const action = {
   oneOf: [
     object({ kind: kind("status", "inventory"), characterId: text }),
-    {
-      ...object({
-        kind: kind("examine"),
-        objectId: text,
-        sense: { type: "string", enum: ["look", "touch", "smell", "listen"] },
-      }),
-      required: ["kind"],
-    },
+    object({ kind: kind("examine"), objectId: text }),
     object({ kind: kind("move"), exit: text }),
     object({ kind: kind("pickup", "drop", "deposit", "recall"), objectId: text }),
     object({ kind: kind("put"), objectId: text, containerId: text }),

@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -7,7 +9,8 @@ import {
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { PACK_COMMANDS } from "../cli/commands/pack.js";
 import { buildPorts } from "../cli/ports.js";
 import {
   createPrivateGameWorld,
@@ -16,6 +19,7 @@ import {
   type GameAnswer,
   seedGenesis,
 } from "../src/index.js";
+import { temporaryDirectory } from "./cli/helpers.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -50,7 +54,12 @@ async function build(source: unknown, factProposal?: FactProposalPort) {
   return built.value;
 }
 
-async function play(source: Awaited<ReturnType<typeof lighthouseSource>>) {
+type Seeded = Extract<Awaited<ReturnType<typeof seedGenesis>>, { ok: true }>["value"];
+
+async function play(
+  source: Awaited<ReturnType<typeof lighthouseSource>>,
+  edit: (state: Seeded["bundle"]["state"]) => Seeded["bundle"]["state"] = (state) => state,
+) {
   const { artifact } = await build(source);
   const seeded = await seedGenesis({ artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
@@ -61,7 +70,7 @@ async function play(source: Awaited<ReturnType<typeof lighthouseSource>>) {
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
   const definition = {
-    state: seeded.value.bundle.state,
+    state: edit(seeded.value.bundle.state),
     policy: {
       ...policy,
       spaceDefinitions: validated.value.spaces,
@@ -69,7 +78,7 @@ async function play(source: Awaited<ReturnType<typeof lighthouseSource>>) {
     },
   } as const;
   const world = createPrivateGameWorld(definition, issuer);
-  return { world, session: world.start(issuer) };
+  return { world, issuer, session: world.start(issuer) };
 }
 
 it("proposes a hammer's facts once, then tells a visitor only what they could sense", async () => {
@@ -227,7 +236,8 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
   expect(told.map((text) => text.includes(SECRET))).toEqual([false, true, false, false, false]);
   expect(told.map((text) => text.includes(OTHER_ROOM))).toEqual([false, false, false, true, true]);
   const snapshot = session.snapshot();
-  const feed = text(snapshot.journal);
+  // The visitor's own feed, and the whole record.
+  const feed = text([session.perceptions(), snapshot.journal]);
   for (const text of [...told, feed]) expect(text).not.toMatch(/3000|\d\s*g\b|grams/);
   expect(feed).not.toContain(SECRET);
   expect(feed).not.toContain(OTHER_ROOM);
@@ -327,6 +337,7 @@ it("names facts by the scene's handles, in the dark too, and a lift tells only w
   dark.manifest.facts = [
     confirmed("beacon.hammer", "mass", 3000),
     confirmed("beacon.hammer", "material", "ash and iron"),
+    confirmed("beacon.hammer", "size", "hand", true),
   ];
   const groping = (await play(dark)).session;
   const felt = groping.act({ kind: "touch" });
@@ -350,6 +361,83 @@ it("names facts by the scene's handles, in the dark too, and a lift tells only w
   expect(examineText(felt, found.id, "touch", groping.scene().things)).toBe(
     "It has some weight to it. It is made of ash and iron.",
   );
+  // Lifted by its public name, the secret is told under the handle the scene shows it by.
+  const lifted = groping.act({ kind: "pickup", objectId: decodeOpaqueId("Hammer", "ObjectId") });
+  expect(lifted.inventory.map(({ id }) => id)).toEqual([found.id]);
+  expect(lifted.facts?.filter(({ senses }) => senses.includes("trying"))).toEqual([
+    {
+      subject: found.id,
+      fact: "size",
+      senses: ["trying"],
+      value: "hand",
+      words: "It is about the size of a hand.",
+    },
+  ]);
+});
+
+it("tells nothing of a thing out of reach, in another's chest or a closed one", async () => {
+  const shared = await lighthouseSource((policy) => ({
+    ...policy,
+    mobility: {
+      ...policy.mobility!,
+      archetypes: policy.mobility!.archetypes.map((a) =>
+        a.id === "beacon.chest-kind" ? { ...a, mobility: "space" as const } : a,
+      ),
+    },
+    game: {
+      visitors: { maximum: 2 },
+      points: [{ id: "charts", when: { kind: "moved" as const, spaceId: "beacon.gallery" } }],
+      win: { points: ["charts"] },
+    },
+  }));
+  shared.manifest.facts = [
+    confirmed("beacon.hammer", "mass", 3000),
+    confirmed("beacon.hammer", "material", SECRET, true),
+  ];
+  const { world, issuer, session: ada } = await play(shared);
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  expect(examineText(bo.read(), hammer, "touch", bo.scene().things)).toBe(
+    "It has some weight to it.",
+  );
+  expect(text(ada.act({ kind: "pickup", objectId: hammer }))).toContain(SECRET);
+  const chest = decodeOpaqueId("beacon.chest", "ObjectId");
+  expect(ada.act({ kind: "put", objectId: hammer, containerId: chest }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "pickup", objectId: chest }).refusal).toBeUndefined();
+  const after = bo.read();
+  expect(after.facts?.some(({ subject }) => subject === hammer)).toBeFalsy();
+  expect(examineText(after, hammer, "touch", bo.scene().things)).toBeUndefined();
+  // Bo's feed saw Ada lift, stow and carry the hammer; neither feed tells its secret or grams.
+  const feeds = [bo.perceptions(), ada.perceptions()];
+  expect(feeds[0]!.length).toBeGreaterThan(0);
+  expect(text(feeds)).not.toMatch(new RegExp(`${SECRET}|3000|grams`));
+
+  const closed = await lighthouseSource((policy) => ({
+    ...policy,
+    mobility: {
+      ...policy.mobility!,
+      archetypes: policy.mobility!.archetypes.map((a) =>
+        a.id === "beacon.chest-kind"
+          ? { ...a, container: { open: false } }
+          : a.id === "beacon.hammer-kind"
+            ? { ...a, mobility: "anchored" as const }
+            : a,
+      ),
+    },
+  }));
+  closed.manifest.facts = [confirmed("beacon.hammer", "material", SECRET, true)];
+  const { session: shut } = await play(closed, (state) => ({
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.objectId === hammer
+        ? { ...entity, containment: { ...entity.containment!, containerId: chest } }
+        : entity,
+    ),
+  }));
+  const tried = shut.act({ kind: "pickup", objectId: hammer });
+  expect(tried.refusal).toBeDefined();
+  expect(text(tried)).not.toContain(SECRET);
 });
 
 it("pack build asks the model the author configured, and nothing without one", async () => {
@@ -376,4 +464,38 @@ it("pack build asks the model the author configured, and nothing without one", a
       .filter(({ fact, value }) => fact === "size" && value === "palm")
       .map(({ subject }) => subject),
   ).toEqual([...asked].sort());
+});
+
+it("the shipped pack build command asks the model FACT_PROPOSAL_URL names", async () => {
+  const { manifest, resources } = await lighthouseSource((policy) => policy);
+  const scratch = await temporaryDirectory();
+  const pack = join(scratch.path, "pack");
+  for (const [name, bytes] of Object.entries(resources)) {
+    const file = join(pack, "resources", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
+  const command = PACK_COMMANDS.get("pack build")!;
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    sent.push(url);
+    return Response.json({ values: { size: "palm" } });
+  });
+  try {
+    vi.stubEnv("FACT_PROPOSAL_URL", "file:///model");
+    const refused = await command.run({ "--pack": pack, "--out": join(scratch.path, "bad") });
+    expect(refused.refusal?.code).toBe("BAD_ENVIRONMENT");
+    vi.stubEnv("FACT_PROPOSAL_URL", "https://model.example/facts");
+    vi.stubEnv("FACT_PROPOSAL_BUDGET", "1");
+    const built = await command.run({ "--pack": pack, "--out": join(scratch.path, "a") });
+    expect(built.refusal).toBeNull();
+    expect(sent).toEqual(["https://model.example/facts"]);
+    const written = JSON.parse(await readFile(join(pack, "manifest.json"), "utf8"));
+    expect(written.facts.filter(({ value }: PlainFactRecord) => value === "palm")).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    await scratch.dispose();
+  }
 });

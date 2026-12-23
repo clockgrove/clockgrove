@@ -9,6 +9,7 @@ import {
   type VisitorObserver,
   type VisitorSenses,
   visitorDark,
+  visitorInView,
   visitorItem,
 } from "@clockgrove/kernel";
 import type { GameAction, GameAnswer, PrivateGameDefinition } from "./private-game.js";
@@ -103,9 +104,16 @@ export function sceneItems(
 }[] {
   const carried = new Set<string>(inventory.map(({ id }) => id));
   const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
+  // Within reach: what the kernel's one rule puts in view here (loose, or inside open containers
+  // nobody else holds), and what the visitor carries. `state` leaves out others' holdings.
+  const inView = visitorInView(policy, { state, possessions: [] }, visitor, look.spaceId);
   const local = new Set<string>(
     state.entities
-      .filter((entity) => entity.spaceId === look.spaceId)
+      .filter(
+        (entity) =>
+          entity.spaceId === look.spaceId &&
+          (!inView || inView.has(entity.objectId) || carried.has(entity.objectId)),
+      )
       .map((entity) => entity.objectId),
   );
   const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);

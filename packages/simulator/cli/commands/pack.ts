@@ -81,17 +81,24 @@ async function replaceManifest(
  * `pack build` under `ports`. It writes the build's recorded material classes back into the pack's
  * `manifest.json`, so a later build of the directory makes no decision call and gives the same file.
  */
-export function packBuildCommand(ports: WorldPackPorts): CommandSpec {
+/** `ports`, or how to make them when the command runs (the model the environment configures). */
+export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts)): CommandSpec {
   return {
     options: ["--pack", "--out"],
     run: async (options) => {
+      let resolved: WorldPackPorts;
+      try {
+        resolved = typeof ports === "function" ? ports() : ports;
+      } catch (error) {
+        return usage("BAD_ENVIRONMENT", "FACT_PROPOSAL_URL", (error as Error).message);
+      }
       const out = optionValue(options, "--out");
       if (await pathExists(out))
         return usage("OUT_EXISTS", "--out", "the output path already exists");
       return readingOption("--pack", async () => {
         const directory = optionValue(options, "--pack");
         const read = await readPackDirectory(directory);
-        const built = await buildWorldPack(readableSdkSource(read), ports);
+        const built = await buildWorldPack(readableSdkSource(read), resolved);
         if (!built.ok) return failed(built.error);
         const { files, changed } = recordedFiles(read, built.value);
         const file = encodePackArtifact(built.value.artifact, files);
@@ -141,6 +148,6 @@ export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack validate", validate],
   ["pack winnability", winnability],
   ["pack winnability-worst-case", worstCaseWinnability],
-  ["pack build", packBuildCommand(buildPorts(process.env))],
+  ["pack build", packBuildCommand(() => buildPorts(process.env))],
   ["pack test", test],
 ]);

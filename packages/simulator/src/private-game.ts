@@ -2104,15 +2104,17 @@ export function createPrivateGameWorld(
       standing: () => standing(table),
       act(action) {
         if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
-        // Only a lift of the very thing the handle names reveals its secrets: one the world
-        // carried out, or refused because the thing is fixed in place.
+        // Only a lift of the very thing the handle names, within the visitor's reach, reveals its
+        // secrets: one the world carried out, or refused because the thing is fixed in place. They
+        // are told under the handle the scene shows the thing by, whatever name was sent.
         const target = resolverOf(current())(action.objectId);
+        const reached = target.ok
+          ? shownThings(read()).find(({ entity }) => entity === target.objectId)
+          : undefined;
         const answer = act(action);
         const tried =
-          target.ok &&
-          (answer.refusal === undefined || answer.refusal.code === "anchored") &&
-          policy.entities.some((item) => item.id === target.objectId)
-            ? triedFacts(policy, target.objectId, action.objectId)
+          reached && (answer.refusal === undefined || answer.refusal.code === "anchored")
+            ? triedFacts(policy, reached.entity, reached.shown)
             : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
       },
