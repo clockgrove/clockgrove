@@ -30,7 +30,6 @@ import {
   observePrivateCalls,
 } from "./engine-telemetry.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
@@ -38,6 +37,7 @@ import {
   personalDetailsDoor,
   personalDetailsSeen,
 } from "./personal-details.js";
+import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
 import {
   type GameStore,
@@ -1356,7 +1356,8 @@ export function openPrivateGames(options: {
             ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
           });
           if (answer) return json(answer.body, answer.status);
-        } else personalDetailsSeen({ port: options.personalDetails, texts, scope, context: caller });
+        } else
+          personalDetailsSeen({ port: options.personalDetails, texts, scope, context: caller });
       }
     }
     // `contested=1` acts on a thing the caller's look no longer lists only when another visitor's
