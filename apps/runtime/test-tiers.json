@@ -19,6 +19,11 @@
     "seconds": 26.7,
     "claim": "Wickerfold guests trade their plots' food and water with each other and with a grower answering through its own Talk; an offer waits across a restart, a trade one side can no longer deliver moves nothing, and a restart rebuilds the same holdings."
   },
+  "test/wickerfold-unlisted-names.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "Wickerfold guests who claim, trade with each other and with a grower, and read their plot, read no name or report line holding an id when the visitor policy leaves the plot's things, their own holder and the grower unlisted."
+  },
   "test/wickerfold-plot-reads.journey.test.ts": {
     "tier": 0,
     "seconds": 3,
