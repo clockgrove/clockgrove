@@ -81,13 +81,15 @@ not in the generated form still wait: the command ID names what others are deliv
 door: the same verdict, deadline, usage admission, opt-out, answers, tickets and correction. After
 the sensitive-text screen and the body's validation, and before any referee call, store write or
 call record, it holds `say` and `whisper` text and a `talk` topic in a game with more than one
-visitor or whose pack has characters. A held act records nothing, and a keyed act keeps no answer
-under its action id, so the resend with the ticket goes ahead. An action id the game already
-committed answers `duplicate-action` without being judged again. The players of one game are
+visitor or with a character where the visitor is. A held act records nothing, and a keyed act keeps
+no answer under its action id, so the resend with the ticket goes ahead. The action id stays
+reserved while the judge decides, so a retry under it meanwhile answers `duplicate-action`, and
+`act` over `/mcp` waits for the first call's answer. An action id the game already committed
+answers `duplicate-action` without being judged again. The players of one game are
 invited whatever `sharedGuests` says, so a confirmable kind asks the sender to confirm once. The
 names and places are the game definition's visitor-policy entity and space names, and the judge's
 space is the world's first space. The ticket names the player's game identity, the world and the
-text. In a game with one visitor and no characters, that text, and a `referee` action's text in
+text. In a game with one visitor and no character where they are, that text, and a `referee` action's text in
 every game, is sender-only and judged in the background. The local world binds no
 personal-details door, and the deployed world does not yet bind it for private games, so nothing
 is judged there.

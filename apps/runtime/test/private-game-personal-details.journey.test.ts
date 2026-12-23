@@ -142,6 +142,12 @@ it("holds heard words for a confirmation or correction, in a shared game and a c
   const cave = await serve({}, true);
   const talk = { kind: "talk", characterId: "cave.hermit", topic: PHONE };
   expect((await cave.call(`${cave.id}/act`, cave.ada.token, talk)).status).toBe(422);
+  // Away from the hermit nobody hears the visitor: the words go ahead, judged in the background.
+  const caveAct = (body: object) => cave.call(`${cave.id}/act`, cave.ada.token, body);
+  await caveAct({ kind: "pickup", objectId: "cave.key" });
+  const alone = await caveAct({ kind: "move", exit: "mouth" });
+  expect(alone.body.people).toEqual([]);
+  expect((await caveAct({ kind: "say", text: PHONE })).status).toBe(200);
 });
 
 it("records nothing of a held act and never logs its words", async () => {
@@ -197,6 +203,29 @@ it("lets an opted-out world's phone through, and holds when admission refuses or
   await judging;
   await vi.advanceTimersByTimeAsync(3000);
   expect(await answer).toEqual({ status: 503, body: UNAVAILABLE });
+});
+
+it("keeps a keyed act's ID reserved while the judge decides, so a retry beside it neither judges nor acts", async () => {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const pick = vi.fn<Pick>(async (request) => {
+    await released;
+    return scripted(request);
+  });
+  const { call, id, ada } = await together({ pick });
+  const route = `${id}/act?actionId=${crypto.randomUUID()}`;
+  const say = { kind: "say", text: "Good evening." };
+  const first = call(route, ada.token, say);
+  await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
+  // The retry is answered while the first call's judge is still deciding.
+  let again: Awaited<ReturnType<typeof call>> | undefined;
+  void call(route, ada.token, say).then((answer) => (again = answer));
+  await vi.waitFor(() => expect(again).toBeDefined());
+  expect([again!.status, again!.body.error]).toEqual([409, "duplicate-action"]);
+  release();
+  const done = await first;
+  expect([done.status, done.body.turn]).toEqual([200, 1]);
+  expect(pick).toHaveBeenCalledOnce();
 });
 
 it("answers words nobody else hears at once and logs a seen detail without them", async () => {

@@ -395,10 +395,12 @@ every query value except `actionId` is screened for card numbers and secrets. A 
 
 After that screen and the body's validation, and before any referee call or store write, text
 others will hear waits for the [personal-details](personal-details.md#private-games) judge: `say`
-and `whisper` text and a `talk` topic, in a game with more than one visitor or whose pack has
-characters. A held act records nothing: no turn, refusal entry, journal entry, perception or call
-record, and a keyed act keeps no answer under its `actionId`, so the resend with the ticket goes
-ahead. An `actionId` the game already committed answers `duplicate-action` without being judged.
+and `whisper` text and a `talk` topic, in a game with more than one visitor or with a character
+where the visitor is. A held act records nothing: no turn, refusal entry, journal entry, perception
+or call record, and a keyed act keeps no answer under its `actionId`, so the resend with the ticket
+goes ahead. The `actionId` stays reserved while the judge decides: a retry under it meanwhile
+answers `duplicate-action`. An `actionId` the game already committed answers `duplicate-action`
+without being judged.
 Other text, and a `referee` action's text in every game, is judged in the background.
 
 An accepted action advances exactly one turn. A legal request the game refuses still returns

@@ -785,7 +785,7 @@ export function openPrivateGames(options: {
       if (typeof sent !== "string" || (answer !== undefined && typeof answer !== "string"))
         return json({ error: "invalid-body" }, 400);
       const asked = actionDigest(sent);
-      const key = `${gameId}/${actionId}`;
+      const key = `${gameId}/${owner}/${actionId}`;
       for (let turn = acting.get(key); turn; turn = acting.get(key)) await turn;
       // No await from here to the store, so no act under the key starts between them.
       const stored = store.actionAnswer(gameId, owner, actionId, asked, answer);
@@ -1344,18 +1344,33 @@ export function openPrivateGames(options: {
       if (journal && !committed && texts.length) {
         const scope = guestScope() as unknown as RuntimeScope;
         const caller = { principalId: owner };
+        // Heard: another visitor has joined, or someone (a cave's character) is where they are.
         const heard =
           input.kind !== "referee" &&
-          (sharedJournal(journal) || options.definition.policy.game?.cave !== undefined);
+          (sharedJournal(journal) ||
+            own(createPrivateGameWorld(options.definition, issuer).resume(issuer, journal)).read()
+              .people.length > 0);
         if (heard) {
-          const answer = await personalDetailsDoor({
-            port: options.personalDetails,
-            texts,
-            scope,
-            context: caller,
-            ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
-          });
-          if (answer) return json(answer.body, answer.status);
+          // The key stays reserved across the judge and the dispatch, so a keyed retry waits for
+          // this act's answer instead of judging and acting beside it; a hold releases it unkept.
+          if (actionId !== null) hold(`${id}/${owner}/${actionId}`);
+          let answer: Awaited<ReturnType<typeof personalDetailsDoor>>;
+          try {
+            answer = await personalDetailsDoor({
+              port: options.personalDetails,
+              texts,
+              scope,
+              context: caller,
+              ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+            });
+          } catch (error) {
+            settle?.();
+            throw error;
+          }
+          if (answer) {
+            settle?.();
+            return json(answer.body, answer.status);
+          }
         } else
           personalDetailsSeen({ port: options.personalDetails, texts, scope, context: caller });
       }
@@ -1366,8 +1381,10 @@ export function openPrivateGames(options: {
     if (operation === "act" && id && !copy && !error && input && searchParams.has("contested")) {
       const journal = store.peek(id, owner);
       const world = createPrivateGameWorld(options.definition, issuer);
-      if (journal && !own(world.resume(issuer, journal)).contested?.(input))
+      if (journal && !own(world.resume(issuer, journal)).contested?.(input)) {
+        settle?.();
         return json({ error: "unknown-id" }, 422);
+      }
     }
     if (operation === "act" && id && !error && input?.kind === "referee") {
       if (actionId !== null && !ACTION_ID.test(actionId))
