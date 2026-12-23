@@ -1360,6 +1360,11 @@
     "seconds": 1.4,
     "claim": "A guest plays a cave over /mcp where look and act agree: a light says whether it is lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions name only listed ids, authored listen refusals are offered, and take and put-out are not act verbs"
   },
+  "test/know-how-act.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness"
+  },
   "test/guest-words.journey.test.ts": {
     "tier": 0,
     "seconds": 6.4,
