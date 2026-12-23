@@ -45,6 +45,12 @@ The world sends the erase request to the desk's `/erase` itself, waiting at most
 
 An erase names an item the world keeps, or brings the desk's receipt for it instead. A receipt is checked as for the receipt route, except that it may be past its `exp`: it still proves the item the sender's. So a sender who never registered an item, and came back after its receipt expired, can still have the desk erase it.
 
+## What a visitor is shown
+
+The world's [Settings read](settings.md) gates each media kind by the world, the visitor's grant, what their app presents and the owner's budget at the desk. For the budget, the world signs a budget request (`media-budget+jwt`: exactly `iss`, `aud`, `sub`, `iat`, `exp` and `jti`, living 300 s) and posts it to the desk's `/budget`, waiting at most 2 s (decision: a read waits no longer on an optional service); only `200 { "spent": true }` makes the read say `budget_spent`, and a desk that does not answer in time is read as not spent, since it checks again itself. The read asks only when some kind passes the first three gates.
+
+With some kind allowed, the read carries `mediaPass`, a `media-pass+jwt` the world signs with exactly `iss`, `aud`, `sub` (the reader), `media` (the allowed kinds, space-separated), `iat`, `exp` and `jti`, living 600 s like a ticket (decision: a client reads its settings again within it). It is reused for every picture while it lives, so the desk does not accept it once only; neither does it a budget request, which tells the world one boolean. The client sends the pass as the bearer of its picture request, and the desk checks it and its budget before it reads the request ([pictures](../../apps/media-desk/docs/media-desk.md#words-first)).
+
 ## What the world keeps
 
 The file never reaches the world: no route or tool takes one, and a body that isn't the route's JSON is refused and nothing of it is kept. Only the desk's words and ids are kept, never in the journal or a log.
@@ -53,5 +59,5 @@ The file never reaches the world: no route or tool takes one, and a body that is
 
 ## Pictures
 
-A world's author can describe how its pictures look in `picture/look.json` in the world's own repository; the owner points the desk at that directory with `MEDIA_DESK_LOOK_DIR`. The world, the engine and the world pack never read it. A player's client sends the desk the answers the game already gave it and gets back a picture of what that player perceives, drawn from those answers alone, with alt text ([pictures](../../apps/media-desk/docs/media-desk.md#pictures)). The client shows the words first; with media off or the desk down, the words come without a picture.
+A world's author can describe how its pictures look in `picture/look.json` in the world's own repository; the owner points the desk at that directory with `MEDIA_DESK_LOOK_DIR`. The world, the engine and the world pack never read it. A player's client whose Settings read allowed pictures sends the desk the answers the game already gave it, with the read's `mediaPass`, and gets back a picture of what that player perceives, drawn from those answers alone, with alt text ([pictures](../../apps/media-desk/docs/media-desk.md#pictures)). The client shows the words first; with media off, pictures refused or the desk down, the words come without a picture.
 

@@ -48,5 +48,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+  },
+  "test/media-allowed.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
   }
 }

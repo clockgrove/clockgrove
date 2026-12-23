@@ -156,6 +156,8 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
+  /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
+  const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
   return {
     deps,
     calls,
@@ -164,7 +166,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     tickets,
     worldTicket,
     worldRequest,
+    worldPass,
     worldKey,
+    worldSigningKey: await exportJWK(world.privateKey),
     deskKey: deskPrivateKey,
   };
 }

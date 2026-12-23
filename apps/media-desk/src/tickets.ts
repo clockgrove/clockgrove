@@ -1,6 +1,7 @@
 // Tickets between a world and the media desk: the world signs upload tickets and link or erase
 // requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
-// world signs is accepted once only. No token is ever echoed in an error.
+// world signs is accepted once only, except a media pass and a budget request, which make and
+// keep nothing. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
 import type { MediaKeep, MediaKind, WorldMode } from "./ports.js";
 import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
@@ -9,6 +10,8 @@ const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
 const UPLOAD_TYPE = "media-ticket+jwt";
 const REQUEST_TYPES = { link: "media-link+jwt", erase: "media-erase+jwt" } as const;
+const PASS_TYPE = "media-pass+jwt";
+const BUDGET_TYPE = "media-budget+jwt";
 const RECEIPT_TYPE = "media-receipt+jwt";
 const APPEAL_TYPE = "media-appeal+jwt";
 const UPLOAD_LIFETIME_S = 600;
@@ -70,6 +73,13 @@ export function memoryUsedTokens(): UsedTokens {
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
   verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
+  /**
+   * The media kinds a world's Settings read allowed its sender. Reused for every picture while it
+   * lives, so it is not accepted once only.
+   */
+  verifyPass(token: string): Promise<readonly string[]>;
+  /** The world asking whether the budget is spent; it learns one boolean, so it may come again. */
+  verifyBudgetRequest(token: string): Promise<void>;
   signReceipt(receipt: {
     readonly world: string;
     readonly sender: string;
@@ -217,6 +227,30 @@ export function createTicketBook(options: {
       };
       await useOnce(jti, exp, at);
       return request;
+    },
+
+    async verifyPass(token) {
+      const { payload } = await verifyWorldSigned(token, PASS_TYPE, UPLOAD_LIFETIME_S, [
+        "iss",
+        "aud",
+        "sub",
+        "media",
+        "iat",
+        "exp",
+        "jti",
+      ]);
+      return text(payload.media, "media").split(" ");
+    },
+
+    async verifyBudgetRequest(token) {
+      await verifyWorldSigned(token, BUDGET_TYPE, REQUEST_LIFETIME_S, [
+        "iss",
+        "aud",
+        "sub",
+        "iat",
+        "exp",
+        "jti",
+      ]);
     },
 
     async signReceipt(receipt) {
