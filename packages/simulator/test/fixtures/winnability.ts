@@ -40,7 +40,8 @@ async function writePack(path: string, { manifest, resources }: FixtureSource) {
 
 /**
  * The expedition's map as an ordinary game for `maximum` visitors who can carry the lantern and the
- * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there.
+ * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there;
+ * only the lantern is carried.
  * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark, or by
  * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
  * names a persona a binding forbids to pick anything up. "gift": reaching the mouth wins, the
@@ -170,6 +171,8 @@ export async function writeSharedCave(
             },
           }
         : {
+            // The stone plays no part in the hum, so only the lantern is a visitor's to carry.
+            entities: policy.entities.filter((item) => item.id === "cave.lantern"),
             standingSounds: [
               {
                 id: "hum",

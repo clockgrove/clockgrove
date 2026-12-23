@@ -391,6 +391,10 @@ interface Turn extends MobilityState {
     readonly change: SoundExplanation;
   }[];
   readonly places: ReadonlyMap<string, SpaceId>;
+  /** The visitor who last carried each thing, kept until a recall puts the thing back. */
+  readonly carried?: ReadonlyMap<ObjectId, WorldPersonaId>;
+  /** Someone has joined: the game stays shared after the others leave. */
+  readonly shared?: true;
   readonly earned: readonly EarnedPoint[];
   readonly outcome: "playing" | "won";
   readonly action: number;
@@ -1015,10 +1019,15 @@ export function createPrivateGameWorld(
       });
     }
     const top = table.turns.pop()!;
-    table.turns.push({
-      ...top,
-      places: new Map(top.places).set(guestId, firstPlace),
-    });
+    table.turns.push(
+      settle(
+        {
+          ...top,
+          places: new Map(top.places).set(guestId, firstPlace),
+        },
+        true,
+      ),
+    );
     const position = table.journal.push({
       kind: "joined",
       guestId,
@@ -1136,6 +1145,47 @@ export function createPrivateGameWorld(
   }
 
   /**
+   * `turn` with who last carried each thing brought up to date, and `recalled` forgotten. Once the
+   * game is shared, whoever holds a hidden thing has found it, and a hidden thing a visitor carried
+   * that lies outside its seed room is `shown`: in the light everyone sees it.
+   */
+  function settle(turn: Turn, shared: boolean, recalled?: ObjectId): Turn {
+    const carried = new Map(turn.carried);
+    if (recalled !== undefined) carried.delete(recalled);
+    let { senses } = turn;
+    for (const { objectId, holder } of turn.possessions) {
+      if (holder.kind !== "persona") continue;
+      carried.set(objectId, holder.personaId);
+      if (shared && policy.entities.some(({ id, discoverBy }) => id === objectId && discoverBy))
+        senses = replayVisitorSense(senses, {
+          kind: "discovered",
+          personaId: holder.personaId,
+          objectId,
+        });
+    }
+    const shown = shared
+      ? policy.entities.flatMap(({ id, discoverBy }) => {
+          if (!discoverBy || !carried.has(decodeOpaqueId(id, "ObjectId"))) return [];
+          const seed = state.entities.find(({ objectId }) => objectId === id);
+          const now = turn.state.entities.find(({ objectId }) => objectId === id);
+          return seed && now && now.spaceId !== seed.spaceId ? [now.objectId] : [];
+        })
+      : [];
+    const was = senses.shown ?? [];
+    if (shown.length !== was.length || shown.some((id, index) => id !== was[index])) {
+      const { shown: _was, ...rest } = senses;
+      senses = shown.length ? { ...rest, shown } : rest;
+    }
+    const { carried: _carried, ...rest } = turn;
+    return {
+      ...rest,
+      senses,
+      ...(carried.size > 0 && { carried }),
+      ...(shared && { shared: true as const }),
+    };
+  }
+
+  /**
    * The present visitor `guestId` leaves without taking a turn: what they held lies where they
    * stood, their finds and remembered passages go, and their seat frees.
    */
@@ -1146,18 +1196,21 @@ export function createPrivateGameWorld(
     const spaceId = top.places.get(guestId)!;
     const places = new Map(top.places);
     places.delete(guestId);
-    const turn: Turn = {
-      ...top,
-      places,
-      possessions: top.possessions.filter(
-        ({ holder }) => holder.kind !== "persona" || holder.personaId !== personaId,
-      ),
-      senses: {
-        ...top.senses,
-        discoveries: top.senses.discoveries.filter((found) => found.personaId !== personaId),
-        crossings: top.senses.crossings.filter((crossing) => crossing.personaId !== personaId),
+    const turn: Turn = settle(
+      {
+        ...top,
+        places,
+        possessions: top.possessions.filter(
+          ({ holder }) => holder.kind !== "persona" || holder.personaId !== personaId,
+        ),
+        senses: {
+          ...top.senses,
+          discoveries: top.senses.discoveries.filter((found) => found.personaId !== personaId),
+          crossings: top.senses.crossings.filter((crossing) => crossing.personaId !== personaId),
+        },
       },
-    };
+      true,
+    );
     table.turns.push(turn);
     table.journal.push({
       kind: "left",
@@ -2027,22 +2080,47 @@ export function createPrivateGameWorld(
           action = { kind, objectId: input.objectId };
           const wanted = String(input.objectId).trim().toLowerCase();
           const holders = new Map(members.map((member) => [member.personaId, member.guestId]));
-          const others = possessions.filter(
-            ({ holder }) =>
-              holder.kind === "persona" &&
-              holder.personaId !== personaId &&
-              holders.has(holder.personaId),
-          );
+          // A hidden thing this visitor has not found is never called back, so a recall tells
+          // them nothing of it.
+          const known = (objectId: string) =>
+            !policy.entities.some(({ id, discoverBy }) => id === objectId && discoverBy) ||
+            before.senses.discoveries.some(
+              (found) => found.personaId === personaId && found.objectId === objectId,
+            );
+          const heldBy = new Map<string, WorldPersonaId>();
+          for (const { objectId, holder } of possessions)
+            if (holder.kind === "persona") heldBy.set(objectId, holder.personaId);
+          // A thing lies loose when neither it nor any container around it is held.
+          const loose = (objectId: string) => {
+            const seen = new Set<string>();
+            for (
+              let at = state.entities.find((entity) => entity.objectId === objectId);
+              at && !seen.has(at.objectId);
+              at = state.entities.find(({ objectId: id }) => id === at!.containment?.containerId)
+            ) {
+              if (heldBy.has(at.objectId)) return false;
+              seen.add(at.objectId);
+            }
+            return seen.size > 0;
+          };
+          // Things another present visitor holds, and loose things last carried by one who left.
+          const callable = [
+            ...[...heldBy].filter(([, holder]) => holder !== personaId && holders.has(holder)),
+            ...[...(before.carried ?? [])].filter(
+              ([objectId, carrier]) => !holders.has(carrier) && loose(objectId),
+            ),
+          ].filter(([objectId]) => known(objectId));
           // An exact pack id wins over a name, whichever was taken first.
-          const held =
-            others.find(({ objectId }) => objectId === input.objectId) ??
-            others.find(({ objectId }) => {
+          const called =
+            callable.find(([objectId]) => objectId === input.objectId) ??
+            callable.find(([objectId]) => {
               const item = policy.entities.find(({ id }) => id === objectId);
               return item !== undefined && item.name.trim().toLowerCase() === wanted;
             });
-          if (held?.holder.kind !== "persona") return { ok: false, ...refuse("not-held") } as const;
-          possessions = possessions.filter((possession) => possession !== held);
-          const returned = recalled(state, possessions, held.objectId);
+          if (!called) return { ok: false, ...refuse("not-held") } as const;
+          const [objectId, from] = called;
+          possessions = possessions.filter((possession) => possession.objectId !== objectId);
+          const returned = recalled(state, possessions, objectId);
           if (!returned)
             return {
               ok: false,
@@ -2050,11 +2128,7 @@ export function createPrivateGameWorld(
               reason: "That cannot be called back now.",
             } as const;
           state = returned;
-          event = {
-            kind: "recalled",
-            objectId: held.objectId,
-            from: holders.get(held.holder.personaId)!,
-          };
+          event = { kind: "recalled", objectId, from: holders.get(from) ?? from };
           break;
         }
         case "wait":
@@ -2251,7 +2325,7 @@ export function createPrivateGameWorld(
         event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
         by: string;
       }[] = [{ cause, event, by: guestId }];
-      if (event.kind === "recalled") {
+      if (event.kind === "recalled" && members.some((member) => member.guestId === event.from)) {
         const item = policy.entities.find(({ id }) => id === event.objectId)!;
         const thing = reading(item);
         journal.push({
@@ -2405,19 +2479,26 @@ export function createPrivateGameWorld(
             text: member.guestId === guestId ? "You won the game." : text,
           });
       }
-      turns.push({
-        action: cause,
-        actor: guestId,
-        witnessed,
-        senses,
-        heard,
-        state,
-        possessions,
-        places: new Map(top.places).set(guestId, spaceId),
-        earned,
-        outcome: won ? "won" : "playing",
-        ...(used && { tool: used }),
-      });
+      turns.push(
+        settle(
+          {
+            action: cause,
+            actor: guestId,
+            witnessed,
+            senses,
+            heard,
+            state,
+            possessions,
+            places: new Map(top.places).set(guestId, spaceId),
+            ...(top.carried && { carried: top.carried }),
+            earned,
+            outcome: won ? "won" : "playing",
+            ...(used && { tool: used }),
+          },
+          together(),
+          event.kind === "recalled" ? decodeOpaqueId(event.objectId, "ObjectId") : undefined,
+        ),
+      );
       lastSeen = turns.length - 1;
       for (const member of members) {
         member.forget();
@@ -2961,7 +3042,7 @@ export function createPrivateGameWorld(
           costs: [],
           verdicts: new Map(),
           members: [],
-          shared: guests.length > 1,
+          shared: guests.length > 1 || turn.shared === true,
           charges: 0,
         };
         for (const [index, guestId] of guests.entries())
@@ -3015,13 +3096,25 @@ export function createPrivateGameWorld(
             ruling,
           }));
         },
-        join: ({ turn, guests }: Position, guestId: string): Position => ({
-          turn: {
-            ...turn,
-            places: new Map(turn.places).set(guestId, firstPlace),
-          },
-          guests: [...guests, guestId],
-        }),
+        join: ({ turn, guests }: Position, guestId: string): Position => {
+          // The search seats a new visitor under a name that may have left: what that one last
+          // carried stays a departed visitor's.
+          const gone = decodeOpaqueId(`${guestId}-left`, "WorldPersonaId");
+          const carried =
+            turn.carried &&
+            new Map([...turn.carried].map(([id, by]) => [id, by === guestId ? gone : by]));
+          return {
+            turn: settle(
+              {
+                ...turn,
+                places: new Map(turn.places).set(guestId, firstPlace),
+                ...(carried && { carried }),
+              },
+              true,
+            ),
+            guests: [...guests, guestId],
+          };
+        },
         leave(position: Position, guestId: string): Position {
           const table = seat(position);
           depart(table, guestId);

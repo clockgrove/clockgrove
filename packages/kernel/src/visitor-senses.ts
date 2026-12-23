@@ -31,6 +31,12 @@ export interface VisitorSenses {
   readonly burning: readonly ObjectId[];
   readonly discoveries: readonly Discovery[];
   readonly crossings: readonly Crossing[];
+  /**
+   * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
+   * carried, outside it now. In the light each reads as an ordinary thing to everyone; in the dark
+   * it stays hidden from those who have not found it. Only a shared game sets it.
+   */
+  readonly shown?: readonly ObjectId[];
 }
 
 export const emptyVisitorSenses: VisitorSenses = { burning: [], discoveries: [], crossings: [] };
@@ -113,6 +119,11 @@ function discoveries(visitor: VisitorObserver): ReadonlySet<string> {
 
 function discovered(visitor: VisitorObserver | undefined, id: string) {
   return visitor && discoveries(visitor).has(id);
+}
+
+/** Whether a hidden thing is known to this visitor here: found, or shown and seen in the light. */
+function seenHidden(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
+  return discovered(visitor, id) || (lit && !!visitor?.senses.shown?.some((shown) => shown === id));
 }
 
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
@@ -364,7 +375,7 @@ export function visitorItem(
   lit: boolean,
 ) {
   if (item.group && lit) return groupView(policy, item.group);
-  if (item.discoverBy && !discovered(visitor, item.id)) return;
+  if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
   return {
     id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
     name: item.name,
@@ -532,9 +543,9 @@ export function visitorTargetDenial(
 ) {
   const item = indexed(policy).byId.get(objectId);
   if (!item) return;
-  if (item.group && !visitorDark(policy, spaceId, state, visitor?.senses))
-    return groupDenial(item.group);
-  if (item.discoverBy && !discovered(visitor, objectId)) return unknown;
+  const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (item.group && lit) return groupDenial(item.group);
+  if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
 }
 
@@ -558,11 +569,11 @@ export function resolveVisitorTarget(
     const view = visitorItem(policy, visitor, item, lit);
     if (!view) continue;
     if (item.group && lit) {
-      const known = !item.discoverBy || discovered(visitor, item.id);
+      const named = !item.discoverBy || seenHidden(visitor, item.id, lit);
       if (
         target === view.name ||
         target === view.id ||
-        (known && [item.name, item.id, visitorHandle(policy, item)].includes(target))
+        (named && [item.name, item.id, visitorHandle(policy, item)].includes(target))
       )
         return groupDenial(item.group);
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
