@@ -166,13 +166,13 @@
   },
   "test/conformance/regenerate-coverage.journey.test.ts": {
     "tier": 2,
-    "seconds": 15.0,
+    "seconds": 9.0,
     "claim": "Regenerating goldens replays just the scenario a pack-qualified --scenario names, and fails a pack whose rules emit no intent in any scenario, changing nothing",
-    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through four full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
+    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through two full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },
   "test/conformance/regenerate-proofs.journey.test.ts": {
     "tier": 2,
-    "seconds": 33.0,
+    "seconds": 34.5,
     "claim": "Regenerating goldens replays only those whose pack, scenario, reference or simulation code changed, side by side, with the bytes of a one-at-a-time run, and changes nothing on another failure",
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through seven full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },

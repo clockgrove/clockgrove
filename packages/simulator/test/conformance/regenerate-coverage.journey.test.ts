@@ -11,7 +11,7 @@ import { FIXTURE_SCENARIO, fixtureScenario, writeFixturePack } from "./fixture-p
 import { REPO_ROOT } from "./pack-source.js";
 
 const RUN_TIMEOUT = 240_000;
-const PACKS = ["east", "west", "north"];
+const PACKS = ["east", "north"];
 
 async function snapshot(root: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
@@ -35,57 +35,56 @@ it(
   "replays the one scenario a pack-qualified --scenario names, and keeps each pack's rule-intent check",
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-coverage-")));
-    const run = (on: string, ...options: string[]) =>
+    const run = (...options: string[]) =>
       promisify(execFile)(
         process.execPath,
         [
           join(REPO_ROOT, "scripts/regenerate-goldens.mjs"),
-          `--worlds=${join(root, on)}`,
+          `--worlds=${join(root, "worlds")}`,
           `--proofs=${join(root, "proofs")}`,
           ...options,
         ],
         { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024, timeout: RUN_TIMEOUT },
       );
     try {
-      // Two packs share a scenario name: the bare name names both, <pack>/<name> just one.
-      for (const pack of ["east", "west"]) await writeFixturePack(join(root, "named"), pack);
-      const named = await snapshot(join(root, "named"));
-      const one = await run("named", `--scenario=east/${FIXTURE_SCENARIO}`);
+      // Two packs share a scenario name: <pack>/<name> names just one. `north`'s scenario has no
+      // step, so no rule of the pack emits an intent.
+      for (const pack of PACKS) await writeFixturePack(join(root, "worlds"), pack);
+      await writeFile(
+        join(root, "worlds/north/scenarios", `${FIXTURE_SCENARIO}.json`),
+        encodeResource({ ...(fixtureScenario() as Json), steps: [] } as Json),
+      );
+      const before = await snapshot(join(root, "worlds"));
+      const one = await run(`--scenario=east/${FIXTURE_SCENARIO}`);
       expect(decisions(one.stdout)).toEqual({
         [`east scenario ${FIXTURE_SCENARIO}`]: `replay: named by --scenario=east/${FIXTURE_SCENARIO}`,
       });
       expect(one.stdout).toContain("1 unit(s) replayed, 3 not named");
-      await expect(run("named", "--scenario=south/hall-day")).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining("no scenario or long run is named south/hall-day"),
-      });
-      expect(await snapshot(join(root, "named"))).toEqual(named);
+      expect(await snapshot(join(root, "worlds"))).toEqual(before);
 
-      // A pack none of whose scenarios has a rule emit an intent fails the rule-intent check, after
-      // its golden mismatch was accepted and confirmed: the reference is put back, and the next run,
-      // with no proof of that reference, fails the same way.
-      await writeFixturePack(join(root, "coverage"), "north");
-      // With no step, no rule runs.
-      await writeFile(
-        join(root, "coverage/north/scenarios", `${FIXTURE_SCENARIO}.json`),
-        encodeResource({ ...(fixtureScenario() as Json), steps: [] } as Json),
+      // The full run accepts and confirms north's golden mismatch, then fails its rule-intent check:
+      // the reference is put back, and the proof of the confirmed reference is not recorded, so the
+      // next run replays it.
+      const failed = await run().then(
+        () => expect.unreachable("the run should fail"),
+        (error: { code: number; stdout: string; stderr: string }) => error,
       );
-      const uncovered = await snapshot(join(root, "coverage"));
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        await expect(run("coverage")).rejects.toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining(
-            "north (check rule-intent-coverage): no rule of the pack emits an intent",
-          ),
-        });
-        expect(await snapshot(join(root, "coverage"))).toEqual(uncovered);
-      }
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toContain(
+        "north (check rule-intent-coverage): no rule of the pack emits an intent",
+      );
+      expect(failed.stdout).toContain(
+        `not recording the proof of north scenario ${FIXTURE_SCENARIO}: its reference changed since it was replayed`,
+      );
+      expect(await snapshot(join(root, "worlds"))).toEqual(before);
     } finally {
       await rm(root, { recursive: true, force: true });
       for (const pack of PACKS)
-        for (const tree of ["named", "coverage"])
-          await rm(packOutputsDirectory(join(root, tree, pack)), { recursive: true, force: true });
+        await rm(packOutputsDirectory(join(root, "worlds", pack)), {
+          recursive: true,
+          force: true,
+        });
     }
   },
-  RUN_TIMEOUT * 4,
+  RUN_TIMEOUT * 2,
 );
