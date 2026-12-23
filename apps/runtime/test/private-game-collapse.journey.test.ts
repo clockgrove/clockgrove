@@ -131,4 +131,21 @@ it("tells a client over HTTP what fell, in what order and where it came to rest,
   // Ada's journal keeps the warning, so the repeat goes ahead however the game is resumed.
   const { journal } = await client.journal(game, ada.token!);
   expect(journal.map(({ kind }) => kind).slice(-2)).toEqual(["warned", "action"]);
+  // The recap replays the journal, warning and all, to the same fall.
+  const recap = await fetch(
+    new Request(`${origin}/v1/private-games/${game}/recap?guest=1`, {
+      headers: { authorization: `Bearer ${ada.token}` },
+    }),
+  );
+  expect(recap.status).toBe(200);
+  const { answers } = (await recap.json()) as {
+    answers: { kind: string; refusal?: { code: string } }[];
+  };
+  expect(answers.slice(-2)).toEqual([
+    expect.objectContaining({
+      kind: "warned",
+      refusal: expect.objectContaining({ code: "would-fall" }),
+    }),
+    expect.not.objectContaining({ refusal: expect.anything() }),
+  ]);
 });

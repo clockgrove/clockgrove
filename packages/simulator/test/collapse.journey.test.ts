@@ -279,3 +279,22 @@ it("refuses a structure whose parts hold themselves up or name a part it lacks",
     /unknown part/u,
   );
 });
+
+it("a claimer reads the fallen part they claim whole, and the parts it fell after only as any visitor", async () => {
+  const { world, issuer } = await building();
+  const ann = world.start(issuer, { name: "Ann" });
+  const joined = world.join(issuer, ann, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  ok(bo.act({ kind: "claim", objectId: decodeOpaqueId(full("a"), "ObjectId") }));
+  ok(ann.act({ kind: "pickup", objectId: hammer }));
+  for (const _ of [1, 2, 3]) hit(ann, "p3");
+  // Beam a fell after b, and b after p3, which Ann broke: Bo claims only a.
+  const whole = ann.thingHistory!(full("a")).changes;
+  const told = bo.thingHistory!(full("a")).changes;
+  expect(told.map(({ thing }) => short(thing))).toEqual(["p3", "p3", "a"]);
+  const mine = (change: (typeof told)[number]) => change.thing === full("a");
+  expect(told.filter(mine)).toEqual(whole.filter(mine));
+  for (const change of told.filter((change) => !mine(change)))
+    expect(whole).not.toContainEqual(change);
+});

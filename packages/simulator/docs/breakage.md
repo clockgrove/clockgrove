@@ -127,7 +127,8 @@ for a piece, those of the thing whose break left it, and so on back. `thingHisto
 change in the game.
 
 - **Who reads every change:** the visitor who started the game, and a thing's claimer for that
-  thing. A claimer keeps the claim while the thing lies broken. Their `cause` is the position in
+  thing and what it broke from. A claimer keeps the claim while the thing lies broken; the parts a
+  fall came after are read whole only by their own claimers. Their `cause` is the position in
   `snapshot().journal`.
 - **Any other visitor:** their own changes, and another's only if, when it happened, their
   perception of the act named the thing. That perception keeps the ids it named in its journal

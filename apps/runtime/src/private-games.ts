@@ -457,6 +457,13 @@ function replayPrefix(
           throw new Error("Inconsistent game journal");
         break;
       }
+      case "warned": {
+        // The warning met again, so that the act repeated next goes ahead, as on resume.
+        const answer = game.act(entry.action, undefined, !turns);
+        turns?.set(index + 1, answer);
+        if (answer.refusal?.code !== "would-fall") throw new Error("Inconsistent game journal");
+        break;
+      }
       case "undo":
         game.undo();
         break;
@@ -705,8 +712,11 @@ export function openPrivateGames(options: {
           if ("refusal" in as(entry.by).hint(entry.screen))
             throw new Error("Inconsistent hint request");
           break;
-        case "action": {
-          const answer = as(entry.by).act(entry.action, entry.decisions);
+        case "action":
+        case "warned": {
+          // A warning is met again, so that the act repeated next goes ahead, as on resume.
+          const decisions = entry.kind === "action" ? entry.decisions : undefined;
+          const answer = as(entry.by).act(entry.action, decisions);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
@@ -725,7 +735,8 @@ export function openPrivateGames(options: {
     const mine = as(viewer);
     const turns = new Map<number, GameAnswer>();
     for (const [index, { entry }] of mine.history().entries())
-      if (entry.kind === "action") turns.set(index + 1, answers[turns.size]!);
+      if (entry.kind === "action" || entry.kind === "warned")
+        turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
   }
   const waiters = new Map<string, Set<() => void>>();

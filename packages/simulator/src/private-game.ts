@@ -4355,18 +4355,17 @@ export function createPrivateGameWorld(
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
       const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
-      let chain: Set<string> | undefined;
-      if (objectId !== undefined) {
-        // A piece came from the thing whose break left it, and that from its own whole; a fall or
-        // a blow in a collapse came after the change it names, and so back to the act.
-        const links = new Set([objectId]);
+      // A piece came from the thing whose break left it, and that from its own whole: the asked
+      // thing's lineage. A fall or a blow in a collapse came after the change it names, and so
+      // back to the act: the chain, which may reach other things.
+      const grow = (links: Set<string>, follow: boolean) => {
         for (let grew = true; grew; ) {
           grew = false;
           for (const change of book.changes) {
             const from = change.pieces?.some((piece) => links.has(piece))
               ? change.thing
               : undefined;
-            const after = links.has(change.thing) ? change.after : undefined;
+            const after = follow && links.has(change.thing) ? change.after : undefined;
             for (const id of [from, after])
               if (id !== undefined && !links.has(id)) {
                 links.add(id);
@@ -4374,11 +4373,16 @@ export function createPrivateGameWorld(
               }
           }
         }
-        chain = links;
-      }
-      // The claimer keeps their claim on a thing while it lies broken, and so its whole record.
+        return links;
+      };
+      const lineage = objectId === undefined ? undefined : grow(new Set([objectId]), false);
+      const chain = objectId === undefined ? undefined : grow(new Set([objectId]), true);
+      // The claimer keeps their claim on a thing while it lies broken, and so its whole record:
+      // the asked thing's lineage, and any other thing in the chain only if they claim it too.
       const claimed = objectId !== undefined && claimerOf(book, objectId) === guestId;
-      const whole = owner || claimed;
+      const whole = (thing: string) =>
+        owner ||
+        (!!chain && ((claimed && !!lineage?.has(thing)) || claimerOf(book, thing) === guestId));
       // Any other visitor reads their own changes, and another's only as they learned it when it
       // happened: a perception of the act that named the thing to them. That perception's ids
       // bound the pieces, spilled things and tool they are told of; the earlier condition only if
@@ -4400,7 +4404,7 @@ export function createPrivateGameWorld(
         .filter((change) => !chain || chain.has(change.thing))
         .flatMap(({ by, ...change }): ThingChange[] => {
           const told = { ...change, by: personFor(by).id };
-          if (whole) return [told];
+          if (whole(change.thing)) return [told];
           const { pieces, spilled, used, from, after, on, ...rest } = told;
           if (own(change.cause)) {
             const piecesKnown = pieces?.filter(known);
