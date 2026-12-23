@@ -138,9 +138,9 @@ identical body and `webhook-id`. Delivery is at least once and in order; dedupe 
 
 ## Admission before spend
 
-The engine asks before every model call and tool execution of a turn, and before each shadow's
-model call. Order: the space's [world mode](#world-modes), its budgets, then its hook. A tool call is
-asked once, before its effect intent.
+The engine asks before every model call and tool execution of a turn, and before each shadow's and
+the [personal-details](personal-details.md#the-doors) judge's model call. Order: the space's
+[world mode](#world-modes), budgets, then hook. A tool call is asked once, before its effect intent.
 
 A live turn whose model call is refused returns `usage_refused`. Its model step ends `failed`
 with `usage_refused`, and its event has zero quantities. A refused tool call is
@@ -208,9 +208,9 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
                  "sessionId": "…", "runId": "…" } }
 ```
 
-`source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow` or
+`source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart from replies; unreserved
-usage refused). The hook answers
+usage refused) or `personal_details` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 

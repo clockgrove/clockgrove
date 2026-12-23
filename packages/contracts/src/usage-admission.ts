@@ -61,7 +61,8 @@ export interface UsageAdmissionHookRegistration {
 /**
  * What asks admission: a turn's model or tool step, or a shadow's model call beside the turn (the
  * wake triage and moderation shadows before the reply, the actor-reply shadow after it), or a
- * crowded turn's `scene.reference` decision before its reply step (issue 1754).
+ * crowded turn's `scene.reference` decision before its reply step (issue 1754), or the
+ * personal-details judge's model call, which runs outside any turn (Say, world commands; issue 1889).
  */
 export const USAGE_ADMISSION_SOURCES = [
   "run_step",
@@ -69,8 +70,11 @@ export const USAGE_ADMISSION_SOURCES = [
   "moderation_shadow",
   "actor_reply_shadow",
   "scene_reference",
+  "personal_details",
 ] as const;
 export type UsageAdmissionSource = (typeof USAGE_ADMISSION_SOURCES)[number];
+/** The sources a conversation turn admits; `personal_details` is admitted per space instead. */
+export type TurnUsageAdmissionSource = Exclude<UsageAdmissionSource, "personal_details">;
 
 /** The signed JSON body the developer's hook receives before a billable call. */
 export interface UsageAdmissionRequestBody {
@@ -84,8 +88,9 @@ export interface UsageAdmissionRequestBody {
     readonly spaceId: string;
     readonly principalId: string;
     readonly personaId: string | null;
-    readonly actorId: string;
-    readonly sessionId: string;
+    /** `null` only for `personal_details`, which has no actor or session. */
+    readonly actorId: string | null;
+    readonly sessionId: string | null;
     readonly runId: string | null;
   };
 }

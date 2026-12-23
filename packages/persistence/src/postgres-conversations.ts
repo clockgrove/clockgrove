@@ -76,7 +76,7 @@ import {
   type TurnPhase,
   type TurnRequest,
   type TurnStatus,
-  type UsageAdmissionSource,
+  type TurnUsageAdmissionSource,
   VOICE_DISCLOSURES,
   type VoiceMode,
   withholdingRule,
@@ -1546,7 +1546,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     category: "model_call" | "tool_call",
     resource?: string,
-    source: UsageAdmissionSource = "run_step",
+    source: TurnUsageAdmissionSource = "run_step",
     previewProviderWithheld = false,
   ): Promise<UsageAdmissionGrant> {
     return this.transaction(participant, async () => {

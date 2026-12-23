@@ -15,8 +15,8 @@ import type {
   TurnPhase,
   TurnRequest,
   TurnStatus,
+  TurnUsageAdmissionSource,
   UsageAdmissionRequestBody,
-  UsageAdmissionSource,
   UsageBudget,
   UsageRefusalCause,
   VoiceMode,
@@ -387,7 +387,7 @@ export interface ConversationStore {
     fiber: TurnFiber,
     category: "model_call" | "tool_call",
     resource?: string,
-    source?: UsageAdmissionSource,
+    source?: TurnUsageAdmissionSource,
     previewProviderWithheld?: boolean,
   ): Promise<UsageAdmissionGrant>;
   reserveModelStep?(
