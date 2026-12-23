@@ -100,7 +100,7 @@ it("lets a starter invite, a named guest join once, and each visitor play and re
       // Entry 2: only the starter invites, and a full game has no seat to offer.
       expect(await post(`/${id}/invitations`, bo.token)).toEqual({
         status: 403,
-        text: '{"error":"not-starter","reason":"Only the visitor who started the game can do that."}',
+        text: '{"error":"not-starter","reason":"Only the visitor who leads this game can do that."}',
       });
       expect(await post(`/${id}/invitations`, ada.token)).toEqual({
         status: 409,

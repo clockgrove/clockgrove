@@ -2,6 +2,7 @@
 import "./start-game.js";
 import "./join-game.js";
 import "./invite.js";
+import "./leave.js";
 import "./wait-for-perceptions.js";
 import "./look.js";
 import "./act.js";

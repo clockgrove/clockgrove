@@ -3,6 +3,7 @@ import {
   canonicalSerialize,
   emptyVisitorSenses,
   remembersVisitorExit,
+  resolveVisitorTarget,
   type VisitorSenses,
   visitorDark,
   visitorItem,
@@ -45,15 +46,28 @@ export function* actions(
     senses: snapshot.senses,
   };
   const lit = !visitorDark(policy, snapshot.spaceId, snapshot.state, snapshot.senses);
+  const here = { ...visitor, spaceId: snapshot.spaceId };
+  const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
+  // The operand that reaches the thing: its shown id, or its name when a group or another thing
+  // makes the id ambiguous here.
+  const operand = <Id extends string>(objectId: string, view: { id: Id; name: string }) => {
+    if (!protectedItems) return view.id;
+    for (const target of [view.id, view.name]) {
+      const resolved = resolveVisitorTarget(policy, snapshot, here, target);
+      // An action's operand is whatever the visitor may type; the game resolves it.
+      if (resolved.ok && resolved.objectId === objectId) return target as Id;
+    }
+    return view.id;
+  };
   const local = snapshot.state.entities.flatMap((entity) => {
     if (entity.spaceId !== snapshot.spaceId) return [];
     const item = policy.entities.find(({ id }) => id === entity.objectId);
     if (!item || (item.group && lit)) return [];
     const view = visitorItem(policy, visitor, item, lit);
-    return view ? [{ entity, item, objectId: view.id }] : [];
+    return view ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }] : [];
   });
-  for (const { entity, item, objectId } of local) {
-    const held = snapshot.inventory.some(({ id }) => id === objectId);
+  for (const { entity, item, shown, objectId } of local) {
+    const held = snapshot.inventory.some(({ id }) => id === shown);
     if (entity.containment?.kind === "object") {
       yield { kind: held ? "drop" : "pickup", objectId };
     }

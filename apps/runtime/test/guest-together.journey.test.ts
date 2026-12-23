@@ -446,6 +446,13 @@ it("three guests meet in the lighthouse: each sees the others, speech stays in i
   const calSaw = JSON.stringify([calFeed, await cal.call("look"), await cal.call("recap")]);
   expect(calSaw).not.toContain(whispered);
 
+  // Ada carries the Hammer up to the gallery; Cal, at the entry, calls it back by its name, which
+  // no look of Cal's lists.
+  expect((await act(ada, { kind: "move", exit: "north" })).look.name).toBe("Chart gallery");
+  const recalled = await act(cal, { kind: "recall", objectId: "Hammer" });
+  expect(recalled.refusal).toBeUndefined();
+  expect((await ada.call("look")).answer.inventory).toEqual([]);
+
   // No answer to Ada names another guest's guestId or token subject (the guestId is a digest of
   // the token's issuer and subject, so both are checked).
   const subject = (token: string) =>
