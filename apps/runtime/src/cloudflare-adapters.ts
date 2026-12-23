@@ -796,6 +796,19 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
 
+  /** Staging's busy-place measurement: where this owner runs (`qualifyPlacement`). */
+  async qualificationPlacement(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const local = this.environment.PROVIDER_ENVIRONMENT === "local";
+    if (
+      !local &&
+      (this.environment.PROVIDER_ENVIRONMENT !== "staging" ||
+        this.environment.RUNTIME_ORIGIN !== "https://staging.clockgrove.dev")
+    )
+      throw new Error("Placement qualification unavailable");
+    await this.assertCommandRoute("space", scope, context, "runtime:world-operate");
+    return { route: this.state.id.name, colo: local ? "hosted only" : await observePlacement() };
+  }
+
   async qualificationRoute(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
