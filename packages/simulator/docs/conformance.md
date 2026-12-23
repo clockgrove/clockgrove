@@ -9,7 +9,7 @@ The [CLI](cli.md) reads the identical layout byte-for-byte.
 | Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
 | Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
 | Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
-| `pnpm run goldens:regenerate` | every pack | each scenario and long run whose inputs changed since it was last proven, in Node (`SMALL_PACKS` also in workerd) |
+| `pnpm run goldens:regenerate` | every pack | each scenario and long run whose inputs changed |
 
 All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` verifies long-horizon Node/workerd parity.
 
@@ -176,77 +176,30 @@ and names the differing parts, or says the difference is in what the database ho
 
 ### Golden review workflow
 
-1. Make the change, then run `pnpm run goldens:regenerate` from the repository root. Don't run it on
-   the base commit first. It replays each golden whose inputs changed since it was last proven and
-   skips the rest, printing one `replay <unit>: <reason>` or `skip <unit>: <reason>` line for each (see
-   [What a regeneration replays](#what-a-regeneration-replays)). It moves each `*.actual.json` a
-   `golden-match` failure names over its reference (a missing reference is accepted the same way),
-   rewrites each long-run reference whose bytes differ, and replays those units again. It exits 0 only
-   when that second replay passes, or when nothing changed. If any other check fails, a failure names no
-   check, or a long run is refused or fails its checks, it exits non-zero, lists the failures and leaves
-   every reference as it was. It writes only `worlds/**/goldens/*.json`,
-   `worlds/**/long-runs/goldens/*.json` and `packages/simulator/test/fixtures/**/goldens/*.json`;
-   unchanged outcomes keep their files byte for byte.
-2. Read which parts changed in the first replay's failure lines or the reference diffs. A change meant
-   to touch only decisions, for example, must not change `events` or `finalState`.
-3. To look closer, diff the expected and actual outputs with `simulate diff <expected> <actual>`
-   ([CLI](cli.md#simulate-diff-a-b)). The expected output is on this machine only if this checkout
-   replayed the scenario on the commit that wrote its reference. To get it for just that scenario, replay
-   it on the base commit from the same checkout, so that both outputs land under its `.scenario-outputs/`:
+1. After the change (not before), run `pnpm run goldens:regenerate`. It prints `replay` or `skip`, with
+   the reason, for each unit. It moves each `*.actual.json` a `golden-match` failure names over its
+   reference, rewrites differing long-run references and replays those units again; it exits 0 only if
+   they pass. Any other failure exits non-zero and leaves every reference as it was.
+2. Read the changed parts in the failure lines or reference diffs, or diff two outputs with
+   `simulate diff <expected> <actual>` ([CLI](cli.md#simulate-diff-a-b)). For one scenario's base
+   output, run `pnpm run goldens:regenerate --scenario=<name>` on the base commit in the same checkout
+   (`git stash`, `git switch --detach <base>`, then back). It replays only that scenario, whatever is
+   recorded, and keeps its output beside the change's in `.scenario-outputs/worlds/<dir>/<name>/`.
 
-   ```sh
-   git stash --include-untracked   # or commit the change first
-   git switch --detach <base>
-   pnpm run goldens:regenerate --scenario=<scenario-name>
-   git switch -                    # then `git stash pop` if you stashed
-   ```
-
-   `--scenario=<name>` (repeatable) replays just the scenarios and long runs with that name, whatever is
-   recorded. On the base commit it changes no reference and keeps the base output beside the change's
-   in `.scenario-outputs/worlds/<dir>/<scenario-name>/`, one `<sha256>.json` file each.
-
-Failing CI tests upload `.scenario-outputs/` and `goldens/*.actual.json` as the `scenario-outputs`
-artifact, never committed. Only two outputs are kept per scenario: the one its reference records and
-the newest other one.
-
-Only branches changing the same scenario conflict (`merge.journey.test.ts`); resolve that the same way:
-take either side and regenerate. The proof ledger is never committed, so it adds no conflict.
-`goldens:regenerate` ignores `CLOCKGROVE_CONFORMANCE_WORLDS` (which points the suite at another worlds
-root) and always uses `worlds/`, unless given `--worlds=<dir>`, which only its journey tests pass. It then
-leaves the fixture packs under `packages/simulator/test/fixtures/` alone.
+Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
+regenerate.
 
 ### What a regeneration replays
 
-Each golden is one unit: a scenario of a pack under `worlds/`, the pack-level checks of that pack
-(validate and build, reproducible build, immutability, seed genesis, contract coverage, scenario and
-golden layout), a Wave 1 long run (`scripts/ci/qualify-wave1-long-runs.mjs`), or a scenario of a frozen
-pack with `goldens/` under `packages/simulator/test/fixtures/`. A unit's inputs are four digests:
+A unit is a scenario, a pack's checks, a long run or a frozen fixture scenario. Its inputs are four digests: the pack (`manifest.json` and
+`resources/`), the scenario, the committed reference, and the simulation code (each file esbuild bundles
+from `scripts/lib/golden-replay-worker.mjs` and `cli/worker.ts`, plus tool versions). A unit whose digests match a proof in the git-ignored ledger
+(`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped. Others replay, with the reason
+(the parts that changed, or `never proven with this ledger`). Proofs are keyed by content, so checkouts may share a ledger.
 
-| Part | What it covers | Replay reason when it differs |
-| --- | --- | --- |
-| pack | `manifest.json` and every file under `resources/`, the bytes a simulation reads | `pack changed` |
-| scenario | the scenario file (all of `scenarios/` for the pack checks) | `scenario changed` |
-| reference | the committed reference (all of `goldens/` for the pack checks) | `reference changed` |
-| code | every source file esbuild bundles from `scripts/lib/golden-replay-worker.mjs` and the workerd entry `packages/simulator/cli/worker.ts` (workspace sources and third-party modules, by path and bytes), the Node version, and the esbuild, Wrangler, Miniflare and workerd manifests | `simulation code changed` |
-
-After a unit's replay matches its reference, its digests go to the proof ledger, by default
-`.scenario-outputs/goldens-proofs/` (git-ignored; `--proofs=<dir>` or `CLOCKGROVE_GOLDENS_PROOFS` names
-another). A later run skips a unit whose four digests match one of its last eight proofs (`unchanged since
-it was last proven`) and replays the others (`never proven with this ledger`, or the parts that changed).
-A reference edited by hand or taken from another branch in a merge changes the reference digest, so it is
-replayed. Because proofs are keyed by content, checkouts on one machine can share a ledger directory. A
-fresh checkout with no ledger replays everything once.
-
-The replays run side by side in forked Node workers, longest recorded output first. At most as many run
-at once as the machine has available processors (`os.availableParallelism()`), or as many as its
-available memory holds at 1.5 GiB each, whichever is fewer. 1.5 GiB is the largest Node peak budget in
-`qualify-wave1-long-runs.mjs` (934 MiB) with headroom for a workerd replay. `--jobs=<n>` lowers the
-limit. Each replay is deterministic, so the goldens written are the bytes a one-at-a-time run writes.
-After a failure that is no golden mismatch, no further replay starts, the running ones are stopped and
-every reference is put back. The command prints the wall time of its `plan`, `replay` and `confirm`
-phases, and of each kind of unit within a phase.
-
-CI and Qualification still replay what they replayed before; only this command skips.
+Replays run side by side, longest first, at most `os.availableParallelism()` or available memory at
+1.5 GiB each (934 MiB, the largest Node budget in `qualify-wave1-long-runs.mjs`,
+plus headroom); `--jobs=<n>` lowers it.
 
 ## Authoring values from failures
 
