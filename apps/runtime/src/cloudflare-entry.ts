@@ -3693,6 +3693,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
+        visitorPlot: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorPlot(scope, context, query),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: (scope, context, eventIds) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>

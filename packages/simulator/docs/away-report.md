@@ -11,6 +11,8 @@ happened to their plot while they were away. It is pure: no clock, locale or I/O
   payload equals one of `objectIds`. A `resource.weather-integrated` event is reported only when
   it collected water.
 - `names` maps ids to public names; an id without one is written as itself.
+- `reader`, when given, is the id of the player reading: it is written `you`, and `You` when it
+  starts a sentence.
 
 The result is frozen: `{ lines, eventCount }`, one line per reported event. Each line starts with
 `Day D HH:MM`, where day 1 begins at simulation time 0 and a day is 86,400,000 ms. Sentences:
@@ -19,9 +21,14 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | --- | --- |
 | `growth.stage-changed` | `X reached sprout.`, `X ripened, yielding 6 food.` or `X spoiled; 6 food was lost.` |
 | `plot.watered` | `A watered X with 2 water.` |
+| `plot.claimed` | `A claimed X.` |
+| `plot.planted` | `A planted X again.` |
 | `plot.granted` | `A allowed B to water and harvest X.`; empty `uses`: `A revoked B's use of X.` |
 | `resource.transferred` | `N food moved from X to Y.`, prefixed by the actor when the payload names `actorId` |
 | `resource.weather-integrated` | `X collected N water from rain.` |
 | any other | `<type> touched X.` |
+
+`plot.claimed` and `plot.planted` are no journal events: a caller may report a visitor's claim or
+planting under them, with `actorId` and `plotId`, as it may report other visitor plot facts under the types above.
 
 Missing payload fields degrade to neutral words rather than failing.

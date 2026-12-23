@@ -141,6 +141,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
   installedVisitors,
@@ -553,6 +554,32 @@ export class PostgreSqlCommandOwner {
       visitorDark(policy, spaceId, state.document.state, history?.senses),
     );
     return { version: 1, ...scope, places };
+  }
+
+  /** The open plot a visitor holds or helps on, and its away report (`shared_plot`). */
+  async visitorPlot(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    query: VisitorPlotQuery,
+  ) {
+    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
+      scope,
+      context,
+    );
+    return readVisitorPlot(
+      this.client,
+      {
+        authorization,
+        scope: { ...scope, partitionId: state.partitionId },
+        head: state.coveredHeadSequence,
+        state: state.document.state,
+        resources,
+        installed,
+        personaId: visitor.personaId,
+        personaName: (id) => publicVisitor(id).name,
+      },
+      query,
+    );
   }
 
   async look(scope: RuntimeScope, context: TrustedExecutionContext): Promise<VisitorLook> {

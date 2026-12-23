@@ -80,7 +80,7 @@ Genesis quantities are the initial inventory. Every later increase in a food or 
 a journaled cause:
 
 - rain collection;
-- a finite plant-stage yield;
+- a finite plant-stage yield, also after [replanting](plots.md#open-plots-and-visitors);
 - an ordinary transfer from an existing holder, or a settled [trade](trades.md);
 - a declared finite boundary exchange, or its purse payment.
 
