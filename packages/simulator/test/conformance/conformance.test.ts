@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { ACTUAL_SUFFIX } from "../../cli/pack-source.js";
 import { parseReference } from "../../cli/reference.js";
 import {
@@ -20,7 +20,7 @@ import {
   REPO_ROOT,
   SMALL_PACKS,
 } from "./pack-source.js";
-import { ResourceLedger } from "./runtime.js";
+import { ResourceLedger, startWorkers, type WorkersSession } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
 /**
@@ -43,6 +43,11 @@ const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   tallowmere: ["tallowmere-hub"],
   wickerfold: ["wickerfold-day"],
 };
+
+// One workerd serves every small pack's scenarios in turn: each replay is its own request.
+const workersLedger = new ResourceLedger();
+let workersSession: Promise<WorkersSession> | undefined;
+afterAll(() => workersLedger.disposeAll());
 
 describe("pack conformance", () => {
   it("discovers every committed pack under worlds/ (none is a pass)", async () => {
@@ -132,7 +137,13 @@ describe("pack conformance", () => {
               : pack.scenarios.filter((scenario) => selected.includes(scenario.name));
           if (selected !== undefined)
             expect(scenarios.map((scenario) => scenario.name)).toEqual(selected);
-          await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), { workers });
+          const session = workers
+            ? await (workersSession ??= startWorkers(pack.name, workersLedger))
+            : undefined;
+          await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), {
+            workers,
+            ...(session === undefined ? {} : { session }),
+          });
         },
         RUNTIME_TIMEOUT,
       );

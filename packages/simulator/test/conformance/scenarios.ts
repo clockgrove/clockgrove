@@ -144,6 +144,11 @@ export interface CheckScenariosOptions {
    * suite checks the pack's coverage.
    */
   readonly ruleIntents?: boolean;
+  /**
+   * A running workerd session to replay the scenarios on instead of starting one; its caller owns
+   * and disposes it. Only a run with Node (one session) uses it.
+   */
+  readonly session?: WorkersSession;
 }
 
 /**
@@ -264,14 +269,14 @@ export async function checkScenarios(
       const path = await writeActualReference(
         pack,
         scenario.name,
-        referenceBytes(scenarioReference(checked.bytes)),
+        referenceBytes(scenarioReference(checked.bytes, checked.bundle)),
       );
       note(
         CHECKS.golden,
         `${label}: no reference is committed under goldens/${scenario.name}.json; the actual reference (bundle hash ${checkedHash}) was written to ${path} and the full output to ${outputPath}; review them and copy the reference to goldens/${scenario.name}.json`,
       );
     } else {
-      const comparison = compareWithReference(golden, checked.bytes);
+      const comparison = compareWithReference(golden, checked.bytes, checked.bundle);
       if (comparison.match) await removeActualReference(pack, scenario.name);
       else {
         const path = await writeActualReference(
@@ -305,11 +310,13 @@ export async function checkScenarios(
     const started =
       pack.scenarios.length === 0 || !withWorkers
         ? [undefined]
-        : await Promise.all(
-            Array.from({ length: Math.min(sessions, pack.scenarios.length) }, () =>
-              startWorkers(pack.name, ledger),
-            ),
-          );
+        : withNode && options.session !== undefined
+          ? [options.session]
+          : await Promise.all(
+              Array.from({ length: Math.min(sessions, pack.scenarios.length) }, () =>
+                startWorkers(pack.name, ledger),
+              ),
+            );
     // Longest recorded output first, so the longest replay does not start last on a shared session.
     const size = (name: string) => {
       const golden = goldens.get(name);
