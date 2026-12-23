@@ -261,7 +261,10 @@ The usual authentication, body size and game capacity limits apply.
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
-`changes`, `found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
+player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
+listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
+`hearing` or `trying`, and `words` says it as a person would. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
@@ -331,7 +334,9 @@ A player's look lists exits by name. In the dark, an answer's exits are the ones
 can take there: a lit exit or a passage they remember crossing. GET /look's `exits` are always
 the answer's exits. Every id in its `actions` is one the same look lists: a thing, an exit, a
 person or the player's own id. Its `examine` names a thing in `things`, and examine answers
-for every thing listed. It offers only the one of `light` and `extinguish` that would change
+for every thing listed. Examine also takes a person's id, or no `objectId` for the place, and an
+optional `sense` (`look`, the default, `touch`, `smell` or `listen`): it answers the facts that
+sense reaches in words; looking at a thing or the place starts with its description. It offers only the one of `light` and `extinguish` that would change
 something. It lists `listen` and `touch` whenever the world accepts them or refuses them with
 the pack's own reason (`state-condition`). The player sees public handles for perceived entities,
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.

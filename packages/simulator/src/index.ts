@@ -38,6 +38,14 @@ export {
   type InMemoryWorldSnapshot,
 } from "./host.js";
 export {
+  answerFacts,
+  examineText,
+  type FactSense,
+  type FactViewer,
+  type KnownFact,
+  triedFacts,
+} from "./plain-facts.js";
+export {
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
@@ -70,14 +78,6 @@ export {
   witness,
 } from "./private-game-feed.js";
 export { ownJournal } from "./private-game-visitors.js";
-export {
-  answerFacts,
-  examineText,
-  type FactSense,
-  type FactViewer,
-  type KnownFact,
-  triedFacts,
-} from "./plain-facts.js";
 export type {
   RunScenarioValue,
   ScenarioBundle,

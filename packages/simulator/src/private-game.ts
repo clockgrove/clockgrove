@@ -38,8 +38,8 @@ import {
 } from "@clockgrove/kernel";
 import {
   type GameFact,
-  PRIVATE_GAME_VISITORS_CEILING,
   type PlainFactRecord,
+  PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameRules,
 } from "@clockgrove/world-pack-sdk";
 import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";

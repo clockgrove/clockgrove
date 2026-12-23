@@ -135,7 +135,7 @@ Null cursors start live. Decimal positions resume.
 First replies relay `howTo`/`suggestions` matching `look` actions.
 Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
-`examine` answers any id `look` names.
+`examine` answers any id `look` names, a person, or the place when `objectId` is omitted; its optional `sense` (`look`, `touch`, `smell`, `listen`) tells what that sense reaches.
 
 Secret single-game tokens expire after 14 idle days (other games unknown).
 Errors return `{ok:false,status,error,reason?}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`

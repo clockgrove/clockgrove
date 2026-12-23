@@ -104,7 +104,10 @@ function normalizedAction(value: unknown, path: string) {
 function observation(value: unknown, path: string) {
   const kind = literal(record(value, path).kind, ["status", "inventory", "examine"] as const, path);
   return kind === "examine"
-    ? fields({ kind: choice(kind), objectId: string })(value, path)
+    ? fields(
+        { kind: choice(kind) },
+        { objectId: string, sense: choice("look", "touch", "smell", "listen") },
+      )(value, path)
     : fields({ kind: choice(kind), characterId: string })(value, path);
 }
 
@@ -350,6 +353,22 @@ export interface PrivateGamePerceptionsOptions {
   readonly waitMs?: number;
 }
 
+function factValue(value: unknown, path: string): number | string | readonly string[] {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return list(string)(value, path);
+  throw new ContractDecodeError(path, "expected a number, a string or a list of strings");
+}
+
+/** A plain fact the visitor's senses reach, as data and in words. */
+const knownFact = fields({
+  subject: string,
+  fact: string,
+  senses: list(choice("sight", "touch", "smell", "hearing", "trying")),
+  value: factValue,
+  words: string,
+});
+
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
@@ -389,6 +408,8 @@ export const decodePrivateGameAnswer = fields(
       left: nonNegativeInteger,
       capacity: positiveInteger,
     }),
+    /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
+    facts: list(knownFact),
     changes: list(
       fields({
         kind: sound,

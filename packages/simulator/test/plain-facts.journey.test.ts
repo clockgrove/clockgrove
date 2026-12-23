@@ -1,0 +1,250 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  buildWorldPack,
+  decodeResource,
+  type FactProposalPort,
+  type PlainFactRecord,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import {
+  createPrivateGameWorld,
+  createSimulatorPackPorts,
+  examineText,
+  type GameAnswer,
+  seedGenesis,
+} from "../src/index.js";
+import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { lighthouseSource } from "./fixtures/winnability.js";
+
+const ports = { sha256: sha256Hex };
+const packPorts = createSimulatorPackPorts(ports);
+const SECRET = "PLANTED-SECRET-MATERIAL";
+const OTHER_ROOM = "PLANTED-OTHER-ROOM";
+const text = (value: unknown) =>
+  JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
+const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
+
+function scripted() {
+  const requests: Parameters<FactProposalPort["propose"]>[0][] = [];
+  const port: FactProposalPort = {
+    budget: 100,
+    propose: async (request) => {
+      requests.push(request);
+      if (request.subject !== "beacon.hammer") return { kind: "failed", code: "no-answer" };
+      const values = { mass: 3000, size: "hand", material: "ash and iron" };
+      return { kind: "proposed", values: { ...values, condition: "chipped at the claw" } };
+    },
+  };
+  return { requests, port };
+}
+
+async function build(source: unknown, factProposal?: FactProposalPort) {
+  const built = await buildWorldPack(source, {
+    ...packPorts,
+    ...(factProposal && { factProposal }),
+  });
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  return built.value;
+}
+
+async function play(source: Awaited<ReturnType<typeof lighthouseSource>>) {
+  const { artifact } = await build(source);
+  const seeded = await seedGenesis({ artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  let serial = 0;
+  const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  const definition = {
+    state: seeded.value.bundle.state,
+    policy: {
+      ...policy,
+      spaceDefinitions: validated.value.spaces,
+      ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+    },
+  } as const;
+  const world = createPrivateGameWorld(definition, issuer);
+  return { world, session: world.start(issuer) };
+}
+
+it("proposes a hammer's facts once, then tells a visitor only what they could sense", async () => {
+  const source = await lighthouseSource((policy) => policy);
+  const { requests, port } = scripted();
+  const built = await build(source, port);
+  const things = ["master", "larder", "cistern", "pilot", "lamp", "hammer", "desk", "chair"];
+  const places = ["hall", "gallery", "tower", "store"];
+  expect(requests.map(({ subject, kind }) => `${kind} ${subject}`)).toEqual([
+    ...[...things, "chest", "axe-01", "glass"].map((id) => `thing beacon.${id}`),
+    ...places.map((id) => `place beacon.${id}`),
+  ]);
+  expect(requests[5]).toEqual({
+    subject: "beacon.hammer",
+    kind: "thing",
+    name: "Hammer",
+    description: "A claw hammer with a worn ash handle.",
+    facts: ["mass", "size", "material", "condition", "heldBy", "restsOn"],
+  });
+  expect(built.facts).toHaveLength(82);
+  expect(built.facts.filter(({ subject }) => subject === "beacon.hammer")).toEqual([
+    {
+      subject: "beacon.hammer",
+      fact: "condition",
+      status: "proposed",
+      value: "chipped at the claw",
+    },
+    { subject: "beacon.hammer", fact: "heldBy", status: "proposed" },
+    { subject: "beacon.hammer", fact: "mass", status: "proposed", value: 3000 },
+    { subject: "beacon.hammer", fact: "material", status: "proposed", value: "ash and iron" },
+    { subject: "beacon.hammer", fact: "restsOn", status: "proposed" },
+    { subject: "beacon.hammer", fact: "size", status: "proposed", value: "hand" },
+  ]);
+  expect(built.facts.filter((entry) => entry.value !== undefined)).toHaveLength(4);
+  for (const again of [port, scripted().port]) {
+    expect((await build(built.source, again)).artifact).toEqual(built.artifact);
+  }
+  expect(requests).toHaveLength(15);
+
+  const recorded = built.source as typeof source;
+  const edits: Record<string, Partial<PlainFactRecord>> = {
+    "beacon.hammer mass": { status: "confirmed" },
+    "beacon.hammer size": { status: "confirmed", value: "palm" },
+    "beacon.hammer condition": { status: "sealed" },
+    "beacon.hammer material": { status: "confirmed", value: SECRET, secret: true },
+    "beacon.hammer restsOn": { status: "confirmed", value: "the flagstones" },
+    "beacon.hall light": { status: "confirmed", value: "bright" },
+    "beacon.hall weather": { status: "confirmed", value: "dry and still" },
+    "beacon.hall ground": { status: "sealed", value: "worn flagstones" },
+    "beacon.gallery weather": { status: "confirmed", value: OTHER_ROOM },
+  };
+  recorded.manifest.facts = [
+    ...built.facts.map((entry) => ({ ...entry, ...edits[`${entry.subject} ${entry.fact}`] })),
+    { subject: "visitor", fact: "senses", status: "sealed", value: ["sight", "touch", "hearing"] },
+    { subject: "visitor", fact: "strength", status: "confirmed", value: "strong" },
+  ];
+  const { port: counted, requests: none } = scripted();
+  await build(recorded, counted);
+  expect(none).toEqual([]);
+
+  const { world, session } = await play(recorded);
+  const answers: GameAnswer[] = [session.read()];
+  const start = answers[0]!;
+  expect(start.facts).toEqual([
+    {
+      subject: "here",
+      fact: "light",
+      senses: ["sight"],
+      value: "bright",
+      words: "It is bright here.",
+    },
+    {
+      subject: "here",
+      fact: "weather",
+      senses: ["sight", "hearing"],
+      value: "dry and still",
+      words: "Here it is dry and still.",
+    },
+    {
+      subject: "here",
+      fact: "ground",
+      senses: ["sight", "touch"],
+      value: "worn flagstones",
+      words: "The ground here is worn flagstones.",
+    },
+    {
+      subject: hammer,
+      fact: "mass",
+      senses: ["touch"],
+      value: "light",
+      words: "It is light in the hand.",
+    },
+    {
+      subject: hammer,
+      fact: "size",
+      senses: ["sight", "touch"],
+      value: "palm",
+      words: "It would fit in a palm.",
+    },
+    {
+      subject: hammer,
+      fact: "condition",
+      senses: ["sight", "touch"],
+      value: "chipped at the claw",
+      words: "It is chipped at the claw.",
+    },
+    {
+      subject: hammer,
+      fact: "restsOn",
+      senses: ["sight"],
+      value: "the flagstones",
+      words: "It rests on the flagstones.",
+    },
+  ]);
+  expect(examineText(start, hammer, "look")).toBe(
+    "A claw hammer with a worn ash handle. It would fit in a palm. It is chipped at the claw. It rests on the flagstones.",
+  );
+  expect(examineText(start, hammer, "touch")).toBe(
+    "It is light in the hand. It would fit in a palm. It is chipped at the claw.",
+  );
+  expect(examineText(start, hammer, "smell")).toBe("You smell nothing.");
+  expect(examineText(start, hammer, "listen")).toBe("You hear nothing.");
+  expect(examineText(start, undefined, "look")).toBe(
+    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. It is bright here. Here it is dry and still. The ground here is worn flagstones.",
+  );
+  expect(examineText(start, undefined, "touch")).toBe("The ground here is worn flagstones.");
+  expect(examineText(start, undefined, "listen")).toBe("Here it is dry and still.");
+  expect(examineText(start, undefined, "smell")).toBe("You smell nothing.");
+
+  const picked = session.act({ kind: "pickup", objectId: hammer });
+  answers.push(picked, session.read());
+  expect(picked.facts?.filter(({ senses }) => senses.includes("trying"))).toEqual([
+    {
+      subject: hammer,
+      fact: "material",
+      senses: ["trying"],
+      value: SECRET,
+      words: `It is made of ${SECRET}.`,
+    },
+  ]);
+  expect(examineText(picked, hammer, "touch")).not.toContain(SECRET);
+  const beforeGallery = text([answers, session.snapshot()]);
+  expect(beforeGallery).not.toContain(OTHER_ROOM);
+  const north = session.act({ kind: "move", exit: "north" });
+  answers.push(north, session.read());
+  expect(north.facts).toContainEqual({
+    subject: "here",
+    fact: "weather",
+    senses: ["sight", "hearing"],
+    value: OTHER_ROOM,
+    words: `Here it is ${OTHER_ROOM}.`,
+  });
+
+  const told = answers.map(text);
+  expect(told.map((text) => text.includes(SECRET))).toEqual([false, true, false, false, false]);
+  expect(told.map((text) => text.includes(OTHER_ROOM))).toEqual([false, false, false, true, true]);
+  const snapshot = session.snapshot();
+  const feed = text(snapshot.journal);
+  for (const text of [...told, feed]) expect(text).not.toMatch(/3000|\d\s*g\b|grams/);
+  expect(feed).not.toContain(SECRET);
+  expect(feed).not.toContain(OTHER_ROOM);
+  expect(world.replay(snapshot.journal)).toEqual(snapshot);
+});
+
+it("plays a pack that says nothing new exactly as before", async () => {
+  const source = await lighthouseSource((policy) => policy);
+  const plain = await build(source);
+  expect(plain.facts).toEqual([]);
+  const recorded = plain.source as typeof source;
+  expect(recorded.resources).toBe(source.resources);
+  expect(Object.hasOwn(recorded.manifest, "facts")).toBe(false);
+  expect(Object.hasOwn(source.manifest, "facts")).toBe(false);
+  const { port, requests } = scripted();
+  expect((await build(source, { ...port, budget: 0 })).artifact).toEqual(plain.artifact);
+  expect(requests).toEqual([]);
+  const { session } = await play(source);
+  const answers = [session.read(), session.act({ kind: "pickup", objectId: hammer })];
+  for (const answer of answers) expect(Object.hasOwn(answer, "facts")).toBe(false);
+});

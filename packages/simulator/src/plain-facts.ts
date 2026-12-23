@@ -234,7 +234,18 @@ const NOTHING = {
  * plain words; looking at a thing or the place starts with its description.
  */
 export function examineText(
-  answer: Pick<GameAnswer, "look" | "facts" | "inventory" | "people">,
+  answer: {
+    readonly look:
+      | { readonly ok: false }
+      | {
+          readonly ok: true;
+          readonly description: string;
+          readonly entities: readonly { readonly id: string; readonly description: string }[];
+        };
+    readonly facts?: readonly KnownFact[];
+    readonly inventory: readonly { readonly id: string; readonly description: string }[];
+    readonly people: readonly { readonly id: string }[];
+  },
   subject: string | undefined,
   sense: "look" | "touch" | "smell" | "listen" = "look",
 ): string | undefined {
