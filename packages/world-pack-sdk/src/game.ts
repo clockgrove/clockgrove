@@ -1,5 +1,6 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
+import { parseRounds, type RoundRules } from "./rounds.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -73,6 +74,8 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Secret orders settled together, round by round; an ordinary game only. */
+  readonly rounds?: RoundRules;
 }
 
 const code = "INVALID_POLICY";
@@ -359,7 +362,7 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters"],
+    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "rounds"],
     path,
     code,
   );
@@ -459,5 +462,6 @@ export function parseGame(
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
     ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
+    ...(Object.hasOwn(game, "rounds") && { rounds: parseRounds(game.rounds, `${path}.rounds`) }),
   };
 }

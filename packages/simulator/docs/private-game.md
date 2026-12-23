@@ -336,6 +336,8 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 `session.feedFor(observer)` applies it to every active turn, so a character standing at a
 place gets the same feed a visitor there would.
 
+To have visitors give orders in secret and settle them together, see [rounds](rounds.md).
+
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
 or arrival and after each turn since; the cause is the latest turn where it went from possible to
