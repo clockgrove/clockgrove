@@ -329,6 +329,9 @@ export function openGameStore(db: GameSql, now: () => number) {
     "SELECT viewer, name FROM game_members WHERE game_id = ? ORDER BY joined_at, rowid",
   );
   const starter = first("SELECT owner, status FROM games WHERE id = ?");
+  // The visitor who leads a game: its earliest present member, the starter until they leave.
+  const leader = (id: string) => memberRows(id)[0]?.viewer;
+  const forgetMember = statement("DELETE FROM game_members WHERE game_id = ? AND viewer = ?");
   const invitationGame = first("SELECT game_id FROM game_invitations WHERE digest = ?");
   const outstanding = statement(
     "SELECT digest FROM game_invitations WHERE game_id = ? ORDER BY created_at, rowid",
@@ -442,7 +445,8 @@ export function openGameStore(db: GameSql, now: () => number) {
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND state = ? RETURNING id",
   );
-  // Saves one visitor's move: the shared journal and only that visitor's own state.
+  // Saves one visitor's move: the shared journal and only that visitor's own state, forgetting the
+  // state of a visitor who `departed`.
   function save(
     id: string,
     prior: string,
@@ -452,6 +456,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     standing: GameStanding,
     journal: GameEvent[],
     visitor: VisitorState,
+    departed?: string,
   ) {
     const kept: StoredState = JSON.parse(prior);
     const turn = standing.turns;
@@ -460,6 +465,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     if (previous === "playing" && outcome !== "playing")
       (endings ??= []).push({ position: journal.length, status: outcome });
     const visitors = { ...kept.visitors, [guestId]: visitor };
+    if (departed !== undefined) delete visitors[departed];
     const updated = stored({ journal, ...(endings && { endings }), visitors });
     return change(updated, turn, outcome, id, prior).length === 1;
   }
@@ -732,7 +738,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       });
     },
     /**
-     * Issues an invitation to join game `id`, which only its starter `caller` may do, valid for
+     * Issues an invitation to join game `id`, which only its leading visitor `caller` may do, valid for
      * `INVITATION_MS`. Only the invitation's SHA-256 digest is kept. `maximum` is the game's
      * visitor maximum. A game the simulator's standing finished (won, or at the turn limit) is
      * stored as not playing and takes nobody more, as the simulator refuses. Outstanding invitations never exceed the
@@ -756,7 +762,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access((time) => {
         const game = starter(id);
         if (!game) return undefined;
-        if (game.owner !== caller) return "not-starter";
+        if (leader(id) !== caller) return "not-starter";
         if (maximum <= 1) return "single-visitor";
         // A won game, or one at the turn limit, takes nobody more.
         if (game.status !== "playing") return "game-finished";
@@ -770,7 +776,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         return { invitation, expiresAt };
       });
     },
-    /** Withdraws an unused invitation to game `id`, which only its starter `caller` may do. */
+    /** Withdraws an unused invitation to game `id`, which only its leading visitor `caller` may do. */
     async withdraw(
       id: string,
       caller: string,
@@ -780,7 +786,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access(() => {
         const game = starter(id);
         if (!game) return undefined;
-        if (game.owner !== caller) return "not-starter";
+        if (leader(id) !== caller) return "not-starter";
         return withdrawInvitation(digest, id).length ? "ok" : "unknown-invitation";
       });
     },
@@ -857,15 +863,53 @@ export function openGameStore(db: GameSql, now: () => number) {
       );
     },
     /**
-     * Whether `viewer` is a member of game `id`, and whether its starter; undefined if neither. A
-     * member's request (an invitation's issue or withdrawal) refreshes the game as play does.
+     * Whether `viewer` is a member of game `id`, and whether it leads the game (its earliest present
+     * member); undefined if neither. A member's request (an invitation's issue or withdrawal)
+     * refreshes the game as play does.
      */
-    membership(id: string, viewer: string): { starter: boolean } | undefined {
+    membership(id: string, viewer: string): { leads: boolean } | undefined {
       return access((time) => {
         const player = load(time, id, viewer);
         if (!player) return undefined;
         recordActivity(id, player.status);
-        return { starter: starter(id)?.owner === viewer };
+        return { leads: leader(id) === viewer };
+      });
+    },
+    /**
+     * A member `caller` of game `id` leaves, or removes another, in one transaction. `run` gets the
+     * caller's view and decides; its `next` saves the journal, forgets the `departed` visitor's own
+     * state and membership, so their token reaches the game no more, and logs `call` with
+     * `response`. Undefined when `caller` is not a member.
+     */
+    depart(
+      id: string,
+      caller: string,
+      run: (saved: RecordState) => {
+        response: Response;
+        call: Call;
+        next?: {
+          answer: GameAnswer;
+          standing: GameStanding;
+          journal: GameEvent[];
+          departed: string;
+        };
+      },
+    ): Response | undefined {
+      return access((time) => {
+        const player = load(time, id, caller);
+        if (typeof player?.state !== "string") return undefined;
+        const prior = player.state;
+        const parsedState = parsed(prior);
+        const { response, call, next } = run(visitorView(parsedState, caller));
+        if (next) {
+          const own = parsedState.visitors[caller] ?? freshVisitor();
+          const { answer, standing, journal, departed } = next;
+          if (!save(id, prior, player.status, caller, answer, standing, journal, own, departed))
+            throw new Error("Game changed inside its transaction");
+          forgetMember(id, departed);
+        }
+        recordActivity(id, player.status);
+        return log(id, caller, call, response);
       });
     },
     complete(

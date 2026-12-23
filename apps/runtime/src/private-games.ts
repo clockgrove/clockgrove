@@ -117,6 +117,7 @@ const rules = new Map(
     "referee-budget": "Referee spending cap",
     "referee-unavailable": "Referee decision",
     "shared-game": "Undo and starting over end once someone joins",
+    "not-at-entry": "Calling things back at the world's entry",
   }),
 );
 
@@ -391,6 +392,24 @@ const refusedInvitation = () =>
 const refused = ({ code, reason }: { code: string; reason: string }, status: number) =>
   json({ error: code, reason }, status);
 
+/**
+ * The guest id of the visitor whose handle look's people show as `personId` (`visitor-person-N`,
+ * by join order counting those who left), or undefined.
+ */
+function visitorAt(journal: readonly GameEvent[], personId: string) {
+  const ordinal = /^visitor-person-([1-9]\d{0,2})$/u.exec(personId)?.[1];
+  if (ordinal === undefined) return undefined;
+  const entries = journal.filter((entry) => entry.kind === "started" || entry.kind === "joined");
+  const entry = entries[Number(ordinal) - 1];
+  return entry && "guestId" in entry ? entry.guestId : undefined;
+}
+
+/** The status of each refusal to leave or remove. */
+const departureStatus: Partial<Record<string, number>> = {
+  "not-starter": 403,
+  "unknown-visitor": 404,
+};
+
 /** Whether anyone has joined the game the journal records. */
 const sharedJournal = (journal: readonly GameEvent[]) =>
   journal.some((entry) => entry.kind === "joined");
@@ -570,6 +589,10 @@ export function openPrivateGames(options: {
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
+        case "left":
+          if (entry.by === undefined) as(entry.guestId).leave();
+          else as(entry.by).remove(entry.guestId);
+          break;
         case "undo":
           game.undo();
           break;
@@ -958,6 +981,8 @@ export function openPrivateGames(options: {
         "perceptions",
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
+    // A visitor leaves a shared game, or the leading visitor removes another.
+    const departure = request.method === "POST" && (operation === "leave" || operation === "remove");
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
@@ -971,7 +996,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || resume || complete || invitations))
+      !(id && (read || write || copy || resume || complete || invitations || departure))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -1169,6 +1194,8 @@ export function openPrivateGames(options: {
     let enabled: boolean | undefined;
     // The name a visitor starts or joins with, as sent.
     let name: string | undefined;
+    // The visitor the leading visitor removes, by the handle look's people show.
+    let personId: string | undefined;
     // Exactly the object's `keys`, `required` among them, each a string.
     function strings(required: readonly string[], keys: readonly string[]) {
       let value: unknown;
@@ -1229,6 +1256,10 @@ export function openPrivateGames(options: {
         );
         if (!value) return "invalid-body";
         name = value.name;
+      } else if (departure && operation === "remove") {
+        const value = strings(["personId"], ["personId"]);
+        if (!value) return "invalid-body";
+        personId = value.personId;
       } else if (operation === "assists") {
         try {
           const value: unknown = JSON.parse(text);
@@ -1271,10 +1302,10 @@ export function openPrivateGames(options: {
       if (!member) return notYours();
       const notStarter = () =>
         refused(
-          { code: "not-starter", reason: "Only the visitor who started the game can do that." },
+          { code: "not-starter", reason: "Only the visitor who leads this game can do that." },
           403,
         );
-      if (!member.starter) return notStarter();
+      if (!member.leads) return notStarter();
       if (operation === "withdraw") {
         const result = await store.withdraw(id, owner, invitation!);
         if (result === "ok") return json({ withdrawn: true });
@@ -1295,6 +1326,38 @@ export function openPrivateGames(options: {
       if (typeof result === "string")
         return refused(seat() ?? { code: result, reason: invitationRefusals[result] }, 409);
       return json({ ...result, expiresAt: new Date(result.expiresAt).toISOString() });
+    }
+    if (departure && id) {
+      if (!note || error) return invalid();
+      const departNote = note;
+      const world = createPrivateGameWorld(options.definition, issuer);
+      const result = store.depart(id, owner, (saved) => {
+        const game = world.resume(issuer, saved.journal);
+        const mine = own(game);
+        const departed = operation === "leave" ? owner : visitorAt(saved.journal, personId!);
+        const answer = operation === "leave" ? mine.leave() : mine.remove(departed ?? "");
+        if (answer.refusal)
+          return {
+            response: refused(answer.refusal, departureStatus[answer.refusal.code] ?? 409),
+            call: callRecord(departNote, answer.refusal.code),
+          };
+        const journal = game.snapshot().journal;
+        const [leading] = game.visitors();
+        return {
+          response: json(operation === "leave" ? { left: true } : { removed: true }),
+          call: callRecord(departNote, operation === "leave" ? "left" : "removed"),
+          next: {
+            answer: (game.visitor(leading!.guestId) ?? game).read(),
+            standing: game.standing(),
+            journal,
+            departed: departed!,
+          },
+        };
+      });
+      if (!result) return missing();
+      // The others' feeds now tell of the departure.
+      notify(id);
+      return result;
     }
     if (join) {
       if (!note || error) return invalid();
