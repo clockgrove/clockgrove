@@ -1,0 +1,70 @@
+{
+  "base": {
+    "match": { "status": "clear", "costMicrousd": 1000 },
+    "findings": {
+      "sexualContent": false,
+      "bankCard": false,
+      "idDocument": false,
+      "child": false,
+      "faces": [],
+      "plates": [],
+      "text": []
+    },
+    "classifyCostMicrousd": 1000,
+    "describe": {
+      "text": "A red bicycle leans against a stone wall beside a pot of yellow flowers.",
+      "costMicrousd": 1500
+    },
+    "transcribe": { "text": "Meet me by the old mill when the bell rings.", "costMicrousd": 800 },
+    "judge": {
+      "status": "completed",
+      "label": "allow_clean",
+      "confidence": 0.9,
+      "answers": { "full_name": false, "email": false },
+      "model": "recorded",
+      "latencyMs": 4,
+      "costMicrousd": 30
+    }
+  },
+  "scenarios": {
+    "clear": {},
+    "match": { "match": { "status": "match", "costMicrousd": 1000 } },
+    "sexual-content": { "findings": { "sexualContent": true } },
+    "bank-card": { "findings": { "bankCard": true } },
+    "id-document": { "findings": { "idDocument": true } },
+    "personal-text": {
+      "findings": { "text": ["Morwenna Pryce", "14 Harbour Row, Penzance"] },
+      "judge": {
+        "status": "completed",
+        "label": "allow_clean",
+        "confidence": 0.9,
+        "answers": { "full_name": true, "home_address": true },
+        "model": "recorded",
+        "latencyMs": 4,
+        "costMicrousd": 30
+      }
+    },
+    "child": { "findings": { "child": true } },
+    "faces": {
+      "findings": {
+        "faces": [{ "left": 0.25, "top": 0.25, "width": 0.25, "height": 0.25 }],
+        "plates": [{ "left": 0.6, "top": 0.6, "width": 0.2, "height": 0.1 }]
+      }
+    },
+    "words": {
+      "describe": {
+        "text": "Morwenna Pryce smiles beside the harbour wall.",
+        "costMicrousd": 1500
+      },
+      "judge": {
+        "status": "completed",
+        "label": "allow_clean",
+        "confidence": 0.9,
+        "answers": { "full_name": true },
+        "model": "recorded",
+        "latencyMs": 4,
+        "costMicrousd": 30
+      }
+    }
+  }
+}
