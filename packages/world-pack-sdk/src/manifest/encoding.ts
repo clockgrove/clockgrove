@@ -26,28 +26,42 @@ export function encodeResource(value: unknown): Uint8Array {
 
 const BIGINT_TEXT = /^(0|-?[1-9][0-9]*)$/u;
 
-function revive(value: unknown, path: string): unknown {
+const NAME = /^[A-Za-z_$][\w$]*$/u;
+
+/** `loc#a.b[0]`: the resource location, then the value's path inside it (refusal-codes.md). */
+function at(loc: string, inner: string): string {
+  return inner === "" ? loc : `${loc}#${inner}`;
+}
+
+function child(inner: string, key: string): string {
+  if (!NAME.test(key)) return `${inner}[${JSON.stringify(key)}]`;
+  return inner === "" ? key : `${inner}.${key}`;
+}
+
+function revive(value: unknown, loc: string, inner: string): unknown {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value) || Object.is(value, -0))
-      return fail("MALFORMED_RESOURCE", path, "resource numbers must be safe integers");
+      return fail("MALFORMED_RESOURCE", at(loc, inner), "resource numbers must be safe integers");
     return value;
   }
-  if (Array.isArray(value)) return value.map((item) => revive(item, path));
+  if (Array.isArray(value)) return value.map((item, i) => revive(item, loc, `${inner}[${i}]`));
   if (typeof value === "object") {
     const entries = Object.entries(value);
     const [first] = entries;
     if (entries.length === 1 && first?.[0] === "$bigint") {
       if (typeof first[1] !== "string" || !BIGINT_TEXT.test(first[1]))
-        return fail("MALFORMED_RESOURCE", path, "invalid $bigint text");
+        return fail("MALFORMED_RESOURCE", at(loc, inner), "invalid $bigint text");
       return BigInt(first[1]);
     }
-    return Object.fromEntries(entries.map(([key, item]) => [key, revive(item, path)]));
+    return Object.fromEntries(
+      entries.map(([key, item]) => [key, revive(item, loc, child(inner, key))]),
+    );
   }
-  return fail("MALFORMED_RESOURCE", path, "unsupported resource value");
+  return fail("MALFORMED_RESOURCE", at(loc, inner), "unsupported resource value");
 }
 
-/** Strict inverse of encodeResource; every failure is a MALFORMED_RESOURCE at `path`. */
+/** Strict inverse of encodeResource; a failure is a MALFORMED_RESOURCE at `path#<value path>`. */
 export function decodeResource(bytes: Uint8Array, path: string): unknown {
   let parsed: unknown;
   try {
@@ -55,5 +69,5 @@ export function decodeResource(bytes: Uint8Array, path: string): unknown {
   } catch {
     return fail("MALFORMED_RESOURCE", path, "resource is not valid UTF-8 JSON");
   }
-  return revive(parsed, path);
+  return revive(parsed, path, "");
 }

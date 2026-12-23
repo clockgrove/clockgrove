@@ -10,6 +10,8 @@
 
     "away-summary.ts": "5dd8a788eb47f422a1db571a13d051f3e3bbd7ede2f1c06d415e97dc95ac1774",
 
+    "bringing.ts": "eeedbbcd8545115e84ec12a3d5fb90b0a84e19ab45ad83a21f9b93f9085796bb",
+
     "browser-protocol.ts": "0747c88bba6d9c3a09c0924d8e29542ccfe3829a9195ddec4bf7046e897fa860",
 
     "caller.ts": "842007d3985610462ba69069dc5ac5ce2ec26375255775eecf407118d75c0730",
@@ -56,7 +58,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "08c9dbdf3fa4cd0e34619b5a876651e00a7ffa4148a96df8dcd4df61ec00969c",
+    "index.ts": "204c9cc2ae7f01f4d3e0ca77fe4e107d248dfa65f8e8df511af93df36ddcddea",
 
     "ingestion.ts": "6ae10fedaa5cd6a2be8e77a01c6d6a47cf504cd015307894874e13111b255466",
 
@@ -106,7 +108,7 @@
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-    "settings.ts": "70622386f9c087107fdd15656a8b7e43c74b0ed57dc3868b6c6c0bb8d4bc94a9",
+    "settings.ts": "5b393181825fb6f114a3536ec3e351fd983135cc3cf2e171681c587cee63dd47",
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 

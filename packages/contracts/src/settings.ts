@@ -1,3 +1,4 @@
+import { type BringingView, decodeBringingView } from "./bringing.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import type { DeliveryConsent } from "./deliveries.js";
 import { decodeOpaqueId } from "./ids.js";
@@ -34,6 +35,8 @@ export interface SettingsView extends SettingsRequest {
         };
   };
   readonly media: MediaEntitlements;
+  /** Absent when the world's pack declares nothing about bringing. */
+  readonly bringing?: BringingView;
 }
 export interface DeliveryConsentView extends SettingsTargetRequest {
   readonly consent: DeliveryConsent | null;
@@ -78,7 +81,7 @@ export function decodeSettingsTargetRequest(value: unknown): SettingsTargetReque
 }
 export function decodeSettingsView(value: unknown): SettingsView {
   const v = record(value, "settings");
-  exactKeys(v, [...scopeKeys, "privacyCeiling", "safety", "media"], [], "settings");
+  exactKeys(v, [...scopeKeys, "privacyCeiling", "safety", "media"], ["bringing"], "settings");
   const safety = record(v.safety, "settings.safety");
   exactKeys(safety, ["rules", "freeText"], [], "settings.safety");
   const rules =
@@ -114,6 +117,7 @@ export function decodeSettingsView(value: unknown): SettingsView {
     privacyCeiling: decodePrivacyCeiling(v.privacyCeiling),
     safety: { rules, freeText },
     media: decodeMediaEntitlements(v.media, "settings.media"),
+    ...("bringing" in v ? { bringing: decodeBringingView(v.bringing, "settings.bringing") } : {}),
   };
 }
 export function decodeDeliveryConsentView(value: unknown): DeliveryConsentView {

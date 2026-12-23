@@ -68,6 +68,8 @@ import {
   type ActorMuteView,
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
+  type BringingCap,
+  type BringingPolicy,
   type BrowserScope,
   type ChangeViewedSpace,
   type ClientViewTrace,
@@ -78,6 +80,7 @@ import {
   type ContextInspectRequest,
   ContractDecodeError,
   type CreatePreviewPair,
+  capBringing,
   type DecisionCognitionRequest,
   type DecisionCognitionView,
   type DecisionCounterfactualRequest,
@@ -410,6 +413,13 @@ export interface RuntimeOwnerBindings {
     scope: RuntimeScope,
     context: TrustedContext,
   ) => Promise<readonly MediaKind[]>;
+  /** The installed pack's bringing rules, read on each Settings read; absent or undefined, none. */
+  readonly bringing?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+  ) => Promise<BringingPolicy | undefined>;
+  /** The deployment's bringing cap (`BRING_MEDIA`); `invalid` reports level off. */
+  readonly bringingCap?: BringingCap | "invalid" | undefined;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
@@ -2425,6 +2435,9 @@ export class RuntimeWorker {
       if (path === "/v1/runtime/settings") {
         const rules = this.bindings.safetyRules ?? [];
         const refusal = freeTextRefusal(context, rules);
+        const bringing = await this.bindings.bringing?.(input, context);
+        const cap = this.bindings.bringingCap;
+        const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
         result = {
           ...input,
           privacyCeiling: context.privacyCeiling,
@@ -2441,6 +2454,7 @@ export class RuntimeWorker {
             (await this.bindings.allowedMedia?.(input, context)) ?? [],
             context.facts.media,
           ),
+          ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {
         const target = input as SettingsTargetRequest;

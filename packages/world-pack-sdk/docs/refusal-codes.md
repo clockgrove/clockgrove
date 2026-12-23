@@ -16,7 +16,8 @@
 `INVALID_OVERRIDE`, ...).
 
 Example paths include `manifest.actors[0].archetype` or
-`manifest.archetypes[0]#traits[["routine.ghost",1]]`. `HASH_MISMATCH` messages state both values:
+`manifest.archetypes[0]#traits[["routine.ghost",1]]`; a number that is not a safe integer is
+`MALFORMED_RESOURCE` at its own path, such as `manifest.policies[5]#bringing.recording.perVisitor`. `HASH_MISMATCH` messages state both values:
 `declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`.
 
 `checkCapabilityCommand` refuses with `CAPABILITY_NOT_HELD` at `capability` and

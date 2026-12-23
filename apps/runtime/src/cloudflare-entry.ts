@@ -47,11 +47,13 @@ import {
 import {
   type ActorMuteRequest,
   type AuthoringWorkflowRequest,
+  type BringingCap,
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
   type DocumentChangeRequest,
   type DocumentReadRequest,
+  decodeBringingCap,
   decodeOpaqueId,
   decodeQueueEnvelope,
   type PrincipalId,
@@ -305,6 +307,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
+import { allowedMediaOf, bringingOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -1792,6 +1795,8 @@ export interface RuntimeEnvironment {
   readonly CLIENT_ORIGINS?: string;
   /** The safety rules this world enables (issue 669): a JSON list of rule names. */
   readonly SAFETY_RULES?: string;
+  /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
+  readonly BRING_MEDIA?: string;
   /**
    * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
    * owner's many sequential statements stay in that region.
@@ -1917,6 +1922,16 @@ export interface RuntimeEnvironment {
 function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "invalid" {
   try {
     return parseSafetyRules(setting);
+  } catch {
+    return "invalid";
+  }
+}
+
+/** The world's `BRING_MEDIA` cap: unset reads as no cap, and an unreadable one as `invalid`. */
+function bringingCap(setting: string | undefined): BringingCap | "invalid" | undefined {
+  if (setting === undefined || setting === "") return undefined;
+  try {
+    return decodeBringingCap(JSON.parse(setting), "BRING_MEDIA");
   } catch {
     return "invalid";
   }
@@ -3130,6 +3145,19 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   }
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
+  const bringCap = bringingCap(env.BRING_MEDIA);
+  // One Settings read asks for media and bringing under the same context: read the pack once.
+  const policyReads = new WeakMap<TrustedContext, Promise<readonly unknown[]>>();
+  const installedPolicies = (scope: RuntimeScope, context: TrustedContext) => {
+    let read = policyReads.get(context);
+    if (!read) {
+      read = withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+        owner.installedPolicies(scope, context),
+      );
+      policyReads.set(context, read);
+    }
+    return read;
+  };
   const conversations = composeConversations(env);
   const { privateRun } = dependencies;
   const runs = composeRunInspector(env, privateRun && ((input) => privateRun(request, input)));
@@ -3183,10 +3211,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       safetyRules: rules,
       // A read under the Settings authorization: the installed pack is the world's, whatever the
       // timeline, so a branch read routes and materializes nothing.
-      allowedMedia: (scope, context) =>
-        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.allowedMedia(scope, context),
-        ),
+      allowedMedia: async (scope, context) =>
+        allowedMediaOf(await installedPolicies(scope, context)),
+      bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
+      bringingCap: bringCap,
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {

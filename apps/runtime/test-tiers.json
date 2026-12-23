@@ -633,6 +633,11 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/bringing-settings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "A Settings read reports the installed pack's bringing rules lowered, never raised, by the deployment cap, and omits them when the pack declares none"
+  },
   "test/media-entitlements.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
