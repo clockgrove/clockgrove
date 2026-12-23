@@ -65,9 +65,12 @@ export {
   type PrivateGameSession,
   type PrivateGameSnapshot,
   type PrivateGameSpeech,
+  REFEREE_SENSES,
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,
+  type RefereeScene,
+  type RefereeSense,
 } from "./private-game.js";
 export {
   CHARACTER_MEMORY_LINES,

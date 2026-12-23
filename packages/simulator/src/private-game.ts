@@ -79,7 +79,7 @@ import {
   observations,
   selectHint,
 } from "./hints.js";
-import { answerFacts, type KnownFact, triedFacts } from "./plain-facts.js";
+import { answerFacts, examineText, type KnownFact, triedFacts } from "./plain-facts.js";
 import {
   CHARACTER_MEMORY_LINES,
   CHARACTER_TEXT_LIMIT,
@@ -225,7 +225,18 @@ export type RefereeProposal =
       readonly toolId?: string;
       readonly targetId?: string;
     }
-  | { readonly kind: "found"; readonly thing: string };
+  | { readonly kind: "found"; readonly thing: string }
+  /** One act the player could name where they stand, played exactly as that act. */
+  | { readonly kind: "act"; readonly act: GameAction }
+  /** Looking closely at, touching, smelling or listening to a thing, a person or the place. */
+  | {
+      readonly kind: "examine";
+      readonly sense: RefereeSense;
+      readonly objectId?: string;
+    };
+
+export const REFEREE_SENSES = ["look", "touch", "smell", "listen"] as const;
+export type RefereeSense = (typeof REFEREE_SENSES)[number];
 
 export type RefereeRuling =
   | RefereeProposal
@@ -239,10 +250,24 @@ export interface RefereeMenu {
   readonly tool?: string;
   readonly target?: string;
   readonly conditions: ReturnType<typeof visitorRefereeDiscoveryChoices>["conditions"];
+  /** What the player perceives where they stand, by the handles the offers name. */
+  readonly scene: RefereeScene;
   readonly offers: readonly (Exclude<RefereeProposal, { kind: "none" }> & {
     readonly tool?: string;
     readonly target?: string;
   })[];
+}
+
+/** The place, things and people a referee menu's acts and examinations name. */
+export interface RefereeScene {
+  readonly place?: { readonly name: string; readonly description: string };
+  readonly things: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly carried: boolean;
+  }[];
+  readonly people: readonly { readonly id: string; readonly name: string }[];
 }
 
 type RefereeInput = Pick<
@@ -264,11 +289,15 @@ interface RefereeAnswer {
   readonly mark?: 1 | 2 | 3;
   readonly toolId?: string;
   readonly targetId?: string;
+  /** The named act the referee chose, played as that act. */
+  readonly act?: GameAction;
 }
 
 const lastVisitor = "You are the only visitor here; the game stays yours.";
 const unknownVisitor = "No other visitor here has that id.";
 const noEffect = "That action has no supported effect here.";
+const noAct = "Nothing you can do here matches that. Try one of the actions look lists.";
+const played = "Played as the act it names.";
 const refereeRefusals = {
   "referee-off": "The referee is off for this game.",
   "referee-budget": "The referee has no budget left for this action.",
@@ -638,6 +667,96 @@ export interface PrivateGameScene {
   readonly actions: ReturnType<typeof availableActions>;
 }
 
+/** A referee action's text: 1 to 512 UTF-16 units, nonblank, well formed and free of NUL. */
+function checkRefereeText(action: unknown) {
+  // The HTTP layer validates first, so a bad text here is a caller bug.
+  if (
+    typeof action !== "string" ||
+    !action.trim() ||
+    action.length > 512 ||
+    action.includes("\u0000") ||
+    !action.isWellFormed()
+  )
+    throw new Error("Invalid referee action text");
+}
+
+/** A value as canonical JSON, keys sorted, so a ruling matches its offer whatever its key order. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value);
+}
+
+type ActOffer = Extract<RefereeProposal, { kind: "act" | "examine" }>;
+
+/**
+ * Every act the scene could name, once each, then each sense's examination of the place, each
+ * thing and each person: the referee chooses among these, and the rules decide what follows.
+ */
+function actOffers(scene: RefereeScene, acts: readonly GameAction[]): ActOffer[] {
+  const seen = new Set<string>();
+  const offers: ActOffer[] = [];
+  for (const act of acts) {
+    const key = canonical(act);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    offers.push({ kind: "act", act });
+  }
+  for (const objectId of [undefined, ...scene.things.map(({ id }) => id), ...scene.people.map(({ id }) => id)])
+    for (const sense of REFEREE_SENSES)
+      offers.push({ kind: "examine", sense, ...(objectId !== undefined && { objectId }) });
+  return offers;
+}
+
+/**
+ * What an act, examine or none ruling plays on `menu`: the named act, an examination, or a refusal
+ * that spends no turn. `undefined` for a mark, a discovery or no ruling, which the game rules itself.
+ */
+function chosenOffer(
+  menu: RefereeMenu,
+  ruling: RefereeRuling | undefined,
+): { refusal: Refusal } | ActOffer | undefined {
+  if (!ruling || "refused" in ruling) return undefined;
+  if (ruling.kind === "none") return { refusal: { code: "no-effect", reason: noAct } };
+  if (ruling.kind !== "act" && ruling.kind !== "examine") return undefined;
+  const key = canonical(ruling);
+  const offer = menu.offers.find(
+    (choice): choice is ActOffer =>
+      (choice.kind === "act" || choice.kind === "examine") && canonical(choice) === key,
+  );
+  return (
+    offer ?? {
+      refusal: { code: "referee-unavailable", reason: refereeRefusals["referee-unavailable"] },
+    }
+  );
+}
+
+/** An act ruling's answer: the named act's, with the ruling that names it. */
+function playedAnswer(answer: GameAnswer, act: GameAction): GameAnswer {
+  return {
+    ...answer,
+    ruling: {
+      changed: !answer.refusal,
+      reason: answer.refusal?.reason ?? played,
+      act,
+    },
+  };
+}
+
+/** An examine ruling's answer: what that sense tells, with no turn taken. */
+function examinedAnswer(
+  answer: GameAnswer,
+  offer: Extract<ActOffer, { kind: "examine" }>,
+  things: RefereeScene["things"],
+): GameAnswer {
+  const told = examineText(answer, offer.objectId, offer.sense, things);
+  return { ...answer, ruling: { changed: false, reason: told ?? noAct } };
+}
+
 /**
  * A cave or an expedition plays no referee actions and offers no assists; it refuses rather
  * than fails.
@@ -651,19 +770,78 @@ function caveSession(
     reason: refereeRefusals["referee-off"],
   };
   const { decide } = cave;
+  function referee(input: RefereeInput) {
+    checkRefereeText(input.action);
+    const { turn, outcome } = cave.read();
+    if (finishedGame(turn, outcome))
+      return {
+        ok: false,
+        refusal:
+          outcome === "won"
+            ? { code: "won", reason: "Undo or start over to play again." }
+            : { code: "turn-limit", reason: "Undo or start over to continue." },
+      } as const;
+    const scene = playedScene(cave, placeId);
+    const view: RefereeScene = {
+      ...(scene.place && { place: { name: scene.place.name, description: scene.place.description } }),
+      things: scene.things.map(({ id, name, description, carried }) => ({
+        id,
+        name,
+        description,
+        carried,
+      })),
+      people: scene.people ?? [],
+    };
+    const acts = scene.place
+      ? caveCandidates({ name: scene.place.name, exits: scene.exits }, scene.things, view.people)
+      : [];
+    const request: RefereeMenu = {
+      action: input.action,
+      conditions: [],
+      scene: view,
+      offers: actOffers(view, acts),
+    };
+    return { ok: true, request } as const;
+  }
+  /** The act a referee action plays, when its ruling names one this cave offers. */
+  function chosen(action: GameAction) {
+    if (action.kind !== "referee") return undefined;
+    const menu = referee(action);
+    return menu.ok ? chosenOffer(menu.request, action.ruling) : undefined;
+  }
   const session: PlayableGameSession = {
     ...cave,
-    // The game itself refuses a referee action, so a refusal cancels a pending warning there
-    // and its journal keeps the cancel; the answer carries the protocol's referee-off reason.
+    // The game itself refuses a referee action it cannot play, so a refusal cancels a pending
+    // warning there and its journal keeps the cancel; the answer carries the protocol's reason.
     act: (action, decisions, rebind) => {
+      const choice = chosen(action);
+      if (choice && "kind" in choice) {
+        if (choice.kind === "act")
+          return playedAnswer(session.act(choice.act, decisions, rebind), choice.act);
+        return examinedAnswer(cave.read(), choice, playedScene(cave, placeId).things);
+      }
       const answer = cave.act(action, decisions, rebind);
-      return action.kind === "referee" ? { ...answer, refusal: off } : answer;
+      if (action.kind !== "referee") return answer;
+      const menu = referee(action);
+      const refusal = !menu.ok
+        ? menu.refusal
+        : (choice?.refusal ??
+          (action.ruling && "refused" in action.ruling
+            ? { code: action.ruling.refused, reason: refereeRefusals[action.ruling.refused] }
+            : action.ruling
+              ? { code: "referee-unavailable", reason: refereeRefusals["referee-unavailable"] }
+              : off));
+      return { ...answer, refusal };
     },
     ...(decide && {
-      decide: async (action, choose) =>
-        action.kind === "referee" ? [] : decide.call(cave, action, choose),
+      decide: async (action, choose) => {
+        const choice = chosen(action);
+        if (choice && "kind" in choice && choice.kind === "act")
+          return decide.call(cave, choice.act, choose);
+        return action.kind === "referee" ? [] : decide.call(cave, action, choose);
+      },
     }),
-    referee: () => ({ ok: false, refusal: off }),
+    referee,
     characterTalk: (input) =>
       cave.characterTalk?.(input) ?? {
         ok: false,
@@ -735,6 +913,32 @@ function playedScene(
     })),
   ];
   const inhabitants = people.filter(({ kind }) => kind === "inhabitant");
+  const candidates = caveCandidates(look, things, inhabitants);
+  const accepts = game.accepts?.bind(game);
+  return {
+    place: {
+      id: placeId(look.spaceId),
+      name: look.name,
+      description: look.description,
+    },
+    // An exit by the name `move` takes; where it leads stays the player's to find.
+    exits: look.exits.map(({ name }) => ({
+      id: name,
+      name,
+      description: `The way ${name}.`,
+    })),
+    things,
+    people: inhabitants.map(({ id, name }) => ({ id, name })),
+    actions: accepts ? candidates.filter((action) => accepts(action)) : [],
+  };
+}
+
+/** Every typed action a cave's or an expedition's look could name, before its rules decide. */
+function caveCandidates(
+  look: { readonly name: string; readonly exits: readonly { readonly name: string }[] },
+  things: readonly SceneThing[],
+  inhabitants: readonly { readonly id: string }[],
+): GameAction[] {
   const candidates: GameAction[] = [
     ...look.exits.map(({ name }) => ({ kind: "move" as const, exit: name })),
     { kind: "listen" },
@@ -768,23 +972,7 @@ function playedScene(
     for (const { id: characterId } of inhabitants)
       candidates.push({ kind: "give", objectId, characterId });
   }
-  const accepts = game.accepts?.bind(game);
-  return {
-    place: {
-      id: placeId(look.spaceId),
-      name: look.name,
-      description: look.description,
-    },
-    // An exit by the name `move` takes; where it leads stays the player's to find.
-    exits: look.exits.map(({ name }) => ({
-      id: name,
-      name,
-      description: `The way ${name}.`,
-    })),
-    things,
-    people: inhabitants.map(({ id, name }) => ({ id, name })),
-    actions: accepts ? candidates.filter((action) => accepts(action)) : [],
-  };
+  return candidates;
 }
 
 /** Narrow a snapshot to an ordinary game's; walkthroughs explore only ordinary games. */
@@ -1616,15 +1804,7 @@ export function createPrivateGameWorld(
     }
     function refereeMenu(input: RefereeInput) {
       const { action, toolId, targetId } = input;
-      // The HTTP layer validates first, so a bad text here is a caller bug.
-      if (
-        typeof action !== "string" ||
-        !action.trim() ||
-        action.length > 512 ||
-        action.includes("\u0000") ||
-        !action.isWellFormed()
-      )
-        throw new Error("Invalid referee action text");
+      checkRefereeText(action);
       const refused = (refusal: Refusal) => ({ ok: false, refusal }) as const;
       const stop = blocked();
       if (stop) return refused(stop);
@@ -1712,14 +1892,74 @@ export function createPrivateGameWorld(
         }
       }
       for (const offer of menu.offers) if (offer.kind === "found") offers.push(offer);
+      const { scene: view, acts } = refereeActs();
+      // Words alone may mean any act here; a named tool or target asks only about marks.
+      if (toolId === undefined && targetId === undefined) offers.push(...actOffers(view, acts));
       if (!offers.length) return refused({ code: "no-effect", reason: noEffect });
       const request: RefereeMenu = {
         action,
         ...descriptions,
         conditions: menu.conditions,
+        scene: view,
         offers,
       };
       return { ok: true, request, pairs } as const;
+    }
+    /** Every act the player could name here before the rules decide, and what they perceive. */
+    function refereeActs(): { scene: RefereeScene; acts: GameAction[] } {
+      const before = current();
+      const { state, visitor, issued } = sceneView(before);
+      const answer = read();
+      const exits = answer.look.ok
+        ? new Set(answer.look.exits.map(({ name }) => name))
+        : rooms.exits(before.spaceId);
+      const { actions, things } = actionScene(
+        answer,
+        exits,
+        seen.names,
+        policy,
+        state,
+        visitor,
+        issued,
+        protectedItems,
+        () => ({ ok: true }),
+      );
+      const people = answer.people.flatMap(({ id, name, kind }) =>
+        kind === "inhabitant" ? [{ id, name }] : [],
+      );
+      actions.push({ kind: "wait" });
+      for (const { id: characterId } of people) {
+        actions.push({ kind: "talk", characterId });
+        for (const { id, carried } of things)
+          if (carried)
+            actions.push({ kind: "give", objectId: decodeOpaqueId(id, "ObjectId"), characterId });
+      }
+      const { look } = answer;
+      return {
+        scene: {
+          ...(look.ok && { place: { name: look.name, description: look.description } }),
+          things: things.map(({ id, name, description, carried }) => ({
+            id,
+            name,
+            description,
+            carried,
+          })),
+          people,
+        },
+        acts: actions,
+      };
+    }
+    /** An act, examine or none ruling: the named act played as itself, or no turn at all. */
+    function refereeAct(input: Extract<GameAction, { kind: "referee" }>) {
+      if (departed) return read(gone());
+      const menu = refereeMenu(input);
+      if (!menu.ok) return read(menu.refusal);
+      const choice = chosenOffer(menu.request, input.ruling);
+      if (!choice) return undefined;
+      if (!("kind" in choice)) return read(choice.refusal);
+      if (choice.kind === "examine")
+        return examinedAnswer(read(), choice, menu.request.scene.things);
+      return playedAnswer(game.act(choice.act), choice.act);
     }
     function referee(input: RefereeInput) {
       if (departed) return { ok: false, refusal: gone() } as const;
@@ -2085,7 +2325,7 @@ export function createPrivateGameWorld(
                 given.grade === choice.grade &&
                 given.toolId === choice.toolId &&
                 given.targetId === choice.targetId
-              : given.kind === "found" && given.thing === choice.thing,
+              : choice.kind === "found" && given.kind === "found" && given.thing === choice.thing,
           );
           if (given.kind !== "none" && !offer)
             return {
@@ -2620,6 +2860,8 @@ export function createPrivateGameWorld(
       read: () => read(),
       standing: () => standing(table),
       act(action) {
+        const ruled = action.kind === "referee" ? refereeAct(action) : undefined;
+        if (ruled) return ruled;
         if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
         // Only a lift of the very thing the handle names, within the visitor's reach, reveals its
         // secrets: one the world carried out, or refused because the thing is fixed in place. They

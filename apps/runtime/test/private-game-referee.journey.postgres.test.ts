@@ -168,14 +168,20 @@ it("rules a free-text referee action through the packed client and replays it wi
   const first = await world("live.mjs", [], `http://127.0.0.1:${address.port}`);
   const { look, inventory, score } = first.answer;
   expect(first.answer.turn).toBe(0);
-  expect(first.implausible).toMatchObject({ turn: 1, look, inventory, score });
-  expect(first.implausible.ruling).toEqual({
-    changed: false,
-    reason: "That action has no supported effect here.",
-    disclosure,
+  // No act fits: a plain answer, and no turn.
+  expect(first.implausible).toMatchObject({
+    turn: 0,
+    look,
+    inventory,
+    score,
+    refusal: {
+      code: "no-effect",
+      reason: "Nothing you can do here matches that. Try one of the actions look lists.",
+    },
   });
+  expect(first.implausible).not.toHaveProperty("ruling");
   expect(first.retried).toEqual({ status: 409, reason: "duplicate-action" });
-  expect(first.marked.turn).toBe(2);
+  expect(first.marked.turn).toBe(1);
   const ruling = {
     changed: true,
     reason: "The tool left a mark on the target.",
@@ -196,11 +202,11 @@ it("rules a free-text referee action through the packed client and replays it wi
   expect(desk(first.marked)).toEqual(marked);
   expect(first.decoded).toEqual(ruling);
   expect(first.spent).toMatchObject({
-    turn: 2,
+    turn: 1,
     refusal: { code: "referee-budget", reason: expect.any(String) },
   });
   expect(first.spent).not.toHaveProperty("ruling");
-  expect(first.position).toBe(3);
+  expect(first.position).toBe(2);
   expect(first.why).toEqual({
     event: {
       kind: "action",
@@ -214,16 +220,10 @@ it("rules a free-text referee action through the packed client and replays it wi
   expect(prompts.join("")).not.toContain(first.guestId);
 
   const second = await world("replay.mjs", [first.gameId, first.token]);
-  expect(second.current.turn).toBe(2);
+  expect(second.current.turn).toBe(1);
   expect(second.current.look).toEqual(first.marked.look);
   expect(desk(second.current)).toEqual(marked);
   expect(second.journal.filter((entry: { kind: string }) => entry.kind === "action")).toEqual([
-    {
-      kind: "action",
-      action: { kind: "referee", action: gold, ...pair },
-      place: "Lighthouse hall",
-      ruling: first.implausible.ruling,
-    },
     {
       kind: "action",
       action: { kind: "referee", action: scratch, ...pair },
@@ -232,7 +232,7 @@ it("rules a free-text referee action through the packed client and replays it wi
     },
   ]);
   expect(second.off).toMatchObject({
-    turn: 2,
+    turn: 1,
     refusal: { code: "referee-off", reason: expect.any(String) },
   });
   expect(second.after).toEqual(second.current);

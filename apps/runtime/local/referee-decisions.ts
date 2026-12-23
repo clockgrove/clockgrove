@@ -6,6 +6,7 @@ import {
   hintSpoilerDecision,
   InMemoryModelBudget,
   OPUS_5_5_PRICE,
+  privateRefereeAlias,
   visitorRefereeDecision,
 } from "@clockgrove/model-gateway";
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
@@ -36,11 +37,7 @@ export function refereeDecisions(
   capMicrousd: number,
   log?: (message: string) => void,
 ): (menu: RefereeMenu) => Promise<RefereeRuling> {
-  const alias = decisionAlias({
-    alias: "private.referee",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
-  });
+  const alias = privateRefereeAlias();
   // The referee's reservations and settlements are marked so the host tells its spend apart.
   const refereeSpend = (request: Request) => {
     if (new URL(request.url).origin !== "https://spend") return spend(request);
