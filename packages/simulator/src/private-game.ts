@@ -55,7 +55,7 @@ import {
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { called, capitalized } from "./cave-commands.js";
-import { caveSessions } from "./cave-game.js";
+import { type CaveMemberSession, caveSessions } from "./cave-game.js";
 import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
 import { expeditionSessions } from "./expedition-game.js";
@@ -82,7 +82,7 @@ import {
   visitorName,
 } from "./private-game-characters.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
-import { didTo, ownJournal, touched } from "./private-game-visitors.js";
+import { didTo, ordinalOf, ownJournal, personOf, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 import { shortestWalkthrough } from "./walkthrough.js";
@@ -126,7 +126,7 @@ export type GameAction =
       readonly characterId: string;
     }
   | { readonly kind: "wait" }
-  /** On a shared cave board, call back a thing another visitor carries, from home. */
+  /** In a game someone joined, call back a thing another visitor holds, from the entry. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
   | { readonly kind: "deposit"; readonly objectId: ObjectId }
@@ -484,12 +484,8 @@ export interface GameAnswer extends Guest {
     readonly proper?: true;
     readonly article?: string;
   }[];
-  /** The character choices and renewals behind this turn, recorded or fixed. */
+  /** The character choices behind this turn, recorded or fixed. */
   readonly explanations?: readonly string[];
-  /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
-  readonly credit?: number;
-  /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
-  readonly burningLanterns?: readonly string[];
   readonly ruling?: RefereeAnswer;
   /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
   readonly facts?: readonly KnownFact[];
@@ -621,14 +617,60 @@ export interface PrivateGameScene {
  * than fails.
  */
 function caveSession(
-  cave: PrivateGameSession,
+  cave: PrivateGameSession | CaveMemberSession,
   placeId: (spaceId: string) => string,
+  seats?: WeakMap<PrivateGameSession, CaveMemberSession>,
 ): PlayableGameSession {
   const off: Refusal = {
     code: "referee-off",
     reason: refereeRefusals["referee-off"],
   };
   const { decide } = cave;
+  // A cave seats several visitors as any game does; an expedition seats one.
+  const seating: Pick<
+    PlayableGameSession,
+    "visitors" | "visitor" | "leave" | "remove" | "standing" | "perceptions"
+  > =
+    "enter" in cave
+      ? {
+          visitors: () => cave.visitors(),
+          visitor: (guestId) => {
+            const seat = cave.visitor(guestId);
+            return seat && caveSession(seat, placeId, seats);
+          },
+          leave: () => cave.leave(),
+          remove: (guestId) => cave.remove(guestId),
+          standing: () => cave.standing(),
+          perceptions: (after) => cave.perceptions(after),
+        }
+      : {
+          visitors: () => [{ guestId: cave.read().guestId }],
+          visitor: (guestId) => (guestId === cave.read().guestId ? session : undefined),
+          leave: () => ({
+            ...cave.read(),
+            refusal: { code: "last-visitor", reason: lastVisitor },
+          }),
+          remove: () => ({
+            ...cave.read(),
+            refusal: { code: "unknown-visitor", reason: unknownVisitor },
+          }),
+          standing: () => {
+            const { turn, outcome } = cave.read();
+            return { turns: turn, finished: finishedGame(turn, outcome) };
+          },
+          perceptions: (after = 0) =>
+            cave.history().flatMap(({ entry }, index) =>
+              entry.kind === "perception" && index + 1 > after
+                ? [
+                    {
+                      position: index + 1,
+                      cause: entry.cause,
+                      perception: entry.perception,
+                    },
+                  ]
+                : [],
+            ),
+        };
   const session: PlayableGameSession = {
     ...cave,
     // The game itself refuses a referee action, so a refusal cancels a pending warning there
@@ -649,33 +691,9 @@ function caveSession(
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),
-    visitors: () => [{ guestId: cave.read().guestId }],
-    visitor: (guestId) => (guestId === cave.read().guestId ? session : undefined),
-    leave: () => ({
-      ...cave.read(),
-      refusal: { code: "last-visitor", reason: lastVisitor },
-    }),
-    remove: () => ({
-      ...cave.read(),
-      refusal: { code: "unknown-visitor", reason: unknownVisitor },
-    }),
-    standing: () => {
-      const { turn, outcome } = cave.read();
-      return { turns: turn, finished: finishedGame(turn, outcome) };
-    },
-    perceptions: (after = 0) =>
-      cave.history().flatMap(({ entry }, index) =>
-        entry.kind === "perception" && index + 1 > after
-          ? [
-              {
-                position: index + 1,
-                cause: entry.cause,
-                perception: entry.perception,
-              },
-            ]
-          : [],
-      ),
+    ...seating,
   };
+  if ("enter" in cave) seats?.set(session, cave);
   return session;
 }
 
@@ -810,23 +828,6 @@ function isGameFact(
  * A visitor as the others know them: a handle by join order, counting visitors who left, so a
  * handle is never reused; never their guest id.
  */
-function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
-  return {
-    id: `visitor-person-${ordinal}`,
-    name: name ?? `Visitor ${ordinal}`,
-    kind: "visitor",
-  } satisfies PrivateGamePerson;
-}
-
-/** `guestId`'s place in the journal's join order, from 1, counting visitors who left. */
-function ordinalOf(journal: readonly GameEvent[], guestId: string) {
-  return (
-    journal
-      .filter((entry) => entry.kind === "started" || entry.kind === "joined")
-      .findIndex((entry) => entry.guestId === guestId) + 1
-  );
-}
-
 /** Bind a validated pack and its seeded state once. Only the embedding game holds the issuer. */
 export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
@@ -954,13 +955,20 @@ export function createPrivateGameWorld(
     };
   }
 
-  function admission(table: Table, name: string | undefined): Refusal | undefined {
+  /** Why nobody more may join a game with `members`, finished or not, under `name`. */
+  function admission(
+    members: readonly GameVisitor[],
+    finished: boolean,
+    name: string | undefined,
+  ): Refusal | undefined {
     if (maximum === 1) return refuse("single-visitor");
     // A finished game says so even when every seat is taken, as the store does.
-    if (standing(table).finished) return refuse("game-finished");
-    if (table.members.length >= maximum) return refuse("game-full");
-    return name === undefined ? undefined : nameRefusal(name, table.members);
+    if (finished) return refuse("game-finished");
+    if (members.length >= maximum) return refuse("game-full");
+    return name === undefined ? undefined : nameRefusal(name, members);
   }
+  const seated = (table: Table, name: string | undefined) =>
+    admission(table.members, standing(table).finished, name);
 
   /** The joiner stands at the entry with nothing carried, found or remembered. */
   function enter(table: Table, guestId: string, name: string | undefined) {
@@ -2793,16 +2801,32 @@ export function createPrivateGameWorld(
   // A recorded name is a trimmed one the game accepts.
   const named = (name: string) => name === name.trim() && !nameRefusal(name);
   let caves: ReturnType<typeof caveSessions> | undefined;
+  const cavesOnce = () =>
+    (caves ??= caveSessions({ policy, state }, firstPlace, {
+      left: refuse("left"),
+      shared: refuse("shared-game"),
+      lastVisitor: refuse("last-visitor"),
+      notStarter: refuse("not-starter"),
+      unknownVisitor: refuse("unknown-visitor"),
+    }));
+  // Each cave session's own seats, for joining and naming.
+  const caveSeats = new WeakMap<PrivateGameSession, CaveMemberSession>();
   let expeditions: ReturnType<typeof expeditionSessions> | undefined;
   function restore(history: readonly GameEvent[]): PlayableGameSession {
     if (policy.game?.expedition) {
       expeditions ??= expeditionSessions({ policy, state }, firstPlace);
       return caveSession(expeditions.restore(history), placeId);
     }
-    if (policy.game?.cave) {
-      caves ??= caveSessions({ policy, state }, firstPlace);
-      return caveSession(caves.restore(history), placeId);
-    }
+    if (policy.game?.cave)
+      return caveSession(
+        cavesOnce().restore(
+          history,
+          (members, finished, name) =>
+            !admission(members, finished, name) && (name === undefined || named(name)),
+        ),
+        placeId,
+        caveSeats,
+      );
     const start = history[0];
     if (start?.kind !== "started") throw new Error("Missing game start");
     if (start.name !== undefined && !named(start.name))
@@ -2818,7 +2842,7 @@ export function createPrivateGameWorld(
     for (const entry of history) {
       switch (entry.kind) {
         case "joined":
-          if (admission(table, entry.name) || (entry.name !== undefined && !named(entry.name)))
+          if (seated(table, entry.name) || (entry.name !== undefined && !named(entry.name)))
             throw new Error("Inconsistent game journal");
           enter(table, entry.guestId, entry.name);
           break;
@@ -2859,40 +2883,6 @@ export function createPrivateGameWorld(
     cave(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return caveGames(bindCave({ policy, state }, firstPlace), issuer);
-    },
-    /** The cave's one shared board, in the private-game protocol's actions and answers. */
-    sharedCave(issuer: GameIssuer) {
-      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
-      if (!policy.game?.cave) throw new Error("Expected cave rules");
-      caves ??= caveSessions({ policy, state }, firstPlace);
-      const { shared } = caves;
-      // A shared board has no referee either; it refuses a referee action rather than fails.
-      return (
-        gameId: string,
-        history?: Parameters<typeof shared>[1],
-        joined?: Parameters<typeof shared>[2],
-      ) => {
-        const board = shared(gameId, history, joined);
-        return {
-          ...board,
-          visitor(subject: string) {
-            const visitor = board.visitor(subject);
-            const off = (): GameAnswer => ({
-              ...visitor.read(),
-              refusal: {
-                code: "referee-off",
-                reason: refereeRefusals["referee-off"],
-              },
-            });
-            return {
-              ...visitor,
-              act: (input: GameAction) => (input.kind === "referee" ? off() : visitor.act(input)),
-              actLive: async (input: GameAction, choose: CaveChooser) =>
-                input.kind === "referee" ? off() : visitor.actLive(input, choose),
-            };
-          },
-        };
-      };
     },
     expedition(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
@@ -2993,7 +2983,8 @@ export function createPrivateGameWorld(
     },
     /** Why `name` cannot be a visitor's in a new game, or in `game` when given. */
     nameRefusal(name: string, game?: PrivateGameSession): Refusal | undefined {
-      return nameRefusal(name, (game && tables.get(game)?.members) || []);
+      const cave = game && caveSeats.get(game);
+      return nameRefusal(name, cave?.visitors() ?? ((game && tables.get(game)?.members) || []));
     },
     /** `name`, when given, must pass `nameRefusal`; a refused one is the host's bug. */
     start(issuer: GameIssuer, options?: { readonly name?: string }): PlayableGameSession {
@@ -3002,13 +2993,14 @@ export function createPrivateGameWorld(
       if (name !== undefined) {
         const refusal = nameRefusal(name);
         if (refusal) throw new Error(refusal.reason);
-        if (policy.game?.cave || policy.game?.expedition)
-          throw new Error("Only an ordinary game names its visitors");
+        if (policy.game?.expedition) throw new Error("An expedition names no visitor");
       }
-      if (policy.game?.cave) {
-        caves ??= caveSessions({ policy, state }, firstPlace);
-        return caveSession(caves.start(issuer.issue()), placeId);
-      }
+      if (policy.game?.cave)
+        return caveSession(
+          cavesOnce().start(issuer.issue(), name?.trim()),
+          placeId,
+          caveSeats,
+        );
       if (policy.game?.expedition) {
         expeditions ??= expeditionSessions({ policy, state }, firstPlace);
         return caveSession(expeditions.start(issuer.issue()), placeId);
@@ -3027,9 +3019,16 @@ export function createPrivateGameWorld(
       options?: { readonly name?: string },
     ): JoinResult {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      const cave = caveSeats.get(game);
+      if (cave) {
+        const refusal = admission(cave.visitors(), cave.standing().finished, options?.name);
+        if (refusal) return { ok: false, refusal };
+        const seat = cave.enter(issuer.issue().guestId, options?.name?.trim());
+        return { ok: true, session: caveSession(seat, placeId, caveSeats) };
+      }
       const table = tables.get(game);
       if (!table) return { ok: false, refusal: refuse("single-visitor") };
-      const refusal = admission(table, options?.name);
+      const refusal = seated(table, options?.name);
       if (refusal) return { ok: false, refusal };
       const { guestId } = issuer.issue();
       return {

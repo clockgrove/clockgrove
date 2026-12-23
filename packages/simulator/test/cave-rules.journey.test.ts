@@ -261,7 +261,7 @@ it("takes exactly the thing a typed key names by id, and never matches text", as
   const { definition, home } = await caveFixture();
   const cave = bindCave(definition, home);
   function typed(state: ReturnType<typeof cave.initial>, key: string) {
-    const steps = cave.typedSteps(state, key, "solo");
+    const steps = cave.typedSteps(state, key, "solo", "Visitor 1");
     let step = steps.next();
     while (!step.done) step = steps.next(step.value.fallback);
     return step.value;

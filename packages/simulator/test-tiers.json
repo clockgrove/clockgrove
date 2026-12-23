@@ -7,7 +7,12 @@
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "Private cave games isolate guests and shared games replay attributed recall and treasure credit"
+    "claim": "Private cave games isolate guests, explain their characters' choices and replay them"
+  },
+  "test/cave-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, and every visitor in its place hears it"
   },
   "test/cave-rules.journey.test.ts": {
     "tier": 0,

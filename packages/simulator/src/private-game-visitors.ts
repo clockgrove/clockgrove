@@ -1,6 +1,24 @@
 import { nameReading, type VisitorSenseFact } from "@clockgrove/kernel";
 import type { GameFact } from "@clockgrove/world-pack-sdk";
-import type { GameEvent, PrivateGameDefinition } from "./private-game.js";
+import type { GameEvent, PrivateGameDefinition, PrivateGamePerson } from "./private-game.js";
+
+/** A visitor as the others perceive them: a handle for this game and their name or ordinal. */
+export function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
+  return {
+    id: `visitor-person-${ordinal}`,
+    name: name ?? `Visitor ${ordinal}`,
+    kind: "visitor",
+  } satisfies PrivateGamePerson;
+}
+
+/** `guestId`'s place in the journal's join order, from 1, counting visitors who left. */
+export function ordinalOf(journal: readonly GameEvent[], guestId: string) {
+  return (
+    journal
+      .filter((entry) => entry.kind === "started" || entry.kind === "joined")
+      .findIndex((entry) => entry.guestId === guestId) + 1
+  );
+}
 
 /** Whose an entry is: the starter's, unless it names another visitor or follows one's request. */
 function ownerOf(entry: GameEvent, owners: readonly string[], starter: string) {

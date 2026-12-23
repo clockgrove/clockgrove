@@ -2,7 +2,6 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
 import { bindCave, type CaveState } from "../src/cave.js";
 import type { Rules } from "../src/cave-choices.js";
-import { caveGames } from "../src/cave-session.js";
 import {
   createPrivateGameWorld,
   type ExpeditionAction,
@@ -298,45 +297,6 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
       );
   }
   const walkthrough = caveRoute(first);
-  if (rules.renewal === "per-visitor") {
-    const board = caveGames(game, issuer).shared("game-check");
-    const visitor = (id: string) => board.visitor(decodeOpaqueId(id, "SubjectId"));
-    const firstVisitor = visitor("first");
-    const wins = (player: typeof firstVisitor) => {
-      const { won, credit } = player.view();
-      return won && credit === rules.treasures.length;
-    };
-    function arrives(id: string) {
-      const player = visitor(id);
-      return (
-        !player.view().won && walkthrough.every((action) => player.act(action).ok) && wins(player)
-      );
-    }
-
-    // Pause just before the final deposit, with the first visitor holding treasure.
-    const midGame =
-      walkthrough.slice(0, -1).every((action) => firstVisitor.act(action).ok) &&
-      !firstVisitor.view().won &&
-      arrives("mid-game");
-    const afterWin =
-      midGame &&
-      firstVisitor.act(walkthrough.at(-1)!).ok &&
-      wins(firstVisitor) &&
-      arrives("after-win") &&
-      wins(firstVisitor) &&
-      wins(visitor("mid-game"));
-    const shared = { midGame, afterWin };
-    if (!afterWin)
-      return failed(
-        {
-          code: "UNPROVEN_RECOVERY",
-          path: "game.cave.renewal",
-          message: "Cannot verify independent victories for arriving visitors.",
-        },
-        { shared },
-      );
-    return succeed({ walkthrough, positions: positions.size, shared });
-  }
   const { shared, recoveries, complete } = exploreShared(game, rules, home, hermitRoom, limit);
   if (!complete) return tooLarge(shared.boards);
   // Report failures closest to a completed game first.

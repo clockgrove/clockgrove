@@ -20,7 +20,6 @@ type Guard = {
 
 export interface CaveRules {
   readonly goal: string;
-  readonly renewal?: "per-visitor";
   readonly lightId: string;
   readonly items: readonly Item[];
   readonly treasures: readonly string[];
@@ -126,12 +125,10 @@ export function parseCave(
   const raw = exact(
     value,
     ["goal", "lightId", "items", "treasures", "guards", "decisions"],
-    ["renewal"],
+    [],
     path,
     code,
   );
-  if (Object.hasOwn(raw, "renewal") && raw.renewal !== "per-visitor")
-    fail(code, `${path}.renewal`, "expected per-visitor");
   const fixtures = new Set(visitor.entities.map(({ id }) => id));
   const portable = new Set<string>();
   let weightSum = 0;
@@ -203,7 +200,6 @@ export function parseCave(
   portable.delete(lightId);
   portable.delete(forkId);
   return {
-    ...(raw.renewal === "per-visitor" && { renewal: raw.renewal }),
     goal: text(raw.goal, `${path}.goal`, code),
     lightId,
     items,

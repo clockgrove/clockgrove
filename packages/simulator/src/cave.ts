@@ -26,16 +26,7 @@ export interface CaveState {
   readonly won: boolean;
 }
 
-export interface CaveRenewal {
-  readonly kind: "renewal";
-  readonly rule: "per-visitor";
-  readonly actor: string;
-  readonly cause: "first-accepted-command";
-  readonly turn: number;
-}
-
 export type CaveEvent =
-  | CaveRenewal
   | Exchange
   | Corner
   | ReturnType<typeof answer>
@@ -382,10 +373,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return { state, events, message: m.message, ok: true } as const;
   }
 
+  /** `visitor` is the acting visitor's name, as the characters know them. */
   function* steps(
     state: CaveState,
     text: string,
     actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { visible, moves, place } = menu(state, actor);
@@ -395,7 +388,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       state,
       moves.find((m) => normalize(m.action) === parsed.command),
       place,
-      actor,
+      visitor,
     );
   }
   /**
@@ -406,6 +399,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     state: CaveState,
     key: string,
     actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { moves, place } = menu(state, actor);
@@ -413,14 +407,14 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       state,
       moves.find((m) => m.key === key),
       place,
-      actor,
+      visitor,
     );
   }
   function* chosen(
     state: CaveState,
     move: Move | undefined,
     place: string,
-    actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
@@ -431,7 +425,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     if (move.event?.kind === "speech") {
       const event = yield* converse(
         hermit,
-        actor,
+        visitor,
         move.item?.to === "hermit" || slot(state, hermit.forkId) === "hermit",
       );
       return yield* advance(state, { ...move, event, message: event.message });
@@ -439,7 +433,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return yield* advance(state, move);
   }
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
-    return fixed(steps(state, text, actor));
+    return fixed(steps(state, text, actor, "Visitor 1"));
   }
   function* transitions(
     state: CaveState,
@@ -537,7 +531,6 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     ]);
   }
   return {
-    renewal: rules.renewal,
     /** The refusal for entering the dark without a burning light. */
     darkness,
     initial,
