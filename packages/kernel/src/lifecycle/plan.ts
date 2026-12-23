@@ -9,6 +9,7 @@ import {
   lifecycleForKind,
   type NamedRandomState,
   type RandomDrawMetadata,
+  WORLD_MAX_ENTITIES,
 } from "@clockgrove/domain";
 import { drawNamedRandomStream } from "../random.js";
 import { lifecycleChildId } from "./ids.js";
@@ -80,11 +81,13 @@ export interface LifecyclePlan {
 }
 
 /**
- * The entity budget a birth needs room in: `entities` is `state.entities.length`; `removable`
- * counts the dead a birth would move to the lineage (`removableLifecycleDead`), read only when the
- * budget could bind.
+ * The budgets a birth needs room in: `entries` is `state.lifecycle.entries.length` (bounded by
+ * `LIFECYCLE_MAX_ENTRIES`), `entities` is `state.entities.length` (bounded by `WORLD_MAX_ENTITIES`);
+ * `removable` counts the dead a birth would move to the lineage (`removableLifecycleDead`), read
+ * only when a budget could bind.
  */
 export interface LifecycleOccupancy {
+  readonly entries: number;
   readonly entities: number;
   readonly removable: () => number;
 }
@@ -279,9 +282,12 @@ export function planLifecycleAt(
       exclusion = "no-co-parent";
     else if (
       sameKind.length + pending >= reproduction.maxPopulation ||
-      // The 128 bound counts what a birth cannot free: the living, objects and pinned dead (#358).
-      (occupancy.entities + births.length + allPending >= LIFECYCLE_MAX_ENTRIES &&
-        occupancy.entities - removable() + births.length + allPending >= LIFECYCLE_MAX_ENTRIES)
+      // Both bounds count what a birth cannot free: the living and pinned dead, and for the world
+      // bound also the objects (#358, #1928).
+      (occupancy.entries + births.length + allPending >= LIFECYCLE_MAX_ENTRIES &&
+        occupancy.entries - removable() + births.length + allPending >= LIFECYCLE_MAX_ENTRIES) ||
+      (occupancy.entities + births.length + allPending >= WORLD_MAX_ENTITIES &&
+        occupancy.entities - removable() + births.length + allPending >= WORLD_MAX_ENTITIES)
     )
       exclusion = "population-cap";
     const base = {

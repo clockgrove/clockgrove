@@ -23,7 +23,7 @@ the revision once.
 
 A gift uses `object.give` with the transfer fields, authorized `spaceId` and quantity 1. It emits
 `resource.transferred` only for a donor, recipient and kind declared together by a world process.
-`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. Only the declared process principal can give along that route. Both holders must be uncontained in the authorized space. Ownership stays unchanged. Stock, lifecycle, batch and capacity checks also apply.
+`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. Only that process's principal may give. Both holders must be uncontained in the authorized space. Ownership, stock, lifecycle, batch and capacity rules hold.
 
 Revision and version refusals:
 
@@ -39,8 +39,10 @@ Revision and version refusals:
   whitespace.
 - Pose is the catalog's versioned 2D or 3D bigint fixed-point pose in a declared frame.
 - `object.create` needs a pinned archetype in the pack, a new id, a supported space/frame binding
-  and fewer than 128 existing entities. Resources must be absent or zero. It cannot create Needs,
-  selected actions, schedules or an explicit `locationId`.
+  and a non-full world. Resources must be absent or zero. It cannot create Needs, selected
+  actions, schedules or an explicit `locationId`.
+- A full world holds `WORLD_MAX_ENTITIES`: 128 installed or born plus 10,000 made in play. A
+  portal create there throws `entity limit reached`.
 - `object.retire` needs an active, empty object that is not a Needs actor. It marks the object
   retired, discards its whole quantity and leaves a zero-quantity Resource. Identity is never
   deleted.
@@ -65,8 +67,7 @@ Crossings clear ended routes and refuse active ones or invalid references.
   it a shelter).
 - An object is under a shelter at the shelter's exact coordinates, or within `coverRadius`
   (Euclidean, same space and frame) when declared. A walker stays under a cover until its path
-  crosses the cover's boundary (the "Crossing a cover" rule in
-  [spatial movement](spatial-movement.md#world-time-a-move-passes)).
+  crosses its boundary ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
 - An object in rain gets the larger of its own and its shelter's protection.
 - Creating a shelter first integrates needs, wellbeing and growth of the active objects it covers
   under their old protection, then locates them in it.
@@ -84,15 +85,14 @@ Crossings clear ended routes and refuse active ones or invalid references.
 - Consume subtracts from an active holder with enough quantity. Exhaustion keeps the zero-quantity
   holder.
 - Transfer moves equal units between distinct compatible active holders, atomically.
-- `consumerId` (the eater) must name an object. A command-named eater is evidence of consumption
-  only: no `needs.relieved`, and the eater need not be at the holder. An actor eating on arrival
+- `consumerId` (the eater) must name an object. A command-named eater is only evidence: no
+  `needs.relieved`, and the eater need not be at the holder. An actor eating on arrival
   emits both events.
 
 Conservation: for each kind, `after - before` must equal journaled additions (plant yield, weather
 collection, boundary imports, purchase grants) minus removals (consume, retire, spoilage,
 evaporation, boundary exports, purchase refunds). Transfers balance each holder separately. Each
-command type may emit only its authorised event types, so no command can mint or destroy through
-another's resource event.
+command type may emit only its authorised event types, so none mints or destroys through another's.
 
 ## Preconditions
 
@@ -100,7 +100,8 @@ All are `precondition-failed`, version 1.
 
 | Check | Paths and conditions |
 | --- | --- |
-| `containment.fixture-and-references@1` | `continuation` (unsupported); `state.entities` (create budget); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
+| `world.entity-limit@1` | `state.entities` (full world), for `object.create` and `world.entity.create` |
+| `containment.fixture-and-references@1` | `continuation` (unsupported); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
 | `containment.operation@1` | `payload.objectId` (retiring a Needs actor or non-empty object, missing Containment, put of a contained object); `payload.containerId` / `payload.fromContainerId` (wrong source); `payload.containerId` / `payload.toContainerId` (incompatible destination, capacity, self or cycle) |
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive creation |
 | `resource.consumer@1` | `payload.consumerId` when a command attributed to a world object (`attribution.effectiveActorId`) names another object as eater; an authority outside the world may name any object |
@@ -137,7 +138,7 @@ boundary and the eligible actor, with finite supply and absorption quotas (see
 - One accepted command journals `boundary.departed`, `resource.boundary-exchanged` and
   `boundary.returned`, in that order. The exchange carries `{boundaryId, boundaryName, actorId,
   objectId, kind, direction, quantity}`; the travel markers carry `{boundaryId, actorId}`.
-- The trip is atomic and returns to the same location, so no scheduler sees the actor off the map.
+- The trip is atomic and returns to the same location.
 - The actor must be active and equal the effective attribution. The holder must be the actor or
   in its inventory.
 - An import is a checked addition and an export a checked removal in conservation. Quota
