@@ -1,9 +1,21 @@
-import type { JournalExecuteResult, JournalPostCommitNotifier } from "@clockgrove/application";
-import { executeWorldCommand, JournalRevisionConflictError } from "@clockgrove/application";
+import type {
+  DueWorkPorts,
+  JournalExecuteResult,
+  JournalPostCommitNotifier,
+  WorldCommandJournal,
+} from "@clockgrove/application";
+import {
+  continuationCommand,
+  continueWorldCommand,
+  executeWorldCommand,
+  JournalRevisionConflictError,
+} from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { executeWorldKernel } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
+  PostgreSqlDueWorkReader,
   PostgreSqlPlaceJournal,
   type PostgreSqlPlaceJournalTestHooks,
   PostgreSqlWorldCommandJournal,
@@ -16,11 +28,14 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
+  advanceCommand,
   commandCounts,
   commandRequest,
   type DatabaseFixture,
+  kernelModel,
   type ProvisionedPartition,
   provisionTestWorld,
+  pureStep,
   type TestWorld,
   testWorld,
   truthOf,
@@ -478,6 +493,108 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       );
       await expect(call(`{"clockPolicy":"[]"}`, elsewhere)).rejects.toThrow("place_stale");
       await expect(call("{}", elsewhere)).rejects.toThrow("place act outside its place");
+    });
+  });
+  it("leaves whatever stepping on memory throws to committed rows: an unwritten continuation and another writer's eventless chunk", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const { partition, behavior } = provisioned;
+      const scope = { ...partition.target, partitionId: partition.route.partitionId };
+      let held: Promise<void> = Promise.resolve();
+      let fail = false;
+      await withClient(fixture.environment, async (client) => {
+        await withClient(fixture.environment, async (other) => {
+          const journal = new PostgreSqlPlaceJournal(client, {
+            ownerGeneration: generation,
+            testHooks: { beforeWrite: () => held, failBeforeCommit: () => fail },
+          });
+          const ports = (on: PostgreSqlClient, through: WorldCommandJournal): DueWorkPorts => ({
+            journal: through,
+            behavior,
+            dueWork: new PostgreSqlDueWorkReader(on),
+            kernel: executeWorldKernel,
+          });
+          const owner = ports(client, journal);
+          const elsewhere = ports(other, new PostgreSqlWorldCommandJournal(other));
+          const eventCount = (id: string) =>
+            truth(
+              `SELECT result->'value'->>'eventCount' FROM clockgrove.command_receipts WHERE command_id = '${id}'`,
+            );
+          const budget = { maxInputs: 1, maxEvents: 256 };
+          const start = BigInt(world.birth.state.simulationTime);
+
+          // Another writer advances an eventless chunk: the owner's memory still names that chunk as
+          // next, at the same revision and head, and the next correct chunk commits.
+          const model = kernelModel(world);
+          const long = advanceCommand(world, "chain", start + 600_000n, null, budget);
+          expect((await submit(provisioned, journal, long)).value).toMatchObject({
+            status: "committed",
+            complete: false,
+          });
+          let result = pureStep(world, model, long);
+          let overtaken: string | undefined;
+          for (let chunk = 1; overtaken === undefined; chunk += 1) {
+            expect(result.complete).toBe(false);
+            expect(chunk).toBeLessThan(64);
+            const open = await new PostgreSqlDueWorkReader(client).pendingWork(
+              provisioned.authorization,
+              scope,
+            );
+            const next = continuationCommand(
+              open!.continuation!.commandId,
+              open!.continuation!.record,
+            );
+            // What this chunk will do, from the pure model, before anyone runs it.
+            const ahead = pureStep(world, { ...model }, next, long, result.continuation);
+            const eventless = ahead.events.length === 0 && !ahead.complete;
+            const ran = await continueWorldCommand(partition, eventless ? elsewhere : owner);
+            expect(ran?.value).toMatchObject({ status: "committed" });
+            result = pureStep(world, model, next, long, result.continuation);
+            if (eventless) overtaken = next.commandId;
+          }
+          expect(await eventCount(overtaken)).toBe("0");
+          const correct = await continueWorldCommand(partition, owner);
+          expect(correct?.value).toMatchObject({ status: "committed" });
+          // The lone run left no obsolete memory: the chunk after it commits through the owner too.
+          if (correct?.value.status === "committed" && !correct.value.complete)
+            expect((await continueWorldCommand(partition, owner))?.value).toMatchObject({
+              status: "committed",
+            });
+          while (await continueWorldCommand(partition, elsewhere)) {}
+
+          // An act that would meet an unwritten continuation waits for that write, and once it has
+          // failed is answered from committed rows, where no continuation is open.
+          let release = () => {};
+          held = new Promise((resolve) => {
+            release = resolve;
+          });
+          fail = true;
+          const opening = advanceCommand(world, "unwritten", start + 1_200_000n, null, budget);
+          const failing = submit(provisioned, journal, opening).catch((error: unknown) => error);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          let settled = false;
+          const [rain] = weather(world, "behind-chain", 1);
+          const waiting = submit(provisioned, journal, rain!).finally(() => {
+            settled = true;
+          });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          expect(settled).toBe(false);
+          release();
+          expect(await failing).toBeInstanceOf(Error);
+          fail = false;
+          expect((await waiting).value).toMatchObject({ status: "committed" });
+          expect(
+            await truth(
+              "SELECT coalesce(continuation_command_id, '-') FROM clockgrove.partition_states",
+            ),
+          ).toBe("-");
+          expect(await commandCounts(truth, "unwritten")).toBe("0|0|0");
+        });
+      });
     });
   });
 });

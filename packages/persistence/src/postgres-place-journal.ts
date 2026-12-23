@@ -22,9 +22,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   NO_METRICS,
-  RefereePrepared,
   recordMetric,
-  UtilityPrepared,
   VISITOR_HEARING,
   VISITOR_SENSE,
 } from "@clockgrove/application";
@@ -231,9 +229,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           policyProposalAuthorized: false,
           clockPolicy: memory.clockPolicy,
         });
-      } catch (error) {
-        if (error instanceof RefereePrepared || error instanceof UtilityPrepared) return alone();
-        throw error;
+      } catch {
+        // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
+        // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
+        // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
+        return alone();
       }
       if (!batchableAppend(request, append)) return alone();
       applyAppend(memory, append);
