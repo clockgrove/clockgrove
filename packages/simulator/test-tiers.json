@@ -9,6 +9,11 @@
     "seconds": 2,
     "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
   },
+  "test/collapse.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Parts of a building hold each other up: taking out the right post warns whoever could tell, then brings what it carried down in a fixed order, each fall naming the one before it back to the act"
+  },
   "test/breakage.journey.test.ts": {
     "tier": 0,
     "seconds": 2,

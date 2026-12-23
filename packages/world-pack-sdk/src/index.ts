@@ -120,6 +120,8 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
+export type { PartKind, StructurePart } from "./structures.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
