@@ -17,6 +17,9 @@ export interface RowSteps {
   readonly restored: number;
 }
 
+/** Told of each row placed: its value before and after, `undefined` for an absent row. */
+export type RowObserver = (table: string, key: string, before: unknown, after: unknown) => void;
+
 interface Row {
   readonly value: unknown;
   readonly digest: bigint;
@@ -82,14 +85,22 @@ export class RowStore {
   readonly #tables = new Map<string, Map<string, Row>>();
   #sum = 0n;
   #open: RowTransaction | undefined;
+  #observer: RowObserver | undefined;
   #reads = 0;
   #writes = 0;
   #hashed = 0;
   #restored = 0;
 
-  /** A store holding `rows`; hashes each one. A repeated address is refused. */
-  static from(rows: Iterable<readonly [table: string, key: string, value: unknown]>): RowStore {
+  /**
+   * A store holding `rows`; hashes each one. A repeated address is refused. `observer` is told of
+   * every row placed, by building, a write or a rollback, so an index kept beside it stays exact.
+   */
+  static from(
+    rows: Iterable<readonly [table: string, key: string, value: unknown]>,
+    observer?: RowObserver,
+  ): RowStore {
     const store = new RowStore();
+    store.#observer = observer;
     for (const [table, key, value] of rows) {
       const rowsOf = store.#table(name(table, "table"));
       if (rowsOf.has(name(key, "key"))) throw new RowStoreError("repeated row address");
@@ -97,6 +108,7 @@ export class RowStore {
       const row = store.#row(table, key, value);
       rowsOf.set(key, row);
       store.#sum = (store.#sum + row.digest) % FINGERPRINT_MODULUS;
+      observer?.(table, key, undefined, value);
     }
     return store;
   }
@@ -183,6 +195,7 @@ export class RowStore {
     this.#sum =
       (this.#sum - (before?.digest ?? 0n) + (after?.digest ?? 0n) + FINGERPRINT_MODULUS) %
       FINGERPRINT_MODULUS;
+    this.#observer?.(table, key, before?.value, after?.value);
   }
 }
 

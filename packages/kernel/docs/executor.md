@@ -72,6 +72,15 @@ The kernel performs no persistence.
 the act's changed rows are written in one transaction, rolled back on a refusal, and the result's
 `access` lists the rows read and changed. See [live rows](live-world.md#a-live-world).
 
+A definition's `scope(input)` names what an act reads when it reads only some things and their
+place. On a live state that gives places, such an act runs on its place: `decodeInput` gets
+`{ whole, state }`, where `whole` is the live state the input must carry and `state` is the place.
+The preconditions, handler, reducers, invariants and delta check all run on the place, and only its
+changed rows are written. The result's `state`, and a `projectionDelta` whose `delta` is the final
+state, are then the whole state after the act, put together from the rows only when first read.
+They are getters, so serialise a spread copy of such a result, never the result itself. See
+[acts on a place](live-world.md#acts-on-a-place).
+
 ## Refusal codes
 
 A refusal is a frozen `{ code, path, check? }`. `path` is a canonical path string; `check` is

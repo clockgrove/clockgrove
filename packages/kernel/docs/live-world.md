@@ -106,3 +106,45 @@ private, so its rows always hold `live.state`; `live.steps()` and `live.rows()` 
 The simulator's scenario runner keeps one live world per run, and its rule look-ahead runs on it
 too. The advance then adopts or discards the look-ahead's states with `adopt`. It builds a new
 live world only when its state came from elsewhere, such as a restart.
+
+## Place indexes
+
+A live world keeps indexes beside its rows (`PlaceIndexes` in `src/live-world/indexes.ts`): things
+by space, by the shelter they stand in (`locationId`) and by the container holding them, asset
+bindings by the thing they bind, and carried surface records by the thing carrying them. The row
+store tells them of every row it places, by building, a write or a rollback, so they always agree
+with the rows. Each lookup and each entry moved is counted.
+
+## Acts on a place
+
+A place is part of the live state: the header, every thing in some spaces (those named, and those
+of the things named), whatever holds, shelters or is held or sheltered by one of those, and their
+per-thing records. `live.place(seeds)` reads it through the indexes in a transaction and returns it
+as a `WorldState` of its own, so building it costs the place's size, not the world's.
+
+- `place.stage(next)` writes the rows that differ between the place and `next`, and the header with
+  the place's header fields. An act that would change which collections are rowed is refused.
+  `place.release()` closes the transaction when nothing is written.
+- `live.place` gives `undefined` when the world keeps a collection in a policy's order, or when the
+  place is not a valid state on its own (a reference out of it that validation follows). The act
+  then runs on the whole state, with the same result.
+- After an act on a place, the whole state is not put together. `live.state` puts it together from
+  the last whole state and the rows changed since, the first time someone reads it, and counts each
+  item in `steps().materialized`.
+- The world kernel runs on a place the acts that read only the things they name and those things'
+  place: `object.move_within_space`, unless the pack declares processes. Every check and the
+  decision-queue check run on the place: decisions of actors elsewhere are left to the acts that
+  run on the whole world. Outside production, `executeWorldKernel` also runs each act on a place on
+  the whole state and refuses it at `options.live.place` if the two differ.
+- `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
+  `needs.changed` run on the place of the things they name; any other event, or one the place
+  cannot take, runs on the whole state.
+- `lookAsVisitorOnLiveWorld` answers a look from the anchor's place: the anchor and the spaces
+  whose flames light it (`lookSpaces`).
+
+`test/act-steps.journey.test.ts` counts the steps of one act, its undo, one replayed event and one
+look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+
+Still whole-state, for later parts of #1964: acts not named above, the header row (which holds
+every collection not rowed, such as lifecycle households), the schedule queue an owner passes with
+each act (created and checked whole as input), and reading `live.state` after an act on a place.

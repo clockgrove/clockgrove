@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { CommonsPolicy, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { LiveWorld } from "./live-world/world-rows.js";
 import type { Possession, VisitorMobility } from "./mobility.js";
 import type { StandingSound } from "./standing-sounds.js";
 import {
@@ -269,4 +270,37 @@ export function lookAsVisitor(
       ];
     }),
   };
+}
+
+/**
+ * The spaces a look from `anchor` reads: the anchor, and every space whose flames light it. Things
+ * anywhere else cannot change what the look sees.
+ */
+export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string[] {
+  return [
+    anchor,
+    ...policy.spaces
+      .filter((space) => space.id !== anchor && space.lights?.includes(anchor))
+      .map((space) => space.id),
+  ];
+}
+
+/**
+ * `lookAsVisitor` on a live world, reading only the rows of the spaces the look sees (#1964). A
+ * world that cannot give that place is looked at whole, with the same answer.
+ */
+export function lookAsVisitorOnLiveWorld(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  live: LiveWorld,
+  possessions: readonly Possession[] = [],
+  visitor?: VisitorObserver,
+): ReturnType<typeof lookAsVisitor> {
+  const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
+  if (place === undefined) return lookAsVisitor(policy, anchor, live.state, possessions, visitor);
+  try {
+    return lookAsVisitor(policy, anchor, place.state, possessions, visitor);
+  } finally {
+    place.release();
+  }
 }

@@ -1,0 +1,93 @@
+/** What a place index finds things by, and the table and field it reads. */
+const PLACE_INDEXES = Object.freeze({
+  /** Things by the space they are in. */
+  space: { table: "thing", field: (item) => item.spaceId },
+  /** Things by the shelter they stand in. */
+  location: { table: "thing", field: (item) => item.locationId },
+  /** Things by the container holding them. */
+  container: { table: "thing", field: (item) => record(item.containment)?.containerId },
+  /** Asset bindings by the thing they bind. */
+  subject: { table: "asset-binding", field: (item) => item.subjectId },
+  /** Carried surface records by the thing carrying them. */
+  holder: { table: "surface-carried", field: (item) => item.objectId },
+} satisfies Record<string, PlaceIndex>);
+
+export type PlaceIndexName = keyof typeof PLACE_INDEXES;
+
+interface PlaceIndex {
+  readonly table: string;
+  readonly field: (item: Readonly<Record<string, unknown>>) => unknown;
+}
+
+/** Index work counted where it happens: each lookup, and each entry moved by a placed row. */
+export interface IndexSteps {
+  readonly lookups: number;
+  readonly updates: number;
+}
+
+function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+const NAMES = Object.keys(PLACE_INDEXES) as PlaceIndexName[];
+
+/**
+ * The live rows' place indexes: which rows name a space, a shelter, a container or a holder. They
+ * are kept as rows are placed (built, written or put back by a rollback), so they always agree
+ * with the rows; an act finds the things of a place without walking the others.
+ */
+export class PlaceIndexes {
+  readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
+    NAMES.map((name) => [name, new Map()]),
+  );
+  #lookups = 0;
+  #updates = 0;
+
+  /** The row observer that keeps the indexes; give it to the row store. */
+  readonly observe = (table: string, key: string, before: unknown, after: unknown): void => {
+    for (const name of NAMES) {
+      const index = PLACE_INDEXES[name];
+      if (index.table !== table) continue;
+      const old = valueOf(index, before);
+      const now = valueOf(index, after);
+      if (old === now) continue;
+      const entries = this.#entries.get(name)!;
+      if (old !== undefined) {
+        this.#updates += 1;
+        const keys = entries.get(old);
+        keys?.delete(key);
+        if (keys?.size === 0) entries.delete(old);
+      }
+      if (now !== undefined) {
+        this.#updates += 1;
+        let keys = entries.get(now);
+        if (keys === undefined) entries.set(now, (keys = new Set()));
+        keys.add(key);
+      }
+    }
+  };
+
+  /** The keys of the rows whose indexed field is `value`, in no particular order. */
+  keys(name: PlaceIndexName, value: string): readonly string[] {
+    this.#lookups += 1;
+    return [...(this.#entries.get(name)!.get(value) ?? [])];
+  }
+
+  /** The table an index reads. */
+  static table(name: PlaceIndexName): string {
+    return PLACE_INDEXES[name].table;
+  }
+
+  steps(): IndexSteps {
+    return Object.freeze({ lookups: this.#lookups, updates: this.#updates });
+  }
+}
+
+function valueOf(index: PlaceIndex, item: unknown): string | undefined {
+  const fields = record(item);
+  if (fields === undefined) return undefined;
+  const value = index.field(fields);
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
