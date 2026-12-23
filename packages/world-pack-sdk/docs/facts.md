@@ -12,6 +12,7 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
+| | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
