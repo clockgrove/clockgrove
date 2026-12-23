@@ -30,12 +30,13 @@ export function refereeWord(code: unknown) {
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling"
+    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling" | "facts"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
+  facts?: NonNullable<GameAnswer["facts"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
@@ -111,6 +112,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
+    ...(answer.facts === undefined ? {} : { facts: answer.facts }),
     look: look.ok
       ? {
           ok: true,
@@ -183,6 +185,7 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
       case "hint":
         return { ...entry };
       case "won":
+      case "recalled":
         return { kind, cause: entry.cause, text: entry.text };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
@@ -190,6 +193,7 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
       case "joined":
       case "undo":
       case "start-over":
+      case "left":
         return { ...entry, place };
     }
   });

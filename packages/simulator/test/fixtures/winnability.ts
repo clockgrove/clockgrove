@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection } from "../../src/index.js";
+import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { buildVisitorWorldSource } from "./visitor-world.js";
 
@@ -28,6 +29,152 @@ export async function editVisitorPolicy(
   return source;
 }
 
+async function writePack(path: string, { manifest, resources }: FixtureSource) {
+  for (const [name, bytes] of Object.entries(resources)) {
+    const file = join(path, "resources", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
+}
+
+/**
+ * The expedition's map as an ordinary game for `maximum` visitors who can carry the lantern and the
+ * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there.
+ * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark, or by
+ * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
+ * names a persona a binding forbids to pick anything up. "gift": reaching the mouth wins, the
+ * lantern cannot leave the hut and guest-2 can neither take, drop nor stow a thing, so the lantern
+ * handed to them holds them in the hut.
+ */
+export async function writeSharedCave(
+  path: string,
+  variant: "cave" | "trap" | "carry" | "gift",
+  maximum = 2,
+  { found = ["touch"], deny }: { found?: string[]; deny?: string } = {},
+) {
+  const source = (await loadPack(join(import.meta.dirname, "expedition")))
+    .source as unknown as FixtureSource;
+  // A thing a visitor carries is an object in the world's containment.
+  const archetypePath = "archetypes/portable.json";
+  const containment = "clockgrove.containment";
+  const portable = decodeResource(source.resources[archetypePath]!, archetypePath) as Json;
+  portable.components = {
+    [containment]: { type: containment, version: 1, state: { kind: "object", capacity: 1 } },
+  };
+  source.resources[archetypePath] = encodeResource(portable);
+  source.manifest.components.push({ type: containment, version: 1 });
+  source.manifest.archetypes.find((a: Json) => a.path === archetypePath).sha256 = await sha256Hex(
+    source.resources[archetypePath],
+  );
+  const gift = variant === "gift";
+  const trap = variant !== "cave" && !gift;
+  const hidden = variant === "trap";
+  const edited = await editVisitorPolicy(
+    source,
+    ({ game: _expedition, ...policy }) => ({
+      ...policy,
+      mobility: {
+        archetypes: [{ id: "cave.portable", mobility: gift ? "space" : "world" }],
+        acceptsGifts: [],
+        bindings: [
+          {
+            policyId: "cave-carry",
+            policyVersion: "1",
+            scopeType: "world",
+            scopeId: "fixture.expedition",
+            rules: {
+              pickup: "allow",
+              drop: "allow",
+              give: "allow",
+              moveWithinSpace: "allow",
+              crossSpace: "allow",
+              placeInContainer: "allow",
+              removeFromContainer: "allow",
+            },
+          },
+          ...(gift
+            ? [
+                {
+                  policyId: "cave-full-hands",
+                  policyVersion: "1",
+                  scopeType: "persona",
+                  scopeId: "guest-2",
+                  rules: { pickup: "deny", drop: "deny", placeInContainer: "deny" },
+                },
+              ]
+            : []),
+          ...(deny
+            ? [
+                {
+                  policyId: "cave-hands",
+                  policyVersion: "1",
+                  scopeType: "persona",
+                  scopeId: deny,
+                  rules: { pickup: "deny" },
+                },
+              ]
+            : []),
+        ],
+      },
+      ...(gift
+        ? {
+            entities: policy.entities.filter((item) => item.id === "cave.lantern"),
+            game: {
+              visitors: { maximum },
+              points: [{ id: "out", when: { kind: "moved", spaceId: "cave.mouth" } }],
+              win: { points: ["out"] },
+            },
+          }
+        : trap
+        ? {
+            // Without the lantern the visitors cannot light the gallery, and the search stays small.
+            entities: policy.entities.flatMap((item) =>
+              item.id === "cave.stone" ? [hidden ? { ...item, discoverBy: "touch" } : item] : [],
+            ),
+            ...(hidden && {
+              spaces: policy.spaces.map((space) =>
+                space.id === "cave.gallery" ? { ...space, dark: true } : space,
+              ),
+              stateConditions: [
+                {
+                  entityId: "cave.stone",
+                  state: "found",
+                  actions: found,
+                  dark: true,
+                  reason: "Feel for it in the dark.",
+                },
+              ],
+            }),
+            game: {
+              visitors: { maximum },
+              points: [{ id: "home", when: { kind: "drop", objectId: "cave.stone" } }],
+              win: { points: ["home"] },
+            },
+          }
+        : {
+            standingSounds: [
+              {
+                id: "hum",
+                spaceId: "cave.hut",
+                radius: 3,
+                silentWhenBurningIn: ["cave.hut"],
+                description: "A low hum.",
+                stopped: "The hum stops.",
+                returned: "The hum returns.",
+              },
+            ],
+            game: {
+              visitors: { maximum },
+              points: [{ id: "quiet", when: { kind: "sound-stopped", soundId: "hum" } }],
+              win: { points: ["quiet"] },
+            },
+          }),
+    }),
+  );
+  await writePack(path, edited);
+}
+
 export async function writeLighthouseGame(
   path: string,
   game: unknown,
@@ -36,7 +183,7 @@ export async function writeLighthouseGame(
   opening?: string,
 ) {
   const forward = layout === "forward" || layout === "forward-with-desk-strikes";
-  const { manifest, resources } = await lighthouseSource((policy) => ({
+  const source = await lighthouseSource((policy) => ({
     ...policy,
     game,
     ...(stateConditions && { stateConditions }),
@@ -59,10 +206,5 @@ export async function writeLighthouseGame(
       return layout === "trap" && s.id === "beacon.gallery" ? { ...s, exits: [] } : s;
     }),
   }));
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(path, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
+  await writePack(path, source);
 }

@@ -93,6 +93,8 @@ export type PersonalDetailsAnswer =
   | {
       readonly status: 503;
       readonly body: { readonly error: "personal-details-unavailable"; readonly reason: string };
+      /** The world's usage budget refused the judge's call (never in the body). */
+      readonly spent?: true;
     };
 
 interface Door<Caller extends PersonalDetailsCaller = TrustedContext> {
@@ -137,6 +139,12 @@ function unadmittedCause(cause: string): UsageRefusalCause {
   return USAGE_REFUSAL_CAUSES.find((known) => known === head) ?? "usage_admission_unavailable";
 }
 
+/** The refusals that mean the world's usage budget is spent. */
+const SPENT_CAUSES: readonly UsageRefusalCause[] = [
+  "usage_budget_exhausted",
+  "preview_model_budget_exhausted",
+];
+
 /** One judge call's progress against its deadline. */
 interface Attempt {
   readonly call: string;
@@ -146,6 +154,8 @@ interface Attempt {
   asking: boolean;
   /** A refusal was counted; each attempt counts at most one. */
   counted: boolean;
+  /** Admission refused the call for a spent budget. */
+  spent?: boolean;
 }
 
 function countUnadmitted<Caller extends PersonalDetailsCaller>(
@@ -195,22 +205,26 @@ async function admitted<Caller extends PersonalDetailsCaller>(
   if (!admission.admitted || attempt.late) settle(door, port, attempt, SHADOW_NO_CALL);
   if (attempt.late) return false;
   if (admission.admitted) return true;
-  countUnadmitted(door, port, attempt, unadmittedCause(admission.cause));
+  const cause = unadmittedCause(admission.cause);
+  attempt.spent = SPENT_CAUSES.includes(cause);
+  countUnadmitted(door, port, attempt, cause);
   return false;
 }
+
+const newAttempt = (): Attempt => ({
+  call: `personal-details:${crypto.randomUUID()}`,
+  late: false,
+  asking: false,
+  counted: false,
+});
 
 async function judged<Caller extends PersonalDetailsCaller>(
   door: Pick<Door<Caller>, "scope" | "context">,
   judge: Judge<Caller>,
   message: string,
+  attempt: Attempt,
 ): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | typeof OFF | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const attempt: Attempt = {
-    call: `personal-details:${crypto.randomUUID()}`,
-    late: false,
-    asking: false,
-    counted: false,
-  };
   const judgement = async () => {
     const world = await judge.port.world(door.scope, door.context);
     if (world.branch === true) return OFF;
@@ -246,7 +260,7 @@ async function judged<Caller extends PersonalDetailsCaller>(
   }
 }
 
-const UNAVAILABLE: PersonalDetailsAnswer = {
+const UNAVAILABLE: Extract<PersonalDetailsAnswer, { status: 503 }> = {
   status: 503,
   body: { error: "personal-details-unavailable", reason: UNAVAILABLE_REASON },
 };
@@ -286,7 +300,8 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
     );
   const judge = bound(port, door);
   if (judge === undefined) return UNAVAILABLE;
-  const judgement = await judged(door, judge, message);
+  const attempt = newAttempt();
+  const judgement = await judged(door, judge, message, attempt);
   if (judgement === OFF) return undefined;
   const found = PERSONAL_DETAIL_KINDS.filter(
     (kind) =>
@@ -300,7 +315,8 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
     confirmed: false,
   });
   if (verdict.outcome === "allow") return undefined;
-  if (verdict.outcome === "unjudged") return UNAVAILABLE;
+  if (verdict.outcome === "unjudged")
+    return attempt.spent && !attempt.late ? { ...UNAVAILABLE, spent: true } : UNAVAILABLE;
   const { kinds } = verdict;
   // Every kind found goes in the ticket: those it corrects, and the rest, kept for the resend.
   const correction = await signTicket(port.secret, {
@@ -351,7 +367,7 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
   const judge = bound(port, door);
   if (judge === undefined) return;
   const work = (async () => {
-    const judgement = await judged(door, judge, door.texts.join("\n"));
+    const judgement = await judged(door, judge, door.texts.join("\n"), newAttempt());
     if (judgement === undefined || judgement === OFF || judgement.kinds.length === 0) return;
     console.info(
       JSON.stringify({

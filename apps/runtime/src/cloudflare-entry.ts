@@ -54,6 +54,7 @@ import {
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeBringingCap,
+  decodeBrowserScope,
   decodeOpaqueId,
   decodeQueueEnvelope,
   type PrincipalId,
@@ -63,7 +64,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
-import type { DecisionAdapter } from "@clockgrove/model-gateway";
+import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
   AiSdkTranscriptionAdapter,
@@ -140,6 +141,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
+import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
 import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
@@ -200,7 +202,7 @@ import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspec
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
-import { shadowAccountingConnection } from "./model-accounting.js";
+import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
@@ -239,6 +241,7 @@ import {
   qualificationOwner,
   qualifyArtifactSpill,
   qualifyDeployment,
+  qualifyPlacement,
   qualifyRoutes,
 } from "./qualification.js";
 import { liveDemoScope, qualifyDemo } from "./qualification-demo.js";
@@ -481,6 +484,85 @@ const privateGamePersonalDetailsPort =
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       }),
     );
+
+/**
+ * A private game's characters' words (issue 1925): through the world's model gateway, each call
+ * usage-admitted and settled in the world's PostgreSQL as the world's system principal, in the
+ * definition's first space, as the personal-details door's. Without the gateway's key, models are off.
+ */
+export const privateGameTalkPort =
+  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) => {
+    const { tenantId, worldId, timelineId } = definition.state;
+    const scope = decodeBrowserScope({
+      tenantId,
+      worldId,
+      timelineId,
+      spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
+    }) as RuntimeScope;
+    const world = {
+      tenantId: scope.tenantId,
+      principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+    };
+    const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
+      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
+    const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+      waitUntil(
+        write.catch(() => {
+          console.error(JSON.stringify({ event: "private-character-accounting-failed" }));
+        }),
+      );
+    });
+    return hostedCharacterTalk({
+      scope,
+      gateway: worldModelGateway(env),
+      accounting: featureAccounting(connect, scope, "private-character"),
+      ...(adapter ? { adapter } : {}),
+      admit: async (call) =>
+        admitSpaceSpend(
+          await owner((it) => it.personalDetailsAdmission(world, scope, call, "private_character")),
+          globalThis.fetch,
+          () => env.USAGE_WEBHOOK_SECRET,
+        ),
+      // Settlement is idempotent by call, so a failed one is retried under the same call; one that
+      // still fails is logged for recovery before its hold expires.
+      settle: (call, usage) =>
+        waitUntil(
+          settleWithRetry(
+            () =>
+              owner((it) =>
+                it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
+              ),
+            { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
+          ),
+        ),
+    });
+  };
+
+/** Retries a private character's settlement under its call, then logs what is left unsettled. */
+export async function settleWithRetry(
+  settle: () => Promise<void>,
+  record: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly call: string;
+    readonly usage: TalkUsage;
+  },
+  delays: readonly number[] = [250, 1_000, 4_000],
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await settle();
+    } catch {
+      const delay = delays[attempt];
+      if (delay === undefined) {
+        console.error(JSON.stringify({ event: "private-character-settle-failed", ...record }));
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
@@ -1894,6 +1976,7 @@ export interface RuntimeEnvironment {
         Pick<
           SpaceDO,
           | "qualificationLoad"
+          | "qualificationPlacement"
           | "qualificationRoute"
           | "qualificationService"
           | "catchUp"
@@ -2497,6 +2580,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
       state,
       environment,
       privateGamePersonalDetailsPort(environment),
+      privateGameTalkPort(environment),
     );
   }
 
@@ -3047,7 +3131,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
   const startRoutes =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
+  const placement = pathname === "/v1/runtime/qualification/busy-place/placement";
   if (
+    placement ||
     load ||
     wave8 ||
     services ||
@@ -3073,6 +3159,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     )
       return Response.json({ error: "qualification_refused" }, { status: 403 });
     try {
+      if (placement)
+        return Response.json(
+          {
+            ...(await qualifyPlacement(owner, (name) => durableObject(env, env.SPACE_DO, name))),
+            locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
       if (load || services || wave8) {
         const candidate = request.headers.get("x-qualification-candidate");
         const version = serviceVersion(env);
@@ -3679,6 +3773,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               query,
               env.RUNTIME_SIGNING_SECRET,
             ),
+          );
+        },
+        visitorPlot: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorPlot(scope, context, query),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.

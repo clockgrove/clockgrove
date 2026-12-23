@@ -172,7 +172,7 @@ Details are in [infrastructure.md](infrastructure.md).
 
 ## Dependency policy
 
-- Pin exact versions in `package.json`. Choose the newest stable release older than pnpm's built-in 1440-minute `minimumReleaseAge`. No release-age exclusions are allowed.
+- Pin exact versions in `package.json`. Choose the newest stable release older than pnpm's built-in 1440-minute `minimumReleaseAge`. Only `@clockgrove/*` is exempt.
 - Add a dependency with `pnpm add --ignore-scripts`, then confirm its closure declares no install script.
 - `pnpm-workspace.yaml` `overrides` pin one Zod (`zod@<4.6.7` to 4.6.7) and patched transitive releases for security advisories. Scope each override to its dependent. `dependency-cruiser.config.mjs` pins the domain's Zod path to the `zod` version; update both together.
 - TypeScript is installed side by side: `@typescript/native` is `npm:typescript@7.0.2` and owns the sole `tsc`; `typescript` is `npm:@typescript/typescript6@6.0.2` and exposes only `tsc6`. Existing `typescript` imports get the 6.x compiler API. `pnpm check` verifies this layout before the boundary checks.

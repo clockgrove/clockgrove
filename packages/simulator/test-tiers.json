@@ -24,6 +24,11 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/shared-winnability.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
+  },
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
@@ -43,6 +48,11 @@
     "tier": 0,
     "seconds": 1,
     "claim": "A private game's character stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
+  },
+  "test/plain-facts.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A build proposes a lighthouse hammer's plain facts once, the author confirms, changes, seals and hides them, and a visitor senses only what they could reach, the secret only by trying, and replays the same state"
   },
   "test/private-game.journey.test.ts": {
     "tier": 0,
@@ -213,6 +223,11 @@
     "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
     "reason": "Measured 13.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/visitor-leave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A visitor of a shared private game can leave, leaving what they held where they stood; the leading visitor can remove another; a thing another visitor holds can be called back at the entry; and the game replays exactly"
+  },
   "test/shared-private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -298,5 +313,10 @@
     "tier": 0,
     "seconds": 13,
     "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
+  },
+  "test/wickerfold-open-plots.journey.test.ts": {
+    "tier": 0,
+    "seconds": 7,
+    "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
   }
 }

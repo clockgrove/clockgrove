@@ -1,3 +1,4 @@
+import { examineText } from "@clockgrove/simulator";
 import type { playerAnswer } from "./private-game-view.js";
 
 type View = ReturnType<typeof playerAnswer>;
@@ -26,15 +27,19 @@ export function firstMoves(
   return { howTo, suggestions };
 }
 
+const SENSES = ["look", "touch", "smell", "listen"] as const;
+
+/** Examine answers a shown thing, a person or, without `objectId`, the place, by one sense. */
 export function observation(
   answer: View,
-  action: { kind?: unknown; objectId?: unknown; characterId?: unknown },
+  action: { kind?: unknown; objectId?: unknown; characterId?: unknown; sense?: unknown },
   things: readonly Thing[],
 ) {
-  if (action.kind === "examine")
-    return [things, answer.look.ok ? answer.look.entities : [], answer.inventory].flatMap(
-      (listed) => listed.find(({ id }) => id === action.objectId) ?? [],
-    )[0]?.description;
+  if (action.kind === "examine") {
+    const sense = SENSES.find((sense) => sense === action.sense);
+    if (action.objectId === undefined) return examineText(answer, undefined, sense);
+    return examineText(answer, String(action.objectId), sense, things);
+  }
   if (action.characterId !== answer.guestId) return undefined;
   if (action.kind === "status")
     return `Turn ${answer.turn}. Score ${answer.score}. Light: ${lightWords(answer)}.`;

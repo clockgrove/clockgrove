@@ -23,6 +23,24 @@ export {
 } from "./ecology-envelopes.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
+export {
+  BODY_FACTS,
+  FACT_LIGHTS,
+  FACT_REACHES,
+  FACT_SENSES,
+  FACT_SIZES,
+  FACT_STATUSES,
+  FACT_STRENGTHS,
+  type FactProposalPort,
+  factKind,
+  factValue,
+  PLACE_FACTS,
+  type PlainFactName,
+  type PlainFactRecord,
+  type PlainFactValue,
+  THING_FACTS,
+  VISITOR_BODY,
+} from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";

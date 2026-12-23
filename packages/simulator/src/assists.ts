@@ -1,9 +1,15 @@
-import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   remembersVisitorExit,
   type VisitorObserver,
   type VisitorSenses,
   visitorDark,
+  visitorInView,
   visitorItem,
 } from "@clockgrove/kernel";
 import type { GameAction, GameAnswer, PrivateGameDefinition } from "./private-game.js";
@@ -78,6 +84,51 @@ export function availableActions(...args: Parameters<typeof actionScene>) {
   return actionScene(...args).actions;
 }
 
+/**
+ * The things a scene shows the visitor, each with the one handle that resolves to exactly it: its
+ * public id, else the one the world issued. A thing with neither (`null`) is out of reach.
+ */
+export function sceneItems(
+  look: Look,
+  inventory: GameAnswer["inventory"],
+  perceived: { has(id: string): boolean },
+  policy: PrivateGameDefinition["policy"],
+  state: PrivateGameDefinition["state"],
+  visitor: { personaId: WorldPersonaId; senses: VisitorSenses },
+  issued: (itemId: string) => string | null | undefined,
+): {
+  item: PrivateGameDefinition["policy"]["entities"][number];
+  id: ObjectId;
+  held: boolean;
+  view: { name: string; description: string };
+}[] {
+  const carried = new Set<string>(inventory.map(({ id }) => id));
+  const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
+  // Within reach: what the kernel's one rule puts in view here (loose, or inside open containers
+  // nobody else holds), and what the visitor carries. `state` leaves out others' holdings.
+  const inView = visitorInView(policy, { state, possessions: [] }, visitor, look.spaceId);
+  const local = new Set<string>(
+    state.entities
+      .filter(
+        (entity) =>
+          entity.spaceId === look.spaceId &&
+          (!inView || inView.has(entity.objectId) || carried.has(entity.objectId)),
+      )
+      .map((entity) => entity.objectId),
+  );
+  const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);
+  return policy.entities.flatMap((item) => {
+    if (!local.has(item.id) || (lit && item.group)) return [];
+    const view = visitorItem(policy, visitor, item, lit);
+    if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
+      return [];
+    const handle = issued(item.id);
+    if (handle === null) return [];
+    const id = decodeOpaqueId(handle ?? view.id, "ObjectId");
+    return [{ item, id, held: carried.has(view.id), view }];
+  });
+}
+
 export function actionScene(
   { look, inventory, outcome }: GameAnswer,
   exits: Set<string>,
@@ -104,29 +155,13 @@ export function actionScene(
   offer({ kind: "listen" }, true);
   offer({ kind: "touch" }, true);
 
-  const carried = new Set<string>(inventory.map(({ id }) => id));
-  const discovered = new Set<string>(visitor.senses.discoveries.map(({ objectId }) => objectId));
-  const local = new Set<string>(
-    state.entities
-      .filter((entity) => entity.spaceId === look.spaceId)
-      .map((entity) => entity.objectId),
+  const items = sceneItems(look, inventory, perceived, policy, state, visitor, issued).map(
+    (entry) => ({
+      ...entry,
+      // Light commands always use visitor resolution, even in worlds with no hidden items.
+      target: protectedItems || entry.item.light ? entry.id : undefined,
+    }),
   );
-  const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);
-  const items = policy.entities.flatMap((item) => {
-    if (!local.has(item.id) || (lit && item.group)) return [];
-    const view = visitorItem(policy, visitor, item, lit);
-    if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
-      return [];
-    const held = carried.has(view.id);
-    // One handle per thing, resolving to exactly it: its public id, else the one the world issued;
-    // a thing with neither (`null`) is out of reach.
-    const handle = issued(item.id);
-    if (handle === null) return [];
-    const id = decodeOpaqueId(handle ?? view.id, "ObjectId");
-    // Light commands always use visitor resolution, even in worlds with no hidden items.
-    const target = protectedItems || item.light ? id : undefined;
-    return [{ item, id, held, target, view }];
-  });
   for (const { item, id: objectId, held, target, view } of items) {
     things.push({
       id: objectId,

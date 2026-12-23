@@ -45,7 +45,11 @@ export function privateGameCommand(
           return run(
             {
               state: seeded.value.bundle.state,
-              policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+              policy: {
+                ...parseVisitorPolicy(policy),
+                spaceDefinitions: validated.value.spaces,
+                ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+              },
             },
             options,
           );
