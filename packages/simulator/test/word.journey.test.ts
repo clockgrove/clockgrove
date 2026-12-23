@@ -16,7 +16,7 @@ import {
   type PlayableGameSession,
   seedGenesis,
 } from "../src/index.js";
-import { foldWord, type WordTurn } from "../src/word.js";
+import { beliefLines, foldWord, type Mind, type WordTurn } from "../src/word.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -177,12 +177,13 @@ it("hears a forcing from the next room as a sound, with no face or height", asyn
     about: { face: "visitor-person-1", height: "tall" },
     source: "seen",
   });
-  // A crash from the south tells it neither whose the thing was nor what it was.
+  // A crash from the south tells it neither the room, whose the thing was nor what it was: only
+  // where it stood, how far off it was and the way it came from.
   expect(beliefs(ada, PILOT)).toEqual([
     {
       turn: 1,
       kind: "forced",
-      place: "beacon.hall",
+      heard: { at: "beacon.gallery", distance: 1, way: "south" },
       about: {},
       sure: 9000,
       source: "heard",
@@ -202,6 +203,7 @@ it("hears a forcing from the next room as a sound, with no face or height", asyn
       turn: 1,
       kind: "forced",
       place: "beacon.hall",
+      heard: { at: "beacon.gallery", distance: 1, way: "south" },
       thing: "the Chest",
       owner: KEEPER,
       about: {
@@ -221,6 +223,135 @@ it("hears a forcing from the next room as a sound, with no face or height", asyn
     fear: 0,
     distrust: 1000,
   });
+  // Two passages away, up in the tower, the pilot hears a distant crash coming down: no room, thing
+  // or owner. Walking to the hall, alone, it reads the broken lock into that same single belief.
+  const tower = await lighthouse({
+    characters: [
+      keeper,
+      {
+        ...pilot,
+        rounds: [
+          { placeId: "beacon.gallery", turns: 1 },
+          { placeId: "beacon.tower", turns: 5 },
+          { placeId: "beacon.hall", turns: 6 },
+        ],
+      },
+    ],
+  });
+  pace(tower.ada, 1);
+  done(tower.ada, { kind: "force", target: "beacon.chest" });
+  const heard = {
+    turn: 3,
+    kind: "forced",
+    heard: { at: "beacon.tower", distance: 2, way: "down" },
+    about: {},
+    sure: 9000,
+    source: "heard",
+    since: 3,
+  };
+  expect(beliefs(tower.ada, PILOT)).toEqual([heard]);
+  pace(tower.ada, 1);
+  done(tower.ada, { kind: "move", exit: "north" });
+  expect(beliefs(tower.ada, PILOT)).toEqual([
+    {
+      ...heard,
+      place: "beacon.hall",
+      thing: "the Chest",
+      owner: KEEPER,
+      about: { height: "tall", sure: 6000, source: "trace" },
+    },
+  ]);
+});
+
+const person = (id: string, more: object = {}) => ({
+  id,
+  placeId: "yard",
+  persona: id,
+  speech: "",
+  unavailable: "",
+  ...more,
+});
+const quiet: WordTurn = {
+  lit: () => true,
+  litAfter: () => true,
+  heardFrom: () => undefined,
+  prints: () => undefined,
+};
+
+it("tells a heard crash on without the room the teller never learned", () => {
+  // The hearer stands two passages from the hall; its friend, out of earshot, joins it after.
+  const hearer = person("hearer", { placeId: "tower" });
+  const friend = person("friend", {
+    placeId: "lane",
+    rounds: [
+      { placeId: "lane", turns: 1 },
+      { placeId: "tower", turns: 1 },
+    ],
+  });
+  const word = foldWord([hearer, friend] as never, [
+    {
+      ...quiet,
+      heardFrom: (_, place) => (place === "tower" ? { distance: 2, exit: "down" } : undefined),
+      deed: {
+        turn: 1,
+        kind: "forced",
+        place: "hall",
+        face: "f",
+        height: "tall",
+        thing: "the Chest",
+        owner: "keeper",
+      },
+    },
+  ]);
+  const told = word.minds.get("friend")!.beliefs;
+  expect(told).toHaveLength(1);
+  expect(told[0]).toMatchObject({ kind: "forced", source: "told", teller: "hearer" });
+  expect(told[0]).not.toHaveProperty("place");
+  expect(told[0]).not.toHaveProperty("thing");
+  expect(told[0]).not.toHaveProperty("owner");
+});
+
+it("reads a forced lock only by the light left once the visitor has gone", () => {
+  // Lit while the visitor forced it, dark once it left with its light: the arriving reader sees none.
+  const reader = person("reader", {
+    placeId: "lane",
+    rounds: [
+      { placeId: "lane", turns: 1 },
+      { placeId: "hall", turns: 1 },
+    ],
+  });
+  const deed = { turn: 1, kind: "forced", place: "hall", face: "f", height: "tall" } as const;
+  const word = foldWord([reader] as never, [
+    { ...quiet, litAfter: () => false, deed: { ...deed, thing: "the Chest" } },
+  ]);
+  expect(word.minds.get("reader")!.beliefs).toEqual([]);
+});
+
+it("tells who did it apart when it is held less surely than the deed", () => {
+  const mind = {
+    beliefs: [
+      {
+        turn: 1,
+        kind: "forced",
+        place: "hall",
+        thing: "the Chest",
+        about: { face: "f", sure: 1500, source: "told", teller: "relay" },
+        sure: 7500,
+        source: "told",
+        teller: "relay",
+        since: 1,
+      },
+    ],
+  } as unknown as Mind;
+  expect(
+    beliefLines(
+      mind,
+      () => "Ada",
+      (id) => id,
+    ),
+  ).toEqual([
+    "relay told me: someone forced the Chest (I am fairly sure). relay told me: it was Ada (I am not sure).",
+  ]);
 });
 
 it("names a thing as each could tell it, and in the dark gives no one away", async () => {
@@ -495,12 +626,7 @@ it("eases once for a good turn however many tell of it, in any order", () => {
       { placeId: "lane", turns: 2 },
     ],
   });
-  const step = (deed?: WordTurn["deed"]): WordTurn => ({
-    lit: () => true,
-    heardFrom: () => false,
-    prints: () => undefined,
-    ...(deed && { deed }),
-  });
+  const step = (deed?: WordTurn["deed"]): WordTurn => ({ ...quiet, ...(deed && { deed }) });
   const doer = { face: "f", height: "tall" as const, place: "yard" };
   const turns = [
     step({ ...doer, turn: 1, kind: "shoved", thing: "the listener", owner: "listener" }),

@@ -563,8 +563,11 @@ is "something". In the dark it hears a forcing or a shove and learns no one, nor
 a forcing is heard one or two passages away as well. Only a character shoved in the dark knows it
 was itself. A quiet taking in the dark, or out of sight, is known to no one.
 
-**Beliefs.** Each belief is `{ turn, kind, place, thing?, owner?, about, sure, source, teller?,
-since }`: `thing` and `owner` once its senses, a trace or a teller gave them, and `sure`, `source`
+**Beliefs.** Each belief is `{ turn, kind, place?, heard?, thing?, owner?, about, sure, source,
+teller?, since }`: `place`, `thing` and `owner` once its senses, a trace or a teller gave them. A
+forcing heard from another room gives no `place`, only `heard: { at, distance, way? }`: where the
+hearer stood, how many passages off it was and the first exit toward it. Learning the place fills
+in that same belief, and a teller passes on only what its own belief holds. `sure`, `source`
 and `teller` how sure it is the deed happened, in basis points. `about` holds who did it apart:
 the face and height its senses or a teller gave, with their own `sure`, `source` and `teller`, so
 a crash heard surely and a face told doubtfully stay apart.
@@ -612,7 +615,7 @@ whose `footing` fact is `soft` leaves the walker's prints there until rain falls
 While the place is lit, answers carry `traces`: "Someone forced the Chest: it is broken, the marks
 fresh." and "Prints cross the soft ground here, of someone tall.", a thing named as the reading
 visitor could tell it. A visitor who left reads, as everything else, what lay there when they left. A character standing in the
-light where a fastening was forced reads it as a `trace` belief, with the height of the prints lying
+light where a fastening was forced, lit after the turn's moves, reads it as a `trace` belief, with the height of the prints lying
 there, if any: a forcing it only heard gains that height.
 
 ## Play the humming stone cave

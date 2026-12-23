@@ -1264,8 +1264,9 @@ export function createPrivateGameWorld(
         lit: (place) =>
           !visitorDark(policy, place, before.state, before.senses) ||
           !visitorDark(policy, place, turn.state, turn.senses),
+        litAfter: (place) => !visitorDark(policy, place, turn.state, turn.senses),
         heardFrom: (at, place) =>
-          at !== place && forcingHeard(policy.spaces, at, place) !== undefined,
+          at === place ? undefined : forcingHeard(policy.spaces, at, place),
         prints: (place) => lying.get(place),
         ...(deed && { deed }),
         ...(named && { thingAs: named }),
