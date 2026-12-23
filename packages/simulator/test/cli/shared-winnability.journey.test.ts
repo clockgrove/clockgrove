@@ -95,6 +95,17 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
   );
 });
 
+it("finds the gift trap when a group named as the lantern's id makes visitors name it", async () => {
+  const { exitCode, refusal } = await check("gift", 2, { group: "cave.lantern" });
+  expect(exitCode).toBe(1);
+  expect(refusal?.code).toBe("TRAPPED");
+  expect(refusal?.message).toBe(
+    "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2; " +
+      "stone in hut. Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to " +
+      "visitor-person-2, guest-1 leaves.",
+  );
+});
+
 it("keeps apart a visitor whom a binding forbids to pick things up", async () => {
   expect((await check("carry")).exitCode).toBe(0);
   const { exitCode, refusal } = await check("carry", 2, { deny: "guest-2" });
