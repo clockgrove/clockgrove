@@ -74,10 +74,17 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Bodies may be harmed; each player must agree to it when they start or join. */
+  readonly harm?: true;
   readonly fastenings?: readonly Fastening[];
 }
 
 const code = "INVALID_POLICY";
+
+function harmRule(value: unknown, path: string): true {
+  if (value !== true) fail(code, path, "expected true; omit harm to keep bodies unharmed");
+  return true;
+}
 
 function list(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) fail(code, path, "expected an array");
@@ -361,7 +368,17 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "fastenings"],
+    [
+      "points",
+      "win",
+      "maximumScore",
+      "ranks",
+      "hints",
+      "visitors",
+      "characters",
+      "harm",
+      "fastenings",
+    ],
     path,
     code,
   );
@@ -460,6 +477,7 @@ export function parseGame(
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
+    ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
     ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
     ...(Object.hasOwn(game, "fastenings") && {
       fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
