@@ -247,8 +247,8 @@ A mode writes no journal event and never moves the clock. Pausing the clock need
 
 ## Purchase grants
 
-After the developer's checkout, their server reports the purchase and the engine puts the item into
-the world once per purchase id. `POST /v1/runtime/purchases`:
+After checkout, the developer's server reports the purchase; the engine grants the item once per
+purchase id. `POST /v1/runtime/purchases`:
 
 ```json
 { "version": 1, "tenantId": "…", "worldId": "…", "timelineId": "…", "spaceId": "…",
@@ -260,7 +260,7 @@ It answers `200`
 `{ "purchaseId": "cs_test_1", "action": "grant", "commandId": "purchase:cs_test_1", "status": "committed", "revision": "…", "quantity": 2 }`.
 
 - **Item:** 1 to 1,000,000 `food` or `water` into the existing holder `objectId`, under a transfer
-  target's checks. `principalId` is journaled but not shown.
+  target's checks; never an attribute or know-how. `principalId` is journaled but not shown.
 - **Once:** command ID `purchase:<purchaseId>`. A repeat returns the stored receipt; a different
   request with the same id is `409 command_id_reused`. Ids are 1 to 128 of `A-Za-z0-9._:-`, unique
   per tenant. A refused grant answers `409` `"status": "rejected"` and stays refused.
@@ -270,9 +270,6 @@ It answers `200`
 - **Refund:** `"action": "refund"` with the grant's fields journals `resource.purchase-refunded@1`
   under `purchase-refund:<purchaseId>`, once. It removes what is left of the grant, never below zero.
   Without a matching grant: `409 purchase_not_granted`. Why shows `"cause": "refund"`.
-- **Only things:** a purchase grants a thing, never an attribute or know-how. A request with any other
-  field or resource kind is refused before anything is granted. People grow only by know-how they are taught, read or work out
-  ([know-how](../../packages/world-pack-sdk/docs/visitors.md#know-how)).
 - **Authority:** `runtime:world-purchase`, else `403` before anything is disclosed.
   `POST /v1/runtime/commands` refuses both types (`400 invalid_world_command`).
 

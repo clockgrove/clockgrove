@@ -27,10 +27,19 @@ export function refereeWord(code: unknown) {
     : undefined;
 }
 
+// Know-how and tiredness reach hosted players with the acts that change them (#1960, part 2).
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling" | "facts"
+    | "look"
+    | "speech"
+    | "credit"
+    | "burningLanterns"
+    | "lightLeft"
+    | "ruling"
+    | "facts"
+    | "knowHow"
+    | "tiredness"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;

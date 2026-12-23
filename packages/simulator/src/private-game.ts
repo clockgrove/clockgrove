@@ -2420,15 +2420,6 @@ export function createPrivateGameWorld(
         knows = new Map(knows).set(holder, [...(knows.get(holder) ?? []), record]);
       };
       if (learned) learn(learned.holder, learned.record);
-      const holder = holderOf({ guestId });
-      // Doing a thing once works out the know-how it teaches; doing it again adds nothing.
-      for (const { id, name, workedOutBy } of knowHow)
-        if (
-          workedOutBy &&
-          matches(workedOutBy, event) &&
-          !knows.get(holder)?.some((known) => known.id === id)
-        )
-          learn(holder, { id, name, cause: { kind: "worked-out", by: publicEvent(workedOutBy) } });
       let tired = top.tired;
       if (tiredness) {
         const level = tired.get(guestId) ?? 0;
@@ -2497,6 +2488,15 @@ export function createPrivateGameWorld(
           }
         }
       }
+      const holder = holderOf({ guestId });
+      // Doing a thing once works out the know-how it teaches; doing it again adds nothing.
+      for (const { id, name, workedOutBy } of knowHow)
+        if (
+          workedOutBy &&
+          causes.some(({ event }) => matches(workedOutBy, event)) &&
+          !knows.get(holder)?.some((known) => known.id === id)
+        )
+          learn(holder, { id, name, cause: { kind: "worked-out", by: publicEvent(workedOutBy) } });
       const earned = [...before.earned];
       for (const { id, when } of points) {
         const match = causes.find(({ event }) => matches(when, event));
