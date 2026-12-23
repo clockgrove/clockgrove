@@ -2573,11 +2573,11 @@ function intrinsicArrayMap(
   const number = +value.length;
   const length = Number.isNaN(number) ? 0 : Math.max(0, Math.trunc(number));
   if (length > 0xffff_ffff) return undefined;
-  const creator: unknown = value.constructor;
-  if (creator === Array) {
-    const species = (Array as { readonly [Symbol.species]?: unknown })[Symbol.species];
-    if (species !== Array && species !== undefined && species !== null) return undefined;
-  } else if (creator !== undefined) return undefined;
+  // A plain array with no own constructor makes `map` create through the intrinsic Array's species.
+  if (Object.getPrototypeOf(value) !== Array.prototype || Object.hasOwn(value, "constructor"))
+    return undefined;
+  if ((Array as { readonly [Symbol.species]?: unknown })[Symbol.species] !== Array)
+    return undefined;
   const result: unknown[] = [];
   for (let index = 0; index < length; index += 1) {
     if (index in value) result.push(callback(value[index]));
