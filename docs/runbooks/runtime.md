@@ -646,7 +646,7 @@ turn. `scripts/ci/busy-place.mjs` then measures:
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
-| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`) | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); a point with acts `unanswered` after 30 s is the last | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
 | 1,000 acts | 8 closed-loop clients until 1,000 commit, in at most 2,000 acts; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 

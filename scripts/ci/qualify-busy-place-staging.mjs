@@ -289,7 +289,15 @@ async function run() {
           }),
           // An unauthenticated command reaches the Worker and is refused before any owner.
           probe: () => post({}),
-          act: async (client) => post(command(client, sequence++), await token(client)),
+          act: async (client) => {
+            const bearer = await token(client);
+            try {
+              return await post(command(client, sequence++), bearer);
+            } catch (error) {
+              if (error?.name === "TimeoutError") return {};
+              throw error;
+            }
+          },
           cleanUp: () => cleanUp(connectionString, tenantId, worldId, run),
         },
         meters: {
