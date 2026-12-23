@@ -46,7 +46,9 @@ carries nothing. Only parts load parts: things lying on a floor do not weigh on 
 The game's starter can put back what fell: `restore` names a fallen part that lies whole, and it
 stands again where it stood, recorded as `how: "restore"` from `fallen` to `standing`, with its
 `place`. It is refused `not-broken` until something it rests on or hangs from stands again, so
-the starter raises a building from the bottom up. A broken part is restored as any broken thing.
+the starter raises a building from the bottom up. Any restore, of a fallen or a broken part, is
+also refused `not-broken` when some part would then carry more than it bears, so a building put
+back always stands settled.
 
 ## The record
 

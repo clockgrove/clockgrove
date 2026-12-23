@@ -3433,6 +3433,19 @@ export function createPrivateGameWorld(
               ],
             };
           }
+          // Putting a part back never leaves the structure unsettled: refused when, with it
+          // standing again, some part would carry more than it bears or hang from nothing.
+          const after = (part: string) =>
+            !book.fallen.has(part) &&
+            present(part) &&
+            !possessions.some(({ objectId }) => objectId === part);
+          const overloaded = nextFall(ordered, after, (part) => massOf(book, part) ?? 0);
+          if (overloaded)
+            return {
+              ok: false,
+              code: "not-broken",
+              reason: `${capitalized(theThing(overloaded.id))} could not bear ${theThing(id)} back yet; put back what held it first.`,
+            } as const;
           event = { kind: "restored", objectId: id };
           deed = { kind: "restore", objectId: id };
           break;

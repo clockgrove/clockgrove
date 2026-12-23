@@ -337,4 +337,17 @@ it("a claimer reads the fallen part they claim whole, and the parts it fell afte
     ({ objectId }) => objectId === full("a"),
   );
   expect(beam?.spaceId).toBe(hall);
+  // With b and p3 still down, p1 alone holds up a, the floor f and all f carries: the restore that
+  // would load p1 past what it bears is refused and changes nothing, so a later act elsewhere is
+  // never blamed for a fall it did not cause.
+  const upper = ["f", "q1", "q2", "w1", "w2", "w3", "w4", "w5", "w6", "d", "c", "t"];
+  const refusals = upper.map((id) => [id, restore(id).refusal?.reason] as const);
+  const [heavy, reason] = refusals.find(([, reason]) => reason) ?? [];
+  expect(heavy).toBe("d");
+  expect(reason).toMatch(/^The post p1 could not bear .*door d.* back yet/u);
+  expect(story(ann, full("d")).at(-1)).toBe(`w6 restore standing ${gallery}`);
+  expect(
+    ordinarySnapshot(ann.snapshot()).state.entities.find(({ objectId }) => objectId === full("p1"))
+      ?.spaceId,
+  ).toBe(hall);
 });
