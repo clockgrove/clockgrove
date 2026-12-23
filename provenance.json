@@ -118,6 +118,18 @@
       "source": "music-metadata test sample test/samples/mp4/Apple  voice memo.m4a (https://github.com/Borewit/music-metadata/blob/master/test/samples/mp4/Apple%20%20voice%20memo.m4a)",
       "license": "MIT",
       "reason": "A real iPhone voice memo sample the media desk cleaning test checks (issue 1926)."
+    },
+    {
+      "path": "apps/media-desk/licenses/libheif-js-LICENSE.txt",
+      "source": "libheif-js 1.23.7 LICENSE (https://www.npmjs.com/package/libheif-js/v/1.23.7), the GNU LGPL version 3 text",
+      "license": "LGPL-3.0-or-later",
+      "reason": "The licence text shipped with the media desk for the HEIC decoder it loads (owner decision on issue 1926)."
+    },
+    {
+      "path": "LICENSES/LGPL-3.0-or-later.txt",
+      "source": "The GNU LGPL version 3 text (https://www.gnu.org/licenses/lgpl-3.0.txt), as shipped in libheif-js 1.23.7",
+      "license": "LGPL-3.0-or-later",
+      "reason": "REUSE needs the text of each licence a file is under; the media desk's libheif-js licence copy is under it."
     }
   ]
 }

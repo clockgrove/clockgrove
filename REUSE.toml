@@ -125,3 +125,10 @@ precedence = "override"
 path = "apps/media-desk/test/fixtures/voice-memo.m4a"
 SPDX-FileCopyrightText = "2026 Borewit"
 SPDX-License-Identifier = "MIT"
+
+# provenance.json: libheif-js's licence text, shipped with the media desk (owner decision on issue 1926).
+[[annotations]]
+precedence = "override"
+path = ["apps/media-desk/licenses/libheif-js-LICENSE.txt", "LICENSES/LGPL-3.0-or-later.txt"]
+SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc. <https://fsf.org/>"
+SPDX-License-Identifier = "LGPL-3.0-or-later"

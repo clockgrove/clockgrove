@@ -19,6 +19,12 @@ Tests run offline with recorded answers.
 This part ships the desk library and its HTTP server (`createDesk`, `createDeskServer`). Keeping
 through GroveStore and the `main.ts` that composes and starts the desk come in the next part.
 
+## Licences and patents
+
+The desk reads iPhone photos with `libheif-js`, under the LGPL; see [NOTICE.md](NOTICE.md). Reading
+iPhone photos decodes HEVC, which patents may cover in some countries, so a desk's owner should check
+before running it as a service.
+
 ## Subsystem contracts
 
 - [Media desk](docs/media-desk.md): tickets, order of checks, refusals, policy by mode, cleaning,
