@@ -71,9 +71,18 @@ export function checkSharedPlay(
     const loose = turn.possessions.flatMap((held) =>
       held.holder.kind === "persona" ? [] : [canonicalSerialize(held)],
     );
+    // Who last carried each thing decides whether it can be called back: a present visitor, or
+    // one who has left. A thing lying just as the game began gains nothing from a recall.
+    const carried = [...(turn.carried ?? [])].filter(([objectId]) => {
+      const now = turn.state.entities.find((entity) => entity.objectId === objectId);
+      return !now || entityKey(now) !== seeds.get(objectId);
+    });
+    const lastCarried = (guest: string) =>
+      carried.flatMap(([objectId, by]) => (by === guest ? [objectId] : [])).sort();
     const visitors = guests.map((guest) =>
       canonicalSerialize([
         identity(guest),
+        lastCarried(guest),
         turn.places.get(guest)!,
         turn.possessions
           .flatMap(({ objectId, holder }) =>
@@ -95,11 +104,17 @@ export function checkSharedPlay(
       [...turn.senses.burning].sort(),
       turn.earned.map(({ id }) => id).sort(),
       turn.outcome,
+      carried.flatMap(([objectId, by]) => (guests.includes(by) ? [] : [objectId])).sort(),
       visitors.sort(),
       taught,
     ]);
   };
 
+  const seeds = new Map(
+    play
+      .initial(names[0]!)
+      .turn.state.entities.map((entity) => [entity.objectId, entityKey(entity)]),
+  );
   const nodes = new Map<string, Node>();
   // Positions by the fewest turns found to them: a join or a departure takes no turn.
   const buckets: Node[][] = [];
@@ -145,10 +160,14 @@ export function checkSharedPlay(
           ...play.rulings(position, visitor),
           ...play.gifts(position, visitor),
         ];
-        if (snapshot.spaceId === play.entry)
+        if (snapshot.spaceId === play.entry) {
           for (const { objectId, holder } of turn.possessions)
             if (holder.kind === "persona" && holder.personaId !== visitor)
               candidates.push({ kind: "recall", objectId });
+          // A thing whose last carrier has left, wherever it lies.
+          for (const [objectId, by] of turn.carried ?? [])
+            if (!guests.includes(by)) candidates.push({ kind: "recall", objectId });
+        }
         for (const action of candidates) {
           const next = play.act(position, visitor, action);
           if (!next) continue;
