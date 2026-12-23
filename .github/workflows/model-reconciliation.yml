@@ -10,6 +10,9 @@ permissions:
 
 jobs:
   reconcile:
+    # Nothing to compare until a hosted world is configured; with its origin set, any other missing
+    # setting still fails the run.
+    if: ${{ vars.CLOCKGROVE_RUNTIME_ORIGIN != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
