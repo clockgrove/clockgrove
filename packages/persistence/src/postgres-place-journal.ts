@@ -926,20 +926,19 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     visitorPolicy?: InstalledVisitorPolicy["policy"],
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
+    // Inside an enclosing transaction the caller's own writes may stand beside the throw.
+    const keep = this.#client === undefined || !joinsWorldCommandGroup(this.#client);
+    const sent = { mayHaveWritten: false };
     return this.#serialized(
       () =>
         this.#connect(act, (client) =>
-          this.#lone(client, act, clockPolicyVersion).executeWorldCommand(
-            request,
-            step,
-            learning,
-            changesetId,
-            previewStep,
-            visitorPolicy,
-          ),
+          this.#lone(
+            keep ? rollbackWatching(client, sent) : client,
+            act,
+            clockPolicyVersion,
+          ).executeWorldCommand(request, step, learning, changesetId, previewStep, visitorPolicy),
         ),
-      // Inside an enclosing transaction the caller's own writes may stand beside the throw.
-      this.#client === undefined || !joinsWorldCommandGroup(this.#client),
+      keep ? () => !sent.mayHaveWritten : undefined,
     );
   }
 
@@ -964,10 +963,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /**
    * Runs `operation` alone: once every act stepped before it is written, with nothing beside it,
    * and with the memory thrown away, since it may change the place. With `keepOnThrow` (a lone act),
-   * an operation that throws wrote nothing: the memory it found stays, as current as it was, and a
-   * change by any other writer still refuses the next batch as stale.
+   * an operation that throws and that `keepOnThrow` says wrote nothing (it sent no `COMMIT` and no
+   * statement outside a transaction, so PostgreSQL rolled back everything it sent) leaves the memory
+   * it found, as current as it was; a change by any other writer still refuses the next batch as
+   * stale. A throw after a `COMMIT` was sent (its reply lost, or a claim committed before a
+   * `RefereePrepared`) may have changed the place: the memory stays thrown away.
    */
-  async #serialized<T>(operation: () => Promise<T>, keepOnThrow = false): Promise<T> {
+  async #serialized<T>(operation: () => Promise<T>, keepOnThrow?: () => boolean): Promise<T> {
     while (this.#alone) await this.#alone.catch(() => undefined);
     const run = (async () => {
       while (this.#writing || this.#queue.length > 0) {
@@ -980,7 +982,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       try {
         return await operation();
       } catch (error) {
-        if (kept !== undefined && this.#memory === undefined)
+        if (kept !== undefined && this.#memory === undefined && keepOnThrow?.() === true)
           this.#memory = { ...kept, incarnation: this.#incarnation };
         throw error;
       }
@@ -992,6 +994,29 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       if (this.#alone === run) this.#alone = undefined;
     }
   }
+}
+
+/**
+ * `client`, noting in `sent` whether anything it sent may have written: a `COMMIT` (whether or not
+ * its reply arrives) or a statement outside `BEGIN … ROLLBACK`, which PostgreSQL commits by itself.
+ */
+function rollbackWatching(
+  client: PostgreSqlClient,
+  sent: { mayHaveWritten: boolean },
+): PostgreSqlClient {
+  let open = false;
+  return {
+    query: (text, values) => {
+      const head = text.trimStart().slice(0, 16).toUpperCase();
+      if (head.startsWith("BEGIN") || head.startsWith("START TRANSACTION")) open = true;
+      else if (head.startsWith("ROLLBACK")) open = false;
+      else if (head.startsWith("COMMIT") || head.startsWith("END") || !open) {
+        sent.mayHaveWritten = true;
+        open = false;
+      }
+      return client.query(text, values);
+    },
+  };
 }
 
 /** SQLSTATE 42883, undefined_function. */

@@ -792,6 +792,70 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       });
     });
   });
+  it("keeps the memory after a lone act only when it rolled back: a lost COMMIT reply drops it", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const revision = async () =>
+        BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const { target, route } = provisioned.partition;
+      const scope = { ...target, spaceId: route.spaceId };
+      let losing = false;
+      let rollingBack = false;
+      await withClient(fixture.environment, async (raw) => {
+        // PostgreSQL commits, then the reply is lost; or the act throws before anything commits.
+        const client: PostgreSqlClient = {
+          query: async (text, values) => {
+            if (rollingBack && text.includes("set_config('app.tenant_id'"))
+              throw new Error("fails before COMMIT is sent");
+            const result = await raw.query(text, values);
+            if (losing && text === "COMMIT") throw new Error("COMMIT reply lost");
+            return result;
+          },
+        };
+        const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+        const [one, other, two, three, four] = weather(world, "lone", 5);
+        await submit(provisioned, journal, one!);
+        expect(journal.clockFacts(scope)).toBeDefined();
+        // Another writer moves the place, so an act expecting the committed revision runs alone.
+        const elsewhere = async () =>
+          withClient(fixture.environment, (on) =>
+            executeWorldCommand(commandRequest(provisioned, other!), {
+              journal: new PostgreSqlWorldCommandJournal(on),
+              behavior: provisioned.behavior,
+            }),
+          );
+        await elsewhere();
+
+        // A lone act that throws before its COMMIT is sent wrote nothing: the memory stays.
+        rollingBack = true;
+        const rolledBack = { ...two!, expected: { partitionRevision: await revision() } };
+        await expect(submit(provisioned, journal, rolledBack)).rejects.toThrow("before COMMIT");
+        rollingBack = false;
+        expect(await commandCounts(truth, two!.commandId)).toBe("0|0|0");
+        expect(journal.clockFacts(scope)).toBeDefined();
+
+        // A lone act whose COMMIT reply is lost committed: the memory it found is behind, so it goes.
+        losing = true;
+        const lost = { ...three!, expected: { partitionRevision: await revision() } };
+        await expect(submit(provisioned, journal, lost)).rejects.toThrow("reply lost");
+        losing = false;
+        expect(await commandCounts(truth, three!.commandId)).not.toBe("0|0|0");
+        expect(journal.clockFacts(scope)).toBeUndefined();
+        // Its retry gets the committed answer, and the next act commits on a fresh load.
+        expect((await submit(provisioned, journal, lost)).value).toMatchObject({
+          status: "committed",
+        });
+        expect((await submit(provisioned, journal, four!)).value).toMatchObject({
+          status: "committed",
+          revision: String(await revision()),
+        });
+      });
+    });
+  });
   it("steps the due work a running clock leaves on its memory and batches it, keeping the memory, with the rows today's path writes", async () => {
     // Decision of 2026-12-23: on a running world each act leaves its characters' reactions due at
     // its own time. A client act that finds them due, and an alarm, step them on the memory.
