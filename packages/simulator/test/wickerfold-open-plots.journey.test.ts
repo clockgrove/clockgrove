@@ -106,4 +106,21 @@ it("lets a visitor plant a spent open plot again, and keeps each plot's can and 
   expect(
     decideVisitorPlot(moved, claim.state, a, { kind: "plot-water", plotId: STILE, quantity: 1 }),
   ).toMatchObject({ ok: false, code: "misplaced" });
+
+  // Nor is an actor itself a can, even one holding water in the bed's space.
+  const can = fresh.entities.find((entry) => entry.objectId === "wick.can-green-1")!;
+  const bettany = fresh.entities.find((entry) => entry.objectId === "wick.bettany")!;
+  expect(bettany.needs).toBeDefined();
+  const watery = {
+    ...fresh,
+    entities: fresh.entities.map((entry) =>
+      entry === bettany ? { ...entry, spaceId: can.spaceId, resource: can.resource } : entry,
+    ),
+  } as WorldState;
+  const actorCan = structuredClone(policy);
+  (actorCan.plots!.entries.find((entry) => entry.id === STILE) as Rec).waterObjectId =
+    "wick.bettany";
+  expect(
+    decideVisitorPlot(actorCan, watery, a, { kind: "plot-water", plotId: STILE, quantity: 1 }),
+  ).toMatchObject({ ok: false, code: "misplaced" });
 });

@@ -1,0 +1,104 @@
+import path from "node:path";
+import { recordedVisitorFact, replayCommons } from "@clockgrove/application";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import { decideVisitorPlot, sha256Hex } from "@clockgrove/kernel";
+import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
+import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { discoverableOpenPlots } from "../src/visitor-plot.js";
+
+// Wickerfold's open plots as the runtime reads them back: what a guest may discover, and a plot
+// fact replayed from the journal at the time it was decided.
+type Rec = Record<string, unknown>;
+const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
+const files = await readPackDirectory(
+  path.resolve(import.meta.dirname, "../../../worlds/wickerfold"),
+);
+const source = sdkSource(files);
+const resource = (name: string) =>
+  decodeResource(source.resources[`policies/${name}.json`]!, `policies/${name}.json`) as Rec;
+const policy = resource("behavior").policy as WorldBehaviorPolicy;
+const visitors = resource("visitors");
+const day = decodeResource(
+  files.scenarios.find((file) => file.name === "wickerfold-day")!.bytes,
+  "wickerfold-day.json",
+) as Rec;
+const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+if (!built.ok) throw new Error(built.error.code);
+const artifact = built.value.artifact;
+
+async function stateAt(to: bigint): Promise<WorldState> {
+  const steps = [{ key: "at", kind: "advance", mode: "fast-forward", to }];
+  const scenario = { ...day, assertions: [], name: "wickerfold-plot-reads", steps };
+  const result = await runScenario({ artifact, source, scenario }, ports);
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  return result.value.bundle.runs[0]!.finalState;
+}
+const STILE = "wick.plot-green-1";
+const a = { personaId: "persona.a", spaceId: "wick.village" };
+
+it("lists only the open plots whose place and things the visitor policy shows", async () => {
+  const state = await stateAt(200_000n);
+  const installed = (map: unknown) => ({ contentHash: "h", policy: parseVisitorPolicy(map) });
+  const open = discoverableOpenPlots(policy, state, installed(visitors));
+  expect(open.map((plot) => plot.id)).toEqual([
+    "wick.plot-green-1",
+    "wick.plot-green-2",
+    "wick.plot-green-3",
+    "wick.plot-green-4",
+  ]);
+  expect(open[0]).toMatchObject({ placeId: "wick.village", free: true });
+
+  // A bed whose crop, can or basket the author left out of the visitor policy is not discovered.
+  const hidden = {
+    ...visitors,
+    entities: (visitors.entities as Rec[]).filter((entity) => entity.id !== "wick.can-green-1"),
+  };
+  expect(discoverableOpenPlots(policy, state, installed(hidden)).map((plot) => plot.id)).toEqual([
+    "wick.plot-green-2",
+    "wick.plot-green-3",
+    "wick.plot-green-4",
+  ]);
+
+  // Nor is one growing in a space the visitor policy does not list.
+  const elsewhere = {
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.objectId === "wick.crop-green-1" ? { ...entity, spaceId: "wick.private" } : entity,
+    ),
+  } as WorldState;
+  expect(
+    discoverableOpenPlots(policy, elsewhere, installed(visitors)).map((plot) => plot.id),
+  ).not.toContain(STILE);
+});
+
+it("replays a harvest at the time it was decided, after the live clock moved on", async () => {
+  // By day 6 the rain has ripened the Stile bed; its basket is made perishable to show the time.
+  const grown = await stateAt(6n * 86_400_000n);
+  const claim = decideVisitorPlot(policy, grown, a, { kind: "plot-claim", plotId: STILE });
+  if (!claim.ok) throw new Error(claim.reason);
+  const ecology = claim.state.ecology!;
+  const before = {
+    ...claim.state,
+    ecology: {
+      ...ecology,
+      perishables: [...ecology.perishables, { objectId: "wick.basket-green-1", arrivedAt: null }],
+    },
+  } as WorldState;
+  const later = (before.simulationTime + 1_000n) as WorldState["simulationTime"];
+  const harvest = { kind: "plot-harvest", plotId: STILE, quantity: 1 } as const;
+  const live = decideVisitorPlot(policy, { ...before, simulationTime: later }, a, harvest);
+  if (!live.ok) throw new Error(live.reason);
+  const basket = (state: WorldState) =>
+    state.ecology!.perishables.find((entry) => entry.objectId === "wick.basket-green-1");
+  expect(basket(live.state)).toEqual({ objectId: "wick.basket-green-1", arrivedAt: later });
+
+  const replayed = replayCommons(before, {
+    revision: (before.revision + 1n).toString(),
+    simulationTime: later.toString(),
+    fact: recordedVisitorFact(live.fact),
+  });
+  expect(basket(replayed)).toEqual(basket(live.state));
+  expect({ ...replayed, revision: live.state.revision }).toEqual(live.state);
+});

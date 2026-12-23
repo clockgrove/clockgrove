@@ -14,6 +14,11 @@
     "seconds": 20,
     "claim": "Wickerfold guests find, claim, water, share, harvest and plant again an open plot; its holder reads on return what happened, the same after a restart."
   },
+  "test/wickerfold-plot-reads.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A Wickerfold guest discovers only the open plots the visitor policy shows, and a plot harvest replays at the time it was decided."
+  },
   "test/commons.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 14,

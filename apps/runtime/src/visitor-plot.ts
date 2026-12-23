@@ -106,6 +106,36 @@ function factEvent(payload: FactPayload): AwayReportEvent | undefined {
 }
 
 /**
+ * The open plots a visitor may learn of, and whether each is free to claim: only a plot whose crop
+ * grows in a space of the installed visitor policy and whose crop, can and basket are its public
+ * entities, so discovery shows no place or thing the author kept from visitors.
+ */
+export function discoverableOpenPlots(
+  policy: WorldBehaviorPolicy | undefined,
+  state: WorldState,
+  installed: InstalledVisitorPolicy,
+) {
+  const holders = new Map(state.plots?.map((entry) => [entry.plotId, entry.holderPersonaId]));
+  const spaces = new Set(installed.policy.spaces.map((space) => space.id));
+  const entities = new Set(installed.policy.entities.map((entity) => entity.id));
+  const placeOf = (id: string) => state.entities.find((value) => value.objectId === id)?.spaceId;
+  return (policy?.plots?.entries ?? []).flatMap((entry) => {
+    const placeId = placeOf(entry.plantId);
+    const visible =
+      entry.ownerActorId === undefined &&
+      holders.has(entry.id) &&
+      placeId !== undefined &&
+      spaces.has(placeId) &&
+      [entry.plantId, entry.waterObjectId, entry.foodObjectId].every(
+        (id) => id !== undefined && entities.has(id),
+      );
+    return visible
+      ? [{ id: entry.id, name: entry.name, placeId, free: holders.get(entry.id) === undefined }]
+      : [];
+  });
+}
+
+/**
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
  * the plot's claim. A persona holding no plot and naming none gets the open plots it may claim; one
@@ -141,19 +171,10 @@ export async function readVisitorPlot(
       return refusal;
     }
     // A visitor with no plot learns which open plots there are, and which are free to claim.
-    const holders = new Map(state.plots?.map((entry) => [entry.plotId, entry.holderPersonaId]));
     return {
       ok: true as const,
       plot: null,
-      open: (policy?.plots?.entries ?? [])
-        .filter((entry) => entry.ownerActorId === undefined && holders.has(entry.id))
-        .map((entry) => ({
-          id: entry.id,
-          name: entry.name,
-          placeId:
-            state.entities.find((value) => value.objectId === entry.plantId)?.spaceId ?? null,
-          free: holders.get(entry.id) === undefined,
-        })),
+      open: discoverableOpenPlots(policy, state, read.installed),
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));

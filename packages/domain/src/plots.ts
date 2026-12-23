@@ -234,7 +234,7 @@ export function plotDisagreement(
 }
 /**
  * Whether an open plot's water (`waterObjectId`) or food (`foodObjectId`) holder is in place: an
- * entity of that resource in the plant's space and outside every actor.
+ * entity of that resource in the plant's space, not itself an actor and outside every actor.
  */
 export function openPlotHolderInPlace(
   state: WorldState,
@@ -249,11 +249,12 @@ export function openPlotHolderInPlace(
     holder.spaceId !== entity(plot.plantId)?.spaceId
   )
     return false;
+  // Neither the holder itself nor anything holding it is an actor (an entity with needs).
   const seen = new Set<string>();
   for (let at: typeof holder | undefined = holder; at !== undefined && !seen.has(at.objectId); ) {
+    if (at.needs !== undefined) return false;
     seen.add(at.objectId);
     at = entity(at.containment?.containerId);
-    if (at?.needs !== undefined) return false;
   }
   return true;
 }

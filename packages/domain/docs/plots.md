@@ -75,7 +75,7 @@ transfer's `fromObjectId`. Other refusals give `undefined`.
 
 An entry without `ownerActorId` is open. It must name `waterObjectId` and `foodObjectId`; an owned
 entry must name neither. No two plots share a plant, can or basket. At genesis each holder is an
-entity holding `water` or `food`, in the plant's space and not carried by an actor
+entity holding `water` or `food`, in the plant's space, not an actor and not carried by one
 (`openPlotHolderInPlace`, checked by `plotOwnerDisagreement`).
 
 An open plot's state entry may add `holderPersonaId`, the visitor persona that claimed it, and
