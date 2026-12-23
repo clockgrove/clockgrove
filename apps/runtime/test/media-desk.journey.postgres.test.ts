@@ -39,6 +39,7 @@ async function lighthouseWithPhotographs(): Promise<string> {
     bringing: {
       level: "full",
       photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
+      filters: { hate: true, badLanguage: { words: ["drat", "Blast it"] } },
     },
   });
   await writeFile(file, bytes);
@@ -148,7 +149,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       typ: "media-ticket+jwt",
     });
     expect(Object.keys(claims.payload).sort()).toEqual(
-      ["aud", "exp", "iat", "iss", "jti", "keep", "kind", "mode", "sub"].sort(),
+      ["aud", "exp", "filters", "iat", "iss", "jti", "keep", "kind", "mode", "sub"].sort(),
     );
     expect(claims.payload).toMatchObject({
       iss: WORLD,
@@ -156,6 +157,8 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       sub: principalId,
       kind: "photo",
       keep: "file",
+      // The pack author's filters, as the pack declares them: off unless turned on.
+      filters: { violence: false, hate: true, words: ["drat", "Blast it"] },
     });
     expect(claims.payload.exp! - claims.payload.iat!).toBe(600);
     // A kind the world's bringing rules don't name gets no ticket.

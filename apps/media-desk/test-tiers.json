@@ -49,6 +49,11 @@
     "seconds": 1,
     "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
   },
+  "test/filters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
+  },
   "test/making.journey.test.ts": {
     "tier": 0,
     "seconds": 1.5,

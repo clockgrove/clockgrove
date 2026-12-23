@@ -10,6 +10,7 @@ import {
   type SniffedType,
   sniffType,
 } from "./clean.js";
+import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
@@ -172,6 +173,12 @@ class Refused extends Error {
 }
 
 /** Refusals no person can overturn: spending stopped by the owner's budget. */
+/** A filter's finding refuses with its own category; an unanswered question can't be checked. */
+function filtered(status: FilterStatus): void {
+  if (status === "unjudged") throw new Refused("check-failed");
+  if (status !== "clear") throw new Refused(status);
+}
+
 const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
 const MAX_ERASE_RETRY_MS = 30_000;
 const noop = () => undefined;
@@ -672,6 +679,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    // The author's filters run only once every fixed check has passed.
+    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, jpeg, words.text, signal);
   }
 
@@ -693,6 +703,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    filtered(
+      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
+    );
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, clean.m4a, words.text, signal);
   }
 

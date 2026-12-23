@@ -18,7 +18,7 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 
 | Token | Signed by | `typ` | `aud` | Claims, exactly | Lifetime |
 | --- | --- | --- | --- | --- | --- |
-| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `iat`, `exp`, `jti` | at most 600 s |
+| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `filters` (below), `iat`, `exp`, `jti` | at most 600 s |
 | Link request | world | `media-link+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
@@ -26,6 +26,7 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 
 Rules for the tokens the world signs:
 
+- An upload ticket's `filters` is `{ "violence": boolean, "hate": boolean, "words": [string, …] | null }`, exactly those keys: the world author's [filters](#the-authors-filters), with `words` the author's bad-language list (each word 1 to 256 characters) or `null` when that filter is off.
 - The claim set must match exactly; an extra or missing claim refuses the token. A link or erase request must carry `sub`, though the desk does not read its value.
 - `exp - iat` must not exceed the lifetime, `iat` must not be in the future, and the clock tolerance is 0.
 - Each `jti` is accepted once. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
@@ -62,9 +63,10 @@ A photo then goes through:
 14. A child in `open` mode: `child`.
 15. In `open` mode, every face and plate must have a place in the picture: four finite numbers (a missing coordinate is never read as zero), a width and height above zero, and some part inside the picture. Otherwise: `check-failed`, because it can't be blurred. A box partly outside is cut to the picture and blurred.
 16. Describe the photo and check the words. Sexual content in the words: `sexual-content`; any other hit: `words`.
-17. Under the ticket's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
+17. The author's filters that the ticket turns on, and only those: violence (`violence`), a hate symbol (`hate`), the author's words in the readable text (`bad-language`), hate in the readable text (`hate`). See [The author's filters](#the-authors-filters).
+18. Under the ticket's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
 
-A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), keep, receipt.
+A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), the author's filters on the transcript (its words: `bad-language`; violence: `violence`; hate: `hate`), keep, receipt.
 
 When the item ends, passed or refused, the held bytes are overwritten with zeros and dropped. Any other error is `check-failed`, and an error after the deadline is `timeout`. Every adapter call gets the deadline as an `AbortSignal`, and the desk stops waiting at the deadline even if a call never returns.
 
@@ -96,6 +98,9 @@ A refusal body is `{ "error": "media-refused", "category", "reason", "appealToke
 | `child` | 422 | This photo shows a child, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
 | `words` | 422 | This file's words included personal details, so it was deleted and nothing was kept. | yes |
 | `no-words` | 422 | We couldn't make out any words in this recording, so it can't be checked. It was deleted and nothing was kept. | yes |
+| `violence` | 422 | This file shows or describes violence, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
+| `hate` | 422 | This file shows or says something hateful, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
+| `bad-language` | 422 | This file's words include language this world doesn't allow, so it was deleted and nothing was kept. | yes |
 | `edited` | 422 | This recording was edited in a way we can't clean, so save it as a new recording and send that. Nothing was kept. | yes |
 | `check-failed` | 503 | This file couldn't be checked, so it was deleted and nothing was kept. | yes |
 | `timeout` | 504 | Checking this file took too long, so it was deleted and nothing was kept. | yes |
@@ -118,7 +123,7 @@ An appeal token is given for every refusal reached after the hold, except the ma
 | A clothed child | passed | refused |
 | Faces and plates | passed as they are | blurred |
 
-The mode comes from the ticket. No option or environment variable turns off holding, matching, these refusals or cleaning.
+The mode comes from the ticket. No option or environment variable turns off holding, matching, these refusals or cleaning. The author's filters add refusals on top, by the ticket, never in place of these.
 
 ## Hold, deadline, budget and counts
 
@@ -182,6 +187,8 @@ The Rekognition adapter reads findings this way:
 - Bank card: the label `Credit Card`. ID document: `Id Cards`, `Passport` or `Driving License`.
 - Plates: the instances of the label `License Plate`. A `License Plate` label with no instances comes back as a box of four `NaN`s, and a missing coordinate of any box as `NaN`, never zero; an `open` world refuses either.
 - Child: a face whose `AgeRange.Low` is under 18. A face with no age range also counts.
+- Violence (refused only under the violence filter): a moderation label, or its parent, named `Violence`, `Graphic Violence`, `Physical Violence`, `Weapon Violence`, `Blood & Gore` or `Explosions and Blasts`.
+- Hate symbol (refused only under the hate filter): `Hate Symbols`, `Nazi Party`, `White Supremacy` or `Extremist`, by name or parent.
 - Text: the `LINE` detections.
 
 Facts still to check: the Rekognition price ($0.001 per image, Group 2, first tier, US East) and the label names were written from the AWS documentation without reaching aws.amazon.com. Counting a face as a child when `AgeRange.Low` < 18 is a cautious reading of a range, and it refuses some adults in `open` mode.
@@ -221,6 +228,24 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 | `model` | `operator-routed` |
 | `confidenceThreshold` | 6500 basis points |
 | `maxCostMicrousd` | 1000 |
+
+## The author's filters
+
+A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings); the world signs them into each upload ticket's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
+
+They run only once every fixed check has passed (`src/filters.ts`), so a file a fixed check refuses is refused with the same category, after the same judge call, whichever filters are on.
+
+| Filter | Photo | Recording | Category |
+| --- | --- | --- | --- |
+| violence | the classifier's violence finding | the judge's `violence` question on the transcript | `violence` |
+| hate | the classifier's hate-symbol finding, then the judge's `hate` question on the readable text | the judge's `hate` question on the transcript | `hate` |
+| bad language | the author's words in the readable text | the author's words in the transcript | `bad-language` |
+
+- The word list is the author's own data: the desk ships none. A word or phrase matches as a whole word, ignoring case, after Unicode NFKC on both sides: no letter, mark or digit may touch it, and spaces in a phrase match any run of white space. It is checked before any judge call, and costs nothing.
+- The `violence` and `hate` questions (`FILTER_QUESTIONS`) go in their own judge call, with prompt version `media-filters@1` and the `media.words` alias, apart from the fixed checks' call. The call is made only when one of them is on and the file has words, and its cost is reserved from the budget like every paid call. A question left unanswered refuses `check-failed`.
+- The description the desk writes is not filtered: it is the desk's own words, not the sender's.
+
+`src/filter-examples.ts` holds a made-up example set: transcripts, photo text and made-up Rekognition moderation answers, each labelled with the filters that should refuse it. `filterReport(judge)` runs each example through the desk's filter step with one filter on at a time and reports, per filter, the examples it missed, those it refused wrongly and those the judge left unanswered. The word list is checked by the desk's own code; the violence and hate numbers are as good as the judge passed in.
 
 ## Keeping through GroveStore
 
