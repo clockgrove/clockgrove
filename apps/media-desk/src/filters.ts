@@ -25,7 +25,8 @@ const OPTIONS = { read: "The text was read and each named question answered." };
 function wordPattern(word: string): RegExp | undefined {
   const parts = word.normalize("NFKC").trim().split(/\s+/u).filter(Boolean);
   if (parts.length === 0) return undefined;
-  const body = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\/-]/gu, "\\$&")).join("\\s+");
+  // Only syntax characters: under the `u` flag any other escape, such as `\-`, does not compile.
+  const body = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s+");
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${body}(?![\\p{L}\\p{M}\\p{N}])`, "iu");
 }
 

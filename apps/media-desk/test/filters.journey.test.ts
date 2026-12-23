@@ -147,6 +147,17 @@ describe("the author's filters refuse what they name, only when turned on", () =
     expect(await sign.send("photo", { ...OFF, words: ["drat"] })).toMatchObject({
       status: "passed",
     });
+    // A listed word may hold a hyphen or other punctuation and still be applied as written.
+    const hyphen = await desk({ transcript: "You half-wit, that's the f-word (twice)." });
+    expect(await hyphen.send("sound", { ...OFF, words: ["half-wit"] })).toEqual(
+      refused("bad-language"),
+    );
+    expect(await hyphen.send("sound", { ...OFF, words: ["(twice)", "a/b"] })).toEqual(
+      refused("bad-language"),
+    );
+    expect(await hyphen.send("sound", { ...OFF, words: ["half-witted"] })).toMatchObject({
+      status: "passed",
+    });
   });
 
   it("the fixed checks run the same whichever filters are on", async () => {
