@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
+import { decodePrivateGamePerceptions } from "../../../packages/client/src/private-games.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
@@ -197,8 +198,10 @@ it("calls back at the entry a thing another visitor holds, telling its holder, a
   expect(back.refusal).toBeUndefined();
   expect(things(back)).toContain("Hammer");
   expect((await call(id, bo.token)).body.inventory).toEqual([]);
-  const feed = (await call(`${id}/perceptions`, bo.token)).body.perceptions;
-  expect(feed.at(-1).perception).toEqual({
+  const feed = decodePrivateGamePerceptions(
+    (await call(`${id}/perceptions`, bo.token)).body,
+  ).perceptions;
+  expect(feed.at(-1)?.perception).toEqual({
     kind: "recalled",
     text: "The Hammer left you: Ada called it back.",
   });
