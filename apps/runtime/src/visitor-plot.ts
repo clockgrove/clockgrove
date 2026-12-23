@@ -5,7 +5,7 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { ContractDecodeError } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import { isVisitorTradeOffer, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   type InstalledWorldResources,
   type PostgreSqlClient,
@@ -139,7 +139,8 @@ export function discoverableOpenPlots(
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
  * the plot's claim. A persona holding no plot and naming none gets the open plots it may claim; one
- * naming a plot it neither holds nor helps on gets a refusal.
+ * naming a plot it neither holds nor helps on gets a refusal. `offers` lists the open trade offers the
+ * persona made or was made.
  */
 export async function readVisitorPlot(
   client: PostgreSqlClient,
@@ -191,6 +192,21 @@ export async function readVisitorPlot(
   const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
   const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   const person = (id: string) => ({ id, name: read.personaName(id) });
+  // The open offers the caller made or was made; a grower is named as the visitor policy names it.
+  const offers = (state.trades ?? []).filter(isVisitorTradeOffer).flatMap((offer) => {
+    const to = "toPersonaId" in offer ? person(offer.toPersonaId) : undefined;
+    if (offer.personaId !== personaId && to?.id !== personaId) return [];
+    const toActorId = "toActorId" in offer ? offer.toActorId : undefined;
+    return [
+      {
+        id: offer.tradeId,
+        from: person(offer.personaId),
+        to: to ?? { id: toActorId!, name: publicName(toActorId!) },
+        give: { kind: offer.give.kind, quantity: offer.give.quantity },
+        want: { kind: offer.want.kind, quantity: offer.want.quantity },
+      },
+    ];
+  });
 
   const { tenantId, worldId, timelineId, partitionId } = read.scope;
   const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
@@ -276,5 +292,6 @@ export async function readVisitorPlot(
       food: quantity(plot.foodObjectId!),
     },
     report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },
+    offers,
   };
 }
