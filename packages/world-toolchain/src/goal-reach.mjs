@@ -87,8 +87,8 @@ export function notRuled(said) {
         "The referee has no budget left for this action.",
         "The referee is off for this game.",
         // A guest's answer words the same refusals for a player.
-        "That isn't something this world can work out. Try one of the actions look lists.",
-        "That can't be tried right now. Try one of the actions look lists.",
+        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
+        "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
         "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
       ].includes(/** @type {string} */ (reply)),
     )

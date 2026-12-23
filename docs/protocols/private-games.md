@@ -508,7 +508,9 @@ in ordinary games, caves and expeditions alike:
 The menu's `scene` names the place, things and people the offers name. Supply `toolId` or
 `targetId` to ask only about marks with that tool or target, or both to specify the pair; then an
 empty menu refuses `no-effect` without a model call. Private games exclude destruction, killing
-and strikes that require confirmation. A shared cave board still refuses referee actions
+and uses or strikes that require confirmation, as marks and as acts. Gifts go to other visitors
+here, talk to inhabitants, and at the entry a thing another visitor holds can be recalled by
+name; said and whispered words are never chosen for the player. A shared cave board still refuses referee actions
 `referee-off`.
 
 The model picks one label of that list, or `none`. It sees the player's text only as data inside
@@ -519,8 +521,11 @@ in the author's own words, and the journal records that named act. An `examine` 
 sense tells, as `{"kind":"examine"}` does. `none` refuses `no-effect` with "Nothing you can do here
 matches that. Try one of the actions look lists." A refusal of any kind takes no turn; an accepted
 act takes one, as the named act does, and a mark or discovery takes one even when nothing changed.
-The answer carries `ruling: {changed, reason, act?, mark?, toolId?, targetId?, disclosure}`: an
-act's ruling names the `act` played, an examination's `reason` is what the sense told. An inferred
+The answer carries `ruling: {changed, reason, act?, examined?, mark?, toolId?, targetId?,
+disclosure}`: an act's ruling names the `act` played; an examination's `examined` names its
+`sense` and `objectId` (none for the place), and its `reason` is what the sense told. A chosen
+`talk` asks the character as the named talk does. Long descriptions are shortened in the model's
+decision until it fits, never the acts it lists. An inferred
 mark records both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
 The journal entry and `/why?event=N` show the named act, or for a mark or discovery the original
 action and its ruling. Undo, replay and copies reuse what was recorded without a model.
@@ -542,8 +547,9 @@ changes what the referee was asked does so; one that makes the action impossible
 any act is refused, naming the change. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.
 A player reads these three codes in plain words that point back to look's actions (for
-`referee-off`, "That isn't something this world can work out. Try one of the actions look
-lists."); the inspecting owner's why and journal, receipts and call records keep the real reason.
+`referee-off`, "Free-form words are switched off in this world. Named actions still work;
+try one of the actions look lists."; for `referee-budget`, "This world has spent what it allows
+for free-form words for now."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
 

@@ -223,7 +223,8 @@ it("tells a guest the renamed cave's goal, refusals and perceptions in its own w
   const juggled = await guest.act({ kind: "attempt", text: "Juggle the stones." });
   expect(juggled.value.refusal).toEqual({
     code: "referee-off",
-    reason: "That isn't something this world can work out. Try one of the actions look lists.",
+    reason:
+      "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
   });
   expect((await guest.call("why", { topic: "refusal" })).value.refusal).toEqual(
     juggled.value.refusal,

@@ -3,9 +3,11 @@ import {
   createModelGateway,
   InMemoryModelBudget,
   type ModelCallRecord,
+  privateRefereeAlias,
   proposeVisitorReferee,
   ScriptedModelProvider,
   type VisitorRefereeRequest,
+  visitorRefereeDecision,
 } from "../src/index.js";
 
 it("attributes local referee proposals, accounts invalid replies and refuses fallback and overspend", async () => {
@@ -140,4 +142,35 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
     status: "completed",
     value: { proposal: { kind: "found", thing: "local-1" } },
   });
+});
+
+it("fits a private referee decision to its alias by shortening descriptions, never the acts it lists", () => {
+  const long = "灯塔的石墙上刻满了旧时守塔人的记号。".repeat(84);
+  const things = Array.from({ length: 9 }, (_, index) => ({
+    id: `thing-${index}`,
+    name: `Thing ${index}`,
+    description: long,
+    carried: false,
+  }));
+  const offers = [
+    { kind: "act" as const, act: { kind: "move", exit: "north" } },
+    ...things.map(({ id }) => ({ kind: "examine" as const, sense: "look" as const, objectId: id })),
+  ];
+  const menu = {
+    action: "往北走",
+    conditions: [],
+    scene: { place: { name: "Hall", description: long }, things, people: [] },
+    offers,
+  };
+  const limit = privateRefereeAlias().maxInputBytes;
+  const bytes = (decision: { state: string; question: object }) =>
+    new TextEncoder().encode(decision.state + JSON.stringify(decision.question)).length;
+  // Unbounded, the scene alone is far past the alias's limit.
+  expect(bytes(visitorRefereeDecision(menu, Number.MAX_SAFE_INTEGER))).toBeGreaterThan(limit);
+  const decision = visitorRefereeDecision(menu);
+  expect(bytes(decision)).toBeLessThanOrEqual(limit);
+  expect(Object.keys(decision.question.options)).toHaveLength(offers.length + 1);
+  expect(decision.proposal("act_0")).toEqual(offers[0]);
+  const { scene } = JSON.parse(decision.state);
+  expect(scene.things.map(({ id }: { id: string }) => id)).toEqual(things.map(({ id }) => id));
 });

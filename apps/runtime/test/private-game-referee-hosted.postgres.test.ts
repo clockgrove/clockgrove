@@ -142,7 +142,8 @@ it("a hosted referee plays the act it picks within the world's usage admission, 
       1,
       {
         code: "referee-budget",
-        reason: "That can't be tried right now. Try one of the actions look lists.",
+        reason:
+          "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
       },
     ]);
     expect(calls).toHaveLength(1);
@@ -156,7 +157,8 @@ it("a hosted referee plays the act it picks within the world's usage admission, 
       0,
       {
         code: "referee-off",
-        reason: "That isn't something this world can work out. Try one of the actions look lists.",
+        reason:
+          "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
       },
     ]);
     expect((await off({ kind: "move", exit: "north" })).turn).toBe(1);

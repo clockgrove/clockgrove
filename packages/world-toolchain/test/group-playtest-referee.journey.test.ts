@@ -149,7 +149,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
       5,
       OVER,
       "referee-budget",
-      "That can't be tried right now. Try one of the actions look lists.",
+      "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
     ),
   ]);
   // The referee spent the $0.02 the gateway reported for one ruled call. The failed call and the

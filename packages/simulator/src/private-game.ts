@@ -152,6 +152,8 @@ export type GameAction =
       readonly toolId?: ObjectId;
       readonly targetId?: ObjectId;
       readonly ruling?: RefereeRuling;
+      /** When the ruling is a talk: the character's answer the runtime asked for, as a talk's. */
+      readonly answer?: CharacterAnswer;
     };
 
 export interface PrivateGamePerson {
@@ -291,6 +293,8 @@ interface RefereeAnswer {
   readonly targetId?: string;
   /** The named act the referee chose, played as that act. */
   readonly act?: GameAction;
+  /** The examination the referee chose: the sense and, unless the place, the thing or person. */
+  readonly examined?: { readonly sense: RefereeSense; readonly objectId?: string };
 }
 
 const lastVisitor = "You are the only visitor here; the game stays yours.";
@@ -758,7 +762,15 @@ function examinedAnswer(
   things: RefereeScene["things"],
 ): GameAnswer {
   const told = examineText(answer, offer.objectId, offer.sense, things);
-  return { ...answer, ruling: { changed: false, reason: told ?? noAct } };
+  const { sense, objectId } = offer;
+  return {
+    ...answer,
+    ruling: {
+      changed: false,
+      reason: told ?? noAct,
+      examined: { sense, ...(objectId !== undefined && { objectId }) },
+    },
+  };
 }
 
 /**
@@ -1914,6 +1926,7 @@ export function createPrivateGameWorld(
     /** Every act the player could name here before the rules decide, and what they perceive. */
     function refereeActs(): { scene: RefereeScene; acts: GameAction[] } {
       const before = current();
+      const resolve = resolverOf(before);
       const { state, visitor, issued } = sceneView(before);
       const answer = read();
       const exits = answer.look.ok
@@ -1930,15 +1943,51 @@ export function createPrivateGameWorld(
         protectedItems,
         () => ({ ok: true }),
       );
-      const people = answer.people.flatMap(({ id, name, kind }) =>
-        kind === "inhabitant" ? [{ id, name }] : [],
-      );
-      actions.push({ kind: "wait" });
-      for (const { id: characterId } of people) {
-        actions.push({ kind: "talk", characterId });
+      const people = answer.people.map(({ id, name }) => ({ id, name }));
+      // Private games have no confirmation step: an irreversible use, or one that would break
+      // its target, is never offered, as no irreversible strike is offered as a mark.
+      const confirmed = (act: GameAction) => {
+        if (act.kind !== "use") return false;
+        const tool = resolve(act.toolId);
+        const target = resolve(act.targetId);
+        if (!tool.ok || !target.ok) return false;
+        const rule = policy.entities.find((item) => item.id === target.objectId);
+        if (rule?.irreversible || rule?.irreversibleUses?.includes(act.use)) return true;
+        const result = decideVisitorUse(policy, before, visitorOf(before), {
+          ...act,
+          toolId: tool.objectId,
+          targetId: target.objectId,
+        });
+        const broken = (entities: WorldState["entities"]) =>
+          entities.find(({ objectId }) => objectId === target.objectId)?.useCondition?.broken;
+        return result.ok && !broken(before.state.entities) && !!broken(result.state.entities);
+      };
+      const acts = actions.filter((act) => !confirmed(act));
+      acts.push({ kind: "wait" });
+      for (const person of answer.people) {
+        if (person.kind === "inhabitant") {
+          acts.push({ kind: "talk", characterId: person.id });
+          continue;
+        }
+        // Gifts go to another visitor; a character takes none in an ordinary game.
         for (const { id, carried } of things)
           if (carried)
-            actions.push({ kind: "give", objectId: decodeOpaqueId(id, "ObjectId"), characterId });
+            acts.push({
+              kind: "give",
+              objectId: decodeOpaqueId(id, "ObjectId"),
+              characterId: person.id,
+            });
+      }
+      // At the entry, a thing another visitor here holds can be called back, by its name.
+      if (together() && before.spaceId === firstPlace) {
+        const held = new Set(
+          members.filter((member) => member.guestId !== guestId).map(({ personaId }) => personaId),
+        );
+        for (const { objectId, holder } of before.possessions) {
+          if (holder.kind !== "persona" || !held.has(holder.personaId)) continue;
+          const item = policy.entities.find(({ id }) => id === objectId);
+          if (item) acts.push({ kind: "recall", objectId: decodeOpaqueId(item.name, "ObjectId") });
+        }
       }
       const { look } = answer;
       return {
@@ -1952,7 +2001,7 @@ export function createPrivateGameWorld(
           })),
           people,
         },
-        acts: actions,
+        acts,
       };
     }
     /** An act, examine or none ruling: the named act played as itself, or no turn at all. */
@@ -1966,7 +2015,12 @@ export function createPrivateGameWorld(
       if (!("kind" in choice)) return read(choice.refusal);
       if (choice.kind === "examine")
         return examinedAnswer(read(), choice, menu.request.scene.things);
-      return playedAnswer(game.act(choice.act), choice.act);
+      // A talk the referee chose carries the character's answer the runtime asked for it.
+      const act =
+        choice.act.kind === "talk" && input.answer !== undefined
+          ? { ...choice.act, answer: input.answer }
+          : choice.act;
+      return playedAnswer(game.act(act), choice.act);
     }
     function referee(input: RefereeInput) {
       if (departed) return { ok: false, refusal: gone() } as const;
@@ -3251,18 +3305,21 @@ export function createPrivateGameWorld(
             ),
           );
         },
-        /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
+        /**
+         * Each mark or discovery the referee could give `guestId` where they stand. Its act and
+         * examine offers are the named actions the search already tries, or change nothing.
+         */
         rulings(position: Position, guestId: string): GameAction[] {
           const action = "search";
           const menu = member(seat(position), guestId).session.referee({
             action,
           });
           if (!menu.ok) return [];
-          return menu.request.offers.map(({ tool: _tool, target: _target, ...ruling }) => ({
-            kind: "referee",
-            action,
-            ruling,
-          }));
+          return menu.request.offers.flatMap(({ tool: _tool, target: _target, ...ruling }) =>
+            ruling.kind === "mark" || ruling.kind === "found"
+              ? [{ kind: "referee" as const, action, ruling }]
+              : [],
+          );
         },
         join: ({ turn, guests }: Position, guestId: string): Position => ({
           turn: {

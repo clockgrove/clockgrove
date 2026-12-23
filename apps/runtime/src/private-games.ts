@@ -1577,6 +1577,36 @@ export function openPrivateGames(options: {
         }
       }
     }
+    // A talk the referee chose is asked of the character as the named talk is, so free words reach
+    // the same reply; the game plays it only while the menu and the character's request still hold.
+    if (
+      operation === "act" &&
+      id &&
+      !error &&
+      peeked &&
+      input?.kind === "referee" &&
+      input.ruling &&
+      "kind" in input.ruling &&
+      input.ruling.kind === "act" &&
+      input.ruling.act.kind === "talk" &&
+      talk
+    ) {
+      const journal = store.peek(id, owner);
+      const chosen: GameAction & { kind: "talk" } = input.ruling.act;
+      if (journal) {
+        const asked = own(
+          createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
+        ).characterTalk(chosen);
+        if (asked.ok) {
+          // A failed call is the pack's line too; play goes on.
+          const answer: CharacterAnswer = await talk(asked.request).catch(() => ({
+            refused: "failed" as const,
+          }));
+          talked = { input: chosen, request: JSON.stringify(asked.request) };
+          input = { ...input, answer };
+        }
+      }
+    }
     // Ask whether a hint reveals something unseen outside the store's transaction too. The game
     // ignores a verdict whose hint or discovery state no longer matches.
     let verdict: HintVerdict | undefined;
