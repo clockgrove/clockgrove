@@ -21,6 +21,7 @@ import {
   describeUseCondition,
   emptyVisitorSenses,
   fitDenial,
+  freeHands,
   type HelpKind,
   helperDenial,
   type LadenEffects,
@@ -104,6 +105,7 @@ import {
   witness,
 } from "./private-game-feed.js";
 import {
+  type AskKind,
   type Helper,
   type Helping,
   inHelp,
@@ -152,6 +154,10 @@ export type GameAction =
       readonly personId: string;
       readonly text: string;
     }
+  /**
+   * Give a carried thing to a character, decided at once; to another visitor, an offer that waits
+   * for their `accept`, the thing staying in the giver's hands until then.
+   */
   | {
       readonly kind: "give";
       readonly objectId: ObjectId;
@@ -195,7 +201,7 @@ export type GameAction =
   | {
       readonly kind: "accept";
       readonly personId: string;
-      readonly help: HelpKind;
+      readonly help: AskKind;
       readonly objectId?: ObjectId;
       readonly exit?: string;
     }
@@ -209,7 +215,8 @@ export interface PrivateGameTogether {
   /** `asked`: the person asks this visitor; `asking`: this visitor asks them; `with`: in force. */
   readonly kind: "asked" | "asking" | "with";
   readonly person: PrivateGamePerson;
-  readonly help: HelpKind;
+  /** The help asked or given, or `give`: a gift offered and waiting for a yes. */
+  readonly help: AskKind;
   /** What the ask or help is about, by this visitor's handle for the thing, or the way's name. */
   readonly objectId?: string;
   readonly exit?: string;
@@ -273,6 +280,8 @@ type CharacterFact =
   | { readonly kind: "recalled"; readonly objectId: string }
   /** Asked for help, answered an ask, or let go ([together](../../kernel/docs/together.md)). */
   | { readonly kind: "asked" | "answered" | "let-go" }
+  /** Took the gift `objectId` the visitor `from` (their person id) offered, with a yes. */
+  | { readonly kind: "received"; readonly objectId: string; readonly from: string }
   /** The expedition command a structured action played. */
   | {
       readonly kind: "expedition";
@@ -902,6 +911,7 @@ const characterFacts = new Set([
   "recalled",
   "asked",
   "answered",
+  "received",
   "let-go",
 ]);
 function isGameFact(
@@ -1223,6 +1233,15 @@ export function createPrivateGameWorld(
    * The present visitor `guestId` leaves without taking a turn: what they held lies where they
    * stood, their finds and remembered passages go, and their seat frees.
    */
+  /** A thing as the visitor `guestId` knows it at `turn`, as the feed reads it: or "something". */
+  function thingFor(guestId: string, id: string, turn: Turn) {
+    const item = entityOf(id);
+    const place = turn.places.get(guestId);
+    const lit = place !== undefined && !visitorDark(policy, place, turn.state, turn.senses);
+    const knower = { personaId: decodeOpaqueId(guestId, "WorldPersonaId"), senses: turn.senses };
+    const view = item && visitorItem(policy, knower, item, lit);
+    return view ? called(view) : "something";
+  }
   function depart(table: Table, guestId: string, by?: string) {
     const index = table.members.findIndex((member) => member.guestId === guestId);
     const { personaId } = table.members[index]!;
@@ -1242,17 +1261,19 @@ export function createPrivateGameWorld(
         lift.holder === guestId ? lift.partner : isGuest(lift.partner, guestId) && lift.holder;
       if (!other) continue;
       possessions = possessions.filter(({ objectId }) => objectId !== lift.objectId);
-      if (typeof other === "string" || "guestId" in other)
+      if (typeof other === "string" || "guestId" in other) {
+        const partner = typeof other === "string" ? other : other.guestId;
         told.push({
-          for: typeof other === "string" ? other : other.guestId,
-          text: `${leaver.name} left: ${reading(entityOf(lift.objectId)!)} is set down.`,
+          for: partner,
+          text: `${leaver.name} left: ${thingFor(partner, lift.objectId, top)} is set down.`,
         });
+      }
     }
     for (const hold of helping.holds) {
       if (isGuest(hold.by, guestId) && places.has(hold.for))
         told.push({
           for: hold.for,
-          text: `${leaver.name} left: ${reading(entityOf(hold.objectId)!)} is set down.`,
+          text: `${leaver.name} left: ${thingFor(hold.for, hold.objectId, top)} is set down.`,
         });
       // What another held for the leaver is theirs no longer to keep: it is set down too.
       if (hold.for !== guestId) continue;
@@ -1260,7 +1281,7 @@ export function createPrivateGameWorld(
       if ("guestId" in hold.by && places.has(hold.by.guestId))
         told.push({
           for: hold.by.guestId,
-          text: `${leaver.name} left: ${reading(entityOf(hold.objectId)!)} is set down.`,
+          text: `${leaver.name} left: ${thingFor(hold.by.guestId, hold.objectId, top)} is set down.`,
         });
     }
     const turn: Turn = {
@@ -1785,10 +1806,6 @@ export function createPrivateGameWorld(
     }
     const exitAt = (spaceId: string, name: string) =>
       policy.spaces.find(({ id }) => id === spaceId)?.exits.find((exit) => exit.name === name);
-    const thingOf = (id: string) => {
-      const item = entityOf(id);
-      return item ? reading(item) : "it";
-    };
     /** Whether someone who stays behind, none of `crossing`, steadies `exit` at `spaceId`. */
     const steadiedAt = (
       helping: Helping,
@@ -1804,10 +1821,10 @@ export function createPrivateGameWorld(
       );
     /** The words of an ask after "asks you": "to help lift the chest", "for a leg up north". */
     function askWords(
-      help: HelpKind,
+      help: AskKind,
       objectId: string | undefined,
       exit: string | undefined,
-      named: (id: string) => string = thingOf,
+      named: (id: string) => string,
     ) {
       switch (help) {
         case "lift":
@@ -1818,6 +1835,8 @@ export function createPrivateGameWorld(
           return `for a leg up ${exit}`;
         case "steady":
           return `to steady the way ${exit}`;
+        case "give":
+          return `to take ${named(objectId!)} as a gift`;
       }
     }
     function crossing(
@@ -1839,6 +1858,34 @@ export function createPrivateGameWorld(
       readonly senses: VisitorSenses;
       readonly helping: Helping;
       readonly spaceId: SpaceId;
+    }
+    /**
+     * The visitor `giver` hands `objectId` to the visitor `to`, both at `at.spaceId`, by the pack's
+     * `give` rule and what the other's body can bear, counting what they bear with another and the
+     * hands they keep on ways they steady: the world after it, or why not.
+     */
+    function handOver(giver: string, to: string, objectId: ObjectId, at: Standing) {
+      const personaId = decodeOpaqueId(to, "WorldPersonaId");
+      return decideVisitorMobility(
+        policy,
+        at,
+        {
+          personaId: decodeOpaqueId(giver, "WorldPersonaId"),
+          senses: at.senses,
+          spaceId: at.spaceId,
+          roles: ["visitor"],
+          presentPersonas: [personaId],
+          shared: sharedOf(at.helping, giver),
+          steadying: steadying(at.helping, { guestId: giver }),
+        },
+        {
+          kind: "give",
+          objectId,
+          recipient: { kind: "persona", personaId },
+          recipientShared: sharedOf(at.helping, to),
+          recipientSteadying: steadying(at.helping, { guestId: to }),
+        },
+      );
     }
     /**
      * `helper` gives `help` to the visitor `asker`, both at `at.spaceId`: the world after it, or why
@@ -2012,13 +2059,18 @@ export function createPrivateGameWorld(
         }
       }
     }
-    /** The handle this visitor knows a thing by: its shown id, else its id. */
-    function shownId(id: string): string {
+    /**
+     * A thing as this visitor knows it: their handle for it and its name in a sentence; one they
+     * never found has no handle and is "something", as the feed reads it.
+     */
+    function known(id: string): { readonly id?: string; readonly name: string } {
+      const item = entityOf(id);
+      if (!item) return { name: "something" };
+      if (!item.discoverBy && !item.group) return { id, name: reading(item) };
       const { spaceId, state, senses } = current();
-      const item = policy.entities.find((item) => item.id === id);
-      if (!item?.discoverBy && !item?.group) return id;
       const lit = !visitorDark(policy, spaceId, state, senses);
-      return visitorItem(policy, { personaId, senses }, item, lit)?.id ?? id;
+      const view = visitorItem(policy, { personaId, senses }, item, lit);
+      return view ? { id: view.id, name: called(view) } : { name: "something" };
     }
     /** This visitor's asks and help, as their answer tells them. */
     function lines(helping: Helping = NO_HELP): PrivateGameTogether[] {
@@ -2026,7 +2078,7 @@ export function createPrivateGameWorld(
       const line = (
         kind: PrivateGameTogether["kind"],
         helper: Helper,
-        help: HelpKind,
+        help: AskKind,
         text: (name: string) => string,
         about: { readonly objectId?: string; readonly exit?: string } = {},
       ) => {
@@ -2035,13 +2087,14 @@ export function createPrivateGameWorld(
           kind,
           person,
           help,
-          ...(about.objectId !== undefined && { objectId: shownId(about.objectId) }),
+          ...(about.objectId !== undefined &&
+            known(about.objectId).id !== undefined && { objectId: known(about.objectId).id }),
           ...(about.exit !== undefined && { exit: about.exit }),
           text: text(nameOf(person)),
         });
       };
       for (const ask of helping.asks) {
-        const words = askWords(ask.help, ask.objectId, ask.exit);
+        const words = askWords(ask.help, ask.objectId, ask.exit, (id) => known(id).name);
         if (ask.to === guestId)
           line("asked", { guestId: ask.by }, ask.help, (name) => `${name} asks you ${words}.`, ask);
         else if (ask.by === guestId)
@@ -2065,11 +2118,11 @@ export function createPrivateGameWorld(
             "with",
             other,
             "lift",
-            (name) => `You carry ${thingOf(lift.objectId)} with ${name}.`,
+            (name) => `You carry ${known(lift.objectId).name} with ${name}.`,
           );
       }
       for (const hold of helping.holds) {
-        const thing = thingOf(hold.objectId);
+        const thing = known(hold.objectId).name;
         if (isGuest(hold.by, guestId))
           line("with", { guestId: hold.for }, "hold", (name) => `You hold ${thing} for ${name}.`);
         else if (hold.for === guestId)
@@ -2480,39 +2533,39 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
-          const present = others(spaceId).map((member) => member.personaId);
-          const result = decideVisitorMobility(
-            policy,
-            before,
-            { ...visitor, presentPersonas: present },
-            {
-              kind: "give",
-              objectId: object.objectId,
-              recipient: {
-                kind: "persona",
-                personaId: recipient.member.personaId,
-              },
-              // What they bear with another and the hands they keep on a way count against it.
-              recipientShared: sharedOf(helping, recipient.member.guestId),
-              recipientSteadying: steadying(helping, { guestId: recipient.member.guestId }),
-            },
-          );
-          if (!result.ok) return result;
-          ({ state, possessions } = result);
+          const to = recipient.member.guestId;
+          // What cannot be given is refused now; what can waits for the other's yes.
+          const offered = handOver(guestId, to, object.objectId, {
+            state,
+            possessions,
+            senses,
+            helping,
+            spaceId,
+          });
+          if (!offered.ok) return offered;
           action = {
             kind,
             objectId: input.objectId,
             characterId: input.characterId,
           };
-          event = {
-            kind: "gave",
-            objectId: object.objectId,
-            characterId: input.characterId,
+          helping = {
+            ...helping,
+            asks: [
+              ...helping.asks.filter((ask) => ask.by !== guestId),
+              { by: guestId, to, help: "give", objectId: object.objectId },
+            ],
           };
+          event = { kind: "asked" };
           deed = {
-            kind: "give",
+            kind: "together",
+            text: `offered ${THING_MARK} to ${recipient.person.name}`,
             objectId: object.objectId,
-            recipient: recipient.person,
+            told: [
+              {
+                id: recipient.person.id,
+                text: `offers you ${THING_MARK}. You can accept or decline`,
+              },
+            ],
           };
           break;
         }
@@ -2828,17 +2881,22 @@ export function createPrivateGameWorld(
               reason: `${asker.person.name} has not asked you for anything.`,
             } as const;
           if (input.kind === "accept") {
-            // A yes binds to the ask as it was put: a changed ask waits for its own answer.
-            const thing = ask.objectId && [ask.objectId, shownId(ask.objectId)];
+            // A yes binds to the ask as it was put: a changed ask waits for its own answer. A thing
+            // is named by the answerer's handle for it, or not at all when they never found it.
+            const handle = ask.objectId && known(ask.objectId).id;
             if (
               input.help !== ask.help ||
               input.exit !== ask.exit ||
-              (thing ? !thing.includes(String(input.objectId)) : input.objectId !== undefined)
+              (ask.objectId
+                ? input.objectId === undefined
+                  ? handle !== undefined
+                  : input.objectId !== ask.objectId && input.objectId !== handle
+                : input.objectId !== undefined)
             )
               return {
                 ok: false,
                 code: "not-asked",
-                reason: `${asker.person.name} asks you ${askWords(ask.help, ask.objectId, ask.exit)} now. You could answer that.`,
+                reason: `${asker.person.name} asks you ${askWords(ask.help, ask.objectId, ask.exit, (id) => known(id).name)} now. You could answer that.`,
               } as const;
             action = {
               kind: input.kind,
@@ -2857,7 +2915,31 @@ export function createPrivateGameWorld(
             told: [{ id: asker.person.id, text: `said ${yes ? "yes" : "no"} to your ask` }],
           };
           if (!yes) break;
-          const done = assist(ask.help, ask.by, { guestId }, ask, {
+          if (ask.help === "give") {
+            // Everything is decided again at the yes: the giver's hold, the rule, the body.
+            const taken = handOver(ask.by, guestId, ask.objectId!, {
+              state,
+              possessions,
+              senses,
+              helping,
+              spaceId,
+            });
+            if (!taken.ok)
+              return {
+                ...taken,
+                reason: `You cannot take it from ${asker.person.name} now. ${taken.reason}`,
+              } as const;
+            ({ state, possessions } = taken);
+            event = { kind: "received", objectId: ask.objectId!, from: asker.person.id };
+            deed = {
+              kind: "together",
+              text: `said yes to ${asker.person.name}, and took ${THING_MARK}`,
+              objectId: ask.objectId!,
+              told: [{ id: asker.person.id, text: `said yes, and took ${THING_MARK} from you` }],
+            };
+            break;
+          }
+          const done = assist(ask.help as HelpKind, ask.by, { guestId }, ask, {
             state,
             possessions,
             senses,
@@ -2886,11 +2968,15 @@ export function createPrivateGameWorld(
         }
         case "let-go": {
           action = { kind };
-          const told: { id: string; text: string }[] = [];
-          const tell = (helper: Helper, text: string) => {
-            if ("guestId" in helper) told.push({ id: personFor(helper).id, text });
+          const told: { id: string; text: string; objectId?: string }[] = [];
+          // `THING_MARK` names `objectId` as each one told knows it.
+          const tell = (helper: Helper, text: string, objectId?: string) => {
+            if ("guestId" in helper)
+              told.push({ id: personFor(helper).id, text, ...(objectId && { objectId }) });
           };
           const withdrawn = helping.asks.find((ask) => ask.by === guestId);
+          // What is still in force once this visitor lets go: the hands others keep on ways.
+          const rest = withoutGuest(helping, guestId);
           if (withdrawn) tell({ guestId: withdrawn.to }, "took back the ask");
           for (const lift of helping.lifts) {
             const other =
@@ -2902,12 +2988,12 @@ export function createPrivateGameWorld(
             if (!other) continue;
             // Letting go always sets the thing down, wherever they stand.
             possessions = possessions.filter(({ objectId }) => objectId !== lift.objectId);
-            tell(other, `let go of ${thingOf(lift.objectId)}, and it is set down`);
+            tell(other, `let go of ${THING_MARK}, and it is set down`, lift.objectId);
           }
           for (const hold of helping.holds) {
             const mine = isGuest(hold.by, guestId);
             if (!mine && hold.for !== guestId) continue;
-            const thing = thingOf(hold.objectId);
+            const thing = THING_MARK;
             const owner = decodeOpaqueId(hold.for, "WorldPersonaId");
             const where =
               "guestId" in hold.by
@@ -2921,9 +3007,12 @@ export function createPrivateGameWorld(
                 carriedLoad(
                   policy,
                   state,
-                  bodyOf(policy, VISITOR_BODY_KIND),
+                  freeHands(
+                    bodyOf(policy, VISITOR_BODY_KIND),
+                    steadying(rest, { guestId: hold.for }),
+                  ),
                   [...visitorInventory(possessions, owner), hold.objectId],
-                  sharedOf(helping, hold.for),
+                  sharedOf(rest, hold.for),
                 ).band !== "too-much");
             possessions = possessions.flatMap((held) =>
               held.objectId !== hold.objectId
@@ -2941,9 +3030,14 @@ export function createPrivateGameWorld(
               tell(
                 { guestId: hold.for },
                 back ? `gave ${thing} back to you` : `let go of ${thing}, and it is set down`,
+                hold.objectId,
               );
             else
-              tell(hold.by, back ? `took ${thing} back` : `let go of ${thing}, and it is set down`);
+              tell(
+                hold.by,
+                back ? `took ${thing} back` : `let go of ${thing}, and it is set down`,
+                hold.objectId,
+              );
           }
           for (const steady of helping.steadies) {
             if (isGuest(steady.by, guestId))
@@ -2952,7 +3046,6 @@ export function createPrivateGameWorld(
               tell(steady.by, `no longer needs the way ${steady.exit} steadied`);
           }
           const asksOfMe = helping.asks.filter((ask) => ask.to === guestId);
-          const rest = withoutGuest(helping, guestId);
           if (
             !withdrawn &&
             rest.lifts.length === helping.lifts.length &&
@@ -3374,11 +3467,11 @@ export function createPrivateGameWorld(
         // kept to one quoted line, as a visitor chose it, and by their own join order, so a
         // newcomer who took a departed visitor's name is never them.
         const who = maximum > 1 ? names[ordinalOf(journal, turn.actor) - 1] : undefined;
-        const deed = turn.witnessed?.deed;
+        // The other visitor of a gift taken with a yes: the one who gave it.
+        const { event } = entry;
         const recipient =
-          deed?.kind === "give"
-            ? (names[Number(deed.recipient.id.slice("visitor-person-".length)) - 1] ??
-              visitorName(deed.recipient.name))
+          event.kind === "received"
+            ? (names[Number(event.from.slice("visitor-person-".length)) - 1] ?? "someone")
             : undefined;
         return remembered(entry, character, sight, reading, turn.tool, who, recipient);
       });

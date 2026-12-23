@@ -278,6 +278,8 @@ function told(policy: PrivateGameDefinition["policy"], step: Step) {
         return `recalls ${name(action.objectId)}`;
       case "give":
         return `gives ${name(action.objectId)} to ${action.characterId}`;
+      case "accept":
+        return `says yes to ${action.personId}`;
       case "put":
         return `puts ${name(action.objectId)} in ${name(action.containerId)}`;
       case "use":

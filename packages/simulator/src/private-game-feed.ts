@@ -38,19 +38,23 @@ export type WitnessedDeed =
   | { readonly kind: "move"; readonly laden?: true; readonly alongside?: Alongside }
   /**
    * An ask, an answer or a letting go between people: `text` follows the actor's name for whoever
-   * sees it, and `told` gives the words for a person it concerns. `THING_MARK` names `objectId`.
+   * sees it, and `told` gives the words for a person it concerns. `THING_MARK` names `objectId`,
+   * or in a told entry its own `objectId` when it has one.
    */
   | {
       readonly kind: "together";
       readonly text: string;
       readonly objectId?: string;
-      readonly told?: readonly { readonly id: string; readonly text: string }[];
+      readonly told?: readonly {
+        readonly id: string;
+        readonly text: string;
+        readonly objectId?: string;
+      }[];
       readonly alongside?: Alongside;
     }
   | { readonly kind: "pickup" | "drop" | "light" | "extinguish"; readonly objectId: string }
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "use"; readonly toolId: string; readonly targetId: string }
-  | { readonly kind: "give"; readonly objectId: string; readonly recipient: PrivateGamePerson }
   | { readonly kind: "say"; readonly text: string }
   /** A visitor's words to a character, and the character's reply. */
   | {
@@ -136,14 +140,17 @@ export function witness(
       else if (to !== here && from !== here && near(to))
         heard("You hear someone heavily laden moving nearby.");
     }
+  } else if (deed.kind === "together") {
+    // Words told to the person an act concerns reach them wherever they stand; others see it here.
+    const addressed = deed.told?.find(({ id }) => id === observer.id);
+    const text = addressed?.text ?? (from === here && to === here && lit && deed.text);
+    const about = addressed?.objectId ?? deed.objectId;
+    if (text) seen.push({ kind: "act", person, text: `${who} ${fill(text, about)}.` });
   } else if (from === here && to === here) {
     if (deed.kind === "say") seen.push({ kind: "speech", speaker: person, text: deed.text });
     else if (deed.kind === "talk") {
       if (deed.topic) seen.push({ kind: "speech", speaker: person, text: deed.topic });
       seen.push({ kind: "speech", speaker: deed.character, text: deed.reply });
-    } else if (deed.kind === "together") {
-      const text = deed.told?.find(({ id }) => id === observer.id)?.text ?? (lit && deed.text);
-      if (text) seen.push({ kind: "act", person, text: `${who} ${fill(text, deed.objectId)}.` });
     } else if (deed.kind === "whisper")
       seen.push(
         observer.id === deed.recipient.id
@@ -163,10 +170,6 @@ export function witness(
         return `dropped ${thing(deed.objectId)}`;
       case "put":
         return `put ${thing(deed.objectId)} in ${thing(deed.containerId)}`;
-      case "give":
-        return observer.id === deed.recipient.id
-          ? `gave you ${thing(deed.objectId)}`
-          : `gave ${thing(deed.objectId)} to ${deed.recipient.name}`;
       case "light":
         return `lit ${thing(deed.objectId)}`;
       case "extinguish":

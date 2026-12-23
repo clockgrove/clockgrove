@@ -92,8 +92,8 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * when the place was lit, by hearing in the dark. `called` reads a thing or character by pack
  * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
  * operand may be a public handle or a name. `who` names the visitor as the other visitors know
- * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor a
- * `give` handed its thing to, as `who` names a visitor. `answered` is what a talk's character
+ * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor
+ * whose gift an `accept` took, as `who` names a visitor. `answered` is what a talk's character
  * said when the talk journals no `reply`: a cave's hermit or tinker, who answer by its rules.
  */
 export function witnessed(
@@ -137,6 +137,10 @@ export function witnessed(
     case "give":
       return event.kind === "gave" && recipient !== undefined
         ? perceived(`give ${called(event.objectId)} to ${recipient}`)
+        : [];
+    case "accept":
+      return event.kind === "received" && recipient !== undefined
+        ? perceived(`take ${called(event.objectId)} from ${recipient}`)
         : [];
     case "recall":
       return event.kind === "recalled" ? perceived(`call back ${called(event.objectId)}`) : [];

@@ -318,7 +318,8 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 - At a lit place (lit before or after the act), another's arrival and leaving give
   `{ kind: "arrived" | "left", person }`. Taking, dropping, putting, giving, lighting,
   putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
-  in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
+  in the Chest.", "Bo offered the Hammer to Cal." or, to Cal, "Bo offers you the Hammer. You can
+  accept or decline.". Words told to the person a together act concerns reach them anywhere. Things
   are named as the viewer knows them, or "something". In the dark none of these come.
 - `say { text }` (refused `policy-denied` with no one else in the game now) reaches everyone at
   the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
@@ -326,8 +327,13 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
   that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
 - `give { objectId, characterId }` naming a character is refused `unknown-character`.
-- `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
-  the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
+- `give { objectId, characterId }` with a visitor's handle offers them a carried thing: an ask
+  ([together](#together)) with `help: "give"`, which the giver keeps holding. What is not held, the
+  pack's `give` binding denies or is too much for them is refused at once. Only their `accept`
+  with `help: "give"` and the `objectId` hands it over, decided again then: both there, the giver
+  holding it, the binding and their body. That event is `{ kind: "received", objectId, from }`.
+  The ask lapses when either moves away or leaves, or the giver no longer holds it. Not waiting for
+  a yes: drop it, and the other can pick it up.
 - When another's act changes the light where the visitor stands, the act's entry is followed
   by `{ kind: "light", light, text }`: "Light reaches you now." or "It is dark here now.". A
   burning light lights its place for everyone there, whoever carries it.
@@ -399,13 +405,15 @@ know it, or "something".
 
 `{ kind: "let-go" }` ends everything you are part of and withdraws your ask, and the others are
 told. A lifted thing is set down where you stand, even where the policy denies `drop`. A held
-thing goes back to its owner when they stand there and can carry it, and is set down otherwise.
+thing goes back to its owner when they stand there and can carry it with the hands they keep
+free, and is set down otherwise.
 With nothing to let go of, it is refused `not-together`. A visitor leaving, or removed by the
 leading visitor, sets down what they bore or held, and what others held for them. A partner left behind reads "Bo left: the
 Chest is set down."
 
 Each answer lists the visitor's part in `together`, as `{ kind, person, help, objectId?, exit?,
-text }`, the thing by this visitor's handle. `asked` is
+text }`, the thing by this visitor's handle, or "something" with no `objectId` when they never
+found it. `asked` is
 an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
 with Ada."). A pickup that is too much, where nothing else would work, names someone there who
 could lift it with them: "You could ask Bo to help lift it." The win search tries a leg up, a

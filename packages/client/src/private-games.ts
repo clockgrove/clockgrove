@@ -101,6 +101,7 @@ function normalizedAction(value: unknown, path: string) {
     // Speech only the named visitor or inhabitant hears.
     case "whisper":
       return fields({ kind: choice(kind), personId: string, text })(value, path);
+    // To a character at once; to another visitor an offer they take with accept, help give.
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
     case "referee":
@@ -119,7 +120,7 @@ function normalizedAction(value: unknown, path: string) {
         {
           kind: choice(kind),
           personId: string,
-          help: choice("lift", "leg-up", "hold", "steady"),
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
         },
         { objectId: string, exit: string },
       )(value, path);
@@ -489,7 +490,7 @@ export const decodePrivateGameAnswer = fields(
         {
           kind: choice("asked", "asking", "with"),
           person: decodePrivateGamePerson,
-          help: choice("lift", "leg-up", "hold", "steady"),
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
           text: string,
         },
         { objectId: string, exit: string },

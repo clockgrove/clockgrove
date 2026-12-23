@@ -26,7 +26,7 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
   expect(result).toEqual({
     walkthrough: [{ kind: "light", target: "cave.lantern" }],
     visitors: 2,
-    positions: 3876,
+    positions: 4288,
   });
 });
 
@@ -91,7 +91,7 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
   expect(refusal?.message).toBe(
     "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2. " +
       "Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to visitor-person-2, " +
-      "guest-1 leaves.",
+      "guest-2 says yes to visitor-person-1, guest-1 leaves.",
   );
 });
 
@@ -102,7 +102,7 @@ it("finds the gift trap when a group named as the lantern's id makes visitors na
   expect(refusal?.message).toBe(
     "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2; " +
       "stone in hut. Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to " +
-      "visitor-person-2, guest-1 leaves.",
+      "visitor-person-2, guest-2 says yes to visitor-person-1, guest-1 leaves.",
   );
 });
 

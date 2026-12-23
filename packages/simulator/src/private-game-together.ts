@@ -4,11 +4,14 @@ import type { HelpKind, Possession } from "@clockgrove/kernel";
 /** Who helps: another visitor of the game, by guest id, or one of the pack's characters. */
 export type Helper = { readonly guestId: string } | { readonly characterId: string };
 
+/** What one visitor may ask of another: a kind of help, or to take a gift. */
+export type AskKind = HelpKind | "give";
+
 /** One visitor's open ask of another: nothing happens to the other until they accept. */
 export interface Ask {
   readonly by: string;
   readonly to: string;
-  readonly help: HelpKind;
+  readonly help: AskKind;
   readonly objectId?: ObjectId;
   readonly exit?: string;
 }
@@ -81,7 +84,8 @@ export function holds(possessions: readonly Possession[], helper: Helper, object
 }
 
 /**
- * Keep only what still holds once a turn is taken: an ask while both stand together; a lift while
+ * Keep only what still holds once a turn is taken: an ask while both stand together, and a gift
+ * while its giver still holds the thing; a lift while
  * its holder still holds the thing and both stand together; a hold while the helper holds the
  * thing and the one it is for is in the game; a steadied way while its helper stands at it.
  */
@@ -98,7 +102,11 @@ export function settle(
     return here !== undefined && here === at(other);
   };
   return {
-    asks: helping.asks.filter((ask) => together(ask.by, { guestId: ask.to })),
+    asks: helping.asks.filter(
+      (ask) =>
+        together(ask.by, { guestId: ask.to }) &&
+        (ask.help !== "give" || holds(possessions, { guestId: ask.by }, ask.objectId!)),
+    ),
     lifts: helping.lifts.filter(
       (lift) =>
         holds(possessions, { guestId: lift.holder }, lift.objectId) &&
@@ -125,18 +133,4 @@ export function without(helping: Helping, guestId: string): Helping {
       (steady) => steady.for !== guestId && !isGuest(steady.by, guestId),
     ),
   };
-}
-
-/** What an ask asks for, after "to" or "for": "help lift the chest", "a leg up north". */
-export function asked(help: HelpKind, thing: string, exit: string) {
-  switch (help) {
-    case "lift":
-      return `help lift ${thing}`;
-    case "hold":
-      return `hold ${thing}`;
-    case "leg-up":
-      return `give a leg up ${exit}`;
-    case "steady":
-      return `steady the way ${exit}`;
-  }
 }

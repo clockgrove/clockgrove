@@ -226,8 +226,11 @@ An answer's `people` lists the other visitors in your place as `{id, name, kind:
 The id is a handle for this game, never their guest id. `say` is heard word for word by
 everyone in the place. `whisper` with `personId` and `text` reaches only that visitor in the
 same place. Their entry is marked `private: true`, and others there perceive that a whisper
-happened. `give` with `characterId` set to a visitor's handle hands them a carried thing where
-the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
+happened. `give` with `characterId` set to a visitor's handle offers them a carried thing, as an
+ask that waits for their yes ([together](#together)). The giver keeps it until they `accept`
+with `help: "give"` and its `objectId`. Then the pack's `give` rule and their body decide it again.
+A thing that cannot be given is refused when it is offered. Not waiting for a yes: set it down and
+the other can pick it up. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
 
@@ -242,7 +245,8 @@ Each act names the other by their `personId` in `people`, a visitor's handle or 
 - `steady` with `exit` asks them to steady a `steady` way.
 
 Nothing touches another visitor's body or hands until they answer `accept` with your
-`personId`, the ask's `help`, and its `objectId` or `exit`. A yes to an ask since changed is
+`personId`, the ask's `help`, and its `objectId` or `exit`. A thing they never found has no
+`objectId` in their `together`, and their yes leaves it out. A yes to an ask since changed is
 refused `not-asked`. `decline` says no. The ask reaches their feed as an `act`, and both answers
 list it in `together` as `{kind, person, help, objectId?, exit?, text}`, the thing by each one's
 handle: `asked` for an ask waiting on you, `asking` for
@@ -487,7 +491,7 @@ Use public handles for objects. All operands are strings.
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | lift, hold | objectId, personId ([together](#together)) |
 | leg-up, steady | exit, personId |
-| accept | personId (the visitor who asked), help, objectId or exit (as `together` lists the ask) |
+| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
 | decline | personId (the visitor who asked) |
 | let-go | none |
 

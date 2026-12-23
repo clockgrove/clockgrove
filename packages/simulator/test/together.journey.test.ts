@@ -27,6 +27,7 @@ const chest = decodeOpaqueId("beacon.chest", "ObjectId");
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
 const ADA = "visitor-person-1";
 const BO = "visitor-person-2";
+const CAL = "visitor-person-3";
 const pilot = "beacon.pilot";
 
 /**
@@ -36,8 +37,11 @@ const pilot = "beacon.pilot";
 async function lighthouse(
   ways: Record<string, Way> = {},
   characters: readonly object[] = [],
-  /** `cal`: a third visitor joins; `closed`: the oil store keeps its denyEntry; `edit`: more. */
-  options: { cal?: true; closed?: true; edit?: (policy: Policy) => Policy } = {},
+  /**
+   * `cal`: a third visitor joins; `closed`: the oil store keeps its denyEntry; `edit`: more;
+   * `armful`: the hammer takes both hands.
+   */
+  options: { cal?: true; closed?: true; armful?: true; edit?: (policy: Policy) => Policy } = {},
 ) {
   const { edit = (policy) => policy } = options;
   const source = await lighthouseSource(
@@ -69,7 +73,7 @@ async function lighthouse(
     ["beacon.chest", "mass", 20000],
     ["beacon.chest", "size", "two-person"],
     ["beacon.hammer", "mass", 1000],
-    ["beacon.hammer", "size", "hand"],
+    ["beacon.hammer", "size", options.armful ? "armful" : "hand"],
   ].map(([subject, fact, value]) => ({ subject, fact, status: "confirmed", value }));
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -484,6 +488,102 @@ it("a thing an onlooker never found is something in their feed", async () => {
     bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: handle(bo) }).refusal,
   ).toBeUndefined();
   expect(cal.feed().at(-1)).toBe("Bo said yes to Ada.");
+  // Cal, asked in turn, is told of something, by no handle, and agrees to it as such.
+  expect(bo.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "lift", objectId: handle(ada), personId: CAL }).refusal).toBeUndefined();
+  expect(cal.look().together).toEqual([
+    {
+      kind: "asked",
+      person: { id: ADA, name: "Ada", kind: "visitor" },
+      help: "lift",
+      text: "Ada asks you to help lift something.",
+    },
+  ]);
+  const yes = cal.act({ kind: "accept", personId: ADA, help: "lift" });
+  expect(yes.refusal).toBeUndefined();
+  expect(yes.together?.map(({ text }) => text)).toEqual(["You carry something with Ada."]);
+  expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(cal.feed().at(-1)).toBe("Ada let go of something, and it is set down.");
+});
+
+it("a gift to another visitor waits for their yes, and is declined or lapses without one", async () => {
+  const { ada, bo, cal, world, issuer } = await lighthouse({}, [], { cal: true });
+  const give = { kind: "give", objectId: hammer, characterId: BO } as const;
+  const yes = { kind: "accept", personId: CAL, help: "give", objectId: hammer } as const;
+  expect(cal.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  // Until Bo accepts, Cal holds the hammer and Bo's hands are as they were.
+  expect(cal.act(give).refusal).toBeUndefined();
+  expect(cal.holds()).toEqual(["Hammer"]);
+  expect(bo.holds()).toEqual([]);
+  expect(bo.feed().at(-1)).toBe("Cal offers you the Hammer. You can accept or decline.");
+  expect(ada.feed().at(-1)).toBe("Cal offered the Hammer to Bo.");
+  expect(bo.look().together).toEqual([
+    {
+      kind: "asked",
+      person: { id: CAL, name: "Cal", kind: "visitor" },
+      help: "give",
+      objectId: hammer,
+      text: "Cal asks you to take the Hammer as a gift.",
+    },
+  ]);
+  // Once Bo accepts, Bo holds it.
+  expect(bo.act(yes).refusal).toBeUndefined();
+  expect(bo.holds()).toEqual(["Hammer"]);
+  expect(cal.holds()).toEqual([]);
+  expect(cal.feed().at(-1)).toBe("Bo said yes, and took the Hammer from you.");
+  expect(ada.feed().at(-1)).toBe("Bo said yes to Cal, and took the Hammer.");
+
+  // A second gift is declined, and stays with Cal.
+  expect(bo.act({ kind: "drop", objectId: hammer }).refusal).toBeUndefined();
+  expect(cal.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(cal.act(give).refusal).toBeUndefined();
+  expect(bo.act({ kind: "decline", personId: CAL }).refusal).toBeUndefined();
+  expect(bo.act(yes).refusal?.code).toBe("not-asked");
+  expect([cal.holds(), bo.holds()]).toEqual([["Hammer"], []]);
+
+  // A third lapses when Bo walks away, and a fourth when Cal no longer holds the hammer.
+  expect(cal.act(give).refusal).toBeUndefined();
+  expect(bo.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+  expect(bo.act({ kind: "move", exit: "south" }).refusal).toBeUndefined();
+  expect(bo.act(yes).refusal?.code).toBe("not-asked");
+  expect(cal.act(give).refusal).toBeUndefined();
+  expect(cal.act({ kind: "drop", objectId: hammer }).refusal).toBeUndefined();
+  expect(bo.look().together).toBeUndefined();
+  expect(bo.act(yes).refusal?.code).toBe("not-asked");
+  expect(bo.holds()).toEqual([]);
+  const resumed = world.resume(issuer, bo.session.snapshot().journal).visitor("guest-2")!;
+  expect(resumed.read()).toEqual(bo.look());
+});
+
+it("letting go returns a held thing only to free hands, and tells a partner anywhere", async () => {
+  const steady = { "beacon.hall east": { steady: true } } as const;
+  const { ada, bo, cal } = await lighthouse(steady, [], { cal: true, armful: true });
+  const holdHammer = { kind: "accept", personId: ADA, help: "hold", objectId: hammer } as const;
+  expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "hold", objectId: hammer, personId: BO }).refusal).toBeUndefined();
+  expect(bo.act(holdHammer).refusal).toBeUndefined();
+  // Ada keeps one hand on the way for Cal: the armful Bo lets go of cannot come back to her.
+  expect(cal.act({ kind: "steady", exit: "east", personId: ADA }).refusal).toBeUndefined();
+  expect(
+    ada.act({ kind: "accept", personId: CAL, help: "steady", exit: "east" }).refusal,
+  ).toBeUndefined();
+  expect(bo.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(ada.holds()).toEqual([]);
+  expect(ada.sees()).toContain("Hammer");
+  expect(ada.feed().at(-1)).toBe("Bo let go of the Hammer, and it is set down.");
+  expect(ada.look().together?.map(({ text }) => text)).toEqual([
+    "You steady the way east for Cal.",
+  ]);
+
+  // Bo holds it again and walks off with it; when Ada lets go, Bo is told where he stands.
+  expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "hold", objectId: hammer, personId: BO }).refusal).toBeUndefined();
+  expect(bo.act(holdHammer).refusal).toBeUndefined();
+  expect(bo.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(bo.holds()).toEqual([]);
+  expect(bo.feed().at(-1)).toBe("Ada let go of the Hammer, and it is set down.");
 });
 
 it("the search for a win takes the help of a character there", async () => {

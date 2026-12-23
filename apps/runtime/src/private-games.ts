@@ -318,9 +318,10 @@ export function action(value: unknown): GameAction | undefined {
     case "accept": {
       // A yes names the ask it agrees to: its help, and the thing or the way it is about.
       if (!named(value, "personId") || !named(value, "help")) return;
-      const help = value.help as HelpKind;
-      if (!HELP_KINDS.includes(help)) return;
-      const about = help === "lift" || help === "hold" ? "objectId" : "exit";
+      // `give`: a yes to a gift another visitor offered.
+      const help = value.help as HelpKind | "give";
+      if (help !== "give" && !HELP_KINDS.includes(help)) return;
+      const about = help === "lift" || help === "hold" || help === "give" ? "objectId" : "exit";
       if (fields === 3) return { kind, personId: value.personId, help };
       if (fields !== 4 || !named(value, about)) return;
       return about === "objectId"

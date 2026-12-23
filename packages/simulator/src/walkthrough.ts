@@ -70,7 +70,8 @@ export function* actions(
     return view ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }] : [];
   });
   // Help from the people here ([together](../../kernel/docs/together.md)): a leg up or a steadied
-  // way where one takes it, a lift of what is too much for one, a yes to an ask, and letting go.
+  // way where one takes it, a lift of what is too much for one, a hold of what one carries, a yes
+  // to an ask (a gift's too), and letting go.
   const people = snapshot.people.map(({ id }) => id);
   for (const { name, way } of room.exits)
     for (const personId of people) {
@@ -111,6 +112,9 @@ export function* actions(
           yield { kind, target: objectId };
       }
     }
+    // Where hands count, someone here may hold what the visitor carries for them.
+    if (held && policy.carrying)
+      for (const personId of people) yield { kind: "hold", objectId, personId };
     if (held) {
       for (const { objectId: containerId } of local) {
         if (objectId !== containerId) yield { kind: "put", objectId, containerId };

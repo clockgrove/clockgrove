@@ -139,6 +139,21 @@ it("two guests over /mcp carry a chest through a door and up a stair, only after
   bo.as = { gameId: joined.gameId, token: joined.token };
   const chest = { objectId: "beacon.chest" };
 
+  // A gift waits for Bo's yes: until then Ada keeps the hammer, and Bo's hands are as they were.
+  const hammer = { objectId: "beacon.hammer" };
+  const ADA = "visitor-person-1";
+  expect((await ada.act({ kind: "pickup", ...hammer })).refusal).toBeUndefined();
+  const gift = await ada.act({ kind: "give", ...hammer, characterId: "visitor-person-2" });
+  expect(gift.refusal).toBeUndefined();
+  expect(gift.inventory.map(({ name }: { name: string }) => name)).toEqual(["Hammer"]);
+  expect((await bo.call("look")).answer.inventory).toEqual([]);
+  expect((await bo.feed()).at(-1)).toBe("Ada offers you the Hammer. You can accept or decline.");
+  const taken = await bo.act({ kind: "accept", personId: ADA, help: "give", ...hammer });
+  expect(taken.refusal).toBeUndefined();
+  expect(taken.inventory.map(({ name }: { name: string }) => name)).toEqual(["Hammer"]);
+  expect((await ada.call("look")).answer.inventory).toEqual([]);
+  expect((await bo.act({ kind: "drop", ...hammer })).refusal).toBeUndefined();
+
   // Too much for one: the refusal names Bo, who is there.
   expect((await ada.act({ kind: "pickup", ...chest })).refusal).toEqual({
     code: "too-much",
