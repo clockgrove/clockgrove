@@ -16,13 +16,13 @@ Tests run offline with recorded answers.
 
 ## Running it
 
-```sh
-node --experimental-strip-types src/main.ts
-```
+This part ships the desk library and its HTTP server (`createDesk`, `createDeskServer`). Keeping
+through GroveStore and the `main.ts` that composes and starts the desk come in the next part.
 
-The desk reads its keys, storage settings and service credentials from environment variables. The
-full contract, including the variable names, the ticket formats and the erase and link requests,
-is in the media desk protocol document, `docs/media-desk.md` in this app.
+## Subsystem contracts
+
+- [Media desk](docs/media-desk.md): tickets, order of checks, refusals, policy by mode, cleaning,
+  words checks, ports, adapters and HTTP routes.
 
 ## Checks
 
