@@ -615,3 +615,46 @@ it("the search for a win takes the help of a character there", async () => {
     { kind: "move", exit: "up" },
   ]);
 });
+
+it("what holds a thing or a way holds against help too, at the ask and again at the yes", async () => {
+  const chain = {
+    id: "beacon.chest-chain",
+    kind: "chain",
+    on: { entityId: "beacon.chest" },
+    to: "beacon.desk",
+    word: "anchor",
+    withstands: 50,
+  };
+  const lock = {
+    id: "beacon.store-lock",
+    kind: "lock",
+    on: { spaceId: "beacon.hall", exit: "east" },
+    word: "mariner",
+    withstands: 60,
+    fastened: true,
+  };
+  const fastened = (fastenings: readonly object[]) => (policy: Policy) =>
+    ({ ...policy, game: { ...policy.game!, fastenings } }) as Policy;
+  // A chest chained to the desk is not lifted by two any more than by one.
+  const chained = await lighthouse({}, [], { edit: fastened([chain]) });
+  expect(chained.ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal?.code).toBe(
+    "fastened",
+  );
+  // A leg up does not take anyone through a locked way.
+  const locked = await lighthouse({ "beacon.hall east": { high: true } }, [], {
+    edit: fastened([lock]),
+  });
+  expect(locked.ada.act({ kind: "leg-up", exit: "east", personId: BO }).refusal?.code).toBe(
+    "fastened",
+  );
+  // A chain fastened between the ask and the yes holds at the yes.
+  const loose = await lighthouse({}, [], { edit: fastened([{ ...chain, fastened: false }]) });
+  expect(loose.ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal).toBeUndefined();
+  expect(
+    loose.ada.act({ kind: "fasten", target: "beacon.chest", word: "anchor" }).refusal,
+  ).toBeUndefined();
+  expect(
+    loose.bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: chest }).refusal?.code,
+  ).toBe("fastened");
+  expect(loose.ada.holds()).toEqual([]);
+});

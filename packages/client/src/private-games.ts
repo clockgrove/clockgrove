@@ -37,6 +37,10 @@ const actions = [
   "wait",
   "recall",
   "deposit",
+  "unfasten",
+  "fasten",
+  "force",
+  "brace",
   "referee",
   "lift",
   "hold",
@@ -104,6 +108,15 @@ function normalizedAction(value: unknown, path: string) {
     // To a character at once; to another visitor an offer they take with accept, help give.
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
+    // What fastens an exit here, by its name, or a thing, by its handle.
+    case "unfasten":
+    case "fasten":
+      return fields({ kind: choice(kind), target: text }, { word: text })(value, path);
+    case "force":
+      return fields({ kind: choice(kind), target: text }, { toolId: string })(value, path);
+    // Set a carried thing against an exit here.
+    case "brace":
+      return fields({ kind: choice(kind), objectId: string, exit: text })(value, path);
     case "referee":
       return refereeAction(value, path);
     // Ask a person here to lift or hold a thing with you, or for a leg up or a steadied way.
@@ -498,6 +511,15 @@ export const decodePrivateGameAnswer = fields(
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
+    /** In a lit place of a game with fastenings: what fastens each exit or thing in view. */
+    fastenings: list(
+      fields({
+        target: string,
+        kind: string,
+        condition: choice("fastened", "open", "broken", "braced"),
+        words: string,
+      }),
+    ),
     changes: list(
       fields({
         kind: sound,

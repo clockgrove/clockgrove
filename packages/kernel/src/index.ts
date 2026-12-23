@@ -68,6 +68,7 @@ export * from "./visitor-media.js";
 export * from "./visitor-plots.js";
 export * from "./visitor-referee.js";
 export * from "./visitor-senses.js";
+export * from "./visitor-trades.js";
 export * from "./visitor-use.js";
 export * from "./visitors.js";
 export * from "./world.js";

@@ -489,6 +489,12 @@ Use public handles for objects. All operands are strings.
 | wait | none |
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
+| unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
+| force | target, optional toolId (a carried tool; one that pries doubles the push) |
+| brace | objectId (a carried thing), exit (here) |
+
+In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
+answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 | lift, hold | objectId, personId ([together](#together)) |
 | leg-up, steady | exit, personId |
 | accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |

@@ -117,6 +117,13 @@ const rules = new Map(
     "referee-budget": "Referee spending cap",
     "referee-unavailable": "Referee decision",
     "shared-game": "Undo and starting over end once someone joins",
+    fastened: "Fastening holds",
+    "not-fastened": "Fastening present",
+    "fastening-unchanged": "Fastening state change",
+    broken: "Unbroken fastening",
+    sealed: "Sealed fastening",
+    apart: "Fastened things together",
+    "unknown-exit": "Exit from the current room",
     "not-at-entry": "Calling things back at the world's entry",
     "too-much": "What a body can carry",
     "does-not-fit": "What a container holds",
@@ -333,6 +340,38 @@ export function action(value: unknown): GameAction | undefined {
           }
         : { kind, personId: value.personId, help, exit: value.exit };
     }
+    // An exit here by its name, or a thing by its handle; a word is one short spoken line.
+    case "unfasten":
+    case "fasten": {
+      if (!("target" in value) || typeof value.target !== "string" || !value.target) return;
+      if (fields === 2) return { kind, target: value.target };
+      if (
+        fields === 3 &&
+        "word" in value &&
+        typeof value.word === "string" &&
+        value.word &&
+        value.word.length <= 64
+      )
+        return { kind, target: value.target, word: value.word };
+      return;
+    }
+    case "force": {
+      if (!("target" in value) || typeof value.target !== "string" || !value.target) return;
+      if (fields === 2) return { kind, target: value.target };
+      if (fields === 3 && "toolId" in value)
+        return { kind, target: value.target, toolId: decodeOpaqueId(value.toolId, "ObjectId") };
+      return;
+    }
+    case "brace":
+      if (
+        fields === 3 &&
+        "objectId" in value &&
+        "exit" in value &&
+        typeof value.exit === "string" &&
+        value.exit
+      )
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId"), exit: value.exit };
+      return;
     case "referee": {
       // A player never supplies the ruling; the runtime asks the referee for it.
       if (

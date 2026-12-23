@@ -105,9 +105,15 @@ export function witnessed(
   who = "the visitor",
   recipient?: string,
   answered?: string,
+  exits?: readonly string[],
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
+  // An exit by its way, a thing as the character could tell it.
+  const fastened = (target: string) =>
+    entry.event.kind === "fastening" && exits?.includes(target)
+      ? `the way ${target}`
+      : called(target);
   switch (action.kind) {
     case "move":
       return event.kind === "moved" && event.spaceId === me.placeId
@@ -144,6 +150,15 @@ export function witnessed(
         : [];
     case "recall":
       return event.kind === "recalled" ? perceived(`call back ${called(event.objectId)}`) : [];
+    // Opening or fastening with a key, a word or a hand is quiet: only a character who sees it knows.
+    case "unfasten":
+      return sight ? perceived(`open what fastened ${fastened(action.target)}`) : [];
+    case "fasten":
+      return sight ? perceived(`fasten ${fastened(action.target)}`) : [];
+    case "force":
+      return perceived(`force ${fastened(action.target)} open`);
+    case "brace":
+      return perceived(`set ${called(action.objectId)} against the way ${action.exit}`);
     case "listen":
       return perceived("stop to listen");
     case "touch":
