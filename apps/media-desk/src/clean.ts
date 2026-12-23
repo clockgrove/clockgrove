@@ -1,0 +1,195 @@
+import { createRequire } from "node:module";
+import { crc32, deflateSync } from "node:zlib";
+import {
+  ALL_FORMATS,
+  BufferSource,
+  BufferTarget,
+  Conversion,
+  Input,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
+import sharp, { type OverlayOptions } from "sharp";
+import type { Box } from "./ports.js";
+
+export type SniffedType = "heic" | "jpeg" | "png" | "webp" | "m4a";
+
+/** Undecodable or unsupported input. */
+export class CleanError extends Error {}
+
+const JPEG_QUALITY = 85;
+/** An iPhone's largest photo is 48 MP. */
+const HEIC_MAX_PIXELS = 50_000_000;
+const HEIC_BRANDS = new Set(["heic", "heix", "mif1", "msf1", "hevc"]);
+const M4A_BRANDS = new Set(["M4A ", "isom", "mp42"]);
+
+const decodeHeic = createRequire(import.meta.url)("heic-decode") as (input: {
+  buffer: Uint8Array;
+}) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>;
+
+function ascii(bytes: Uint8Array, start: number, end: number): string {
+  return String.fromCharCode(...bytes.subarray(start, end));
+}
+
+export function sniffType(bytes: Uint8Array): SniffedType | undefined {
+  if (bytes.length < 12) return undefined;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  if (ascii(bytes, 0, 8) === "\x89PNG\r\n\x1a\n") return "png";
+  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") return "webp";
+  if (ascii(bytes, 4, 8) === "ftyp") {
+    const brand = ascii(bytes, 8, 12);
+    if (HEIC_BRANDS.has(brand)) return "heic";
+    if (M4A_BRANDS.has(brand)) return "m4a";
+  }
+  return undefined;
+}
+
+interface RawImage {
+  readonly data: Buffer;
+  readonly width: number;
+  readonly height: number;
+  readonly channels: 1 | 2 | 3 | 4;
+}
+
+/** Builds the JPEG from pixels alone; sharp writes no metadata unless asked. */
+async function encodeFresh(
+  raw: RawImage,
+): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+  const { data, width, height, channels } = raw;
+  const jpeg = await sharp(data, { raw: { width, height, channels } })
+    .flatten({ background: "#ffffff" })
+    .jpeg({ quality: JPEG_QUALITY })
+    .toBuffer();
+  return { jpeg: new Uint8Array(jpeg), width, height };
+}
+
+/** Decodes to upright 8-bit sRGB pixels, honouring the embedded profile and EXIF orientation. */
+async function srgbPixels(input: Uint8Array | Buffer): Promise<RawImage> {
+  const { data, info } = await sharp(input)
+    .rotate()
+    .toColourspace("srgb")
+    .raw({ depth: "uchar" })
+    .toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height, channels: info.channels };
+}
+
+/**
+ * sharp cannot take a profile alongside raw pixels, so the HEIC pixels are wrapped in an
+ * uncompressed PNG with the source profile spliced in as an iCCP chunk right after IHDR.
+ */
+async function pngWithProfile(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  icc: Uint8Array | undefined,
+): Promise<Buffer> {
+  const png = await sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), {
+    raw: { width, height, channels: 4 },
+  })
+    .png({ compressionLevel: 0 })
+    .toBuffer();
+  if (!icc) return png;
+  // iCCP data: profile name, NUL, compression method 0, zlib stream.
+  const data = Buffer.concat([Buffer.from("icc\0\0", "latin1"), deflateSync(icc)]);
+  const typeAndData = Buffer.concat([Buffer.from("iCCP", "latin1"), data]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typeAndData));
+  const afterHeader = 8 + 25; // signature, then the IHDR chunk
+  return Buffer.concat([
+    png.subarray(0, afterHeader),
+    length,
+    typeAndData,
+    crc,
+    png.subarray(afterHeader),
+  ]);
+}
+
+async function heicPixels(bytes: Uint8Array): Promise<RawImage> {
+  const header = await sharp(bytes).metadata();
+  if (!header.width || !header.height || header.width * header.height > HEIC_MAX_PIXELS) {
+    throw new CleanError("HEIC image is missing a size or is too large");
+  }
+  const decoded = await decodeHeic({ buffer: bytes });
+  return srgbPixels(await pngWithProfile(decoded.data, decoded.width, decoded.height, header.icc));
+}
+
+export async function cleanPhoto(
+  bytes: Uint8Array,
+): Promise<{ readonly jpeg: Uint8Array; readonly width: number; readonly height: number }> {
+  const type = sniffType(bytes);
+  if (type === undefined || type === "m4a") throw new CleanError("Not a supported photo");
+  try {
+    return await encodeFresh(type === "heic" ? await heicPixels(bytes) : await srgbPixels(bytes));
+  } catch (error) {
+    if (error instanceof CleanError) throw error;
+    throw new CleanError("The photo could not be decoded", { cause: error });
+  }
+}
+
+/** Blur strong enough to make faces and plate characters unreadable. */
+export async function blurBoxes(jpeg: Uint8Array, boxes: readonly Box[]): Promise<Uint8Array> {
+  try {
+    const { width = 0, height = 0 } = await sharp(jpeg).metadata();
+    const sigma = Math.max(1, Math.min(width, height) / 20);
+    const layers: OverlayOptions[] = [];
+    for (const box of boxes) {
+      const left = clamp(Math.floor(box.left * width), 0, width - 1);
+      const top = clamp(Math.floor(box.top * height), 0, height - 1);
+      const right = clamp(Math.ceil((box.left + box.width) * width), left + 1, width);
+      const bottom = clamp(Math.ceil((box.top + box.height) * height), top + 1, height);
+      const region = { left, top, width: right - left, height: bottom - top };
+      const input = await sharp(jpeg).extract(region).blur(sigma).png().toBuffer();
+      layers.push({ input, left, top });
+    }
+    const { data, info } = await sharp(jpeg)
+      .composite(layers)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return (
+      await encodeFresh({ data, width: info.width, height: info.height, channels: info.channels })
+    ).jpeg;
+  } catch (error) {
+    throw new CleanError("The photo could not be blurred", { cause: error });
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export async function cleanSound(
+  bytes: Uint8Array,
+): Promise<{ readonly m4a: Uint8Array; readonly durationS: number }> {
+  let m4a: ArrayBuffer | null;
+  try {
+    const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+    if ((await input.getAudioTracks()).length === 0) throw new CleanError("No audio track");
+    const target = new BufferTarget();
+    const output = new Output({ format: new Mp4OutputFormat(), target });
+    const conversion = await Conversion.init({
+      input,
+      output,
+      video: { discard: true },
+      audio: { forceTranscode: false },
+      // An explicit object replaces the input's tags; null writes a zero creation time.
+      tags: { creationTime: null },
+      showWarnings: false,
+    });
+    if (!conversion.isValid || conversion.utilizedTracks.length === 0)
+      throw new CleanError("No usable audio track");
+    await conversion.execute();
+    m4a = target.buffer;
+  } catch (error) {
+    if (error instanceof CleanError) throw error;
+    throw new CleanError("The recording could not be decoded", { cause: error });
+  }
+  if (!m4a) throw new CleanError("The recording produced no output");
+  const fresh = new Uint8Array(m4a);
+  const durationS = await new Input({
+    source: new BufferSource(fresh),
+    formats: ALL_FORMATS,
+  }).computeDuration();
+  return { m4a: fresh, durationS };
+}
