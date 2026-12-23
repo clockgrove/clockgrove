@@ -992,7 +992,9 @@ export function createPrivateGameWorld(
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
-    // Every id this visitor's own recorded answers contained: the only ids a contested act may name.
+    // Every id in this visitor's own view since they joined, after their own turns and after each
+    // turn another visitor took (a replay calls `observe` for each): the only ids a contested act
+    // may name. Nothing here is recorded.
     const shown = new Set<string>();
     function show({ look, found, inventory }: GameAnswer, into: Set<string>) {
       if (look.ok) for (const { id } of look.entities) into.add(id);
@@ -1850,7 +1852,9 @@ export function createPrivateGameWorld(
         route = undefined;
       },
       observe: () => {
-        notice(read());
+        const answer = read();
+        show(answer, shown);
+        notice(answer);
       },
     };
     members.push(member);

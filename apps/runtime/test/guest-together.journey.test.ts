@@ -321,15 +321,19 @@ it("a guest's act on a thing another guest took is refused naming who took it, o
   };
   const { world, ada, bo } = await (await together(onTestFinished, lighthouse))();
   onTestFinished(() => world.dispose());
-  const started = await ada.call("start_game", { name: "Ada" });
-  ada.as = { gameId: started.gameId, token: started.token };
-  const { invitation } = await ada.call("invite");
-  const joined = await bo.call("join_game", { invitation, name: "Bo" });
-  bo.as = { gameId: joined.gameId, token: joined.token };
+  const started = await bo.call("start_game", { name: "Bo" });
+  bo.as = { gameId: started.gameId, token: started.token };
   const act = (who: typeof ada, action: Record<string, unknown>) => who.call("act", { action });
-  // Both were shown the hammer in the hall; Bo takes it, sets it down and takes it again.
-  for (const kind of ["pickup", "drop", "pickup"])
-    expect((await act(bo, { kind, objectId: "beacon.hammer" })).refusal).toBeUndefined();
+  const hammer = { objectId: "beacon.hammer" };
+  // Bo holds the hammer when Ada joins, so her first answer never shows it.
+  expect((await act(bo, { kind: "pickup", ...hammer })).refusal).toBeUndefined();
+  const { invitation } = await bo.call("invite");
+  const joined = await ada.call("join_game", { invitation, name: "Ada" });
+  ada.as = { gameId: joined.gameId, token: joined.token };
+  expect(JSON.stringify(joined)).not.toContain("beacon.hammer");
+  // He sets it down in her sight and takes it again; she never acts in between.
+  for (const kind of ["drop", "pickup"])
+    expect((await act(bo, { kind, ...hammer })).refusal).toBeUndefined();
   // Ada's fresh look no longer lists it, yet her strike is refused naming Bo's latest take.
   const strike = {
     kind: "use",
