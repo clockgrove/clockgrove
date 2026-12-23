@@ -257,8 +257,11 @@ export interface StagedRows {
 
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
+  /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
+  /** Things read with what holds or shelters them, but not their spaces. */
+  readonly named?: readonly string[];
 }
 
 /** A place's changed rows, written but not yet kept, and the whole state they make, on demand. */
@@ -272,6 +275,12 @@ export interface StagedPlace<TState> extends StagedRows {
  */
 export interface LivePlace<TState> {
   readonly state: TState;
+  /**
+   * The place is the whole state: the seeds' place could not be read as a state of its own, so the
+   * act sees everything, read in the same transaction, which keeps what the attempt read.
+   */
+  readonly whole?: boolean;
+  /** Writes the rows `next` changed; once per place, so two candidates never share its rows. */
   readonly stage: (next: TState) => StagedPlace<TState>;
   readonly release: () => RowAccessReport;
 }
@@ -279,9 +288,14 @@ export interface LivePlace<TState> {
 /** A state an owner keeps live between acts, with the rows that hold it. */
 export interface LiveRows<TState> {
   readonly state: TState;
+  /**
+   * Whether `state` is the live state, without putting the whole state together; without it, a
+   * state is the live one when it is `state` itself.
+   */
+  readonly holds?: (state: TState) => boolean;
   /** Writes the rows that differ between the live state and `next`, in one open transaction. */
   readonly stage: (next: TState) => StagedRows;
-  /** The place an act on `seeds` runs on, or `undefined` when it runs on the whole state. */
+  /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
 }
 
@@ -342,6 +356,7 @@ function patch(
  */
 class StateVersion {
   #state: WorldState | undefined;
+  #standIn: WorldState | undefined;
   #parent: StateVersion | undefined;
   readonly #header: WorldHeader | undefined;
   readonly #changes: Changes;
@@ -364,6 +379,18 @@ class StateVersion {
 
   after(header: WorldHeader, changes: Changes): StateVersion {
     return new StateVersion(undefined, this, header, changes);
+  }
+
+  /** The whole state if it is put together, else a stand-in holding only the header's fields. */
+  current(): WorldState {
+    if (this.#state !== undefined) return this.#state;
+    this.#standIn ??= Object.freeze({ ...this.#header!.state }) as unknown as WorldState;
+    return this.#standIn;
+  }
+
+  /** Whether `state` is this version: its whole state or its stand-in. */
+  holds(state: unknown): boolean {
+    return state !== undefined && (state === this.#state || state === this.#standIn);
   }
 
   state(count: (items: number) => void): WorldState {
@@ -404,9 +431,17 @@ function placeChanges(
   if (
     after.header.rowed.length !== rowed.size ||
     after.header.rowed.some((table) => !rowed.has(table)) ||
-    Object.keys(after.header.order).length > 0
+    Object.keys(after.header.order).some((table) => view.header.order[table] === undefined)
   )
     throw new RowStoreError("an act on a place changed how the world is rowed");
+  // A collection a policy orders keeps its order in the header, so a place may change its items'
+  // values but neither add, remove nor reorder them.
+  for (const table of Object.keys(view.header.order)) {
+    const was = before.collections.get(table) ?? [];
+    const now = after.collections.get(table) ?? [];
+    if (was.length !== now.length || was.some(([key], index) => key !== now[index]![0]))
+      throw new RowStoreError("an act on a place changed the order a policy keeps");
+  }
   const header: WorldHeader = Object.freeze({
     state: after.header.state,
     rowed: view.header.rowed,
@@ -424,6 +459,21 @@ function placeChanges(
     if (changed.size > 0) changes.set(table, changed);
   }
   return { header, changes };
+}
+
+const positions = new WeakMap<readonly string[], ReadonlyMap<string, number>>();
+
+/**
+ * Each key's position in a header's order, built once per order: a place keeps every act's header
+ * order as it is, so acts on a place reuse it.
+ */
+function positionsOf(order: readonly string[]): ReadonlyMap<string, number> {
+  let found = positions.get(order);
+  if (found === undefined) {
+    found = new Map(order.map((key, index) => [key, index] as const));
+    positions.set(order, found);
+  }
+  return found;
 }
 
 /** Events whose reducer reads only the things they name and those things' place. */
@@ -521,13 +571,27 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
-   * spaces of the things named; whatever holds, shelters or is in one of those; and their
-   * per-thing records. Read in a transaction, through the place indexes, so its cost is the
-   * place's size, not the world's. `undefined` when the world keeps a collection in a policy's
-   * order or the place is not a valid state on its own: such an act runs on the whole state.
+   * This version of the world, to pass as `partition.state` with this world as `options.live`: the
+   * whole state once it is put together, else a stand-in holding only the header's fields, which
+   * names the version without putting the whole state together. Read `state` for the whole state.
    */
-  place(seeds: PlaceSeeds): LivePlace<WorldState> | undefined {
+  get current(): WorldState {
+    return this.#version.current();
+  }
+
+  /** Whether `state` is this world's live state: `state` or `current`. */
+  holds(state: WorldState): boolean {
+    return this.#version.holds(state);
+  }
+
+  /**
+   * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
+   * spaces of the things named; every actor and every portal; whatever holds, shelters or is in
+   * one of those; and their per-thing records. Read in a transaction, through the place indexes,
+   * so its cost is the place's size, not the world's. When those rows are not a valid state on
+   * their own, the place is the whole state (`whole`), read in the same transaction.
+   */
+  place(seeds: PlaceSeeds): LivePlace<WorldState> {
     const transaction = this.#rows.begin();
     let view: PlaceView | undefined;
     try {
@@ -535,23 +599,65 @@ export class LiveWorld implements LiveRows<WorldState> {
     } catch {
       view = undefined;
     }
-    if (view === undefined) {
-      transaction.rollback();
-      return undefined;
+    return this.#open(transaction, view);
+  }
+
+  /**
+   * Applies one journaled event. One that changes only the things it names runs on their place
+   * and writes only its changed rows; any other, or one the place cannot take, runs on the whole
+   * state.
+   */
+  replay(event: WorldEvent): RowAccessReport {
+    if (!REPLAYED_ON_A_PLACE.has(event.type))
+      return this.adopt(reduceWorldEvent(this.state, event));
+    const payload = event.payload as { readonly objectId?: unknown; readonly locationId?: unknown };
+    const things = [payload.objectId, payload.locationId].filter(
+      (id): id is string => typeof id === "string",
+    );
+    const transaction = this.#rows.begin();
+    let view: PlaceView | undefined;
+    let next: WorldState | undefined;
+    try {
+      view = this.#read(transaction, { things });
+      if (view !== undefined) next = reduceWorldEvent(view.state, event);
+    } catch {
+      // The place cannot take the event: the whole state does, in the same transaction.
+      view = undefined;
+      next = undefined;
     }
-    const read = view;
+    const place = this.#open(transaction, view);
+    try {
+      next ??= reduceWorldEvent(place.state, event);
+    } catch (error) {
+      place.release();
+      throw error;
+    }
+    return place.stage(next).commit();
+  }
+
+  /** The place `view` read in `transaction`; with none, the whole state, in that transaction. */
+  #open(transaction: RowTransaction, view: PlaceView | undefined): LivePlace<WorldState> {
     const base = this.#version;
+    let staged = false;
     return Object.freeze({
-      state: read.state,
+      state: view === undefined ? base.state(this.#count) : view.state,
+      ...(view === undefined ? { whole: true } : {}),
       release: () => transaction.rollback(),
       stage: (next: WorldState): StagedPlace<WorldState> => {
+        if (staged) throw new RowStoreError("a place is staged once");
+        staged = true;
         let version: StateVersion;
         try {
-          const { header, changes } = placeChanges(read, next);
-          for (const [table, rows] of changes)
-            for (const [key, value] of rows) transaction.write(table, key, value);
-          transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
-          version = base.after(header, changes);
+          if (view === undefined) {
+            writeWorldRows(transaction, base.state(this.#count), next);
+            version = StateVersion.of(next);
+          } else {
+            const { header, changes } = placeChanges(view, next);
+            for (const [table, rows] of changes)
+              for (const [key, value] of rows) transaction.write(table, key, value);
+            transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
+            version = base.after(header, changes);
+          }
         } catch (error) {
           transaction.rollback();
           throw error;
@@ -570,37 +676,9 @@ export class LiveWorld implements LiveRows<WorldState> {
     });
   }
 
-  /**
-   * Applies one journaled event. One that changes only the things it names runs on their place
-   * and writes only its changed rows; any other, or one the place cannot take, runs on the whole
-   * state.
-   */
-  replay(event: WorldEvent): RowAccessReport {
-    if (REPLAYED_ON_A_PLACE.has(event.type)) {
-      const payload = event.payload as {
-        readonly objectId?: unknown;
-        readonly locationId?: unknown;
-      };
-      const things = [payload.objectId, payload.locationId].filter(
-        (id): id is string => typeof id === "string",
-      );
-      const place = this.place({ things });
-      if (place !== undefined) {
-        let next: WorldState | undefined;
-        try {
-          next = reduceWorldEvent(place.state, event);
-        } catch {
-          place.release();
-        }
-        if (next !== undefined) return place.stage(next).commit();
-      }
-    }
-    return this.adopt(reduceWorldEvent(this.state, event));
-  }
-
   #read(transaction: RowTransaction, seeds: PlaceSeeds): PlaceView | undefined {
     const header = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
-    if (Object.keys(header.order).length > 0 || !header.rowed.includes("thing")) return undefined;
+    if (!header.rowed.includes("thing")) return undefined;
     const things = new Map<string, Readonly<Record<string, unknown>>>();
     const queue: string[] = [];
     const want = (id: unknown): void => {
@@ -617,11 +695,18 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (typeof spaceId === "string") spaces.add(spaceId);
     }
     for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id);
+    for (const id of seeds.named ?? []) want(id);
+    // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
+    // portal (the sides of a guarded anchor graph), wherever they are.
+    for (const id of this.#indexes.keys("actor", "actor")) want(id);
+    for (const id of this.#indexes.keys("portal", "portal")) want(id);
     for (let next = 0; next < queue.length; next += 1) {
       const id = queue[next]!;
       const thing = things.get(id)!;
       want(thing.locationId);
       want(isRecord(thing.containment) ? thing.containment.containerId : undefined);
+      // An actor's chosen action names its target, which may be anywhere.
+      want(isRecord(thing.selectedAction) ? thing.selectedAction.targetObjectId : undefined);
       for (const other of this.#indexes.keys("location", id)) want(other);
       for (const other of this.#indexes.keys("container", id)) want(other);
     }
@@ -638,10 +723,16 @@ export class LiveWorld implements LiveRows<WorldState> {
             const value = transaction.read(collection.table, key);
             if (value !== undefined) rows.set(key, value);
           }
+      // A collection a policy orders keeps that order in the place, so its rules see it as kept.
+      const order = header.order[collection.table];
+      const at = order === undefined ? undefined : positionsOf(order);
+      const keys = [...rows.keys()].sort(
+        at === undefined ? compare : (left, right) => at.get(left)! - at.get(right)!,
+      );
       put(
         state,
         collection,
-        [...rows.keys()].sort(compare).map((key) => rows.get(key)),
+        keys.map((key) => rows.get(key)),
       );
     }
     return { state: createWorldState(state as unknown as WorldState), header };

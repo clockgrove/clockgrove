@@ -245,6 +245,69 @@ function indexed(policy: VisitorMap): PolicyIndex {
   return index;
 }
 
+/**
+ * The pack's items describing the things `ids`, in pack order: found through the pack's index, so
+ * the work is the number of things, not of the pack's items.
+ */
+export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): readonly Item[] {
+  const { position } = indexed(policy);
+  const itemsOf = itemsById(policy);
+  const items: Item[] = [];
+  for (const id of ids) {
+    visit();
+    for (const item of op(itemsOf.get(id)) ?? []) items.push(item);
+  }
+  return items.sort((left, right) => op(position.get(left))! - op(position.get(right))!);
+}
+
+const byThing = new WeakMap<VisitorMap, ReadonlyMap<string, readonly Item[]>>();
+
+/** Every item describing each thing, in pack order; built once per pack, when a look first asks. */
+function itemsById(policy: VisitorMap): ReadonlyMap<string, readonly Item[]> {
+  let index = op(byThing.get(policy));
+  if (index) return index;
+  const built = new Map<string, Item[]>();
+  for (const item of policy.entities) {
+    visit();
+    const items = op(built.get(item.id));
+    if (items) items.push(item);
+    else op(built.set(item.id, [item]));
+  }
+  index = built;
+  op(byThing.set(policy, index));
+  return index;
+}
+
+/** The pack's space `id`, found through the pack's index. */
+export function visitorSpace(
+  policy: VisitorMap,
+  id: string,
+): VisitorMap["spaces"][number] | undefined {
+  return op(indexed(policy).spaces.get(id));
+}
+
+const holderMaps = new WeakMap<
+  readonly MobilityState["possessions"][number][],
+  ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>
+>();
+
+/**
+ * Who holds each possessed thing, built once per possessions list (a read-only list: a change
+ * makes a new one), so a look finds a thing's holder without walking every possession.
+ */
+function holdersOf(possessions: MobilityState["possessions"]) {
+  let holders = op(holderMaps.get(possessions));
+  if (holders) return holders;
+  const built = new Map<string, MobilityState["possessions"][number]["holder"]>();
+  for (const p of possessions) {
+    visit();
+    op(built.set(p.objectId, p.holder));
+  }
+  holders = built;
+  op(holderMaps.set(possessions, holders));
+  return holders;
+}
+
 /** The public handle a visitor names an item by. */
 export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
@@ -308,11 +371,7 @@ function inView(
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
 ) {
-  const holders = new Map<string, MobilityState["possessions"][number]["holder"]>();
-  for (const p of current.possessions) {
-    visit();
-    op(holders.set(p.objectId, p.holder));
-  }
+  const holders = holdersOf(current.possessions);
   const view = new Map<string, InView>();
   const contents = new Map<ObjectId, WorldEntity[]>();
   for (const entity of current.state.entities) {

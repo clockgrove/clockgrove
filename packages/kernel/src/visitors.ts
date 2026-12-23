@@ -10,6 +10,8 @@ import {
   visitorDark,
   visitorInView,
   visitorItem,
+  visitorItemsOf,
+  visitorSpace,
 } from "./visitor-senses.js";
 import { describeUseCondition, type ObjectUse } from "./visitor-use.js";
 
@@ -215,8 +217,7 @@ export function lookAsVisitor(
       })[];
     } {
   if (anchor === null) return notJoined;
-  const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
-  const current = spaces.get(anchor);
+  const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   if (visitorDark(policy, anchor, state, visitor?.senses))
@@ -239,7 +240,7 @@ export function lookAsVisitor(
     ...nameReading(current),
     description: current.description,
     exits: current.exits.map(({ name, to }) => {
-      const destination = spaces.get(to)!;
+      const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
       return {
         name,
@@ -249,9 +250,9 @@ export function lookAsVisitor(
         ...(article !== undefined && { destinationArticle: article }),
       };
     }),
-    entities: policy.entities.flatMap((item) => {
-      const entity = local.get(item.id);
-      if (!entity) return [];
+    // Only the items describing the things here, in pack order.
+    entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
+      const entity = local.get(item.id)!;
       const view = visitorItem(policy, visitor, item, true);
       if (!view) return [];
       if (item.group) {
@@ -273,10 +274,11 @@ export function lookAsVisitor(
 }
 
 /**
- * The spaces a look from `anchor` reads: the anchor, and every space whose flames light it. Things
- * anywhere else cannot change what the look sees.
+ * The spaces a look from `anchor` reads: the anchor and, when the pack makes it dark, every space
+ * whose flames light it. Things anywhere else cannot change what the look sees.
  */
 export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string[] {
+  if (!visitorSpace(policy, anchor)?.dark) return [anchor];
   return [
     anchor,
     ...policy.spaces

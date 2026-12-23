@@ -50,12 +50,18 @@ export interface KernelDefinition<
   readonly invariants: CheckRegistry<InvariantContext<TState, TEvent> & { readonly state: TState }>;
   /**
    * Validates the full input and returns the immutable decoded partition state; throws signals.
-   * With a live state, the partition must be `live.whole` and is not decoded again; the act runs
-   * on `live.state`, which is the whole state or the place the act reads.
+   * With a live state, the partition must be one `live.holds` and is not decoded again; the act
+   * runs on `live.state`, which is the whole state or, when `live.place`, the place it reads.
    */
   readonly decodeInput: (
     input: TInput,
-    live: { readonly whole: TState; readonly state: TState } | undefined,
+    live:
+      | {
+          readonly holds: (state: TState) => boolean;
+          readonly state: TState;
+          readonly place: boolean;
+        }
+      | undefined,
   ) => TState;
   /**
    * What an act reads, when it reads only some things and their place; `undefined` for an act that
@@ -325,9 +331,18 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
   }
 
   function act(): KernelExecution<TState, TEvent, TExtra> {
+    // Whether the input names the live state is asked of the live rows, so an act on a place
+    // never puts the whole state together.
     const state = definition.decodeInput(
       input,
-      live === undefined ? undefined : { whole: live.state, state: place?.state ?? live.state },
+      live === undefined
+        ? undefined
+        : {
+            holds: (candidate: TState) =>
+              typeof live.holds === "function" ? live.holds(candidate) : candidate === live.state,
+            state: place?.state ?? live.state,
+            place: place !== undefined && place.whole !== true,
+          },
     );
     const versions = deriveVersions(input, type, version);
     const partitionRevision = definition.revisionOf(state);

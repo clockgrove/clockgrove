@@ -158,12 +158,12 @@ export class RowStore {
         const before = rows.get(key);
         const after = value === undefined ? undefined : this.#row(table, key, value);
         this.#place(table, key, before, after);
-        return before;
       },
       restore: (table, key, before) => {
         this.#restored += 1;
         this.#place(table, key, this.#tables.get(table)?.get(key), before);
       },
+      row: (table, key) => this.#tables.get(table)?.get(key),
       digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
       close: () => {
         this.#open = undefined;
@@ -201,8 +201,9 @@ export class RowStore {
 
 interface StoreAccess {
   readonly read: (table: string, key: string) => unknown;
-  readonly write: (table: string, key: string, value: unknown) => Row | undefined;
+  readonly write: (table: string, key: string, value: unknown) => void;
   readonly restore: (table: string, key: string, before: Row | undefined) => void;
+  readonly row: (table: string, key: string) => Row | undefined;
   readonly digest: (table: string, key: string) => bigint | undefined;
   readonly close: () => void;
 }
@@ -235,11 +236,13 @@ export class RowTransaction {
     this.#live();
     name(table, "table");
     name(key, "key");
-    const before = this.#store.write(table, key, value);
+    // The undo entry is kept before the row is placed, so a write that fails part way (a value
+    // that cannot be hashed, an observer that throws) is still put back by a rollback.
     if (this.#written.get(table, key) === undefined) {
       this.#written.set(table, key, true);
-      this.#undo.push({ table, key, before });
+      this.#undo.push({ table, key, before: this.#store.row(table, key) });
     }
+    this.#store.write(table, key, value);
   }
 
   /** The access so far: the rows read and the rows changed; the transaction stays open. */

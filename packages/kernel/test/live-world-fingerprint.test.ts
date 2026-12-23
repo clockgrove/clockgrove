@@ -180,3 +180,20 @@ describe("the row store's running fingerprint", () => {
     expect(store.fingerprint).toBe(before);
   });
 });
+
+it("a write whose observer throws is put back by a rollback, and reported", () => {
+  let fail = false;
+  const store = RowStore.from([["t", "a", 1]], () => {
+    if (fail) throw new Error("observer");
+  });
+  const before = store.fingerprint;
+  const transaction = store.begin();
+  fail = true;
+  expect(() => transaction.write("t", "a", 2)).toThrow("observer");
+  fail = false;
+  expect(transaction.rollback().writes).toEqual([["t", "a"]]);
+  expect(store.fingerprint).toBe(before);
+  const check = store.begin();
+  expect(check.read("t", "a")).toBe(1);
+  check.rollback();
+});

@@ -6,6 +6,17 @@ const PLACE_INDEXES = Object.freeze({
   location: { table: "thing", field: (item) => item.locationId },
   /** Things by the container holding them. */
   container: { table: "thing", field: (item) => record(item.containment)?.containerId },
+  /**
+   * Every actor (a thing with needs), under the one value `"actor"`: the decision queue and the
+   * wellbeing and lifecycle checks read all of them, so each place holds them. Their number has a
+   * cap of its own.
+   */
+  actor: { table: "thing", field: (item) => (item.needs === undefined ? undefined : "actor") },
+  /**
+   * Every portal, under the one value `"portal"`: which side of a guarded anchor graph a point is
+   * on depends on every portal in the partition, so each place holds them.
+   */
+  portal: { table: "thing", field: (item) => (item.portal === undefined ? undefined : "portal") },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */

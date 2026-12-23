@@ -760,32 +760,51 @@ export function dispatchWorldDecision(
   return dispatched as ScheduledKernelInput<"world.decision", WorldScheduledPayload>;
 }
 
-/**
- * The partition's state: the live state when the owner handed one over (the input must carry that
- * very state), else the input's state decoded and validated.
- */
-/** A live act's state: the live world's whole state, and what the act runs on (it or a place). */
-type LiveState = { readonly whole: WorldState; readonly state: WorldState };
+/** A live act's state: whether a state is the live one, and what the act runs on (it or a place). */
+type LiveState = {
+  readonly holds: (state: WorldState) => boolean;
+  readonly state: WorldState;
+  readonly place: boolean;
+};
 
+/**
+ * The partition's state: the live state when the owner handed one over (the input must name that
+ * very state, or the live world's stand-in for it), else the input's state decoded and validated.
+ */
 function partitionState(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   if (live === undefined) return createWorldState(input.partition.state);
-  if (input.partition.state !== live.whole) return invalid("partition.state");
+  if (!live.holds(input.partition.state)) return invalid("partition.state");
   return live.state;
 }
 
 /**
  * The place an act reads, for the acts that read only the things they name and those things'
  * place: moving an object within its space (#1964). A pack with declared processes may react
- * anywhere, so its acts run on the whole state.
+ * anywhere, and `ecology.state-matches-policy@1` compares the whole of the pack's declared plants,
+ * perishables and water holders with the state, so those packs' acts run on the whole state until
+ * that check reads only what an act touched (#1964, i10).
  */
 function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const stimulus = input.input;
   if (stimulus.kind !== "command") return undefined;
   const command = stimulus.command as { readonly type: string; readonly payload: unknown };
   if (command.type !== "object.move_within_space") return undefined;
-  if ((input.pack.pack.policy.processes?.length ?? 0) > 0) return undefined;
+  const policy = input.pack.pack.policy;
+  if ((policy.processes?.length ?? 0) > 0 || policy.ecology !== undefined) return undefined;
   const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
-  return typeof objectId === "string" ? { things: [objectId] } : undefined;
+  if (typeof objectId !== "string") return undefined;
+  // The decision queue is checked whole, so each thing a scheduled item names is read too.
+  const named: string[] = [];
+  for (const item of Array.isArray(input.schedules)
+    ? (input.schedules as readonly unknown[])
+    : []) {
+    const payload =
+      typeof item === "object" && item !== null
+        ? (item as { readonly payload?: { readonly objectId?: unknown } | null }).payload
+        : undefined;
+    if (typeof payload?.objectId === "string") named.push(payload.objectId);
+  }
+  return { things: [objectId], named };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
@@ -1026,7 +1045,6 @@ function decodeWorldInput(input: WorldKernelInput, live: LiveState | undefined):
       createScheduleQueue(input.schedules),
       actors,
       (command as { type: string }).type === "resource.transfer",
-      live !== undefined && live.state !== live.whole,
     );
   } catch {
     return invalid("schedules");
@@ -5613,6 +5631,8 @@ export function executeWorldKernel(
             get state() {
               return live.state;
             },
+            holds: (state: WorldState): boolean =>
+              typeof live.holds === "function" ? live.holds(state) : state === live.state,
             stage: (next: WorldState): StagedRows => hold(live.stage(next)),
             ...(placeOf === undefined
               ? {}
@@ -5620,9 +5640,10 @@ export function executeWorldKernel(
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
                     const place = placeOf(seeds);
                     if (place === undefined) return undefined;
-                    onPlace = true;
+                    onPlace = place.whole !== true;
                     return Object.freeze({
                       state: place.state,
+                      ...(place.whole === true ? { whole: true } : {}),
                       release: () => place.release(),
                       stage: (next: WorldState): StagedPlace<WorldState> => {
                         const staged = place.stage(next);
@@ -5633,9 +5654,18 @@ export function executeWorldKernel(
                 }),
           } satisfies LiveRows<WorldState>),
         });
-  /** The same act on the whole state, for an act on a place to be compared with. */
+  /**
+   * The same act on the whole state, for an act on a place to be compared with. The input may name
+   * the live world by its stand-in, so it is given the whole state the act began from.
+   */
   const onWhole = (): WorldKernelOutcome =>
-    executeWorldKernel(candidate, { mode: given!.mode as ExecuteOptions["mode"] });
+    executeWorldKernel(
+      {
+        ...input,
+        partition: { ...input.partition, state: live!.state },
+      } as typeof candidate,
+      { mode: given!.mode as ExecuteOptions["mode"] },
+    );
   try {
     if (!WORLD_KERNEL.ok) return Object.freeze({ ok: false, error: WORLD_KERNEL.error });
     const kernel = WORLD_KERNEL.kernel;
@@ -5767,24 +5797,16 @@ function validateDecisionQueue(
   schedules: ScheduleQueue<WorldScheduledPayload>,
   actors: readonly WorldEntity[],
   allowHeldDecisions = false,
-  /**
-   * `state` is a place: the items of things outside it are the whole world's, checked by the acts
-   * that run on the whole state, so only the place's own are checked here.
-   */
-  place = false,
 ): void {
-  const here = place ? new Set<string>(state.entities.map((entity) => entity.objectId)) : undefined;
-  const elsewhere = (item: (typeof schedules)[number]): boolean =>
-    here !== undefined &&
-    !here.has((item.payload as { readonly objectId?: string }).objectId ?? "");
-  const decisions = decisionsOf(schedules).filter((item) => !elsewhere(item));
+  // On a place, `state` holds every actor and every thing a scheduled item names (`worldScope`),
+  // so the whole queue is checked against the whole world's actors.
+  const decisions = decisionsOf(schedules);
   if (
     decisions.length !== actors.length ||
     new Set(decisions.map((item) => item.payload.objectId)).size !== actors.length
   )
     throw new RangeError("each actor needs exactly one owned decision schedule");
   for (const item of schedules) {
-    if (elsewhere(item)) continue;
     if (
       isDwellItem(item) &&
       item.tenantId === state.tenantId &&

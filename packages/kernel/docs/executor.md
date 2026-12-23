@@ -73,8 +73,9 @@ the act's changed rows are written in one transaction, rolled back on a refusal,
 `access` lists the rows read and changed. See [live rows](live-world.md#a-live-world).
 
 An act the definition's `scope(input)` names runs on its place: `decodeInput` gets
-`{ whole, state }`, the live state the input carries and the place. See
-[acts on a place](live-world.md#acts-on-a-place).
+`{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state
+(`LiveRows.holds`, which never puts the whole state together); `state` is the place or the whole
+state; `place` says which. See [acts on a place](live-world.md#acts-on-a-place).
 
 ## Refusal codes
 
