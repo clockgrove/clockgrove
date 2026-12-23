@@ -971,13 +971,25 @@ export class PostgreSqlCommandOwner {
     // Work that writes outside a batch runs once every queued act is written, and the place's
     // memory is read afresh after it.
     const apart = <T>(work: () => Promise<T>) => (place ? place.journal.exclusive(work) : work());
+    if (input.previewStep)
+      return apart(() => this.submitAt(input, context, trustedWallTime, ownerGeneration));
+    // A clock or rule control needs no catch-up before it, and goes into the next batch.
     if (
-      input.previewStep ||
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
       isRuleControlCommand(input.command.type)
     )
-      return apart(() => this.submitAt(input, context, trustedWallTime, ownerGeneration));
+      return this.submitAt(
+        input,
+        context,
+        trustedWallTime,
+        ownerGeneration,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        place,
+      );
     const budget = newCatchUpBudget();
     for (;;) {
       const remembered =

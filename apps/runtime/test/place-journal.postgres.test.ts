@@ -7,7 +7,9 @@ import type {
 import {
   continuationCommand,
   continueWorldCommand,
+  decodeClockCommand,
   executeWorldCommand,
+  isClockCommand,
   JournalRevisionConflictError,
 } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
@@ -127,11 +129,43 @@ async function claim(fixture: DatabaseFixture, provisioned: ProvisionedPartition
   });
 }
 
-function submit(provisioned: ProvisionedPartition, journal: PostgreSqlPlaceJournal, command: Act) {
-  return executeWorldCommand(commandRequest(provisioned, command), {
-    journal,
-    behavior: provisioned.behavior,
-  });
+function submit(provisioned: ProvisionedPartition, journal: WorldCommandJournal, command: Act) {
+  // A clock control carries its decoded command and the server's time, here a fixed one.
+  const request = commandRequest(provisioned, command);
+  return executeWorldCommand(
+    isClockCommand(command.type)
+      ? {
+          ...request,
+          clockCommand: decodeClockCommand(command.type, command.payload),
+          trustedWallTime: () => 1_700_000_000_000n,
+        }
+      : request,
+    { journal, behavior: provisioned.behavior },
+  );
+}
+
+/** Clock controls, rule controls and acts that read possessions, taken and refused. A control leaves
+ * the place's revision as it is; a take names the revision it expects, from `revision`. */
+function controlsAndPossessions(world: TestWorld, revision: bigint): Act[] {
+  const hammer = { schemaVersion: 1, objectId: "beacon.hammer", containerId: "beacon.chest" };
+  const held = (key: string, type: string, payload: unknown, committed: bigint) => {
+    const command = act(world, key, type, payload);
+    return {
+      ...command,
+      expected: { partitionRevision: revision + committed },
+      attribution: { ...command.attribution, effectiveActorId: "beacon.master" },
+    };
+  };
+  return [
+    act(world, "rules-off", "DisableRule", { schemaVersion: 1 }),
+    held("take", "containment.put", hammer, 0n),
+    act(world, "pause", "PauseWorld", { schemaVersion: 1 }),
+    act(world, "resume", "ResumeWorld", { schemaVersion: 1 }),
+    held("drop", "containment.remove", hammer, 1n),
+    act(world, "rules-on", "EnableRule", { schemaVersion: 1 }),
+    held("take-nothing", "containment.put", { ...hammer, objectId: "beacon.nothing" }, 2n),
+    act(world, "pause-again", "PauseWorld", { schemaVersion: 1 }),
+  ] as Act[];
 }
 
 function untimed(value: unknown): string {
@@ -240,6 +274,80 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           (answers as JournalExecuteResult[]).map((answer) => answer.outcome ?? "committed"),
         );
         expect([...outcomes].sort()).toEqual(["committed", "rejected"]);
+        const got = JSON.parse(await canonicalRows(truthOf(fixture)));
+        const want = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
+        expect(untimed(got)).toBe(untimed(want));
+      });
+    });
+  });
+
+  it("batches clock controls, rule controls and acts that read possessions, with the rows today's journal writes", async () => {
+    const world = await testWorld("fixture+visitors");
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
+        await applyMigrations(expectedFixture.tools, expectedFixture.environment);
+        const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+        const expected = await provisionTestWorld(expectedFixture, world, "principal-place");
+        const generation = await claim(fixture, provisioned, "owner-a");
+        await claim(expectedFixture, expected, "owner-a");
+        const revision = BigInt(
+          await truthOf(fixture)("SELECT revision::text FROM clockgrove.partition_states"),
+        );
+        const [first, ...rest] = controlsAndPossessions(world, revision);
+        // Only the first write is held open, until the test lets it go.
+        const gate = Promise.withResolvers<void>();
+        const started = Promise.withResolvers<void>();
+        let hold: Promise<void> | undefined = gate.promise;
+        const order: string[] = [];
+        const answers = await withClient(fixture.environment, async (raw) => {
+          const { client, statements } = recording(raw);
+          const journal = new PostgreSqlPlaceJournal(client, {
+            ownerGeneration: generation,
+            testHooks: {
+              beforeWrite: async (ids) => {
+                order.push(...ids);
+                const held = hold;
+                hold = undefined;
+                started.resolve();
+                await held;
+              },
+            },
+          });
+          const all: Promise<unknown>[] = [submit(provisioned, journal, first!)];
+          // An act run alone starts no write: the batches below then show it.
+          await Promise.race([started.promise, all[0]]);
+          // The rest arrive while the first write is held open: every one steps on the memory.
+          for (const command of rest) all.push(submit(provisioned, journal, command));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          gate.resolve();
+          const settled = await Promise.all(all);
+          expect(journal.batches).toEqual([1, rest.length]);
+          expect(statements.filter((text) => text.includes(LOAD))).toHaveLength(1);
+          expect(statements.filter((text) => text.includes(BATCH))).toHaveLength(2);
+          return settled;
+        });
+        // Today's journal decides the same acts one by one, in the order the batches wrote them.
+        const byId = new Map([first!, ...rest].map((command) => [command.commandId, command]));
+        const lone = new Map<string, unknown>();
+        await withClient(expectedFixture.environment, async (client) => {
+          for (const id of order)
+            lone.set(
+              id,
+              await submit(
+                expected,
+                new PostgreSqlWorldCommandJournal(client),
+                byId.get(id as never)!,
+              ),
+            );
+        });
+        expect(order).toHaveLength(byId.size);
+        expect(untimed(answers)).toBe(
+          untimed([first!, ...rest].map((command) => lone.get(command.commandId))),
+        );
+        expect(
+          (answers as JournalExecuteResult[]).map((answer) => answer.outcome ?? "committed"),
+        ).toEqual([...Array(6).fill("committed"), "rejected", "committed"]);
         const got = JSON.parse(await canonicalRows(truthOf(fixture)));
         const want = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
         expect(untimed(got)).toBe(untimed(want));
