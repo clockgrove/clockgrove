@@ -72,7 +72,7 @@ it("finds the humming cave trapped without the recall of a leaver's things", asy
 });
 
 it("finds the humming cave trapped without a carried-out stone shown in the light", async () => {
-  // Without the stone shown, a leaver's stone dropped in daylight is out of the other's sight.
+  // Without the stone shown, a stone its finder leaves in daylight is out of the other's sight.
   const unseen = await search("shown");
   expect(unseen.status).toBe("failed");
   expect(unseen.refusal?.message).toContain("stone in hut");

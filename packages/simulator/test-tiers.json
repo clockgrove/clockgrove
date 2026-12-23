@@ -31,7 +31,7 @@
   },
   "test/cli/humming-cave.journey.test.ts": {
     "tier": 0,
-    "seconds": 25,
+    "seconds": 15,
     "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
   },
   "test/cli/shared-winnability.journey.test.ts": {

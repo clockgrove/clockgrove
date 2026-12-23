@@ -102,13 +102,21 @@ export async function hummingCaveSource() {
             removeFromContainer: "allow",
           },
         },
-        // The lantern is put down only by leaving with it; the shelf holds the stone alone.
+        // The lantern and the stone are put down only by leaving with them, which keeps the search
+        // small; the shelf holds the stone alone.
         {
           policyId: "cave-lantern",
           policyVersion: "1",
           scopeType: "object",
           scopeId: "cave.lantern",
           rules: { drop: "deny", give: "deny", placeInContainer: "deny" },
+        },
+        {
+          policyId: "cave-stone",
+          policyVersion: "1",
+          scopeType: "object",
+          scopeId: "cave.stone",
+          rules: { drop: "deny", give: "deny" },
         },
       ],
     },
