@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { parseVisitorPolicy } from "../src/index.js";
+import { decodeResource, parseVisitorPolicy } from "../src/index.js";
 
 const hall = { id: "pier.hall", name: "Hall", description: "A draughty pier hall.", exits: [] };
 const print = { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 };
@@ -109,4 +109,19 @@ it("refuses wrong or contradictory settings at the field", () => {
     expect({ code: refused.code, path: refused.path }).toEqual({ code: "INVALID_POLICY", path });
     expect(refused.message).toContain(words);
   }
+});
+
+it("names the field of a count in the pack file that is not a whole number", () => {
+  const recording = { becomes: "a cassette", needsPlayer: true, perVisitor: 1.5, worldTotal: 12 };
+  const file = JSON.stringify(policy({ bringing: { level: "full", recording } }));
+  let refused: unknown;
+  try {
+    decodeResource(new TextEncoder().encode(file), "manifest.policies[5]");
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toMatchObject({
+    code: "MALFORMED_RESOURCE",
+    path: "manifest.policies[5]#bringing.recording.perVisitor",
+  });
 });
