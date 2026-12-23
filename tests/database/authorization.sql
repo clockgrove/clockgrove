@@ -7658,8 +7658,8 @@ BEGIN
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 0 THEN RAISE EXCEPTION 'sender deleted % foreign media desk items', affected; END IF;
   FOREACH statement IN ARRAY ARRAY[
-    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'forged')$q$,
-    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'forged')$q$,
+    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'kept', 'forged')$q$,
+    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'kept', 'forged')$q$,
     $q$UPDATE clockgrove.media_desk_items SET words = 'rewritten'$q$,
     $q$UPDATE clockgrove.media_desk_items SET principal_id = 'cursor-peer'$q$,
     $q$TRUNCATE clockgrove.media_desk_items$q$
@@ -7670,8 +7670,8 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
-  INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words)
-    VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000a3', 'principal-a', 'sound', 'mine');
+  INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
+    VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000a3', 'principal-a', 'sound', 'erased', NULL);
   DELETE FROM clockgrove.media_desk_items;
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 2 THEN RAISE EXCEPTION 'sender deleted % of their 2 media desk items', affected; END IF;

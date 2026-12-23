@@ -38,7 +38,10 @@ it("deploys nothing for the media desk when a world does not turn it on", async 
   expect([...resourceAddresses(config)].filter((address) => address.includes("mediaDesk"))).toEqual(
     [],
   );
-  expect(workerVariables(config, { MEDIA_DESK: "old" }).MEDIA_DESK).toBe("");
+  // Off, the vars name no desk, and an earlier one goes: Wrangler deletes every var it isn't given.
+  expect(workerVariables(config, { MEDIA_DESK: "old" })).not.toHaveProperty("MEDIA_DESK");
+  // Only a file that keeps earlier vars gets it blanked, which the runtime reads as off.
+  expect(workerVariables(config, { MEDIA_DESK: "old" }, true).MEDIA_DESK).toBe("");
   expect(mediaDeskSecrets(config, declared, { MEDIA_DESK_SIGNING_JWK: jwk })).toEqual({});
   expect(declaredSecrets(config)).not.toHaveProperty("MEDIA_DESK_SIGNING_JWK");
 });

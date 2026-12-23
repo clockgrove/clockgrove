@@ -344,16 +344,21 @@ export function telemetrySecrets(endpoint, headers) {
 /**
  * The plain variables published with the Worker: the Wrangler file's own, with the runtime origin
  * and authentication settings taken from the environment configuration. `PERSONAL_DETAILS`,
- * `MODERATION_SHADOW_CONFIG`, `BRING_MEDIA` and `MEDIA_DESK` are always written, the judge, the
- * bringing cap and the media desk as the empty string when the world names none, so a Wrangler file
- * keeping earlier vars cannot keep an old opt-out, a removed judge, an old cap or a removed desk.
+ * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
+ * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
+ * an old opt-out, a removed judge or an old cap. `MEDIA_DESK` is written only when the world names
+ * a desk. Off, it is left out: Wrangler deletes every var before setting the file's own, so an
+ * earlier desk goes. Only a file with `keep_vars: true`, which keeps earlier vars, gets it as the
+ * empty string, which the runtime reads as off.
  * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown>, mediaDesk?: { url: string, publicKey: { kty: "OKP", crv: "Ed25519", x: string } } }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
+ * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
  * @returns {Record<string, string>}
  */
-export function workerVariables(config, vars) {
+export function workerVariables(config, vars, keepVars = false) {
+  const { MEDIA_DESK: _earlier, ...own } = vars ?? {};
   return {
-    ...vars,
+    ...own,
     RUNTIME_ORIGIN: `https://${config.domains.runtime}`,
     PROVIDER_ENVIRONMENT: config.authentication.providerEnvironment,
     TRUSTED_ISSUERS: JSON.stringify(config.authentication.trustedIssuers),
@@ -362,7 +367,11 @@ export function workerVariables(config, vars) {
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
-    MEDIA_DESK: config.mediaDesk ? JSON.stringify(config.mediaDesk) : "",
+    ...(config.mediaDesk
+      ? { MEDIA_DESK: JSON.stringify(config.mediaDesk) }
+      : keepVars
+        ? { MEDIA_DESK: "" }
+        : {}),
   };
 }
 
@@ -1218,7 +1227,10 @@ export async function runDeployment() {
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
       wrangler.ratelimits = [requestLimitBinding(config, scope)];
-      wrangler.vars = { ...workerVariables(config, wrangler.vars), ...gateway.vars };
+      wrangler.vars = {
+        ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
+        ...gateway.vars,
+      };
       assert.equal(
         config.authentication.providerEnvironment,
         target,

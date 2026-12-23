@@ -1,19 +1,55 @@
 // Issue 1926: with the media desk turned on, the world signs a member's upload ticket, link request
-// and erase request, accepts only a receipt the desk signed for this world and this member, and
-// keeps the item's id, kind and words, never the file; it forgets an item only once the desk has
-// erased it. Real dev:world: PostgreSQL, workerd and HTTP; the desk is a loopback stand-in that
-// checks the world's erase requests as the desk does.
+// and erase request for a kind its bringing rules allow, accepts only a receipt the desk signed for
+// this world and this member, and keeps the item's id, kind and words, never the file; it forgets
+// an item only once the desk has erased it, and never takes its receipt again. Real dev:world:
+// PostgreSQL, workerd and HTTP; the desk is a loopback stand-in that checks the world's erase
+// requests as the desk does.
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from "jose";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
-const PACK = path.resolve(import.meta.dirname, "../../../examples/world-packs/shared-lighthouse");
-const WORLD = "clockgrove-local";
+const LIGHTHOUSE = path.resolve(
+  import.meta.dirname,
+  "../../../examples/world-packs/shared-lighthouse",
+);
+const VISITORS = "policies/visitors.json";
 const DESK = "clockgrove-media-desk";
+// The world's name to the desk: the local origin and a digest of its tenant and world ids.
+const worldName = (scope: { tenantId: string; worldId: string }) =>
+  `clockgrove-local#world-${createHash("sha256").update(`${scope.tenantId}\0${scope.worldId}`).digest("hex")}`;
+
+/** The shared lighthouse, whose visitors may bring photographs and keep them, and nothing else. */
+async function lighthouseWithPhotographs(): Promise<string> {
+  const pack = await mkdtemp(path.join(tmpdir(), "media-desk-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  await cp(LIGHTHOUSE, pack, { recursive: true });
+  const file = path.join(pack, "resources", VISITORS);
+  const policy = decodeResource(await readFile(file), VISITORS) as Record<string, unknown>;
+  const bytes = encodeResource({
+    ...policy,
+    bringing: {
+      level: "full",
+      photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
+    },
+  });
+  await writeFile(file, bytes);
+  const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
+    "sha256",
+  )
+    .update(bytes)
+    .digest("hex");
+  await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
+  return pack;
+}
 
 const keys = async () => {
   const { publicKey, privateKey } = await generateKeyPair("EdDSA", { extractable: true });
@@ -29,15 +65,17 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
   const world = await keys();
   const desk = await keys();
   const stranger = await keys();
-  // The stand-in desk: the first erase fails, as a desk that is down; the second is checked and kept.
+  const pack = await lighthouseWithPhotographs();
+  // The stand-in desk: the first erase fails, as a desk that is down; the others are checked and kept.
   const erased: unknown[] = [];
   let failures = 1;
+  let issuer = "";
   const server = createServer(async (request, response) => {
     const token = request.headers.authorization?.replace(/^Bearer /u, "") ?? "";
     const { payload } = await jwtVerify(token, world.publicKey, {
       typ: "media-erase+jwt",
       audience: DESK,
-      issuer: WORLD,
+      issuer,
     });
     const ok = request.url === "/erase" && failures-- <= 0;
     if (ok) erased.push(payload.item);
@@ -55,7 +93,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
     const running = runLocalWorld(
       {
         database: { fixture, mode: "provision" },
-        pack: PACK,
+        pack,
         port: 0,
         sessionMs: 5 * 60_000,
         mediaDesk: {
@@ -73,6 +111,8 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
     const live = await Promise.race([ready.promise, running]);
     if (!live) throw new Error("dev:world stopped before ready");
     const { principalId, credential } = live.player;
+    const WORLD = worldName(live.scope);
+    issuer = WORLD;
     const media = async (route: string, body: object) => {
       const response = await fetch(new URL(`/v1/runtime/media/${route}`, live.origin), {
         method: "POST",
@@ -86,7 +126,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
         await database.psqlQuery(
           fixture.tools,
           fixture.environment,
-          "SELECT item_id||'|'||principal_id||'|'||kind||'|'||words FROM clockgrove.media_desk_items",
+          "SELECT concat_ws('|',item_id,principal_id,kind,state,words) FROM clockgrove.media_desk_items ORDER BY recorded_at",
         )
       ).trim();
 
@@ -111,22 +151,37 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       kind: "photo",
     });
     expect(claims.payload.exp! - claims.payload.iat!).toBe(600);
+    // A kind the world's bringing rules don't name gets no ticket.
+    expect(await media("ticket", { kind: "sound" })).toEqual({
+      status: 403,
+      body: { error: "media_not_allowed" },
+    });
 
     // Receipts: only the desk's, for this world and this member, with exactly the desk's claims.
     const item = crypto.randomUUID();
     const words = "A wet coat hangs beside iron stairs.";
-    const receipt = (key: JWK, overrides: { aud?: string; sub?: string } = {}, extra = {}) =>
-      new SignJWT({ item, kind: "photo", words, ...extra })
+    const receipt = (
+      key: JWK,
+      overrides: { aud?: string; sub?: string; item?: string; iat?: number } = {},
+      extra = {},
+    ) => {
+      const iat = overrides.iat ?? Math.floor(Date.now() / 1000);
+      return new SignJWT({ item: overrides.item ?? item, kind: "photo", words, ...extra })
         .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
         .setIssuer(DESK)
         .setAudience(overrides.aud ?? WORLD)
         .setSubject(overrides.sub ?? principalId)
-        .setIssuedAt()
-        .setExpirationTime("7d")
+        .setIssuedAt(iat)
+        .setExpirationTime(iat + 7 * 86_400)
         .sign(key);
+    };
     for (const forged of [
       await receipt(stranger.privateJwk),
-      await receipt(desk.privateJwk, { aud: "another-world" }),
+      // Another world on the same origin, with the same key and the same player.
+      await receipt(desk.privateJwk, {
+        aud: worldName({ ...live.scope, worldId: `${live.scope.worldId}-other` }),
+      }),
+      await receipt(desk.privateJwk, { aud: "clockgrove-local" }),
       await receipt(desk.privateJwk, { sub: "someone-else" }),
       await receipt(desk.privateJwk, {}, { bytes: "AAAA" }),
     ])
@@ -139,9 +194,10 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       body: { error: "media_item_not_found" },
     });
     const accepted = await media("receipt", { receipt: await receipt(desk.privateJwk) });
-    expect(accepted).toEqual({ status: 200, body: { item, kind: "photo", words } });
-    expect(await media("receipt", { receipt: await receipt(desk.privateJwk) })).toEqual(accepted);
-    expect(await kept()).toBe(`${item}|${principalId}|photo|${words}`);
+    expect(accepted).toEqual({ status: 200, body: { item, kind: "photo", words, kept: "file" } });
+    const replay = await receipt(desk.privateJwk);
+    expect(await media("receipt", { receipt: replay })).toEqual(accepted);
+    expect(await kept()).toBe(`${item}|${principalId}|photo|kept|${words}`);
 
     // A link request is the member's to post to the desk; the world never sees the link.
     const link = await media("link", { item });
@@ -157,10 +213,37 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       status: 502,
       body: { error: "media_desk_unreachable" },
     });
-    expect(await kept()).toBe(`${item}|${principalId}|photo|${words}`);
+    expect(await kept()).toBe(`${item}|${principalId}|photo|kept|${words}`);
     expect(await media("erase", { item })).toEqual({ status: 200, body: { erased: true } });
     expect(erased).toEqual([item]);
-    expect(await kept()).toBe("");
+    // Only a marker stays, with no words, and the receipt, still valid, never brings it back.
+    expect(await kept()).toBe(`${item}|${principalId}|photo|erased`);
+    expect(await media("receipt", { receipt: replay })).toEqual({
+      status: 410,
+      body: { error: "media_item_erased" },
+    });
+    expect(await kept()).toBe(`${item}|${principalId}|photo|erased`);
     expect((await media("link", { item })).status).toBe(404);
+    expect((await media("erase", { item })).status).toBe(404);
+
+    // A finished item whose sender never registered it, back after its receipt expired: the
+    // receipt can't register it, but it still proves the item theirs, so the world has it erased.
+    const late = crypto.randomUUID();
+    const expired = await receipt(desk.privateJwk, {
+      item: late,
+      iat: Math.floor(Date.now() / 1000) - 8 * 86_400,
+    });
+    expect((await media("receipt", { receipt: expired })).status).toBe(422);
+    expect((await media("erase", { item: late })).status).toBe(404);
+    const foreign = await receipt(desk.privateJwk, { item: late, sub: "someone-else" });
+    expect((await media("erase", { receipt: foreign })).status).toBe(422);
+    expect(await media("erase", { receipt: expired })).toEqual({
+      status: 200,
+      body: { erased: true },
+    });
+    expect(erased).toEqual([item, late]);
+    expect(await kept()).toBe(
+      `${item}|${principalId}|photo|erased\n${late}|${principalId}|photo|erased`,
+    );
   });
 }, 240_000);

@@ -51,6 +51,7 @@ import {
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
+  capBringing,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeBringingCap,
@@ -472,13 +473,16 @@ function personalDetailsPort<
 function mediaDeskPort(
   env: RuntimeEnvironment,
   connection: string,
+  bringing: MediaDeskPort["bringing"],
 ): MediaDeskPort | "invalid" | undefined {
   const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
   if (config === undefined || config === "invalid") return config;
   return {
     url: config.url,
-    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world.
+    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world. Each
+    // world is named apart within it (worldIssuer).
     signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    bringing,
     mode: async (scope, context) =>
       (
         await withCommandOwner(connection, (owner) =>
@@ -3416,7 +3420,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         allowedMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
-      mediaDesk: mediaDeskPort(env, connection),
+      mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
+        const bringing = bringingOf(await installedPolicies(scope, context));
+        // An unreadable cap lowers the level to off, as the Settings read reports it.
+        const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+        return bringing && capBringing(bringing, cap);
+      }),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {

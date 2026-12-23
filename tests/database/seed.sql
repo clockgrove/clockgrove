@@ -814,10 +814,10 @@ INSERT INTO clockgrove.member_feed_cursors VALUES
  ('tenant-a','world-a','timeline-a','principal-a',0),
  ('tenant-b','world-b','timeline-b','principal-b',0);
 
-INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,words) VALUES
- ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','a sender''s photo'),
- ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','a peer''s sound'),
- ('tenant-b','world-b','00000000-0000-4000-8000-00000000000b','principal-b','sound','another tenant''s sound');
+INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
+ ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','kept','a sender''s photo'),
+ ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),
+ ('tenant-b','world-b','00000000-0000-4000-8000-00000000000b','principal-b','sound','kept','another tenant''s sound');
 
 INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','cursor-peer');
 INSERT INTO clockgrove.world_memberships

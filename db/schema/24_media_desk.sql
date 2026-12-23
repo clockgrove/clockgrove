@@ -1,5 +1,7 @@
 -- What the world keeps of a media desk item (issue 1926): the desk's random id, its kind and its
 -- checked words, for the sender only. Never the file: the desk keeps that in the owner's bucket.
+-- `state` is `kept` (the desk keeps the file), `words` (the desk erased the file, the words stay) or
+-- `erased` (a marker with no words, so the item's receipt is never accepted again).
 CREATE TABLE clockgrove.media_desk_items (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -7,8 +9,10 @@ CREATE TABLE clockgrove.media_desk_items (
     CHECK (item_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   principal_id text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('photo', 'sound')),
-  words text NOT NULL CHECK (char_length(words) BETWEEN 1 AND 65536),
-  accepted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  state text NOT NULL CHECK (state IN ('kept', 'words', 'erased')),
+  words text CHECK (char_length(words) BETWEEN 1 AND 65536),
+  recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  CHECK ((state = 'erased') = (words IS NULL)),
   PRIMARY KEY (tenant_id, world_id, item_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
 );
