@@ -310,11 +310,15 @@ BEGIN
        AND x.world_id = w AND x.timeline_id = tl AND x.kind = 'live') THEN
     RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
   END IF;
-  SELECT m.persona_id INTO pers FROM clockgrove.world_memberships m
-   WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp
-     AND m.principal_id = caller AND clockgrove.membership_in_force(m);
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  -- The world's system principal asks for its private games' guests, who are no members; it has
+  -- no persona.
+  IF caller IS DISTINCT FROM 'system:world:' || w THEN
+    SELECT m.persona_id INTO pers FROM clockgrove.world_memberships m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp
+       AND m.principal_id = caller AND clockgrove.membership_in_force(m);
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+    END IF;
   END IF;
   PERFORM clockgrove.usage_admission_lock(t, w);
   SELECT m.mode INTO md FROM clockgrove.world_modes m

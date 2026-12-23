@@ -90,9 +90,10 @@ invited whatever `sharedGuests` says, so a confirmable kind asks the sender to c
 names and places are the game definition's visitor-policy entity and space names, and the judge's
 space is the world's first space. The ticket names the player's game identity, the world and the
 text. In a game with one visitor and no character where they are, that text, and a `referee` action's text in
-every game, is sender-only and judged in the background. The local world binds no
-personal-details door, and the deployed world does not yet bind it for private games, so nothing
-is judged there.
+every game, is sender-only and judged in the background. The deployed world binds the door for
+its private games, admitting the judge's call as the world's system principal, since a guest is no
+member; its budgets and hook are the space's, as below. The local world binds no personal-details
+door, so nothing is judged there.
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
 players are invited. The policy's entity and space names are the world's own names and places.

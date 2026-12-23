@@ -54,6 +54,10 @@ it("lets a guest join a hosted game by invitation, each visitor acting and perce
         TRUSTED_ISSUERS: "[]",
         PROVIDER_ENVIRONMENT: "local",
         PRIVATE_GAME_DEFINITION: digest,
+        // The world's personal-details judge, with no database to admit its call (issue 1939).
+        MODERATION_SHADOW_CONFIG: JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
+        VERCEL_AI_GATEWAY_API_KEY: "test-key",
+        RUNTIME_SIGNING_SECRET: "test-secret",
       },
     }),
   );
@@ -114,4 +118,21 @@ it("lets a guest join a hosted game by invitation, each visitor acting and perce
       { position: 3, cause: 3, perception: { kind: "left", person: boPerson } },
     ],
   });
+
+  // Words Bo will hear wait for the world's personal-details door; unadmitted, nothing is sent or
+  // kept and Ada's turn is not spent.
+  expect(
+    await call(`${id}/act`, ada.body.token, { kind: "say", text: "Call me on 555-0100." }),
+  ).toEqual({
+    status: 503,
+    body: {
+      error: "personal-details-unavailable",
+      reason:
+        "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.",
+    },
+  });
+  expect((await call(`${id}/act`, ada.body.token, { kind: "listen" })).body).toMatchObject({
+    turn: 2,
+  });
+  expect(JSON.stringify(await call(`${id}/perceptions`, bo.body.token))).not.toContain("555-0100");
 });

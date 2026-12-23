@@ -611,8 +611,11 @@ does not extend a game's lifetime.
 
 A deployed world's Worker serves `/v1/private-games` with the same player routes and
 answers as the local world. It handles these routes before the runtime's authentication.
-PostgreSQL is not involved. The deployed world does not yet bind the personal-details door for
-private games, so, as locally, nothing there is judged.
+Play needs no PostgreSQL. The Worker binds the world's
+[personal-details](personal-details.md#private-games) door for its private games from its own
+environment, as for the shared world: the judge, gateway key, `PERSONAL_DETAILS` and signing secret.
+A guest is no world member, so the judge's call is usage-admitted and settled in the world's
+PostgreSQL as the world's system principal (`system:world:<worldId>`), with no persona.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,
