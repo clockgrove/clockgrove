@@ -100,7 +100,7 @@ async function deskAndWorld(budgetMicrousd: number) {
     ["runtime:no-op", "runtime:world-observe"].map((grant) => decodeOpaqueId(grant, "GrantRef")),
   );
   const unused = () => {
-    throw new Error("the Settings read touches no item, mode or bringing rule");
+    throw new Error("the Settings read touches no item, ticket, mode or bringing rule");
   };
   const signer = mediaDeskSigner(
     { url, worldKey: recorded.worldSigningKey, deskKey: recorded.tickets.deskPublicKey },
@@ -113,6 +113,7 @@ async function deskAndWorld(budgetMicrousd: number) {
     mode: unused,
     bringing: unused,
     items: unused,
+    tickets: unused,
     fetch: deskFetch,
   };
   let installed = await pack(ALL);
