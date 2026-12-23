@@ -54,10 +54,11 @@ any depth, never inside a closed one. It returns nothing for an unknown or `deny
 room and leaves darkness and discovery to the caller. Looking shows its loose, unheld
 things; public operands, discovery and found media reach through it.
 
-`visibleVisitorMedia` lists, in pack order, the media in view in one room, or with
-scope `"world"` in every room the visitor may enter, each judged by its own darkness
-for this visitor. A photograph, film or `needsLight` medium in a dark room is not
-listed. Undiscovered `discoverBy` media are listed with `noticed: false`. It costs one
+`visibleVisitorMedia` lists, in pack order, the media in view in one room (scope
+`{ room }`, so a room named `world` is still one room), or with scope `"world"` in
+every room the visitor may enter, each judged by its own darkness for this visitor. A
+photograph, film or `needsLight` medium in a dark room is not listed, nor is a grouped
+medium in a lit room: looking shows only its group and reaching refuses it with `group`. Undiscovered `discoverBy` media are listed with `noticed: false`. It costs one
 pass over the world's entities, the policy's entities and the visitor's discoveries,
 whatever the scope.
 

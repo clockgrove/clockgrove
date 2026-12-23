@@ -275,5 +275,10 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A world holds 10,000 objects made while playing, refuses the next by name, and replays and restarts to the same state"
+  },
+  "test/world-limits.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "A world refuses the 129th actor, a portal host past the entity bound and a creation that would strand a pending birth, by name, and checks nested containment in linear time"
   }
 }

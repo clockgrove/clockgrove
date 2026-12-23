@@ -50,10 +50,10 @@ living actor, in object-id order. The first exclusion that applies wins: `not-fe
 - A required co-parent is the first other living actor, by object id, of the same household and
   archetype, fertile under its kind, not a parent, child or sibling of the actor.
 - `maxPopulation` counts the living and gestating of the actor's kind.
-- Two bounds count what a birth cannot free, less the dead `removableLifecycleDead` lists, plus
-  this time's births and pending gestations: 128 (`LIFECYCLE_MAX_ENTRIES`) over the lifecycle
-  record's entries, and `WORLD_MAX_ENTITIES` (10,128) over every entity, objects included.
-  Cumulative lives never stop reproduction.
+- A global bound of 128 counts every entity, objects made in play included, less the dead
+  `removableLifecycleDead` lists, plus this time's births and pending gestations. It is unchanged
+  by the larger world bound (#1928), so existing worlds conceive and draw as before. Cumulative
+  lives never stop reproduction.
 - An excluded candidate draws nothing. Others draw one value from the `lifecycle` stream and
   conceive when `BigInt.asUintN(32, rawValue) % 10000n < BigInt(conceptionChance)`.
 - Every attempt is a `lifecycle.conception` decision draft: candidate, exclusion or draw, outcome.

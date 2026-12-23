@@ -75,6 +75,7 @@ import {
   type InstalledSuccessorPolicy,
   isRegionCrossing,
   type LearnedCognition,
+  LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_MAX_LINEAGE,
   lifecycleDisagreement,
   lifecycleForKind,
@@ -2468,7 +2469,6 @@ function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entries: lifecycleNow.entries.length,
               entities: current().entities.length,
               removable: () => removableLifecycleDead(current()).length,
             },
@@ -4020,9 +4020,33 @@ function registerWorldChecks(
     preconditions.register({
       name: "world.entity-limit",
       version: 1,
-      commands: ["object.create", "world.entity.create"],
-      check: ({ state }) =>
-        state.entities.length >= WORLD_MAX_ENTITIES ? "state.entities" : undefined,
+      commands: ["object.create", "world.entity.create", "world.portal.create"],
+      check: ({ state, command, payload }) => {
+        // A portal on an existing host adds no entity.
+        if (
+          command.type === "world.portal.create" &&
+          state.entities.some((entity) => entity.objectId === (payload as { id: unknown }).id)
+        )
+          return undefined;
+        // Pending births keep their room, so no creation strands the world past its bound.
+        const gestating =
+          state.lifecycle?.entries.filter((entry) => entry.gestation !== null).length ?? 0;
+        return state.entities.length + gestating >= WORLD_MAX_ENTITIES
+          ? "state.entities"
+          : undefined;
+      },
+    }),
+    preconditions.register({
+      name: "world.actor-limit",
+      version: 1,
+      commands: ["world.entity.create"],
+      check: ({ state, payload, input }) => {
+        // Objects made in play raise the world bound, never the actor bound advancing relies on.
+        const created = authoredEntity(state, payload, input.branchAuthoringDefinitions!);
+        if (created.needs === undefined) return undefined;
+        const actors = state.entities.filter((entity) => entity.needs !== undefined).length;
+        return actors >= LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined;
+      },
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",
@@ -4829,10 +4853,7 @@ function buildWorldKernel(): WorldKernelCreation {
     const change = (state: WorldState, value: unknown, input: WorldKernelInput) => {
       if (!input.branchAuthoringDefinitions)
         throw new RangeError("installed portal declarations required");
-      const planned = authoredPortal(state, value, input.branchAuthoringDefinitions, action);
-      if (planned.type === "object.created" && state.entities.length >= WORLD_MAX_ENTITIES)
-        throw new RangeError("entity limit reached");
-      return planned;
+      return authoredPortal(state, value, input.branchAuthoringDefinitions, action);
     };
     const portal = commands.register({
       type: `world.portal.${action}`,
@@ -8261,6 +8282,7 @@ function registerContainmentChecks(
       version: 1,
       check: ({ state }) => {
         const byId = entitiesById(state.entities);
+        const sound = new Set<WorldEntity>();
         const childCounts = new Map<string, number>();
         for (const entity of state.entities) {
           const parentId = entity.containment?.containerId;
@@ -8277,17 +8299,21 @@ function registerContainmentChecks(
             return `${path}.containment.capacity`;
           if ((childCounts.get(entity.objectId) ?? 0) > containment.capacity)
             return `${path}.containment.capacity`;
+          // A chain already found sound ends the walk, so each entity is walked once overall.
           let ancestor: WorldEntity | undefined = entity;
           const seen = new Set<string>();
-          while (ancestor?.containment?.containerId !== undefined) {
+          const chain: WorldEntity[] = [];
+          while (ancestor?.containment?.containerId !== undefined && !sound.has(ancestor)) {
             if (seen.has(ancestor.objectId)) return `${path}.containment.containerId`;
             seen.add(ancestor.objectId);
+            chain.push(ancestor);
             const parent: WorldEntity | undefined = byId.get(ancestor.containment.containerId);
             if (parent?.containment === undefined || !active(parent))
               return `${path}.containment.containerId`;
             if (parent.spaceId !== entity.spaceId) return `${path}.spaceId`;
             ancestor = parent;
           }
+          for (const link of chain) sound.add(link);
         }
         return undefined;
       },

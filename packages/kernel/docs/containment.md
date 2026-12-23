@@ -41,8 +41,7 @@ Revision and version refusals:
 - `object.create` needs a pinned archetype in the pack, a new id, a supported space/frame binding
   and a non-full world. Resources must be absent or zero. It cannot create Needs, selected
   actions, schedules or an explicit `locationId`.
-- A full world holds `WORLD_MAX_ENTITIES`: 128 installed or born plus 10,000 made in play. A
-  portal create there throws `entity limit reached`.
+- A world holds `WORLD_MAX_ENTITIES` (10,128) entities, pending births included.
 - `object.retire` needs an active, empty object that is not a Needs actor. It marks the object
   retired, discards its whole quantity and leaves a zero-quantity Resource. Identity is never
   deleted.
@@ -100,7 +99,8 @@ All are `precondition-failed`, version 1.
 
 | Check | Paths and conditions |
 | --- | --- |
-| `world.entity-limit@1` | `state.entities` (full world), for `object.create` and `world.entity.create` |
+| `world.entity-limit@1` | `state.entities` (an entity past a full world) |
+| `world.actor-limit@1` | `state.entities` (a 129th Needs actor) |
 | `containment.fixture-and-references@1` | `continuation` (unsupported); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
 | `containment.operation@1` | `payload.objectId` (retiring a Needs actor or non-empty object, missing Containment, put of a contained object); `payload.containerId` / `payload.fromContainerId` (wrong source); `payload.containerId` / `payload.toContainerId` (incompatible destination, capacity, self or cycle) |
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive creation |

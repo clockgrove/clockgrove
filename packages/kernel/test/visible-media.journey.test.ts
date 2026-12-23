@@ -7,13 +7,15 @@ import {
   lookAsVisitor,
   type MobilityState,
   resolveVisitorTarget,
+  type VisibleMediaScope,
   type VisitorMap,
   visibleVisitorMedia,
   visitorHandle,
 } from "../src/index.js";
 import { mover } from "./spatial.scenario.js";
 
-const [hall, cellar, porch, attic] = ["hall", "cellar", "porch", "attic"] as [
+// A room may be named "world": a room scope is wrapped, so it never means every room.
+const [hall, cellar, porch, attic] = ["world", "cellar", "porch", "attic"] as [
   SpaceId,
   SpaceId,
   SpaceId,
@@ -43,6 +45,10 @@ const policy = {
     { ...label("tune"), media: tape },
     { ...label("view"), media: photo },
     { ...label("far"), media: photo },
+    { ...label("twinA"), group: "twins", media: photo },
+    { ...label("twinB"), group: "twins", media: photo },
+    { ...label("echoA"), group: "echoes", media: tape },
+    { ...label("echoB"), group: "echoes", media: tape },
   ],
   mobility: {
     bindings: [],
@@ -71,6 +77,10 @@ const current: MobilityState = {
       at("tune", cellar),
       at("view", porch),
       at("far", attic),
+      at("twinA", hall),
+      at("twinB", hall),
+      at("echoA", cellar),
+      at("echoB", cellar),
     ],
   } as unknown as WorldState,
   possessions: [
@@ -83,21 +93,23 @@ const current: MobilityState = {
 const visitor = (spaceId: SpaceId) => ({ personaId: ada, spaceId, senses: emptyVisitorSenses });
 
 it("lists the media a visitor could see, and looking, reaching and viewing agree", () => {
-  const listed = (scope: SpaceId | "world") =>
+  const listed = (scope: VisibleMediaScope) =>
     visibleVisitorMedia(policy, current, visitor(hall), scope).map(
       ({ objectId, spaceId, kind, noticed }) => `${objectId}@${spaceId}:${kind}:${noticed}`,
     );
-  expect(listed(hall)).toEqual([
-    "print@hall:photograph:true",
-    "tape@hall:recording:false",
-    "slide@hall:photograph:true",
+  expect(listed({ room: hall })).toEqual([
+    "print@world:photograph:true",
+    "tape@world:recording:false",
+    "slide@world:photograph:true",
   ]);
   expect(listed("world")).toEqual([
-    "print@hall:photograph:true",
-    "tape@hall:recording:false",
-    "slide@hall:photograph:true",
+    "print@world:photograph:true",
+    "tape@world:recording:false",
+    "slide@world:photograph:true",
     "tune@cellar:recording:true",
     "view@porch:photograph:true",
+    "echoA@cellar:recording:true",
+    "echoB@cellar:recording:true",
   ]);
 
   const view = (spaceId: SpaceId) =>
@@ -121,9 +133,24 @@ it("lists the media a visitor could see, and looking, reaching and viewing agree
     tune: "false:unknown-target",
     view: "false:unknown-target",
     far: "false:unknown-target",
+    twinA: "false:group",
+    twinB: "false:group",
+    echoA: "false:unknown-target",
+    echoB: "false:unknown-target",
   });
-  expect(view(cellar)).toMatchObject({ dim: "true:too-dark", tune: "true:Hello." });
+  expect(view(cellar)).toMatchObject({
+    dim: "true:too-dark",
+    tune: "true:Hello.",
+    echoA: "true:Hello.",
+    echoB: "true:Hello.",
+  });
 
   const look = lookAsVisitor(policy, hall, current.state, current.possessions, visitor(hall));
-  expect(look.ok && look.entities.map(({ id }) => id)).toEqual(["print", "chest", "box"]);
+  // The twins show only as their group, which the list leaves out.
+  expect(look.ok && look.entities.map(({ id }) => id)).toEqual([
+    "print",
+    "chest",
+    "box",
+    "visitor-group-11",
+  ]);
 });

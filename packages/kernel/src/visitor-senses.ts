@@ -303,21 +303,25 @@ export function mediumNeedsSight(media: Media) {
   return media.kind !== "recording" || media.needsLight === true;
 }
 
+/** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
+export type VisibleMediaScope = { readonly room: SpaceId } | "world";
+
 /**
  * Media in view in one room, or in every room the visitor may enter, in pack order. Undiscovered
- * media are listed with `noticed: false`; sight media in a room dark for this visitor are not.
+ * media are listed with `noticed: false`; sight media in a room dark for this visitor are not, nor
+ * is a grouped medium in a lit room, which shows only as its group.
  */
 export function visibleVisitorMedia(
   policy: VisitorMap,
   current: MobilityState,
   visitor: VisitorObserver,
-  scope: SpaceId | "world",
+  scope: VisibleMediaScope,
 ) {
   const rooms = new Set(
     scope === "world"
       ? policy.spaces.filter((s) => s.denyEntry === undefined).map((s) => s.id)
-      : enterable(policy, scope)
-        ? [scope]
+      : enterable(policy, scope.room)
+        ? [scope.room]
         : [],
   );
   const view = inView(policy, current, visitor.personaId, rooms);
@@ -329,7 +333,10 @@ export function visibleVisitorMedia(
     const seen = item.media && view.get(item.id);
     if (!item.media || !seen) continue;
     const { objectId, spaceId } = seen.entity;
-    if (mediumNeedsSight(item.media) && light.dark(spaceId)) continue;
+    const dark = light.dark(spaceId);
+    if (mediumNeedsSight(item.media) && dark) continue;
+    // In the light a grouped thing is seen only as its group, as looking and reaching have it.
+    if (item.group && !dark) continue;
     const noticed = !item.discoverBy || known.has(item.id);
     listed.push({ objectId, spaceId, kind: item.media.kind, noticed });
   }

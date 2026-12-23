@@ -56,12 +56,25 @@ function world(n: number, rooms: number) {
 }
 
 const sizes = [1_000, 10_000, 100_000];
-const median = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+// The fastest round is the least disturbed by other work on the machine.
+const fastest = (xs: number[]) => Math.min(...xs);
 const layouts = [
   ["one room", 1, "r0"],
   ["1,000 rooms, world", 1_000, "world"],
   ["1,000 rooms, one room", 1_000, "r0"],
 ] as const;
+
+/** A pass that is linear by construction: one map entry written and read back per entity. */
+function linearPass(count: number) {
+  const ids = Array.from({ length: count }, (_, i) => `e${i}`);
+  return () => {
+    const byId = new Map<string, { id: string }>();
+    for (const id of ids) byId.set(id, { id });
+    let found = 0;
+    for (const id of ids) if (byId.get(id)) found++;
+    return found;
+  };
+}
 
 it("lists visible media in time that grows with the number of items", () => {
   for (const [layout, rooms, scope] of layouts) {
@@ -73,7 +86,7 @@ it("lists visible media in time that grows with the number of items", () => {
           policy,
           current,
           { personaId: ada, senses: { burning: [], discoveries, crossings: [] } },
-          scope as SpaceId | "world",
+          scope === "world" ? "world" : { room: scope as SpaceId },
         );
       const shown = Array.from({ length: scope === "world" ? n : n / rooms }, (_, i) => i).filter(
         (i) => i % 10 !== 9,
@@ -83,18 +96,34 @@ it("lists visible media in time that grows with the number of items", () => {
       );
       return list;
     });
-    // Rounds interleave the sizes, so a busy machine slows each size alike.
+    const references = sizes.map((n) => linearPass(n + rooms));
+    // Rounds interleave the sizes and the reference, so a busy machine slows each alike. A small
+    // size repeats, so each timing spans at least 10,000 items.
+    const time = (run: () => unknown, n: number) => {
+      const repeats = Math.max(1, 10_000 / n);
+      const start = performance.now();
+      for (let i = 0; i < repeats; i++) run();
+      return (performance.now() - start) / repeats;
+    };
     const runs = sizes.map((): number[] => []);
-    for (let round = 0; round < 5; round++)
-      lists.forEach((list, s) => {
-        const start = performance.now();
-        list();
-        runs[s]!.push(performance.now() - start);
+    const refs = sizes.map((): number[] => []);
+    for (let round = 0; round < 7; round++)
+      sizes.forEach((n, s) => {
+        runs[s]!.push(time(lists[s]!, n));
+        refs[s]!.push(time(references[s]!, n));
       });
-    const [t1, t10, t100] = runs.map(median) as [number, number, number];
-    console.log(`${layout}: ${[t1, t10, t100].map((t) => t.toFixed(2)).join(" / ")} ms`);
-    // Ten times the items: linear is 10×, quadratic 100×; 50× leaves room for large maps and a busy runner.
-    expect(Math.max(t10, 1)).toBeLessThanOrEqual(50 * Math.max(t1, 1));
-    expect(t100).toBeLessThanOrEqual(50 * Math.max(t10, 1));
+    const [t1, t10, t100] = runs.map(fastest) as [number, number, number];
+    const [r1, r10, r100] = refs.map(fastest) as [number, number, number];
+    const show = (ts: number[]) => ts.map((t) => t.toFixed(2)).join(" / ");
+    console.log(
+      `${layout}: ${show([t1, t10, t100])} ms; linear reference ${show([r1, r10, r100])} ms`,
+    );
+    // Ten times the items: linear is 10×, quadratic 100×. Larger maps outgrow the caches, so a
+    // linear pass over them grows by more than 10× too; the reference measures that on this machine.
+    // The listing grows no faster than it: within 3× of its growth, where quadratic would be 10×.
+    const unit = [t1 / r1, t10 / r10, t100 / r100] as const;
+    expect(t10 / t1).toBeLessThanOrEqual(3 * (r10 / r1));
+    expect(t100 / t10).toBeLessThanOrEqual(3 * (r100 / r10));
+    console.log(`${layout}: ${unit.map((u) => u.toFixed(1)).join(" / ")} reference units`);
   }
 });
