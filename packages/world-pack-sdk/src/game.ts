@@ -33,6 +33,21 @@ type GameHints = {
     }
 );
 
+export interface PrivateGameCharacter {
+  readonly id: string;
+  readonly placeId: string;
+  readonly persona: string;
+  readonly speech: string;
+  readonly knew?: readonly string[];
+  readonly unavailable: string;
+}
+
+// One character per possible visitor; the text bounds keep one talk request small.
+const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
+const PERSONA_LIMIT = 2000;
+const LINE_LIMIT = 500;
+const KNEW_LIMIT = 16;
+
 export interface PrivateGameRules {
   readonly cave?: CaveRules;
   readonly expedition?: {
@@ -57,6 +72,7 @@ export interface PrivateGameRules {
   readonly ranks?: readonly { readonly score: number; readonly title: string }[];
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
+  readonly characters?: readonly PrivateGameCharacter[];
 }
 
 const code = "INVALID_POLICY";
@@ -123,6 +139,55 @@ function parseVisitors(value: unknown, path: string) {
   return { maximum };
 }
 
+function bounded(value: unknown, path: string, limit: number) {
+  const line = text(value, path, code);
+  if (line.length > limit) fail(code, path, `expected at most ${limit} characters`);
+  return line;
+}
+
+function parseCharacters(
+  value: unknown,
+  path: string,
+  spaces: ReadonlySet<string>,
+  entities: ReadonlySet<string>,
+): PrivateGameCharacter[] {
+  const raw = list(value, path);
+  if (!raw.length || raw.length > CHARACTERS_CEILING)
+    fail(code, path, `expected 1 to ${CHARACTERS_CEILING} characters`);
+  const seen = new Set<string>();
+  return raw.map((entry, i) => {
+    const at = `${path}[${i}]`;
+    const character = exact(
+      entry,
+      ["id", "placeId", "persona", "speech", "unavailable"],
+      ["knew"],
+      at,
+      code,
+    );
+    const id = reference(character.id, `${at}.id`, entities);
+    if (seen.has(id)) fail(code, `${at}.id`, "duplicate character");
+    seen.add(id);
+    const placeId = reference(character.placeId, `${at}.placeId`, spaces);
+    const persona = bounded(character.persona, `${at}.persona`, PERSONA_LIMIT);
+    const speech = bounded(character.speech, `${at}.speech`, LINE_LIMIT);
+    let knew: string[] | undefined;
+    if (Object.hasOwn(character, "knew")) {
+      const lines = list(character.knew, `${at}.knew`);
+      if (lines.length > KNEW_LIMIT)
+        fail(code, `${at}.knew`, `expected at most ${KNEW_LIMIT} lines`);
+      knew = lines.map((line, j) => bounded(line, `${at}.knew[${j}]`, LINE_LIMIT));
+    }
+    return {
+      id,
+      placeId,
+      persona,
+      speech,
+      ...(knew && { knew }),
+      unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
+    };
+  });
+}
+
 export function parseGame(
   value: unknown,
   path: string,
@@ -184,7 +249,7 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors"],
+    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters"],
     path,
     code,
   );
@@ -282,6 +347,9 @@ export function parseGame(
     ...(Object.hasOwn(game, "win") && { win: win(game.win, `${path}.win`) }),
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
+    }),
+    ...(Object.hasOwn(game, "characters") && {
+      characters: parseCharacters(game.characters, `${path}.characters`, spaces, entities),
     }),
   };
 }
