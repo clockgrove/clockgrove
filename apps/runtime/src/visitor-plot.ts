@@ -245,9 +245,11 @@ export async function readVisitorPlot(
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
-  const publicName = (id: string) => {
+  // A name only for a thing the visitor policy lists; never an id. Each caller says something
+  // neutral for anything else.
+  const publicName = (id: string): string | undefined => {
     const entity = entities.get(id);
-    if (entity === undefined) return id;
+    if (entity === undefined) return undefined;
     return "article" in entity && typeof entity.article === "string"
       ? `${entity.article} ${entity.name}`
       : entity.name;
@@ -267,7 +269,7 @@ export async function readVisitorPlot(
       {
         id: offer.tradeId,
         from: person(offer.personaId),
-        to: to ?? { id: toActorId!, name: publicName(toActorId!) },
+        to: to ?? { id: toActorId!, name: publicName(toActorId!) ?? "Someone" },
         give: { kind: offer.give.kind, quantity: offer.give.quantity },
         want: { kind: offer.want.kind, quantity: offer.want.quantity },
       },
@@ -351,8 +353,21 @@ export async function readVisitorPlot(
   });
   const personas = new Set<string>();
   const events: AwayReportEvent[] = [];
+  // The holders the reader gave from or received into: its own, whatever the policy shows.
+  const own = new Set<unknown>();
+  for (const offer of offerFacts.values())
+    if (offer.personaId === personaId) own.add(offer.give?.objectId).add(offer.receiveObjectId);
   for (const row of rows) {
     if ("fact" in row) {
+      const fact = row.fact.fact;
+      if (fact?.personaId === personaId) {
+        if (fact.action === "plot-harvest") own.add(fact.toObjectId);
+        if (fact.action === "trade-accept") {
+          own.add(fact.receiveObjectId);
+          if (typeof fact.tradeId === "string")
+            own.add(offerFacts.get(fact.tradeId)?.want?.objectId);
+        }
+      }
       for (const event of factEvents(row.fact, offerFacts)) {
         for (const key of PARTY_FIELDS) {
           const id = (event.payload as Record<string, unknown>)[key];
@@ -381,21 +396,27 @@ export async function readVisitorPlot(
     });
   }
   // Every party and holder a line may name, named as visitors may know it: a visitor by its public
-  // name, a thing or grower the author shows visitors by its public name, anything else neutrally.
+  // name, a thing or grower the author shows visitors by its public name, the plot's own things by
+  // what they are to its holder, the reader's other holders as its own, anything else neutrally.
+  const crop = publicName(plot.plantId) ?? "your plot";
   const names = new Map<string, string>([
-    [plot.id, publicName(plot.plantId)],
-    ...objects.map((id): [string, string] => [id, publicName(id)]),
+    [plot.id, crop],
+    [plot.plantId, crop],
+    [plot.waterObjectId!, publicName(plot.waterObjectId!) ?? "the plot's water"],
+    [plot.foodObjectId!, publicName(plot.foodObjectId!) ?? "the plot's food"],
     ...[...personas].map((id): [string, string] => [id, read.personaName(id)]),
   ]);
   for (const event of events)
     for (const [fields, unseen] of [
-      [PARTY_FIELDS, "Someone"],
-      [HOLDER_FIELDS, "a store out of sight"],
+      [PARTY_FIELDS, () => "Someone"],
+      [
+        HOLDER_FIELDS,
+        (id: string) => (own.has(id) ? "one of your stores" : "a store out of sight"),
+      ],
     ] as const)
       for (const key of fields) {
         const id = (event.payload as Record<string, unknown> | null)?.[key];
-        if (typeof id === "string" && !names.has(id))
-          names.set(id, entities.has(id) ? publicName(id) : unseen);
+        if (typeof id === "string" && !names.has(id)) names.set(id, publicName(id) ?? unseen(id));
       }
   const report = plotAwayReport({
     events,

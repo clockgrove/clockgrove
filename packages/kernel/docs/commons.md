@@ -132,10 +132,13 @@ entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food}, report: {since, lines}}`.
 `report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
 `since` (simulation milliseconds; default the claim), a settled trade as its two transfers and who
-traded. A holder or grower the visitor policy does not show is named neutrally. It reads at most
-4,096 events and keeps the last 64 lines. The answer also carries `offers`: each open trade offer the caller made or was made,
+traded. No name is ever an id: a thing or grower the visitor policy does not list is named
+neutrally, the plot's own crop, can and basket as "your plot", "the plot's water" and "the plot's
+food", a holder the reader traded from or into as "one of your stores", any other as "a store out
+of sight", and a party as "Someone". It reads at most 4,096 events and keeps the last 64 lines.
+The answer also carries `offers`: each open trade offer the caller made or was made,
 as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
-`{kind, quantity}`. It names no holder.
+`{kind, quantity}`; an unlisted grower's name is "Someone". It names no holder.
 
 ## Visitor trades
 
