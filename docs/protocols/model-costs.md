@@ -95,8 +95,8 @@ Run `node packages/model-gateway/reconcile.mjs YYYY-MM-DD` from the repository
 root after installing dependencies. The scheduled job runs at 06:17 UTC for the
 previous UTC date. Set these repository variables and secrets for that job.
 
-- `CLOCKGROVE_RUNTIME_ORIGIN` is the hosted HTTPS origin. `CLOCKGROVE_SCOPES`
-  is a JSON array of distinct objects with `tenantId`, `worldId`, `timelineId`
+- `CLOCKGROVE_RUNTIME_ORIGIN` is the hosted HTTPS origin; without it the job is
+  skipped. `CLOCKGROVE_SCOPES` is a JSON array of distinct objects with `tenantId`, `worldId`, `timelineId`
   and `spaceId`. Include every space billed to the reporting accounts once.
 - `CLOCKGROVE_READ_TOKEN` is a bearer secret with `runtime:world-inspect` and
   `operator_evidence` in each scope. The other secrets are
