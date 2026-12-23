@@ -646,7 +646,7 @@ turn. `scripts/ci/busy-place.mjs` then measures:
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
-| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); a point with acts `unanswered` after 30 s is the last | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
 | 1,000 acts | 8 closed-loop clients until 1,000 commit, in at most 2,000 acts; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 
@@ -668,8 +668,8 @@ it needs. It is never estimated; a reported zero is kept.
 | `neonConsumption` | the project's region, active time, compute (database) time, data written, in hourly buckets | Neon's consumption API on `NEON_API_KEY`: an organization key on a plan that offers it (Scale or above) |
 | `postgresStatistics` | transactions, rows written, statement time (`pg_stat_database.active_time`), from readings as each window opens and closes | the migration role |
 
-Cloudflare's and PostgreSQL's figures cover the whole Worker and database. That includes the
-Worker's crons, the fixture world and the run's own readings.
+Cloudflare's and PostgreSQL's figures cover the whole Worker and database, including crons, the
+fixture world and the run's readings.
 
 **Limits.** The run ends by itself. It sends at most 7,000 acts and ends, clean-up included, 100
 minutes after it first reads the world, below the hosted command's 110. Every act passes both limits
