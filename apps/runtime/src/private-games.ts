@@ -1355,6 +1355,15 @@ export function openPrivateGames(options: {
     // A character's words asked before the transaction stand only while the game would still ask
     // the same: an undo or another turn since that changes what the character knows refuses them.
     let talked: { input: GameAction & { kind: "talk" }; request: string } | undefined;
+    // A talk whose words the judge held answers the pack's line without asking a model.
+    let unjudged = false;
+    const present = (
+      journal: NonNullable<ReturnType<typeof store.peek>>,
+      talk: GameAction & { kind: "talk" },
+    ) =>
+      own(createPrivateGameWorld(options.definition, issuer).resume(issuer, journal)).characterTalk(
+        talk,
+      ).ok;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1407,7 +1416,18 @@ export function openPrivateGames(options: {
             settle?.();
             throw error;
           }
-          if (answer) {
+          // A character still answers words the judge could not judge (its call refused by a
+          // spent budget, failed or late): the pack's line, the words dropped, so nothing unjudged
+          // is heard or kept, and the turn is journaled with its answer (issue 1925).
+          if (answer?.status === 503 && input.kind === "talk" && present(journal, input)) {
+            const { characterId } = input;
+            input = {
+              kind: "talk",
+              characterId,
+              answer: { refused: answer.spent ? "budget" : "failed" },
+            };
+            unjudged = true;
+          } else if (answer) {
             settle?.();
             return json(answer.body, answer.status);
           }
@@ -1461,7 +1481,7 @@ export function openPrivateGames(options: {
     // Ask for a character's words outside the store's transaction too. The answer is only words:
     // the game journals it on the talk and nothing else follows from it. A committed action is
     // answered from its record, never asked again.
-    if (operation === "act" && id && !copy && !error && input?.kind === "talk") {
+    if (operation === "act" && id && !copy && !error && input?.kind === "talk" && !unjudged) {
       const journal = store.peek(id, owner);
       const committed = actionId !== null && store.acted(id, owner, actionId);
       if (journal && !committed) {

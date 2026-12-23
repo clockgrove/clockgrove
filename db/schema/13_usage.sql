@@ -287,10 +287,10 @@ BEGIN
     f.actor_id, f.run_id, res, false, budget_snapshots;
 END $$;
 
--- Admission for a model call outside any conversation turn (the personal-details judge): world mode,
--- budgets, then the space's hook, as admit_usage. Session-scope budgets do not apply. An admitted
--- call holds one reservation, keyed 'personal_details:<call>', until settle_space_usage adds its
--- usage to the world and player tallies; it writes no usage event.
+-- Admission for a model call outside any conversation turn (the personal-details judge, or a private
+-- game's character answering talk): world mode, budgets, then the space's hook, as admit_usage.
+-- Session-scope budgets do not apply. An admitted call holds one reservation, keyed '<src>:<call>',
+-- until settle_space_usage adds its usage to the world and player tallies; it writes no usage event.
 CREATE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, principal_id text, persona_id text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -304,7 +304,7 @@ DECLARE
   qualified boolean;
   md text;
 BEGIN
-  IF src IS DISTINCT FROM 'personal_details' OR coalesce(call, '') = ''
+  IF src IS NULL OR src NOT IN ('personal_details', 'private_character') OR coalesce(call, '') = ''
      OR NOT clockgrove.has_runtime_context(t)
      OR NOT EXISTS (SELECT 1 FROM clockgrove.timelines x WHERE x.tenant_id = t
        AND x.world_id = w AND x.timeline_id = tl AND x.kind = 'live') THEN
@@ -326,7 +326,7 @@ BEGIN
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.ctid = ANY (ARRAY(SELECT v.ctid FROM clockgrove.usage_reservations v
      WHERE v.tenant_id = t AND v.world_id = w AND v.category = 'model_call'
-       AND v.source = 'personal_details' AND v.expires_at <= statement_timestamp() LIMIT 32));
+       AND v.source IN ('personal_details', 'private_character') AND v.expires_at <= statement_timestamp() LIMIT 32));
   SELECT m.mode INTO md FROM clockgrove.world_modes m
    WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
@@ -355,7 +355,7 @@ BEGIN
     -- Held against the world and player budgets until settled, or for five minutes.
     INSERT INTO clockgrove.usage_reservations (tenant_id, session_id, category, source,
       world_id, timeline_id, space_id, principal_id, expires_at)
-    VALUES (t, 'personal_details:' || call, 'model_call', src, w, tl, sp, caller,
+    VALUES (t, src || ':' || call, 'model_call', src, w, tl, sp, caller,
       statement_timestamp() + interval '300 seconds')
     ON CONFLICT (tenant_id, session_id, category, source) DO NOTHING;
   END IF;
@@ -374,12 +374,12 @@ DECLARE
   caller text := clockgrove.runtime_principal_id();
   seen timestamptz := clock_timestamp();
 BEGIN
-  IF src IS DISTINCT FROM 'personal_details' OR NOT clockgrove.has_runtime_context(t) THEN
+  IF src IS NULL OR src NOT IN ('personal_details', 'private_character') OR NOT clockgrove.has_runtime_context(t) THEN
     RAISE EXCEPTION 'usage settlement refused' USING ERRCODE = '42501';
   END IF;
   PERFORM clockgrove.usage_admission_lock(t, w);
   DELETE FROM clockgrove.usage_reservations r
-   WHERE r.tenant_id = t AND r.session_id = 'personal_details:' || call
+   WHERE r.tenant_id = t AND r.session_id = src || ':' || call
      AND r.category = 'model_call' AND r.source = src AND r.world_id = w
      AND r.timeline_id = tl AND r.space_id = sp AND r.principal_id = caller;
   IF NOT FOUND OR c = 0 THEN RETURN; END IF;
@@ -903,7 +903,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'personal_details'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'personal_details'::text, 'private_character'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;
