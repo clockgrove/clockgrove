@@ -63,5 +63,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "A pack gives an object a recording, photograph or film as written text with an optional well formed asset id, and refuses malformed media"
+  },
+  "test/bringing.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A pack declares what visitors may bring, with defaults of nothing, the room and filters off, and wrong or contradictory settings are refused at the field"
   }
 }

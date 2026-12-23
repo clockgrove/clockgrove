@@ -42,6 +42,7 @@ const action = {
     },
     // Match the private-games.ts say action limit.
     object({ kind: kind("say"), text: { ...text, maxLength: 1000 } }),
+    object({ kind: kind("whisper"), personId: text, text: { ...text, maxLength: 1000 } }),
     object({ kind: kind("give"), objectId: text, characterId: text }),
   ],
 };
@@ -70,12 +71,12 @@ function listedAction(action: Record<string, string>, actions: unknown) {
 const ids = (list: unknown) =>
   new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
 
-// Talk and give go to the engine for unknown-character, not-present and not-held.
+// Talk, give and whisper go to the engine for unknown-character, not-present and not-held.
 function unlistedOperand(
   action: Record<string, string>,
   look: Record<string, unknown> | undefined,
 ) {
-  if (action.kind === "talk" || action.kind === "give" || action.kind === "say") return;
+  if (["talk", "give", "say", "whisper"].includes(action.kind ?? "")) return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
     if (
@@ -115,7 +116,7 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, give a carried thing to a character, or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.${KEYED}`
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal.${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
             name === "act"

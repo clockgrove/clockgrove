@@ -216,6 +216,36 @@ hearings and `{ kind: "won", text }` when the game is won ("You won the game." f
 Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
 `perception` entries.
 
+Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1. An
+answer's `people` lists the other visitors at the caller's place, in the dark too, as
+`{ id, name, kind: "visitor" }`; a visitor without a name is "Visitor n". No answer or feed
+names another visitor's guest id.
+
+After each accepted action, and each join, every other visitor gets what they saw or heard,
+journalled as `{ kind: "perception", cause, for, perception }` and read back from
+`perceptions()`:
+
+- At a lit place (lit before or after the act), another's arrival and leaving give
+  `{ kind: "arrived" | "left", person }`. Taking, dropping, putting, giving, lighting,
+  putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
+  in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
+  are named as the viewer knows them, or "something". In the dark none of these come.
+- `say { text }` (refused `policy-denied` with no one else in the game) reaches everyone at
+  the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
+- `whisper { personId, text }` names another visitor at the same place. They get the speech
+  with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
+  that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
+- `give { objectId, characterId }` naming a character is refused `unknown-character`.
+- `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
+  the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
+- When another's act changes the light where the visitor stands, the act's entry is followed
+  by `{ kind: "light", light, text }`: "Light reaches you now." or "It is dark here now.". A
+  burning light lights its place for everyone there, whoever carries it.
+
+`witness(policy, observer, act)` works this out for any observer `{ personaId, spaceId, id? }`.
+`session.feedFor(observer)` applies it to every active turn, so a character standing at a
+place gets the same feed a visitor there would.
+
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
 or arrival and after each turn since; the cause is the latest turn where it went from possible to
@@ -314,7 +344,8 @@ The action refuses with that code and takes no turn.
 ## Talk to characters
 
 In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
-those in the visitor's place as `kind: "inhabitant"`, `scene().people` gives their ids, and
+those in the visitor's place as `kind: "inhabitant"`, after any other visitors there,
+`scene().people` gives their ids, and
 `talk` is offered there. Without characters, `people` is `[]` and `talk` refuses
 `unknown-character`.
 
@@ -338,7 +369,10 @@ never ask a model.
 Memories come from the active turns on demand; nothing extra is stored. A character remembers
 each accepted action that started or ended in its place, oldest first. If the place was lit for
 that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
-the reply, whether to this character or another. The actor is always "the visitor", and things
+the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
+game the actor is always "the visitor"; in a shared game each visitor is named as the others
+know them ("Ana", or "Visitor n"). Other visitors there hear a talk as two `speech` perceptions,
+the question (when there is one) and the reply; visitors elsewhere hear neither. Things
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
 

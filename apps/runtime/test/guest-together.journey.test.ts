@@ -134,7 +134,7 @@ async function together(
       };
       return self;
     };
-    return { world, ada: await guest(), bo: await guest() };
+    return { world, ada: await guest(), bo: await guest(), cal: await guest() };
   };
 
   return open;
@@ -179,21 +179,25 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
     {
       kind: "sound-stopped",
       text: "The hum stops.",
-      cause: 2,
+      cause: 3,
       act: "light",
-      position: 3,
+      position: 4,
     },
   ]);
+  // Bo joining at the hut is Ada's first perception; Ada's walk away is Bo's.
+  const bo2 = { id: "visitor-person-2", name: "Bo", kind: "visitor" };
+  const ada1 = { id: "visitor-person-1", name: "Ada", kind: "visitor" };
   const adaFeed = {
     perceptions: [
-      {
-        position: 5,
-        cause: 5,
-        perception: { kind: "heard", text: "The hum stops." },
-      },
+      { position: 2, cause: 2, perception: { kind: "arrived", person: bo2 } },
       {
         position: 6,
         cause: 6,
+        perception: { kind: "heard", text: "The hum stops." },
+      },
+      {
+        position: 7,
+        cause: 7,
         perception: { kind: "won", text: "Bo won the game." },
       },
     ],
@@ -233,17 +237,18 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       ...{ position: 1, kind: "started", gameId: started.gameId },
       ...{ guestId: started.answer.guestId, name: "Ada", place: "hut" },
     },
-    moved(2, "mouth", 1),
-    moved(3, "seep", 2),
-    moved(4, "stairs", 3),
+    { position: 2, kind: "perception", cause: 2, perception: { kind: "arrived", person: bo2 } },
+    moved(3, "mouth", 1),
+    moved(4, "seep", 2),
+    moved(5, "stairs", 3),
     {
-      position: 5,
+      position: 6,
       kind: "hearing",
-      cause: 5,
+      cause: 6,
       text: "The hum stops.",
       change: "sound-stopped",
     },
-    { position: 6, kind: "won", cause: 6, text: "Bo won the game." },
+    { position: 7, kind: "won", cause: 7, text: "Bo won the game." },
   ]);
   expect(JSON.stringify(before.ada)).not.toContain("lantern");
   const [boRecap, boFeed] = before.bo;
@@ -260,35 +265,37 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       name: "Bo",
       place: "hut",
     },
+    { position: 2, kind: "perception", cause: 2, perception: { kind: "left", person: ada1 } },
     {
       ...{
-        position: 2,
+        position: 3,
         kind: "action",
         action: { kind: "light", target: "cave.lantern" },
       },
       ...{ place: "hut", turn: 1, outcome: "won", score: 1, sounds: [] },
     },
     {
-      position: 3,
+      position: 4,
       kind: "hearing",
-      cause: 2,
+      cause: 3,
       text: "The hum stops.",
       change: "sound-stopped",
     },
     // The point is Bo's: he stopped the hum, though Ada heard it too.
-    { position: 4, kind: "point", cause: 3 },
-    { position: 5, kind: "won", cause: 2, text: "You won the game." },
+    { position: 5, kind: "point", cause: 4 },
+    { position: 6, kind: "won", cause: 3, text: "You won the game." },
   ]);
   expect(boFeed).toEqual({
     perceptions: [
+      { position: 2, cause: 2, perception: { kind: "left", person: ada1 } },
       {
-        position: 3,
-        cause: 2,
+        position: 4,
+        cause: 3,
         perception: { kind: "heard", text: "The hum stops." },
       },
       {
-        position: 5,
-        cause: 2,
+        position: 6,
+        cause: 3,
         perception: { kind: "won", text: "You won the game." },
       },
     ],
@@ -347,4 +354,104 @@ it("a guest's act on a thing another guest took is refused naming who took it, o
   const named = await act(ada, { ...strike, toolId: "Hammer" });
   expect(named).toMatchObject({ ok: false, error: "unknown-id" });
   expect(JSON.stringify(named)).not.toContain("Bo");
+}, 60_000);
+
+it("three guests meet in the lighthouse: each sees the others, speech stays in its place, a whisper reaches one, and a gift changes hands", async ({
+  onTestFinished,
+}) => {
+  const lighthouse = async (directory: string) => {
+    const pack = path.join(directory, "pack");
+    const game = {
+      points: [],
+      win: { kind: "moved", spaceId: "beacon.tower" },
+      visitors: { maximum: 3 },
+    };
+    await writeLighthouseGame(pack, game, "cyclic");
+    return localWorldSource(pack);
+  };
+  const { world, ada, bo, cal } = await (await together(onTestFinished, lighthouse))();
+  onTestFinished(() => world.dispose());
+  // Every answer Ada receives, to check none carries another guest's identity.
+  const adaSaw: unknown[] = [];
+  const adaCall = ada.call;
+  ada.call = async (name, args) => {
+    const answer = await adaCall(name, args);
+    adaSaw.push(answer);
+    return answer;
+  };
+  const started = await ada.call("start_game", { name: "Ada" });
+  ada.as = { gameId: started.gameId, token: started.token };
+  const joins: Awaited<ReturnType<typeof bo.call>>[] = [];
+  for (const [guest, name] of [
+    [bo, "Bo"],
+    [cal, "Cal"],
+  ] as const) {
+    const { invitation } = await ada.call("invite");
+    const joined = await guest.call("join_game", { invitation, name });
+    guest.as = { gameId: joined.gameId, token: joined.token };
+    joins.push(joined);
+  }
+  const act = (who: typeof ada, action: Record<string, unknown>) => who.call("act", { action });
+  const feed = async (who: typeof ada) =>
+    (await who.call("wait_for_perceptions", { after: 0 })).perceptions;
+  const [ada1, bo2, cal3] = [
+    { id: "visitor-person-1", name: "Ada", kind: "visitor" },
+    { id: "visitor-person-2", name: "Bo", kind: "visitor" },
+    { id: "visitor-person-3", name: "Cal", kind: "visitor" },
+  ];
+  // They meet in the hall: each look lists the other two by name and a handle for this game.
+  expect((await ada.call("look")).answer.people).toEqual([bo2, cal3]);
+  expect((await bo.call("look")).answer.people).toEqual([ada1, cal3]);
+  expect((await cal.call("look")).answer.people).toEqual([ada1, bo2]);
+
+  // Cal walks up to the gallery; Ada's words are heard in the hall only.
+  expect((await act(cal, { kind: "move", exit: "north" })).look.name).toBe("Chart gallery");
+  const said = "Meet at the tower.";
+  expect((await act(ada, { kind: "say", text: said })).refusal).toBeUndefined();
+  expect(await feed(bo)).toContainEqual({
+    position: 4,
+    cause: 4,
+    perception: { kind: "speech", speaker: ada1, text: said },
+  });
+  expect(JSON.stringify(await feed(cal))).not.toContain(said);
+
+  // Cal comes back; Ada whispers to Bo, and Cal sees only that she did.
+  expect((await act(cal, { kind: "move", exit: "south" })).people).toEqual([ada1, bo2]);
+  const whispered = "Bring the hammer.";
+  const whisper = { kind: "whisper", personId: "visitor-person-2", text: whispered };
+  expect((await act(ada, whisper)).refusal).toBeUndefined();
+  expect((await feed(bo)).at(-1)).toEqual({
+    position: 6,
+    cause: 6,
+    perception: { kind: "speech", speaker: ada1, text: whispered, private: true },
+  });
+
+  // Bo picks up the hammer and gives it to Ada.
+  const hammer = { objectId: "beacon.hammer" };
+  expect((await act(bo, { kind: "pickup", ...hammer })).refusal).toBeUndefined();
+  const gave = await act(bo, { kind: "give", ...hammer, characterId: "visitor-person-1" });
+  expect(gave.inventory).toEqual([]);
+  expect((await ada.call("look")).answer.inventory).toEqual([
+    { id: "beacon.hammer", name: "Hammer", description: "A claw hammer with a worn ash handle." },
+  ]);
+  expect((await feed(ada)).at(-1)).toEqual({
+    position: 9,
+    cause: 9,
+    perception: { kind: "act", person: bo2, text: "Bo gave you the Hammer." },
+  });
+  const calFeed = await feed(cal);
+  expect(
+    calFeed.map(({ perception }: { perception: { text: string } }) => perception.text),
+  ).toEqual(["Ada whispered to Bo.", "Bo took the Hammer.", "Bo gave the Hammer to Ada."]);
+  const calSaw = JSON.stringify([calFeed, await cal.call("look"), await cal.call("recap")]);
+  expect(calSaw).not.toContain(whispered);
+
+  // No answer to Ada names another guest's guestId or token subject (the guestId is a digest of
+  // the token's issuer and subject, so both are checked).
+  const subject = (token: string) =>
+    JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()).sub as string;
+  const secrets = joins.flatMap(({ answer, token }) => [answer.guestId, subject(token)]);
+  expect(secrets.every((secret) => typeof secret === "string" && secret.length > 0)).toBe(true);
+  const told = JSON.stringify(adaSaw);
+  for (const secret of secrets) expect(told).not.toContain(secret);
 }, 60_000);

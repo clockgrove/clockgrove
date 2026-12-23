@@ -76,7 +76,8 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * What `me`, standing at its place, perceived of one visitor's accepted action there: by sight
  * when the place was lit, by hearing in the dark. `called` reads a thing or character by pack
  * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
- * operand may be a public handle or a name. The visitor is never named.
+ * operand may be a public handle or a name. `who` names the visitor as the other visitors know
+ * them, in a shared game; otherwise the visitor is never named.
  */
 export function witnessed(
   entry: ActionEntry,
@@ -84,9 +85,10 @@ export function witnessed(
   sight: boolean,
   called: (id: string | undefined) => string,
   tool?: string,
+  who = "the visitor",
 ): string[] {
   const { action, event } = entry;
-  const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} the visitor ${what}.`];
+  const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
   switch (action.kind) {
     case "move":
       return event.kind === "moved" && event.spaceId === me.placeId
@@ -117,14 +119,18 @@ export function witnessed(
       return perceived("feel around");
     case "referee":
       return perceived("try something");
+    case "say":
+      return [`${capitalized(who)} said: ${quoted(action.text)}`];
+    case "whisper":
+      return perceived("whisper to someone");
     case "talk": {
       const reply = action.reply?.text ?? "";
       const mine = action.characterId === me.id;
       const whom = mine ? "me" : called(action.characterId);
       return [
         action.topic === undefined
-          ? `The visitor spoke to ${whom}.`
-          : `The visitor asked ${whom}: ${quoted(action.topic)}`,
+          ? `${capitalized(who)} spoke to ${whom}.`
+          : `${capitalized(who)} asked ${whom}: ${quoted(action.topic)}`,
         `${mine ? "I" : capitalized(called(action.characterId))} answered: «${reply}»`,
       ];
     }

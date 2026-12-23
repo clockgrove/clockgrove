@@ -145,12 +145,60 @@ function bounded(value: unknown, path: string, limit: number) {
   return line;
 }
 
+/** The parts of a visitor entity and mobility policy that say whether a visitor could move it. */
+interface MovableEntity {
+  readonly id: string;
+  readonly name: string;
+  readonly light?: boolean;
+  readonly toolUses?: readonly string[];
+  readonly visitorUses?: readonly string[];
+  readonly media?: unknown;
+}
+interface MovableBinding {
+  readonly scopeType: string;
+  readonly scopeId: string;
+  readonly rules: Readonly<Partial<Record<string, string>>>;
+}
+
+/**
+ * Why a visitor's action could pick up, put away, give, use or use up `entity`, or undefined when
+ * none could. `archetype` is the mobility profile of its seeded archetype, where one is known.
+ */
+export function characterEntityMovable(
+  entity: MovableEntity,
+  bindings: readonly MovableBinding[] = [],
+  archetype?: { readonly mobility: string; readonly container?: unknown },
+): string | undefined {
+  if (entity.light) return "a light";
+  if (entity.toolUses?.length) return "a tool";
+  if (entity.visitorUses?.length) return "something a visitor uses";
+  if (entity.media) return "media a visitor can carry";
+  if (archetype?.container) return "a container";
+  if (archetype && archetype.mobility !== "anchored") return "portable";
+  if (
+    bindings.some(
+      (binding) =>
+        binding.scopeType === "object" &&
+        binding.scopeId === entity.id &&
+        Object.values(binding.rules).includes("allow"),
+    )
+  )
+    return "portable";
+  return undefined;
+}
+
+/** The refusal for a character whose entity a visitor could move. */
+export function movableCharacterMessage(entity: MovableEntity, why: string) {
+  return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something no visitor can move or use up`;
+}
+
 function parseCharacters(
   value: unknown,
   path: string,
   spaces: ReadonlySet<string>,
   entities: ReadonlySet<string>,
   hidden: ReadonlySet<string>,
+  described: readonly MovableEntity[],
 ): PrivateGameCharacter[] {
   const raw = list(value, path);
   if (!raw.length || raw.length > CHARACTERS_CEILING)
@@ -169,6 +217,9 @@ function parseCharacters(
     if (seen.has(id)) fail(code, `${at}.id`, "duplicate character");
     // People and talk name a character outright, so its identity cannot be withheld.
     if (hidden.has(id)) fail(code, `${at}.id`, "expected an entity without discoverBy or group");
+    const entity = described.find((item) => item.id === id);
+    const why = entity && characterEntityMovable(entity);
+    if (entity && why) fail(code, `${at}.id`, movableCharacterMessage(entity, why));
     seen.add(id);
     const placeId = reference(character.placeId, `${at}.placeId`, spaces);
     const persona = bounded(character.persona, `${at}.persona`, PERSONA_LIMIT);
@@ -360,6 +411,7 @@ export function parseGame(
         new Set(
           visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
         ),
+        visitor.entities,
       ),
     }),
   };

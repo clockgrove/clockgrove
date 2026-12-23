@@ -251,6 +251,15 @@ it("publishes the personal-details setting always and clears a removed judge", a
   });
   expect(off.PERSONAL_DETAILS).toBe("opt-out");
   expect(off.MODERATION_SHADOW_CONFIG).toBe("");
+  expect(workerVariables(base, { BRING_MEDIA: '{"level":"full"}' }).BRING_MEDIA).toBe("");
+  const capped = fixtureSchema.parse({
+    ...base,
+    bringing: { level: "words", photograph: { perVisitor: 2 } },
+  });
+  expect(workerVariables(capped, {}).BRING_MEDIA).toBe(
+    '{"level":"words","photograph":{"perVisitor":2}}',
+  );
+  expect(fixtureSchema.safeParse({ ...base, bringing: { search: "world" } }).success).toBe(false);
   expect(moderationShadowPolicy(off.MODERATION_SHADOW_CONFIG)).toBeUndefined();
   const on = workerVariables(
     fixtureSchema.parse({

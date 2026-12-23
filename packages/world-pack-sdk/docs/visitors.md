@@ -50,6 +50,40 @@ one manifest space or actor respectively, including across versions. Pack valida
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with
 `DUPLICATE_POLICY`. Read a decoded installed resource with `parseVisitorPolicy`.
 
+## Bringing photographs and recordings
+
+Optional `bringing` says what visitors may bring into the world. Absent, they bring nothing and
+the world behaves as before. `level` is required: `off` brings nothing, `words` describes the file
+and then deletes it, and `full` keeps it. `search` is `room` (the default) or `world`, and sets how
+far a search reaches.
+
+`photograph` and `recording` each name what the file becomes here (`becomes`, at most 80
+characters), whether it `needsLight` (photograph) or `needsPlayer` (recording), how many one visitor
+may bring (`perVisitor`) and how many the world takes in all (`worldTotal`). Both counts are
+positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default.
+
+Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
+each listed once ignoring case. All are off by default. They add to the fixed checks
+`sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
+replaced. The deployment can only lower the level and the counts
+([Settings](../../../docs/protocols/settings.md)).
+
+Pack validation refuses with `INVALID_POLICY`, naming the field, a `level` of `off` with a kind or a
+filter, a `words` or `full` level with neither kind, and a key of the other kind, such as
+`needsPlayer` on a photograph.
+
+```json
+{
+  "bringing": {
+    "level": "full",
+    "search": "world",
+    "photograph": { "becomes": "a print", "needsLight": true, "perVisitor": 3, "worldTotal": 40 },
+    "recording": { "becomes": "a cassette", "needsPlayer": true, "perVisitor": 1, "worldTotal": 12 },
+    "filters": { "violence": true, "hate": true, "badLanguage": { "words": ["blast", "drat"] } }
+  }
+}
+```
+
 ## Guests in the shared space
 
 Set `sharedGuests: true` to let guests with no account join the world's shared space through its
@@ -392,7 +426,12 @@ List 1 to 8 characters, matching the visitor ceiling. Each `id` is a distinct
 entity and `placeId` a space of this visitor policy. The entity must stand in
 `placeId` in the pack's seed, or no game starts, so look, people and talk agree
 on where the character is. A character's entity cannot set `discoverBy` or
-`group`: people and talk name it outright. Write `persona` in at most
+`group`: people and talk name it outright. Nor can it be anything a visitor
+could move: a light, a tool, an entity with `visitorUses` or `media`, or one
+whose archetype's mobility is not `anchored`, is a container, or has an
+object binding that allows a move. Validation refuses such a pack with a
+message naming the character and the entity, and so does starting its game.
+Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
 

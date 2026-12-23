@@ -164,6 +164,19 @@ access in that world, the server deletes expired games and their journals before
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
 
+### Hosted guests
+
+A program that hosts guests calls `POST /v1/private-games/hosted` (optional `{name}`) and later
+`POST /v1/private-games/{gameId}/resume` (empty body), both with `Authorization: Bearer` from one
+of the world's trusted issuers; not a service caller, not a guest token. The start answers as a
+guest start; the resume answers `{answer, identity, token}` for the same guest. Each token is
+fresh: keep it in memory only and store just `answer.gameId`. A resume counts as the guest's
+access: it restarts the 14-day interval and records a call. Refusals: 401 `untrusted-host`
+("This world does not trust the caller."); 403 `not-host` ("Only the program that started this
+game can resume it."), also for unknown, expired or another caller's games; 409 `game-finished`
+("This game has ended."). The client calls are `PrivateGameClient.startHosted(hostCredential,
+{name?})` and `PrivateGameClient.resume(gameId, hostCredential)`.
+
 ## Play together
 
 A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
@@ -197,6 +210,15 @@ A referee ruling still applies when the game moved meanwhile if the caller's men
 after any turn since they joined, whoever took it, and another member's turn since the caller's last made the action
 impossible, so its refusal names that change; otherwise it answers 422
 `unknown-id` and records nothing. Event cursors count the caller's own journal.
+
+An answer's `people` lists the other visitors in your place as `{id, name, kind: "visitor"}`.
+The id is a handle for this game, never their guest id. `say` is heard word for word by
+everyone in the place. `whisper` with `personId` and `text` reaches only that visitor in the
+same place. Their entry is marked `private: true`, and others there perceive that a whisper
+happened. `give` with `characterId` set to a visitor's handle hands them a carried thing where
+the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
+`speech` and `light` entries for what the visitor could see or hear in their place. Acts
+appear only when the place is lit.
 
 ## List retained games
 
@@ -381,6 +403,7 @@ Use public handles for objects. All operands are strings.
 | referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |
 | say | text (at most 1000 characters) |
+| whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
 | recall | objectId (a shared cave board only) |

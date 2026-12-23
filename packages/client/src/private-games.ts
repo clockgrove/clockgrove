@@ -32,6 +32,7 @@ const actions = [
   "touch",
   "talk",
   "say",
+  "whisper",
   "give",
   "wait",
   "recall",
@@ -90,6 +91,9 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), characterId: string }, { topic: text })(value, path);
     case "say":
       return fields({ kind: choice(kind), text })(value, path);
+    // Speech only the named visitor or inhabitant hears.
+    case "whisper":
+      return fields({ kind: choice(kind), personId: string, text })(value, path);
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
     case "referee":
@@ -318,17 +322,21 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won"] as const;
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light"] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
     case "won":
       return fields({ kind: choice(kind), text: string })(value, path);
+    // `private` marks a whisper meant for this visitor alone.
     case "speech":
-      return fields({ kind: choice(kind), speaker: decodePrivateGamePerson, text: string })(
-        value,
-        path,
-      );
+      return fields(
+        { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
+        { private: yes },
+      )(value, path);
+    // The light in the visitor's place changed.
+    case "light":
+      return fields({ kind: choice(kind), light, text: string })(value, path);
     case "arrived":
     case "left":
       return fields({ kind: choice(kind), person: decodePrivateGamePerson })(value, path);
@@ -418,6 +426,7 @@ export const decodePrivateGameStart = fields(
     identity: fields({ issuer: string, subject: string }),
   },
   {
+    ...assisted,
     token: string,
     opening: string,
     goal: string,
@@ -889,6 +898,43 @@ export class PrivateGameClient {
       decodePrivateGameStart,
       "POST",
       name === undefined ? undefined : { name: string(name, "name") },
+    );
+  }
+  /**
+   * Start a guest's game as a program the world trusts, proven by `hostCredential`. Keep only
+   * `answer.gameId`; the returned guest token is for this process only, never store it.
+   */
+  startHosted(
+    hostCredential: string,
+    options?: PrivateGameStartOptions,
+  ): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(
+      options,
+      "/hosted",
+      string(hostCredential, "hostCredential"),
+      decodePrivateGameStart,
+      "POST",
+      name === undefined ? {} : { name: string(name, "name") },
+    );
+  }
+  /**
+   * Resume a game this host started with `startHosted`, after a restart, as the same guest with a
+   * fresh guest token for this process only. Refusals: 401 `untrusted-host`, 403 `not-host`,
+   * 409 `game-finished`.
+   */
+  resume(
+    gameId: string,
+    hostCredential: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameStart> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/resume`,
+      string(hostCredential, "hostCredential"),
+      decodePrivateGameStart,
+      "POST",
+      {},
     );
   }
   /** Join through an invitation; without `token` the answer carries a new guest token. */
