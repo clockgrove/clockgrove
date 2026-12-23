@@ -20,6 +20,7 @@ import {
   type PrivateGameDefinition,
   type PrivateGameSession,
 } from "./private-game.js";
+import { type Helping, helpKey } from "./private-game-together.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 
 type Snapshot = GameSnapshot;
@@ -219,7 +220,7 @@ export interface Position {
 }
 
 type Fork = () => Pick<PrivateGameSession, "act" | "undo" | "snapshot"> &
-  Partial<Pick<PlayableGameSession, "referee">>;
+  Partial<Pick<PlayableGameSession, "referee" | "helping">>;
 
 /** The discoveries the referee could rule for `game`'s visitor where they stand, as actions. */
 export function refereeFinds(game: Partial<Pick<PlayableGameSession, "referee">>): GameAction[] {
@@ -254,7 +255,7 @@ export function explore(
 
   const normal = sensesKey(policy).all;
 
-  function visit(snapshot: Snapshot, route: GameAction[]) {
+  function visit(snapshot: Snapshot, helping: Helping | undefined, route: GameAction[]) {
     const { spaceId, state, inventory, earned, outcome } = snapshot;
     // Journal offsets and point order cannot affect a turn: the kernel asks only whether each is there.
     const key = canonicalSerialize([
@@ -262,8 +263,9 @@ export function explore(
       state.entities,
       normal(snapshot.senses),
       inventory.map(({ id }) => id).sort(),
-      // Help in force or asked for makes a different position: a lift moves two as one.
-      (snapshot.together ?? []).map(({ kind, help, text }) => [kind, help, text]),
+      // Help in force or asked for makes a different position: a lift moves two as one. It is
+      // keyed by who and what, as shared play keys it, never by words two people may share.
+      helpKey(helping),
       earned.map(({ id }) => id).sort(),
       outcome,
       snapshot.latches ?? {},
@@ -289,8 +291,9 @@ export function explore(
   }
 
   // Map iteration picks up newly discovered positions in BFS order, so first arrival is shortest.
-  const initial = ordinarySnapshot(fork().snapshot());
-  const start = visit(initial, [])!;
+  const first = fork();
+  const initial = ordinarySnapshot(first.snapshot());
+  const start = visit(initial, first.helping?.(), [])!;
   search: for (const position of positions.values()) {
     if (!position.remaining || initial.turn + position.route.length >= SCENARIO_LIMITS.steps)
       continue;
@@ -301,7 +304,10 @@ export function explore(
       ...refereeFinds(game),
     ]) {
       if (game.act(action).refusal) continue;
-      const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
+      const target = visit(ordinarySnapshot(game.snapshot()), game.helping?.(), [
+        ...position.route,
+        action,
+      ]);
       if (!target) break search;
       if (mode === "complete") {
         target.previous.push(position);

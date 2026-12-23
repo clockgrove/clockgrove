@@ -25,6 +25,7 @@ type Way = NonNullable<Policy["spaces"][number]["exits"][number]["way"]>;
 
 const chest = decodeOpaqueId("beacon.chest", "ObjectId");
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
+const chair = decodeOpaqueId("beacon.chair", "ObjectId");
 const ADA = "visitor-person-1";
 const BO = "visitor-person-2";
 const CAL = "visitor-person-3";
@@ -39,9 +40,15 @@ async function lighthouse(
   characters: readonly object[] = [],
   /**
    * `cal`: a third visitor joins; `closed`: the oil store keeps its denyEntry; `edit`: more;
-   * `armful`: the hammer takes both hands.
+   * `armful`: the hammer takes both hands; `moved`: things set in other places at the start.
    */
-  options: { cal?: true; closed?: true; armful?: true; edit?: (policy: Policy) => Policy } = {},
+  options: {
+    cal?: true;
+    closed?: true;
+    armful?: true;
+    edit?: (policy: Policy) => Policy;
+    moved?: Record<string, string>;
+  } = {},
 ) {
   const { edit = (policy) => policy } = options;
   const source = await lighthouseSource(
@@ -83,7 +90,14 @@ async function lighthouse(
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const path = "policies/visitors.json";
   // The pilot's kind has one hand.
-  const state = seeded.value.bundle.state;
+  const seededState = seeded.value.bundle.state;
+  const state = {
+    ...seededState,
+    entities: seededState.entities.map((entity) => {
+      const to = options.moved?.[entity.objectId];
+      return to ? { ...entity, spaceId: decodeOpaqueId(to, "SpaceId") } : entity;
+    }),
+  };
   const kind = state.entities
     .find(({ objectId }) => objectId === pilot)!
     .archetypeId.split("@")[0]!;
@@ -488,18 +502,24 @@ it("a thing an onlooker never found is something in their feed", async () => {
     bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: handle(bo) }).refusal,
   ).toBeUndefined();
   expect(cal.feed().at(-1)).toBe("Bo said yes to Ada.");
-  // Cal, asked in turn, is told of something, by no handle, and agrees to it as such.
+  // Cal, asked in turn, is told of something, by the ask's own handle, and agrees to it so.
   expect(bo.act({ kind: "let-go" }).refusal).toBeUndefined();
   expect(ada.act({ kind: "lift", objectId: handle(ada), personId: CAL }).refusal).toBeUndefined();
-  expect(cal.look().together).toEqual([
-    {
-      kind: "asked",
-      person: { id: ADA, name: "Ada", kind: "visitor" },
-      help: "lift",
-      text: "Ada asks you to help lift something.",
-    },
-  ]);
-  const yes = cal.act({ kind: "accept", personId: ADA, help: "lift" });
+  const [unfound] = cal.look().together ?? [];
+  expect(unfound).toEqual({
+    kind: "asked",
+    person: { id: ADA, name: "Ada", kind: "visitor" },
+    help: "lift",
+    objectId: expect.stringMatching(/^ask-\d+$/u),
+    text: "Ada asks you to help lift something.",
+  });
+  expect(cal.act({ kind: "accept", personId: ADA, help: "lift" }).refusal?.code).toBe("not-asked");
+  const yes = cal.act({
+    kind: "accept",
+    personId: ADA,
+    help: "lift",
+    objectId: decodeOpaqueId(unfound!.objectId, "ObjectId"),
+  });
   expect(yes.refusal).toBeUndefined();
   expect(yes.together?.map(({ text }) => text)).toEqual(["You carry something with Ada."]);
   expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
@@ -553,6 +573,87 @@ it("a gift to another visitor waits for their yes, and is declined or lapses wit
   expect(bo.holds()).toEqual([]);
   const resumed = world.resume(issuer, bo.session.snapshot().journal).visitor("guest-2")!;
   expect(resumed.read()).toEqual(bo.look());
+});
+
+it("a gift of a thing the other never found binds to that offer, names nothing, and is theirs to set down", async () => {
+  const { ada, bo } = await lighthouse({}, [], {
+    armful: true,
+    edit: (policy) => ({
+      ...policy,
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.hammer" ? { ...item, discoverBy: "touch" as const } : item,
+      ),
+    }),
+  });
+  expect(ada.act({ kind: "touch" }).refusal).toBeUndefined();
+  const { look } = ada.look();
+  const found = look.ok ? look.entities.find(({ name }) => name === "Hammer") : undefined;
+  const mine = decodeOpaqueId(found?.id ?? "", "ObjectId");
+  expect(ada.act({ kind: "pickup", objectId: mine }).refusal).toBeUndefined();
+  const give = { kind: "give", objectId: mine, characterId: BO } as const;
+  expect(ada.act(give).refusal).toBeUndefined();
+  expect(bo.feed().at(-1)).toBe("Ada offers you something. You can accept or decline.");
+  const first = bo.look().together?.[0]?.objectId;
+  expect(first).toMatch(/^ask-\d+$/u);
+  const yes = (objectId: string) =>
+    bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "give",
+      objectId: decodeOpaqueId(objectId, "ObjectId"),
+    });
+  // Offered again, it is another ask: the yes to the first is not a yes to it.
+  expect(ada.act(give).refusal).toBeUndefined();
+  const second = bo.look().together?.[0]?.objectId;
+  expect(second).not.toBe(first);
+  expect(yes(first!).refusal).toMatchObject({
+    code: "not-asked",
+    reason: expect.stringMatching(/^Ada asks you to take something as a gift now\./u),
+  });
+  expect(bo.act({ kind: "accept", personId: ADA, help: "give" }).refusal?.code).toBe("not-asked");
+  // With his hands full the yes is refused, without naming what he never found.
+  expect(bo.act({ kind: "pickup", objectId: chair }).refusal).toBeUndefined();
+  expect(yes(second!).refusal?.reason).toBe("You cannot take it from Ada now.");
+  expect(bo.act({ kind: "drop", objectId: chair }).refusal).toBeUndefined();
+  // Taken, it is in his hands as a thing he knows, and he can set it down.
+  expect(yes(second!).refusal).toBeUndefined();
+  expect(bo.holds()).toEqual(["Hammer"]);
+  const held = decodeOpaqueId(bo.look().inventory[0]!.id, "ObjectId");
+  expect(bo.act({ kind: "drop", objectId: held }).refusal).toBeUndefined();
+  expect(bo.holds()).toEqual([]);
+});
+
+it("a thing borne together is not given away while it is borne", async () => {
+  const { ada, bo } = await lighthouse();
+  const lift = { kind: "accept", personId: ADA, help: "lift", objectId: chest } as const;
+  expect(ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal).toBeUndefined();
+  expect(bo.act(lift).refusal).toBeUndefined();
+  expect(ada.act({ kind: "give", objectId: chest, characterId: BO }).refusal).toEqual({
+    code: "busy",
+    reason: "That is borne with another or held for one. It cannot change hands until they let go.",
+  });
+  expect(ada.holds()).toEqual(["Chest"]);
+  expect(bo.look().together?.map(({ help }) => help)).toEqual(["lift"]);
+});
+
+it("a leg up from another visitor scores the crossing for the one who crossed", async () => {
+  const { ada, bo } = await lighthouse({ "beacon.hall north": { high: true } }, [], {
+    edit: (policy) => ({
+      ...policy,
+      game: {
+        ...policy.game!,
+        points: [{ id: "in", when: { kind: "moved", spaceId: "beacon.gallery" } }],
+        win: { points: ["in"] },
+      } as never,
+    }),
+  });
+  expect(ada.act({ kind: "leg-up", exit: "north", personId: BO }).refusal).toBeUndefined();
+  const helped = bo.act({ kind: "accept", personId: ADA, help: "leg-up", exit: "north" });
+  expect(helped.refusal).toBeUndefined();
+  expect(ada.where()).toBe("Chart gallery");
+  const { earned, outcome } = ada.session.snapshot();
+  expect(earned?.map(({ id, by }) => [id, by])).toEqual([["in", "guest-1"]]);
+  expect(outcome).toBe("won");
 });
 
 it("letting go returns a held thing only to free hands, and tells a partner anywhere", async () => {
@@ -613,6 +714,45 @@ it("the search for a win takes the help of a character there", async () => {
     { kind: "move", exit: "north" },
     { kind: "steady", exit: "up", personId: pilot },
     { kind: "move", exit: "up" },
+  ]);
+});
+
+it("the search tells two helpers who share a name apart", async () => {
+  const master = "beacon.master";
+  const keeper = (id: string) => ({
+    id,
+    placeId: "beacon.gallery",
+    persona: "A keeper of the gallery.",
+    speech: "Short and gruff.",
+    unavailable: "The Keeper only grunts.",
+  });
+  // Either Keeper can steady the stair, but only the two-handed one can give the leg up it also
+  // takes: the one-handed one steadies while the other lifts.
+  const { world, issuer, policy } = await lighthouse(
+    { "beacon.gallery up": { high: true, steady: true } },
+    [keeper(master), keeper(pilot)],
+    {
+      moved: { [master]: "beacon.gallery" },
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map(({ discoverBy, ...item }) =>
+          item.id === master || item.id === pilot
+            ? { ...item, name: "Keeper" }
+            : { ...item, ...(discoverBy && { discoverBy }) },
+        ),
+        game: {
+          ...policy.game!,
+          points: [{ id: "in", when: { kind: "moved", spaceId: "beacon.tower" } }],
+          win: { points: ["in"] },
+        } as never,
+      }),
+    },
+  );
+  const { winning } = explore(policy, () => world.start(issuer), "first-win");
+  expect(winning[0]?.route).toEqual([
+    { kind: "move", exit: "north" },
+    { kind: "steady", exit: "up", personId: pilot },
+    { kind: "leg-up", exit: "up", personId: master },
   ]);
 });
 

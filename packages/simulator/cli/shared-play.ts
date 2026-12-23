@@ -6,6 +6,7 @@ import {
   type PrivateGameDefinition,
   SCENARIO_LIMITS,
 } from "../src/index.js";
+import { helpKey } from "../src/private-game-together.js";
 import { actions, sensesKey } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
@@ -88,9 +89,7 @@ export function checkSharedPlay(
       turn.outcome,
       visitors.sort(),
       // Asks and help in force: who lifts with whom, holds or steadies for whom.
-      ["asks", "lifts", "holds", "steadies"].map(
-        (kind) => turn.helping?.[kind as keyof NonNullable<typeof turn.helping>] ?? [],
-      ),
+      helpKey(turn.helping),
     ]);
   };
 

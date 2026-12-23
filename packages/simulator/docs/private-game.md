@@ -335,7 +335,8 @@ discoveries, remembered passages, seen names, hints and assists. Seen names incl
 other visitor's turn leaves in view at the visitor's place, so replay rebuilds them. Another
 visitor's holdings are neither shown nor offered. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
-Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
+Its entry and `why()` carry `by`: the visitor who acted, a sound point too. One carried along
+or given a leg up by another's turn crossed too: a `moved` point or win counts for them. A sound point's
 cause is that visitor's own hearing of the change, or their action when they did not hear it. Every visitor in range of a sound change gets a `hearing` entry in the
 pack's words.
 
@@ -381,9 +382,11 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 - `give { objectId, characterId }` naming a character is refused `unknown-character`.
 - `give { objectId, characterId }` with a visitor's handle offers them a carried thing: an ask
   ([together](#together)) with `help: "give"`, which the giver keeps holding. What is not held, the
-  pack's `give` binding denies or is too much for them is refused at once. Only their `accept`
+  pack's `give` binding denies or is too much for them is refused at once, and so is a thing
+  borne with another or held for one (`busy`), at the offer and at the yes. Only their `accept`
   with `help: "give"` and the `objectId` hands it over, decided again then: both there, the giver
   holding it, the binding and their body. That event is `{ kind: "received", objectId, from }`.
+  A thing taken that they never found, they find by taking it, so they can set it down.
   The ask lapses when either moves away or leaves, or the giver no longer holds it. Not waiting for
   a yes: drop it, and the other can pick it up.
 - When another's act changes the light where the visitor stands, the act's entry is followed
@@ -434,8 +437,10 @@ another visitor's handle, or a character's id.
 Asking another visitor changes nothing of theirs. It records your one open ask, which replaces
 any earlier one, and their feed gets an `act` such as "Ada asks you to help lift the Chest. You
 can accept or decline." They answer `{ kind: "decline", personId }`, or `{ kind: "accept",
-personId, help }` with the ask's `objectId` or `exit`, as their `together` lists it. A yes to an ask
-since changed is refused `not-asked`. Only a yes does what was asked: it is their own turn, so the
+personId, help }` with the ask's `objectId` or `exit`, as their `together` lists it. A thing they
+never found is listed by the ask's own handle, `ask-` and the turn it was put, so a yes binds to that
+ask alone; a refused yes then gives only its first sentence, never the thing's name. A yes to an
+ask since changed is refused `not-asked`. Only a yes does what was asked: it is their own turn, so the
 journal replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
 the way. A failing ask or yes is refused, for example `cannot-help` ("Bo needs both hands free to
 give a leg up.") or `busy`. An ask lapses when either of you moves away or leaves.

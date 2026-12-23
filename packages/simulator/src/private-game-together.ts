@@ -14,7 +14,15 @@ export interface Ask {
   readonly help: AskKind;
   readonly objectId?: ObjectId;
   readonly exit?: string;
+  /**
+   * When the ask was put, unique in its game: one who never found its thing names the ask by
+   * `askHandle`, so their yes is to this ask and no other.
+   */
+  readonly at: number;
 }
+
+/** The handle by which one who never found an ask's thing names it in a yes. */
+export const askHandle = (ask: Ask) => `ask-${ask.at}`;
 
 /** A thing two bear together: `holder` holds it, `partner` bears half. */
 export interface Lift {
@@ -47,6 +55,25 @@ export interface Helping {
 }
 
 export const NO_HELP: Helping = { asks: [], lifts: [], holds: [], steadies: [] };
+
+/**
+ * Asks and help in force by ids alone: who asks and who helps, the kind, and the thing or way.
+ * Both winnability searches key their positions on it, so two people who share a name stay two.
+ */
+export function helpKey(helping: Helping = NO_HELP) {
+  return [
+    helping.asks.map(({ by, to, help, objectId, exit }) => [
+      by,
+      to,
+      help,
+      objectId ?? null,
+      exit ?? null,
+    ]),
+    helping.lifts,
+    helping.holds,
+    helping.steadies,
+  ];
+}
 
 export const isGuest = (helper: Helper, guestId: string) =>
   "guestId" in helper && helper.guestId === guestId;

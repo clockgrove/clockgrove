@@ -229,7 +229,9 @@ same place. Their entry is marked `private: true`, and others there perceive tha
 happened. `give` with `characterId` set to a visitor's handle offers them a carried thing, as an
 ask that waits for their yes ([together](#together)). The giver keeps it until they `accept`
 with `help: "give"` and its `objectId`. Then the pack's `give` rule and their body decide it again.
-A thing that cannot be given is refused when it is offered. Not waiting for a yes: set it down and
+A thing that cannot be given is refused when it is offered, and so is one borne with another or
+held for one (`busy`). A thing taken that they never found is theirs to know and set down. Not
+waiting for a yes: set it down and
 the other can pick it up. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
@@ -245,8 +247,9 @@ Each act names the other by their `personId` in `people`, a visitor's handle or 
 - `steady` with `exit` asks them to steady a `steady` way.
 
 Nothing touches another visitor's body or hands until they answer `accept` with your
-`personId`, the ask's `help`, and its `objectId` or `exit`. A thing they never found has no
-`objectId` in their `together`, and their yes leaves it out. A yes to an ask since changed is
+`personId`, the ask's `help`, and its `objectId` or `exit`. A thing they never found is listed
+in their `together` by the ask's own `objectId` (`ask-` and a number), so their yes is to that ask
+alone, and a refused yes never names it. A yes to an ask since changed is
 refused `not-asked`. `decline` says no. The ask reaches their feed as an `act`, and both answers
 list it in `together` as `{kind, person, help, objectId?, exit?, text}`, the thing by each one's
 handle: `asked` for an ask waiting on you, `asking` for
