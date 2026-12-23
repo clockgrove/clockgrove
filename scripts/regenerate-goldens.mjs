@@ -38,6 +38,8 @@ import {
 } from "./lib/golden-proofs.mjs";
 
 const { WAVE1_LONG_RUNS } = await import("./ci/qualify-wave1-long-runs.mjs");
+// The packs every pull request replays in workerd too; their scenarios replay there here as well.
+const { SMALL_PACKS } = await import("../packages/simulator/test/conformance/pack-source.ts");
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SIMULATOR = join(REPO_ROOT, "packages", "simulator");
@@ -48,8 +50,6 @@ const GOLDEN_CHECK = "golden-match";
 // golden-match actual the replay wrote for the same scenario of the same pack.
 const MISSING_GOLDEN =
   /^(?:\w+: )?pack "([^"]+)": check "scenario-golden-layout": scenario (\S+) has no golden$/;
-// The packs every pull request replays in workerd too (packages/simulator/test/conformance/pack-source.ts).
-const SMALL_PACKS = ["fixture", "personality", "routines", "routine-household"];
 
 function option(name) {
   const prefix = `--${name}=`;
