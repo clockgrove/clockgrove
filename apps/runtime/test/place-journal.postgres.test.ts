@@ -7,7 +7,9 @@ import type {
 import {
   continuationCommand,
   continueWorldCommand,
+  decodeClockCommand,
   executeWorldCommand,
+  isClockCommand,
   JournalRevisionConflictError,
 } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
@@ -115,6 +117,15 @@ function recording(client: PostgreSqlClient) {
   };
 }
 
+/** The owner's reading of a client act's time and clock policy from the place's memory. */
+type MemoryClock = {
+  earnedInMemory(
+    journal: PostgreSqlPlaceJournal,
+    scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0],
+    wallTime: bigint,
+  ): Readonly<{ earned?: bigint; policyVersion: bigint }> | null | undefined;
+};
+
 const LOAD = "AS aggregate";
 const BATCH = "clockgrove.commit_place_batch";
 
@@ -127,11 +138,43 @@ async function claim(fixture: DatabaseFixture, provisioned: ProvisionedPartition
   });
 }
 
-function submit(provisioned: ProvisionedPartition, journal: PostgreSqlPlaceJournal, command: Act) {
-  return executeWorldCommand(commandRequest(provisioned, command), {
-    journal,
-    behavior: provisioned.behavior,
-  });
+function submit(provisioned: ProvisionedPartition, journal: WorldCommandJournal, command: Act) {
+  // A clock control carries its decoded command and the server's time, here a fixed one.
+  const request = commandRequest(provisioned, command);
+  return executeWorldCommand(
+    isClockCommand(command.type)
+      ? {
+          ...request,
+          clockCommand: decodeClockCommand(command.type, command.payload),
+          trustedWallTime: () => 1_700_000_000_000n,
+        }
+      : request,
+    { journal, behavior: provisioned.behavior },
+  );
+}
+
+/** Clock controls, rule controls and acts that read possessions, taken and refused. A control leaves
+ * the place's revision as it is; a take names the revision it expects, from `revision`. */
+function controlsAndPossessions(world: TestWorld, revision: bigint): Act[] {
+  const hammer = { schemaVersion: 1, objectId: "beacon.hammer", containerId: "beacon.chest" };
+  const held = (key: string, type: string, payload: unknown, committed: bigint) => {
+    const command = act(world, key, type, payload);
+    return {
+      ...command,
+      expected: { partitionRevision: revision + committed },
+      attribution: { ...command.attribution, effectiveActorId: "beacon.master" },
+    };
+  };
+  return [
+    act(world, "rules-off", "DisableRule", { schemaVersion: 1 }),
+    held("take", "containment.put", hammer, 0n),
+    act(world, "pause", "PauseWorld", { schemaVersion: 1 }),
+    act(world, "resume", "ResumeWorld", { schemaVersion: 1 }),
+    held("drop", "containment.remove", hammer, 1n),
+    act(world, "rules-on", "EnableRule", { schemaVersion: 1 }),
+    held("take-nothing", "containment.put", { ...hammer, objectId: "beacon.nothing" }, 2n),
+    act(world, "pause-again", "PauseWorld", { schemaVersion: 1 }),
+  ] as Act[];
 }
 
 function untimed(value: unknown): string {
@@ -247,6 +290,100 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
     });
   });
 
+  it("batches clock controls, rule controls and acts that read possessions, with the rows today's journal writes", async () => {
+    const world = await testWorld("fixture+visitors");
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
+        await applyMigrations(expectedFixture.tools, expectedFixture.environment);
+        const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+        const expected = await provisionTestWorld(expectedFixture, world, "principal-place");
+        const generation = await claim(fixture, provisioned, "owner-a");
+        await claim(expectedFixture, expected, "owner-a");
+        const revision = BigInt(
+          await truthOf(fixture)("SELECT revision::text FROM clockgrove.partition_states"),
+        );
+        const [first, ...rest] = controlsAndPossessions(world, revision);
+        // Only the first write is held open, until the test lets it go.
+        const gate = Promise.withResolvers<void>();
+        const started = Promise.withResolvers<void>();
+        let hold: Promise<void> | undefined = gate.promise;
+        const order: string[] = [];
+        const answers = await withClient(fixture.environment, async (raw) => {
+          const { client, statements } = recording(raw);
+          const journal = new PostgreSqlPlaceJournal(client, {
+            ownerGeneration: generation,
+            testHooks: {
+              beforeWrite: async (ids) => {
+                order.push(...ids);
+                const held = hold;
+                hold = undefined;
+                started.resolve();
+                await held;
+              },
+            },
+          });
+          const all: Promise<unknown>[] = [submit(provisioned, journal, first!)];
+          // An act run alone starts no write: the batches below then show it.
+          await Promise.race([started.promise, all[0]]);
+          // The rest arrive while the first write is held open: every one steps on the memory. The
+          // take after the unwritten pause and resume names the policy they set, and still batches;
+          // the alarm meanwhile plans under the committed policy and the stepped one.
+          const scope = {
+            ...provisioned.partition.target,
+            spaceId: provisioned.partition.route.spaceId,
+          };
+          const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+          for (const command of rest) {
+            if (command.commandId !== rest[3]!.commandId) {
+              all.push(submit(provisioned, journal, command));
+              continue;
+            }
+            await settle();
+            const { version } = journal.clockFacts(scope)!.policy;
+            expect(journal.alarmFacts(scope)!.map((facts) => facts.policy.version)).toEqual([
+              version - 2n,
+              version,
+            ]);
+            all.push(submit(provisioned, journal.forAct({}, version), command));
+            await settle();
+          }
+          await settle();
+          gate.resolve();
+          const settled = await Promise.all(all);
+          expect(journal.batches).toEqual([1, rest.length]);
+          expect(statements.filter((text) => text.includes(LOAD))).toHaveLength(1);
+          expect(statements.filter((text) => text.includes(BATCH))).toHaveLength(2);
+          return settled;
+        });
+        // Today's journal decides the same acts one by one, in the order the batches wrote them.
+        const byId = new Map([first!, ...rest].map((command) => [command.commandId, command]));
+        const lone = new Map<string, unknown>();
+        await withClient(expectedFixture.environment, async (client) => {
+          for (const id of order)
+            lone.set(
+              id,
+              await submit(
+                expected,
+                new PostgreSqlWorldCommandJournal(client),
+                byId.get(id as never)!,
+              ),
+            );
+        });
+        expect(order).toHaveLength(byId.size);
+        expect(untimed(answers)).toBe(
+          untimed([first!, ...rest].map((command) => lone.get(command.commandId))),
+        );
+        expect(
+          (answers as JournalExecuteResult[]).map((answer) => answer.outcome ?? "committed"),
+        ).toEqual([...Array(6).fill("committed"), "rejected", "committed"]);
+        const got = JSON.parse(await canonicalRows(truthOf(fixture)));
+        const want = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
+        expect(untimed(got)).toBe(untimed(want));
+      });
+    });
+  });
+
   it("answers and notifies nobody before commit, and a failed write leaves nothing and reloads", async () => {
     const world = await testWorld();
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -314,6 +451,50 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const revision = await truth("SELECT revision FROM clockgrove.partition_states");
         expect(BigInt(revision)).toBeGreaterThan(born);
         expect(answer.value).toMatchObject({ status: "committed", revision });
+
+        // A pause whose write then fails: an act decided on the paused memory is fenced by the
+        // paused policy, so run alone after the failure it meets a clock-policy conflict on the
+        // committed rows, where the clock still runs, and is decided again with a fresh catch-up.
+        const scope = {
+          ...provisioned.partition.target,
+          spaceId: provisioned.partition.route.spaceId,
+        };
+        await submit(
+          provisioned,
+          journal,
+          act(world, "running", "ResumeWorld", { schemaVersion: 1 }),
+        );
+        const running = journal.clockFacts(scope)!.policy;
+        expect(running.running).toBe(true);
+        fail = true;
+        held = new Promise((resolve) => {
+          release = resolve;
+        });
+        const pause = act(world, "pause-fails", "PauseWorld", { schemaVersion: 1 });
+        const pausing = submit(provisioned, journal, pause).catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const owner = new PostgreSqlCommandOwner(client) as unknown as MemoryClock;
+        const decided = owner.earnedInMemory(journal, scope, 1_700_000_060_000n);
+        expect(decided).toEqual({ policyVersion: running.version + 1n });
+        release();
+        expect(await pausing).toBeInstanceOf(Error);
+        fail = false;
+        const [after] = weather(world, "after-failed-pause", 1);
+        const lone = await submit(
+          provisioned,
+          new PostgreSqlWorldCommandJournal(
+            client,
+            undefined,
+            {},
+            undefined,
+            undefined,
+            decided!.policyVersion,
+          ),
+          after!,
+        ).catch((error: unknown) => error);
+        expect(lone).toBeInstanceOf(JournalRevisionConflictError);
+        expect(lone).toMatchObject({ kind: "clock-policy" });
+        expect(await commandCounts(truth, after!.commandId)).toBe("0|0|0");
       });
     });
   });
@@ -593,6 +774,98 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
             ),
           ).toBe("-");
           expect(await commandCounts(truth, "unwritten")).toBe("0|0|0");
+        });
+      });
+    });
+  });
+  it("keeps the loading act's lookups, frees an exact retry's lane, leaves a reused ID to committed rows, and plans alarms from what is committed", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const revision = async () =>
+        BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const scope = {
+        ...provisioned.partition.target,
+        spaceId: provisioned.partition.route.spaceId,
+      };
+      let gate = Promise.withResolvers<void>();
+      gate.resolve();
+      let fail = false;
+      await withClient(fixture.environment, async (client) => {
+        const journal = new PostgreSqlPlaceJournal(client, {
+          ownerGeneration: generation,
+          testHooks: { beforeWrite: () => gate.promise, failBeforeCommit: () => fail },
+        });
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+        const steppedSubmit = (command: Act, stepped?: () => void) =>
+          executeWorldCommand(commandRequest(provisioned, command), {
+            journal: journal.forAct(stepped === undefined ? {} : { stepped }),
+            behavior: provisioned.behavior,
+          });
+        const [loading, written, queued, failing, last] = weather(world, "lookups", 5);
+
+        // A lookup the loading act makes before the memory exists is kept by the memory it loads.
+        let reads = 0;
+        const lookup = () => {
+          reads += 1;
+          return Promise.resolve("route");
+        };
+        expect(await journal.remember("route", lookup)).toBe("route");
+        await submit(provisioned, journal, loading!);
+        expect(await journal.remember("route", lookup)).toBe("route");
+        expect(reads).toBe(1);
+
+        // An exact retry of an act waiting for its batch frees its lane as that act did.
+        gate = Promise.withResolvers<void>();
+        const front = submit(provisioned, journal, written!);
+        await pause();
+        let queuedSteps = 0;
+        const waiting = steppedSubmit(queued!, () => {
+          queuedSteps += 1;
+        });
+        await pause();
+        let retrySteps = 0;
+        const retry = steppedSubmit(queued!, () => {
+          retrySteps += 1;
+        });
+        await pause();
+        expect({ queuedSteps, retrySteps }).toEqual({ queuedSteps: 1, retrySteps: 1 });
+
+        // While acts wait for their write, the alarm covers what is committed: memory is ahead.
+        const stepped = journal.clockFacts(scope)!;
+        const alarm = journal.alarmFacts(scope)![0]!;
+        expect(alarm.revision).toBe(await revision());
+        expect(stepped.revision).toBeGreaterThan(alarm.revision);
+        for (const due of [stepped.nextDueAt, alarm.nextDueAt])
+          if (due !== null) expect(alarm.nextDueAt).toBeLessThanOrEqual(due);
+        gate.resolve();
+        await front;
+        expect(untimed(await retry)).toBe(untimed(await waiting));
+
+        // Other bytes under the ID of an act whose write then fails: no refusal before that write
+        // settles, and then the committed rows, which never took the ID, commit it.
+        gate = Promise.withResolvers<void>();
+        const doomed = submit(provisioned, journal, failing!).catch((error: unknown) => error);
+        await pause();
+        let settled = false;
+        const reused = submit(provisioned, journal, {
+          ...failing!,
+          payload: { schemaVersion: 2, rainIntensity: 7 },
+        }).finally(() => {
+          settled = true;
+        });
+        await pause();
+        expect(settled).toBe(false);
+        fail = true;
+        gate.resolve();
+        expect(await doomed).toBeInstanceOf(Error);
+        fail = false;
+        expect((await reused).value).toMatchObject({ status: "committed" });
+        expect((await submit(provisioned, journal, last!)).value).toMatchObject({
+          status: "committed",
         });
       });
     });

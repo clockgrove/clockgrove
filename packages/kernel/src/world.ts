@@ -74,6 +74,7 @@ import {
   fixedPoint,
   type InstalledSuccessorPolicy,
   isRegionCrossing,
+  isVisitorTradeOffer,
   type LearnedCognition,
   LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_MAX_LINEAGE,
@@ -139,6 +140,7 @@ import {
   validateNamedRandomState,
   validateWorldBehaviorPack,
   validateWorldState,
+  visitorTradeHolder,
   WORLD_COMMAND_DEFINITIONS,
   WORLD_MAX_ENTITIES,
   type WorldBehaviorPack,
@@ -6829,7 +6831,9 @@ function runContainmentCommand(
         payload: {
           tradeId: p.tradeId,
           actorId: p.actorId,
-          offererActorId: open.actorId,
+          ...(isVisitorTradeOffer(open)
+            ? { offererPersonaId: open.personaId }
+            : { offererActorId: open.actorId as ObjectId }),
           receiveObjectId: p.receiveObjectId,
         },
       });
@@ -7791,16 +7795,29 @@ function tradeRefusal(
   const open = state.trades[index];
   if (open === undefined) return refuse("payload.tradeId", "offer");
   if (type === "trade.withdraw")
-    return open.actorId === p.actorId ? undefined : refuse("payload.actorId", "actor");
+    return "actorId" in open && open.actorId === p.actorId
+      ? undefined
+      : refuse("payload.actorId", "actor");
   const at = `state.trades[${index}]`;
-  if (open.toActorId !== p.actorId) return refuse("payload.actorId", "actor");
-  const offerer = trader(open.actorId);
-  if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
-  if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
-  if (!holds(open.give.objectId, open.actorId, open.give.kind))
-    return refuse(`${at}.give.objectId`, "holder");
-  if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
-    return refuse(`${at}.receiveObjectId`, "holder");
+  if (!("toActorId" in open) || open.toActorId !== p.actorId)
+    return refuse("payload.actorId", "actor");
+  if (isVisitorTradeOffer(open)) {
+    // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
+    const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
+    const receive = visitorTradeHolder(policy, state, open.personaId, open.want.kind);
+    if (give?.objectId !== open.give.objectId) return refuse(`${at}.give.objectId`, "holder");
+    if (receive?.objectId !== open.receiveObjectId)
+      return refuse(`${at}.receiveObjectId`, "holder");
+    if (give.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+  } else {
+    const offerer = trader(open.actorId);
+    if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
+    if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+    if (!holds(open.give.objectId, open.actorId, open.give.kind))
+      return refuse(`${at}.give.objectId`, "holder");
+    if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
+      return refuse(`${at}.receiveObjectId`, "holder");
+  }
   if (!holds(open.want.objectId, p.actorId, open.want.kind))
     return refuse(`${at}.want.objectId`, "holder");
   if (!holds(p.receiveObjectId, p.actorId, open.give.kind))
@@ -7810,6 +7827,9 @@ function tradeRefusal(
     return refuse("payload.receiveObjectId", "holder");
   if (transferAvailablePath(state, give) !== undefined)
     return refuse(`${at}.give.quantity`, "quantity");
+  // Each side pays from what it holds before the trade, never from what the trade brings it.
+  if (transferAvailablePath(state, want) !== undefined)
+    return refuse(`${at}.want.quantity`, "quantity");
   const moved = afterTransfer(state, give);
   if (transferBatchPath(moved, want) !== undefined)
     return refuse(`${at}.receiveObjectId`, "holder");
@@ -7851,9 +7871,16 @@ function tradeJournalDisagreement(
     } else if (event.type === "trade.settled") {
       const start = states[index - 2];
       const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
-      const { offererActorId, ...accepted } = event.payload;
+      const { tradeId, actorId, receiveObjectId } = event.payload;
+      const accepted = { tradeId, actorId, receiveObjectId };
+      const offerer =
+        "offererActorId" in event.payload
+          ? event.payload.offererActorId
+          : event.payload.offererPersonaId;
       problem =
-        start === undefined || open === undefined || open.actorId !== offererActorId
+        start === undefined ||
+        open === undefined ||
+        (isVisitorTradeOffer(open) ? open.personaId : open.actorId) !== offerer
           ? "payload.tradeId"
           : tradeRefusal(start, policy, "trade.accept", { schemaVersion: 1, ...accepted }, actor)
               ?.path;

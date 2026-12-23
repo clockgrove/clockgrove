@@ -1,0 +1,53 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  box-sizing: border-box;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.125rem;
+  margin-bottom: 0.25rem;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+}
+
+input,
+button {
+  min-height: 2.75rem;
+  max-width: 100%;
+  font: inherit;
+}
+
+button {
+  padding: 0 1.5rem;
+}
+
+:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+#status:not(:empty) {
+  padding: 0.75rem;
+  border: 2px solid currentColor;
+  font-weight: 600;
+}

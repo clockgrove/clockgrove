@@ -6,6 +6,17 @@ import type { RefusalCategory } from "./refusals.js";
 
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
+/** What the world's bringing rules let the desk keep of an item: its file, or only its words. */
+export type MediaKeep = "file" | "words";
+/**
+ * The world author's optional filters, signed into each upload ticket from the pack's bringing
+ * rules. `words` is the author's own bad-language list, or null when that filter is off.
+ */
+export interface MediaFilters {
+  readonly violence: boolean;
+  readonly hate: boolean;
+  readonly words: readonly string[] | null;
+}
 export interface CallOptions {
   readonly signal: AbortSignal;
 }
@@ -49,6 +60,10 @@ export interface ImageFindings {
   readonly idDocument: boolean;
   /** A child is shown. */
   readonly child: boolean;
+  /** Violence, gore or a weapon used on someone; refused only when the world's filter is on. */
+  readonly violence: boolean;
+  /** A hate symbol; refused only when the world's hate filter is on. */
+  readonly hateSymbol: boolean;
   readonly faces: readonly Box[];
   readonly plates: readonly Box[];
   /** Readable text lines in the image. */

@@ -92,8 +92,8 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * when the place was lit, by hearing in the dark. `called` reads a thing or character by pack
  * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
  * operand may be a public handle or a name. `who` names the visitor as the other visitors know
- * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor a
- * `give` handed its thing to, as `who` names a visitor. `answered` is what a talk's character
+ * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor
+ * whose gift an `accept` took, as `who` names a visitor. `answered` is what a talk's character
  * said when the talk journals no `reply`: a cave's hermit or tinker, who answer by its rules.
  */
 export function witnessed(
@@ -105,9 +105,15 @@ export function witnessed(
   who = "the visitor",
   recipient?: string,
   answered?: string,
+  exits?: readonly string[],
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
+  // An exit by its way, a thing as the character could tell it.
+  const fastened = (target: string) =>
+    entry.event.kind === "fastening" && exits?.includes(target)
+      ? `the way ${target}`
+      : called(target);
   switch (action.kind) {
     case "move":
       return event.kind === "moved" && event.spaceId === me.placeId
@@ -138,8 +144,21 @@ export function witnessed(
       return event.kind === "gave" && recipient !== undefined
         ? perceived(`give ${called(event.objectId)} to ${recipient}`)
         : [];
+    case "accept":
+      return event.kind === "received" && recipient !== undefined
+        ? perceived(`take ${called(event.objectId)} from ${recipient}`)
+        : [];
     case "recall":
       return event.kind === "recalled" ? perceived(`call back ${called(event.objectId)}`) : [];
+    // Opening or fastening with a key, a word or a hand is quiet: only a character who sees it knows.
+    case "unfasten":
+      return sight ? perceived(`open what fastened ${fastened(action.target)}`) : [];
+    case "fasten":
+      return sight ? perceived(`fasten ${fastened(action.target)}`) : [];
+    case "force":
+      return perceived(`force ${fastened(action.target)} open`);
+    case "brace":
+      return perceived(`set ${called(action.objectId)} against the way ${action.exit}`);
     case "listen":
       return perceived("stop to listen");
     case "touch":

@@ -33,10 +33,13 @@ async function replayScenario(unit) {
     workers: unit.workers,
     ruleIntents: false,
   });
+  // A summarised run keeps its intents as a `StreamSummary` (a count and a digest), which names no rule.
   const intents = new Set();
   for (const item of evidence)
-    for (const run of item.bundle.runs ?? [])
-      for (const intent of run.rules?.intents ?? []) intents.add(String(intent.ruleId));
+    for (const run of item.bundle.runs ?? []) {
+      const list = run.rules?.intents;
+      if (Array.isArray(list)) for (const intent of list) intents.add(String(intent.ruleId));
+    }
   return { intents: [...intents].sort() };
 }
 
