@@ -25,20 +25,27 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  FACT_HEATS,
   FACT_LIGHTS,
+  FACT_POURABLES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
+  FACT_SKIES,
   FACT_STATUSES,
   FACT_STRENGTHS,
+  FACT_WATERS,
+  FACT_WETNESS,
   type FactProposalPort,
   factKind,
   factValue,
   PLACE_FACTS,
+  PLACE_STATE_FACTS,
   type PlainFactName,
   type PlainFactRecord,
   type PlainFactValue,
   THING_FACTS,
+  THING_STATE_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";

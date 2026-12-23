@@ -4,15 +4,26 @@ import { array, compareText, exact, isRecord, text } from "./validation/shape.js
 export const THING_FACTS = ["mass", "size", "material", "condition", "heldBy", "restsOn"] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "passages"] as const;
+/** What a thing starts as and holds; the author declares these, a build never proposes them. */
+export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/** What rains, shines or stands in a place; declared by the author, never proposed. */
+export const PLACE_STATE_FACTS = ["sky", "water"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
+  | (typeof THING_STATE_FACTS)[number]
   | (typeof BODY_FACTS)[number]
-  | (typeof PLACE_FACTS)[number];
+  | (typeof PLACE_FACTS)[number]
+  | (typeof PLACE_STATE_FACTS)[number];
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
+export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
+export const FACT_POURABLES = ["water", "oil", "grain"] as const;
+export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
+export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
 export type PlainFactValue = number | string | readonly string[];
 
@@ -49,10 +60,14 @@ const has = <T extends string>(list: readonly T[], value: unknown): value is T =
   typeof value === "string" && (list as readonly string[]).includes(value);
 
 const isFactName = (value: unknown): value is PlainFactName =>
-  has(THING_FACTS, value) || has(BODY_FACTS, value) || has(PLACE_FACTS, value);
+  has(THING_FACTS, value) ||
+  has(THING_STATE_FACTS, value) ||
+  has(BODY_FACTS, value) ||
+  has(PLACE_FACTS, value) ||
+  has(PLACE_STATE_FACTS, value);
 
 export function factKind(fact: PlainFactName): "thing" | "body" | "place" {
-  if (has(THING_FACTS, fact)) return "thing";
+  if (has(THING_FACTS, fact) || has(THING_STATE_FACTS, fact)) return "thing";
   return has(BODY_FACTS, fact) ? "body" : "place";
 }
 
@@ -83,6 +98,24 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "wetness":
+      return has(FACT_WETNESS, value) ? value : undefined;
+    case "heat":
+      return has(FACT_HEATS, value) ? value : undefined;
+    case "holds":
+      return has(FACT_POURABLES, value) ? value : undefined;
+    case "sky":
+      return has(FACT_SKIES, value) ? value : undefined;
+    case "water":
+      return has(FACT_WATERS, value) ? value : undefined;
+    case "amount":
+      return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+        ? value
+        : undefined;
+    case "capacity":
+      return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+        ? value
+        : undefined;
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
         return undefined;
@@ -130,6 +163,20 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     const order = index === 0 ? 1 : byIdentity(entry, entries[index - 1]!);
     if (order === 0) fail("DUPLICATE_IDENTITY", `manifest.facts[${index}]`, "duplicate fact");
     if (order < 0) fail("MALFORMED_SOURCE", `manifest.facts[${index}]`, "not sorted");
+  });
+  // A holder's contents fit its capacity: what it holds needs a capacity, an amount a substance.
+  const valueOf = (subject: string, fact: PlainFactName) =>
+    entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
+  entries.forEach((entry, index) => {
+    const loc = `manifest.facts[${index}].value`;
+    if (entry.fact === "holds" && valueOf(entry.subject, "capacity") === undefined)
+      fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
+    if (entry.fact !== "amount" || entry.value === undefined) return;
+    if (valueOf(entry.subject, "holds") === undefined)
+      fail("MALFORMED_SOURCE", loc, "an amount needs what the thing holds");
+    const capacity = valueOf(entry.subject, "capacity");
+    if (typeof capacity === "number" && (entry.value as number) > capacity)
+      fail("MALFORMED_SOURCE", loc, "expected an amount within the capacity");
   });
   return entries;
 }
