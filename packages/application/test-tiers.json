@@ -1,4 +1,9 @@
 {
+  "test/carrying.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A live visitor is weighed by the installed pack's facts: a heavy load cannot squeeze through a tight way, its crossing is recorded as laden, and a handless character's kind refuses a gift"
+  },
   "test/journal-verification.test.ts": {
     "tier": 0,
     "seconds": 0,

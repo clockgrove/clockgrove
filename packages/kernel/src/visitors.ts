@@ -1,14 +1,18 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { CommonsPolicy, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { LiveWorld } from "./live-world/world-rows.js";
 import type { Possession, VisitorMobility } from "./mobility.js";
 import type { StandingSound } from "./standing-sounds.js";
 import {
+  type HolderLookup,
   nameReading,
   remembersPassage,
   type VisitorObserver,
   visitorDark,
   visitorInView,
   visitorItem,
+  visitorItemsOf,
+  visitorSpace,
 } from "./visitor-senses.js";
 import { describeUseCondition, type ObjectUse } from "./visitor-use.js";
 
@@ -33,6 +37,8 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /** The world opts into carrying ([carrying](../docs/carrying.md)). */
+  readonly carrying?: true;
   readonly entrySpaceId: string;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
@@ -40,6 +46,11 @@ export interface VisitorMap {
       readonly lit?: boolean;
       readonly reverse?: string;
       readonly to: string;
+      readonly way?: {
+        readonly width?: "tight" | "ordinary" | "wide";
+        readonly bears?: number;
+        readonly climb?: true;
+      };
     }[];
     readonly dark?: boolean;
     readonly lights?: readonly string[];
@@ -73,6 +84,8 @@ export type VisitorTransition =
       readonly fromSpaceId: SpaceId;
       readonly exit: string;
       readonly spaceId: SpaceId;
+      /** A carrying world's visitor crossed heavily laden, and so loudly. */
+      readonly laden?: true;
     };
 
 type VisitorRefusal = {
@@ -185,14 +198,7 @@ export function replayVisitorTransition(
     : { ok: false, code: "discontinuous-history" };
 }
 
-/** Project only public local descriptions in pack order from the current timeline state. */
-export function lookAsVisitor(
-  policy: VisitorMap,
-  anchor: SpaceId | null,
-  state: WorldState,
-  possessions: readonly Possession[] = [],
-  visitor?: VisitorObserver,
-):
+type Look =
   | VisitorRefusal
   | {
       readonly ok: true;
@@ -212,10 +218,29 @@ export function lookAsVisitor(
         readonly id: ObjectId;
         readonly damageEventId?: string;
       })[];
-    } {
+    };
+
+/** Project only public local descriptions in pack order from the current timeline state. */
+export function lookAsVisitor(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  state: WorldState,
+  possessions: readonly Possession[] = [],
+  visitor?: VisitorObserver,
+): Look {
+  return look(policy, anchor, state, possessions, undefined, visitor);
+}
+
+function look(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  state: WorldState,
+  possessions: readonly Possession[],
+  holders: HolderLookup | undefined,
+  visitor: VisitorObserver | undefined,
+): Look {
   if (anchor === null) return notJoined;
-  const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
-  const current = spaces.get(anchor);
+  const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   if (visitorDark(policy, anchor, state, visitor?.senses))
@@ -229,7 +254,13 @@ export function lookAsVisitor(
     };
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  for (const [id, seen] of visitorInView(policy, { state, possessions }, visitor, anchor) ?? [])
+  for (const [id, seen] of visitorInView(
+    policy,
+    { state, possessions },
+    visitor,
+    anchor,
+    holders,
+  ) ?? [])
     if (seen.loose && !seen.held) local.set(id, seen.entity);
   return {
     ok: true,
@@ -238,7 +269,7 @@ export function lookAsVisitor(
     ...nameReading(current),
     description: current.description,
     exits: current.exits.map(({ name, to }) => {
-      const destination = spaces.get(to)!;
+      const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
       return {
         name,
@@ -248,9 +279,9 @@ export function lookAsVisitor(
         ...(article !== undefined && { destinationArticle: article }),
       };
     }),
-    entities: policy.entities.flatMap((item) => {
-      const entity = local.get(item.id);
-      if (!entity) return [];
+    // Only the items describing the things here, in pack order.
+    entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
+      const entity = local.get(item.id)!;
       const view = visitorItem(policy, visitor, item, true);
       if (!view) return [];
       if (item.group) {
@@ -269,4 +300,40 @@ export function lookAsVisitor(
       ];
     }),
   };
+}
+
+/**
+ * The spaces a look from `anchor` reads: the anchor and, when the pack makes it dark, every space
+ * whose flames light it. Things anywhere else cannot change what the look sees.
+ */
+export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string[] {
+  if (!visitorSpace(policy, anchor)?.dark) return [anchor];
+  return [
+    anchor,
+    ...policy.spaces
+      .filter((space) => space.id !== anchor && space.lights?.includes(anchor))
+      .map((space) => space.id),
+  ];
+}
+
+/**
+ * `lookAsVisitor` on a live world, reading only the rows of the spaces the look sees (#1964), with
+ * `holders`, the lookup from thing to holder that the possessions' owner keeps, so the look reads
+ * the holders of the things in view and no others. A world that cannot give that place is looked
+ * at whole, with the same answer.
+ */
+export function lookAsVisitorOnLiveWorld(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  live: LiveWorld,
+  holders: HolderLookup = new Map(),
+  visitor?: VisitorObserver,
+): Look {
+  const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
+  try {
+    return look(policy, anchor, place.state, [], holders, visitor);
+  } finally {
+    place.release();
+  }
 }

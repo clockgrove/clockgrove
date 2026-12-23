@@ -1290,10 +1290,16 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "trade.withdrawn": {
       const payload = event.payload;
       const open = state.trades?.find((entry) => entry.tradeId === payload.tradeId);
+      const settled = event.type === "trade.settled" ? event.payload : undefined;
       const party =
-        event.type === "trade.settled"
-          ? open?.toActorId === payload.actorId && open.actorId === event.payload.offererActorId
-          : open?.actorId === payload.actorId;
+        settled === undefined
+          ? open !== undefined && "actorId" in open && open.actorId === payload.actorId
+          : open !== undefined &&
+            "toActorId" in open &&
+            open.toActorId === payload.actorId &&
+            ("offererActorId" in settled
+              ? "actorId" in open && open.actorId === settled.offererActorId
+              : "personaId" in open && open.personaId === settled.offererPersonaId);
       if (open === undefined || !party || event.attribution.effectiveActorId !== payload.actorId)
         throw new DomainValidationError("event.tradeId", "invalid trade settlement");
       return createWorldState({

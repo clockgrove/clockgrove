@@ -25,7 +25,10 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  FACT_FOOTINGS,
+  FACT_GRIPS,
   FACT_LIGHTS,
+  FACT_MOVES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
@@ -34,6 +37,9 @@ export {
   type FactProposalPort,
   factKind,
   factValue,
+  MATERIAL_KINDS,
+  type MaterialKind,
+  materialKind,
   PLACE_FACTS,
   type PlainFactName,
   type PlainFactRecord,
@@ -41,6 +47,8 @@ export {
   THING_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
+export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
+export { FASTENING_KINDS, returnExit } from "./fastenings.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
@@ -55,6 +63,8 @@ export {
   characterEntityMovable,
   movableCharacterMessage,
   PRIVATE_GAME_VISITORS_CEILING,
+  playedCharacter,
+  playedCharacterMessage,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";

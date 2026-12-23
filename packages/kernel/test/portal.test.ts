@@ -9,7 +9,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
-import { routeAnchors } from "../src/index.js";
+import { LiveWorld, routeAnchors } from "../src/index.js";
 import { checkWorldInvariants, executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import {
@@ -115,6 +115,50 @@ describe("portal navigation (graph 3)", () => {
         input: { ...input.input, command: { ...input.input.command, attribution: intent } },
       },
       { mode: "test" },
+    );
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: { code: "precondition-failed", check: "physics.settlement@1", path: "payload.pose" },
+    });
+  });
+
+  it("refuses the same settlement on a live world's place, with the gate in another space", async () => {
+    const base = await separated("open", [0n, 0n]);
+    const item = mover("crate", [0n, 0n], {
+      physics: { movable: true, mass: 320, material: "wood", shape: "box", breakable: false },
+    });
+    const live = LiveWorld.from(
+      createWorldState({
+        ...base.partition.state,
+        entities: [
+          ...base.partition.state.entities.map((entity) =>
+            entity.objectId === "gate" ? { ...entity, spaceId: "elsewhere" } : entity,
+          ),
+          item,
+        ],
+      } as never),
+    );
+    const attribution = decodeAttributionEnvelope({
+      ...base.attribution,
+      principalId: "local-scenario",
+    });
+    const { authorityDecisionId: _decision, ...intent } = attribution;
+    const input = containmentInput(
+      { ...withState(base, live.state), attribution, authorizedSpaceId: item.spaceId },
+      "object.move_within_space",
+      {
+        schemaVersion: 1,
+        objectId: "crate",
+        pose: { frameId: "ground-frame", frameVersion: 1, coordinates: ["8000", "6000"] },
+      },
+    );
+    if (input.input.kind !== "command") throw new Error("command required");
+    const outcome = executeWorldKernel(
+      {
+        ...input,
+        input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+      },
+      { mode: "production", live },
     );
     expect(outcome).toMatchObject({
       ok: false,

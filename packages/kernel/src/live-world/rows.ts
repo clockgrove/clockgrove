@@ -17,6 +17,9 @@ export interface RowSteps {
   readonly restored: number;
 }
 
+/** Told of each row placed: its value before and after, `undefined` for an absent row. */
+export type RowObserver = (table: string, key: string, before: unknown, after: unknown) => void;
+
 interface Row {
   readonly value: unknown;
   readonly digest: bigint;
@@ -32,6 +35,22 @@ export class RowStoreError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RowStoreError";
+  }
+}
+
+/**
+ * Staging rows that failed part way and was rolled back: `failure` is what it failed with and
+ * `access` the rollback's report, so the act's refusal still says what it read and wrote.
+ */
+export class StagingFailed extends Error {
+  readonly failure: unknown;
+  readonly access: RowAccessReport;
+
+  constructor(failure: unknown, access: RowAccessReport) {
+    super(failure instanceof Error ? failure.message : "staging the rows failed");
+    this.name = "StagingFailed";
+    this.failure = failure;
+    this.access = access;
   }
 }
 
@@ -82,14 +101,24 @@ export class RowStore {
   readonly #tables = new Map<string, Map<string, Row>>();
   #sum = 0n;
   #open: RowTransaction | undefined;
+  #observer: RowObserver | undefined;
   #reads = 0;
   #writes = 0;
   #hashed = 0;
   #restored = 0;
+  /** Set when the observer threw while a rollback put rows back: its index may be stale. */
+  #broken = false;
 
-  /** A store holding `rows`; hashes each one. A repeated address is refused. */
-  static from(rows: Iterable<readonly [table: string, key: string, value: unknown]>): RowStore {
+  /**
+   * A store holding `rows`; hashes each one. A repeated address is refused. `observer` is told of
+   * every row placed, by building, a write or a rollback, so an index kept beside it stays exact.
+   */
+  static from(
+    rows: Iterable<readonly [table: string, key: string, value: unknown]>,
+    observer?: RowObserver,
+  ): RowStore {
     const store = new RowStore();
+    store.#observer = observer;
     for (const [table, key, value] of rows) {
       const rowsOf = store.#table(name(table, "table"));
       if (rowsOf.has(name(key, "key"))) throw new RowStoreError("repeated row address");
@@ -97,6 +126,7 @@ export class RowStore {
       const row = store.#row(table, key, value);
       rowsOf.set(key, row);
       store.#sum = (store.#sum + row.digest) % FINGERPRINT_MODULUS;
+      observer?.(table, key, undefined, value);
     }
     return store;
   }
@@ -132,8 +162,14 @@ export class RowStore {
     }
   }
 
-  /** Opens the one transaction; a second while one is open is refused. */
+  /**
+   * Opens the one transaction; a second while one is open is refused. So is any after a rollback
+   * whose observer threw: the rows and fingerprint are exact, but the observer's index may not be,
+   * so the owner rebuilds from `rows()`.
+   */
   begin(): RowTransaction {
+    if (this.#broken)
+      throw new RowStoreError("the observer failed during a rollback; rebuild from the rows");
     if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
     const transaction = new RowTransaction({
       read: (table, key) => {
@@ -146,12 +182,17 @@ export class RowStore {
         const before = rows.get(key);
         const after = value === undefined ? undefined : this.#row(table, key, value);
         this.#place(table, key, before, after);
-        return before;
       },
       restore: (table, key, before) => {
         this.#restored += 1;
-        this.#place(table, key, this.#tables.get(table)?.get(key), before);
+        try {
+          this.#place(table, key, this.#tables.get(table)?.get(key), before);
+        } catch (error) {
+          this.#broken = true;
+          throw error;
+        }
       },
+      row: (table, key) => this.#tables.get(table)?.get(key),
       digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
       close: () => {
         this.#open = undefined;
@@ -183,13 +224,15 @@ export class RowStore {
     this.#sum =
       (this.#sum - (before?.digest ?? 0n) + (after?.digest ?? 0n) + FINGERPRINT_MODULUS) %
       FINGERPRINT_MODULUS;
+    this.#observer?.(table, key, before?.value, after?.value);
   }
 }
 
 interface StoreAccess {
   readonly read: (table: string, key: string) => unknown;
-  readonly write: (table: string, key: string, value: unknown) => Row | undefined;
+  readonly write: (table: string, key: string, value: unknown) => void;
   readonly restore: (table: string, key: string, before: Row | undefined) => void;
+  readonly row: (table: string, key: string) => Row | undefined;
   readonly digest: (table: string, key: string) => bigint | undefined;
   readonly close: () => void;
 }
@@ -222,11 +265,13 @@ export class RowTransaction {
     this.#live();
     name(table, "table");
     name(key, "key");
-    const before = this.#store.write(table, key, value);
+    // The undo entry is kept before the row is placed, so a write that fails part way (a value
+    // that cannot be hashed, an observer that throws) is still put back by a rollback.
     if (this.#written.get(table, key) === undefined) {
       this.#written.set(table, key, true);
-      this.#undo.push({ table, key, before });
+      this.#undo.push({ table, key, before: this.#store.row(table, key) });
     }
+    this.#store.write(table, key, value);
   }
 
   /** The access so far: the rows read and the rows changed; the transaction stays open. */
@@ -241,12 +286,22 @@ export class RowTransaction {
     return report;
   }
 
-  /** Restores every written row, newest first, and reports the access. */
+  /**
+   * Restores every written row, newest first, and reports the access. A rollback always finishes:
+   * every row and the fingerprint are put back and the transaction closed before the first error
+   * the observer threw is thrown.
+   */
   rollback(): RowAccessReport {
     const report = this.#report();
+    let failure: { readonly error: unknown } | undefined;
     for (const undo of [...this.#undo].reverse())
-      this.#store.restore(undo.table, undo.key, undo.before);
+      try {
+        this.#store.restore(undo.table, undo.key, undo.before);
+      } catch (error) {
+        failure ??= { error };
+      }
     this.#close();
+    if (failure !== undefined) throw failure.error;
     return report;
   }
 

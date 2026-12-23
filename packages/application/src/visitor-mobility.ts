@@ -9,12 +9,15 @@ import {
 } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
+  bodyOf,
+  carriedLoad,
   decideVisitorMobility,
   type decideVisitorUse,
   type MobilityAction,
   type MobilityState,
   type Possession,
   resolveVisitorTarget,
+  VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
   visitorDark,
@@ -171,6 +174,8 @@ export function movePossessions(
   spaceId: SpaceId,
   action: LocalAction | SpaceId,
   senses: VisitorObserver["senses"],
+  /** The exit a crossing takes, whose way a carrying world reads. */
+  exit?: string,
 ) {
   const definitions = installed.spaceDefinitions;
   const personaId = inputs.personaId!;
@@ -186,10 +191,26 @@ export function movePossessions(
             rooms.length === 1 ? rooms[0]!.frame.frameId : action,
             "SpatialFrameId",
           ),
+          ...(exit !== undefined && { exit }),
         }
       : action;
+  const policy = {
+    ...installed.policy,
+    ...(installed.facts && { facts: installed.facts }),
+    spaceDefinitions: definitions,
+  };
+  // A heavily laden crossing is loud: its transition says so to those who witness it.
+  const laden =
+    resolved.kind === "crossSpace" &&
+    policy.carrying === true &&
+    carriedLoad(
+      policy,
+      state,
+      bodyOf(policy, VISITOR_BODY_KIND),
+      visitorInventory(holdings.possessions, personaId),
+    ).band !== "easy";
   const result = decideVisitorMobility(
-    { ...installed.policy, spaceDefinitions: definitions },
+    policy,
     { state, possessions: holdings.possessions },
     { spaceId, personaId, senses, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
     resolved,
@@ -200,6 +221,7 @@ export function movePossessions(
   return {
     ok: true as const,
     evidence,
+    ...(laden && { laden: true as const }),
     next,
     inventory: publicVisitorInventory(
       installed.policy,

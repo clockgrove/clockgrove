@@ -84,10 +84,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   const world = await generateKeyPair("EdDSA", { extractable: true });
   const forger = await generateKeyPair("EdDSA");
   const deskKey = await generateKeyPair("EdDSA", { extractable: true });
-  const tickets = createTicketBook({
-    worldKey: await exportJWK(world.publicKey),
-    deskKey: await exportJWK(deskKey.privateKey),
-  });
+  const worldKey = await exportJWK(world.publicKey);
+  const deskPrivateKey = await exportJWK(deskKey.privateKey);
+  const tickets = createTicketBook({ worldKey, deskKey: deskPrivateKey });
   const { keeper, items } = memoryKeeper();
   const deps: DeskDeps = {
     tickets,
@@ -147,7 +146,17 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
-  return { deps, calls, reports, items, tickets, worldTicket, worldRequest };
+  return {
+    deps,
+    calls,
+    reports,
+    items,
+    tickets,
+    worldTicket,
+    worldRequest,
+    worldKey,
+    deskKey: deskPrivateKey,
+  };
 }
 
 export const OWNER_TOKEN = "owner-token-for-recorded-journeys";

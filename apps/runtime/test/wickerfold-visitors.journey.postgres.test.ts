@@ -173,6 +173,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
             `Day 1 13:00 ${guestB} moved 3 food from the Stile bed to the Stile bed basket.`,
           ],
         },
+        offers: [],
       });
       // B helps on the bed, so may read it too, as the one who watered and harvested it.
       const helped = (await call("shared_plot", { token: b.token, plotId: STILE })).value;

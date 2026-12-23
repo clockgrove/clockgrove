@@ -74,6 +74,7 @@ import {
   fixedPoint,
   type InstalledSuccessorPolicy,
   isRegionCrossing,
+  isVisitorTradeOffer,
   type LearnedCognition,
   LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_MAX_LINEAGE,
@@ -139,6 +140,7 @@ import {
   validateNamedRandomState,
   validateWorldBehaviorPack,
   validateWorldState,
+  visitorTradeHolder,
   WORLD_COMMAND_DEFINITIONS,
   WORLD_MAX_ENTITIES,
   type WorldBehaviorPack,
@@ -155,7 +157,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "./canonical.js";
 import { createDeterministicIdSource } from "./deterministic-id.js";
-import { createKernel, type ExecuteOptions, type Kernel } from "./execute/executor.js";
+import { createKernel, type ExecuteOptions, type Kernel, lazily } from "./execute/executor.js";
 import {
   invalid,
   type Refusal,
@@ -181,7 +183,13 @@ import {
   planLifecycleAt,
 } from "./lifecycle/plan.js";
 import type { RowAccessReport } from "./live-world/rows.js";
-import type { LiveRows, StagedRows } from "./live-world/world-rows.js";
+import type {
+  LivePlace,
+  LiveRows,
+  PlaceSeeds,
+  StagedPlace,
+  StagedRows,
+} from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
 import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
 import type { ContinuousSystem } from "./scheduler/catch-up.js";
@@ -754,17 +762,54 @@ export function dispatchWorldDecision(
   return dispatched as ScheduledKernelInput<"world.decision", WorldScheduledPayload>;
 }
 
+/** A live act's state: whether a state is the live one, and what the act runs on (it or a place). */
+type LiveState = {
+  readonly holds: (state: WorldState) => boolean;
+  readonly state: WorldState;
+  readonly place: boolean;
+};
+
 /**
- * The partition's state: the live state when the owner handed one over (the input must carry that
- * very state), else the input's state decoded and validated.
+ * The partition's state: the live state when the owner handed one over (the input must name that
+ * very state, or the live world's stand-in for it), else the input's state decoded and validated.
  */
-function partitionState(input: WorldKernelInput, live: WorldState | undefined): WorldState {
+function partitionState(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   if (live === undefined) return createWorldState(input.partition.state);
-  if (input.partition.state !== live) return invalid("partition.state");
-  return live;
+  if (!live.holds(input.partition.state)) return invalid("partition.state");
+  return live.state;
 }
 
-function decodeScheduledInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
+/**
+ * The place an act reads, for the acts that read only the things they name and those things'
+ * place: moving an object within its space (#1964). A pack with declared processes may react
+ * anywhere, and `ecology.state-matches-policy@1` compares the whole of the pack's declared plants,
+ * perishables and water holders with the state, so those packs' acts run on the whole state until
+ * that check reads only what an act touched (#1964, i10).
+ */
+function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
+  const stimulus = input.input;
+  if (stimulus.kind !== "command") return undefined;
+  const command = stimulus.command as { readonly type: string; readonly payload: unknown };
+  if (command.type !== "object.move_within_space") return undefined;
+  const policy = input.pack.pack.policy;
+  if ((policy.processes?.length ?? 0) > 0 || policy.ecology !== undefined) return undefined;
+  const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
+  if (typeof objectId !== "string") return undefined;
+  // The decision queue is checked whole, so each thing a scheduled item names is read too.
+  const named: string[] = [];
+  for (const item of Array.isArray(input.schedules)
+    ? (input.schedules as readonly unknown[])
+    : []) {
+    const payload =
+      typeof item === "object" && item !== null
+        ? (item as { readonly payload?: { readonly objectId?: unknown } | null }).payload
+        : undefined;
+    if (typeof payload?.objectId === "string") named.push(payload.objectId);
+  }
+  return { things: [objectId], named };
+}
+
+function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;
   let state: WorldState;
   try {
@@ -860,7 +905,7 @@ function decodeScheduledInput(input: WorldKernelInput, live: WorldState | undefi
   return state;
 }
 
-function decodeWorldInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
+function decodeWorldInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   const stimulus = input.input;
   if (stimulus.kind === "scheduled") return decodeScheduledInput(input, live);
   if (stimulus.kind !== "command") return invalid("input.kind");
@@ -5404,6 +5449,7 @@ function buildWorldKernel(): WorldKernelCreation {
     preconditions,
     invariants,
     decodeInput: decodeWorldInput,
+    scope: worldScope,
     revisionOf: (state) => state.revision,
     deriveDelta: (initial, final) => ({
       schemaVersion: 1,
@@ -5556,11 +5602,28 @@ export function executeWorldKernel(
   // The executor's kept rows are held here until the world result is built too, so nothing after
   // the executor can refuse an act whose rows were kept.
   let held: StagedRows | undefined;
+  // Whether the act ran on a place, the live rows it reads, rather than on the whole state.
+  let onPlace = false;
   // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
-  const live =
+  const given =
     typeof options === "object" && options !== null
-      ? (options as Partial<ExecuteOptions<WorldState>>).live
+      ? (options as Partial<ExecuteOptions<WorldState>>)
       : undefined;
+  const live = given?.live;
+  // Outside production an act on a place is run on the whole state too, and must agree with it.
+  const checked = given?.mode === "development" || given?.mode === "test";
+  const hold = (staged: StagedRows): StagedRows => {
+    held = staged;
+    return Object.freeze({
+      commit: () => staged.report(),
+      rollback: () => {
+        held = undefined;
+        return staged.rollback();
+      },
+      report: () => staged.report(),
+    });
+  };
+  const placeOf = typeof live?.place === "function" ? live.place.bind(live) : undefined;
   const holding: ExecuteOptions<WorldState> =
     live === undefined
       ? options
@@ -5570,20 +5633,41 @@ export function executeWorldKernel(
             get state() {
               return live.state;
             },
-            stage: (next: WorldState): StagedRows => {
-              const staged = live.stage(next);
-              held = staged;
-              return Object.freeze({
-                commit: () => staged.report(),
-                rollback: () => {
-                  held = undefined;
-                  return staged.rollback();
-                },
-                report: () => staged.report(),
-              });
-            },
+            holds: (state: WorldState): boolean =>
+              typeof live.holds === "function" ? live.holds(state) : state === live.state,
+            stage: (next: WorldState): StagedRows => hold(live.stage(next)),
+            ...(placeOf === undefined
+              ? {}
+              : {
+                  place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
+                    const place = placeOf(seeds);
+                    if (place === undefined) return undefined;
+                    onPlace = place.whole !== true;
+                    return Object.freeze({
+                      state: place.state,
+                      ...(place.whole === true ? { whole: true } : {}),
+                      release: () => place.release(),
+                      stage: (next: WorldState): StagedPlace<WorldState> => {
+                        const staged = place.stage(next);
+                        return Object.freeze({ ...hold(staged), state: staged.state });
+                      },
+                    });
+                  },
+                }),
           } satisfies LiveRows<WorldState>),
         });
+  /**
+   * The same act on the whole state, for an act on a place to be compared with. The input may name
+   * the live world by its stand-in, so it is given the whole state the act began from.
+   */
+  const onWhole = (): WorldKernelOutcome =>
+    executeWorldKernel(
+      {
+        ...input,
+        partition: { ...input.partition, state: live!.state },
+      } as typeof candidate,
+      { mode: given!.mode as ExecuteOptions["mode"] },
+    );
   try {
     if (!WORLD_KERNEL.ok) return Object.freeze({ ok: false, error: WORLD_KERNEL.error });
     const kernel = WORLD_KERNEL.kernel;
@@ -5602,42 +5686,75 @@ export function executeWorldKernel(
     } finally {
       activeSurfaceStates = previousSurfaceStates;
     }
-    if (!outcome.ok) return outcome;
-    const { extra, ...execution } = outcome.result;
+    if (!outcome.ok) {
+      if (onPlace && checked) {
+        const whole = onWhole();
+        if (whole.ok || canonicalSerialize(whole.error) !== canonicalSerialize(outcome.error))
+          return Object.freeze({
+            ...outcome,
+            error: refusal("invalid-input", "options.live.place"),
+          });
+      }
+      return outcome;
+    }
+    const result = outcome.result;
+    const extra = result.extra;
     if (extra === undefined) throw new RefusalSignal(refusal("handler-failed", "handler"));
-    const { state } = execution;
+    // Fields are read one by one, never spread, so an act on a place leaves its whole state to be
+    // put together when someone reads it.
+    const fields = {
+      events: result.events as readonly WorldSemanticEvent[],
+      scheduleMutations: result.scheduleMutations as readonly WorldScheduleMutation[],
+      projectionDelta: onPlace
+        ? (undefined as unknown as WorldKernelResult["projectionDelta"])
+        : result.projectionDelta,
+      decisionDrafts: result.decisionDrafts as readonly DecisionDraft<DecisionTrace>[],
+      evidenceDrafts: result.evidenceDrafts,
+      updatedRandomState: result.updatedRandomState,
+      state: onPlace ? (undefined as unknown as WorldState) : result.state,
+      ...(result.access === undefined ? {} : { access: result.access }),
+      ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
+      ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
+      schedules: extra.schedules,
+      complete: extra.complete,
+      ...(extra.complete
+        ? {}
+        : {
+            continuation: Object.freeze({
+              schemaVersion: 1 as const,
+              tenantId: result.state.tenantId,
+              worldId: result.state.worldId,
+              timelineId: result.state.timelineId,
+              partitionId: result.state.partitionId,
+              inputIdentity: extra.inputIdentity,
+              stateIdentity: canonicalSerialize({
+                state: result.state,
+                schedules: extra.schedules,
+              }),
+              commandId: (input.input as { command: WorldCommand }).command.commandId,
+              targetTime: (input.input as { command: WorldCommand }).command.payload.targetTime,
+              packHash: input.pack.pack.contentHash,
+              policyVersion: input.pack.pack.policy.version,
+              expectedRevision: result.state.revision,
+              stage: extra.stage,
+            }),
+          }),
+    };
     const built: WorldKernelOutcome = Object.freeze({
       ok: true,
-      result: Object.freeze({
-        ...execution,
-        events: execution.events as readonly WorldSemanticEvent[],
-        scheduleMutations: execution.scheduleMutations as readonly WorldScheduleMutation[],
-        decisionDrafts: execution.decisionDrafts as readonly DecisionDraft<DecisionTrace>[],
-        ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
-        ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
-        schedules: extra.schedules,
-        complete: extra.complete,
-        ...(extra.complete
-          ? {}
-          : {
-              continuation: Object.freeze({
-                schemaVersion: 1 as const,
-                tenantId: state.tenantId,
-                worldId: state.worldId,
-                timelineId: state.timelineId,
-                partitionId: state.partitionId,
-                inputIdentity: extra.inputIdentity,
-                stateIdentity: canonicalSerialize({ state, schedules: extra.schedules }),
-                commandId: (input.input as { command: WorldCommand }).command.commandId,
-                targetTime: (input.input as { command: WorldCommand }).command.payload.targetTime,
-                packHash: input.pack.pack.contentHash,
-                policyVersion: input.pack.pack.policy.version,
-                expectedRevision: state.revision,
-                stage: extra.stage,
-              }),
-            }),
-      }),
+      result: onPlace
+        ? lazily(fields, {
+            state: () => result.state,
+            projectionDelta: () => result.projectionDelta,
+          })
+        : Object.freeze(fields),
     });
+    if (onPlace && checked) {
+      const whole = onWhole();
+      const { access: _access, ...kept } = built.result;
+      if (!whole.ok || canonicalSerialize(kept) !== canonicalSerialize(whole.result))
+        throw new RefusalSignal(refusal("invalid-input", "options.live.place"));
+    }
     held?.commit();
     held = undefined;
     return built;
@@ -5683,6 +5800,8 @@ function validateDecisionQueue(
   actors: readonly WorldEntity[],
   allowHeldDecisions = false,
 ): void {
+  // On a place, `state` holds every actor and every thing a scheduled item names (`worldScope`),
+  // so the whole queue is checked against the whole world's actors.
   const decisions = decisionsOf(schedules);
   if (
     decisions.length !== actors.length ||
@@ -6712,7 +6831,9 @@ function runContainmentCommand(
         payload: {
           tradeId: p.tradeId,
           actorId: p.actorId,
-          offererActorId: open.actorId,
+          ...(isVisitorTradeOffer(open)
+            ? { offererPersonaId: open.personaId }
+            : { offererActorId: open.actorId as ObjectId }),
           receiveObjectId: p.receiveObjectId,
         },
       });
@@ -7674,16 +7795,29 @@ function tradeRefusal(
   const open = state.trades[index];
   if (open === undefined) return refuse("payload.tradeId", "offer");
   if (type === "trade.withdraw")
-    return open.actorId === p.actorId ? undefined : refuse("payload.actorId", "actor");
+    return "actorId" in open && open.actorId === p.actorId
+      ? undefined
+      : refuse("payload.actorId", "actor");
   const at = `state.trades[${index}]`;
-  if (open.toActorId !== p.actorId) return refuse("payload.actorId", "actor");
-  const offerer = trader(open.actorId);
-  if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
-  if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
-  if (!holds(open.give.objectId, open.actorId, open.give.kind))
-    return refuse(`${at}.give.objectId`, "holder");
-  if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
-    return refuse(`${at}.receiveObjectId`, "holder");
+  if (!("toActorId" in open) || open.toActorId !== p.actorId)
+    return refuse("payload.actorId", "actor");
+  if (isVisitorTradeOffer(open)) {
+    // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
+    const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
+    const receive = visitorTradeHolder(policy, state, open.personaId, open.want.kind);
+    if (give?.objectId !== open.give.objectId) return refuse(`${at}.give.objectId`, "holder");
+    if (receive?.objectId !== open.receiveObjectId)
+      return refuse(`${at}.receiveObjectId`, "holder");
+    if (give.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+  } else {
+    const offerer = trader(open.actorId);
+    if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
+    if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+    if (!holds(open.give.objectId, open.actorId, open.give.kind))
+      return refuse(`${at}.give.objectId`, "holder");
+    if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
+      return refuse(`${at}.receiveObjectId`, "holder");
+  }
   if (!holds(open.want.objectId, p.actorId, open.want.kind))
     return refuse(`${at}.want.objectId`, "holder");
   if (!holds(p.receiveObjectId, p.actorId, open.give.kind))
@@ -7693,6 +7827,9 @@ function tradeRefusal(
     return refuse("payload.receiveObjectId", "holder");
   if (transferAvailablePath(state, give) !== undefined)
     return refuse(`${at}.give.quantity`, "quantity");
+  // Each side pays from what it holds before the trade, never from what the trade brings it.
+  if (transferAvailablePath(state, want) !== undefined)
+    return refuse(`${at}.want.quantity`, "quantity");
   const moved = afterTransfer(state, give);
   if (transferBatchPath(moved, want) !== undefined)
     return refuse(`${at}.receiveObjectId`, "holder");
@@ -7734,9 +7871,16 @@ function tradeJournalDisagreement(
     } else if (event.type === "trade.settled") {
       const start = states[index - 2];
       const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
-      const { offererActorId, ...accepted } = event.payload;
+      const { tradeId, actorId, receiveObjectId } = event.payload;
+      const accepted = { tradeId, actorId, receiveObjectId };
+      const offerer =
+        "offererActorId" in event.payload
+          ? event.payload.offererActorId
+          : event.payload.offererPersonaId;
       problem =
-        start === undefined || open === undefined || open.actorId !== offererActorId
+        start === undefined ||
+        open === undefined ||
+        (isVisitorTradeOffer(open) ? open.personaId : open.actorId) !== offerer
           ? "payload.tradeId"
           : tradeRefusal(start, policy, "trade.accept", { schemaVersion: 1, ...accepted }, actor)
               ?.path;

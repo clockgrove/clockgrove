@@ -253,7 +253,7 @@ function nudgeKernel() {
     reducers,
     preconditions: new CheckRegistry(),
     invariants,
-    decodeInput: (input, live) => live ?? input.partition.state,
+    decodeInput: (input, live) => live?.state ?? input.partition.state,
     revisionOf: (state) => state.revision,
     deriveDelta: (initial, final) => ({
       schemaVersion: 1,
