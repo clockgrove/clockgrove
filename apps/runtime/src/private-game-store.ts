@@ -55,13 +55,22 @@ export type RecordState = Omit<StoredState, "visitors"> & VisitorState;
 
 const freshVisitor = (): VisitorState => ({ assists: false, refusal: null, refusals: [] });
 
-/** The words of the say or whisper action at journal position `cause`, if it is one. */
-function spoken(journal: readonly GameEvent[], cause: number) {
+/**
+ * The words `speaker` spoke in the action at journal position `cause`, if it is a say, a whisper
+ * or a talk: a talk's visitor asked its topic, and its character answered its reply.
+ */
+function spoken(
+  journal: readonly GameEvent[],
+  cause: number,
+  speaker: { readonly kind: "visitor" | "inhabitant" },
+) {
   const entry = journal[cause - 1];
-  return entry?.kind === "action" &&
-    (entry.action.kind === "say" || entry.action.kind === "whisper")
-    ? entry.action.text
-    : undefined;
+  if (entry?.kind !== "action") return undefined;
+  const { action } = entry;
+  if (action.kind === "say" || action.kind === "whisper") return action.text;
+  if (action.kind === "talk")
+    return speaker.kind === "inhabitant" ? action.reply?.text : action.topic;
+  return undefined;
 }
 
 /**
@@ -72,7 +81,9 @@ function stored(state: StoredState) {
   const journal = state.journal.map((entry) => {
     if (entry.kind !== "perception" || entry.perception.kind !== "speech") return entry;
     const { text, ...perception } = entry.perception;
-    return spoken(state.journal, entry.cause) === text ? { ...entry, perception } : entry;
+    return spoken(state.journal, entry.cause, perception.speaker) === text
+      ? { ...entry, perception }
+      : entry;
   });
   return JSON.stringify({ ...state, journal });
 }
@@ -83,7 +94,7 @@ function parsed(row: string): StoredState {
   const journal = state.journal.map((entry) => {
     if (entry.kind !== "perception" || entry.perception.kind !== "speech") return entry;
     if (entry.perception.text !== undefined) return entry;
-    const text = spoken(state.journal, entry.cause) ?? "";
+    const text = spoken(state.journal, entry.cause, entry.perception.speaker) ?? "";
     return { ...entry, perception: { ...entry.perception, text } };
   });
   return { ...state, journal };

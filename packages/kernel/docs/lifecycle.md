@@ -50,8 +50,10 @@ living actor, in object-id order. The first exclusion that applies wins: `not-fe
 - A required co-parent is the first other living actor, by object id, of the same household and
   archetype, fertile under its kind, not a parent, child or sibling of the actor.
 - `maxPopulation` counts the living and gestating of the actor's kind.
-- A global bound of 128 counts every entity, less the dead `removableLifecycleDead` lists, plus
-  this time's births and pending gestations. Cumulative lives never stop reproduction.
+- A global bound of 128 counts every entity, objects made in play included, less the dead
+  `removableLifecycleDead` lists, plus this time's births and pending gestations. It is unchanged
+  by the larger world bound (#1928), so existing worlds conceive and draw as before. Cumulative
+  lives never stop reproduction.
 - An excluded candidate draws nothing. Others draw one value from the `lifecycle` stream and
   conceive when `BigInt.asUintN(32, rawValue) % 10000n < BigInt(conceptionChance)`.
 - Every attempt is a `lifecycle.conception` decision draft: candidate, exclusion or draw, outcome.
@@ -67,9 +69,10 @@ the input.
   (`movement.interrupted` right before `lifecycle.died`) and removes the actor from later systems.
 - Each birth upserts the child's `world.decision` item, due at `bornAt + decisionIntervalMs`.
 - The dead stay in `state.entities` with their lifecycle entries until a birth finds the lifecycle
-  record or the entities at 128. That `lifecycle.born` first moves every dead actor nothing else
-  names to `state.lifecycle.lineage` (at most 1,024; earliest unnamed dead leave first; the journal
-  keeps their events). Why's attribution and family links read the lineage.
+  record or the entities at 128 (objects included). That `lifecycle.born` first moves
+  every dead actor nothing else names to `state.lifecycle.lineage` (at most 1,024; earliest
+  unnamed dead leave first; the journal keeps their events). Why's attribution and family links
+  read the lineage.
 - `object.immutable-scope@1` and `movement.scope@5` let an entity leave state only this way.
 - A movement or portal command that passes lifecycle times plans them in the same stream order
   ([spatial movement](spatial-movement.md#world-time-a-move-passes)).

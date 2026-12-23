@@ -37,9 +37,12 @@ import {
   visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
 import {
+  characterEntityMovable,
   type GameFact,
+  movableCharacterMessage,
   type PlainFactRecord,
   PRIVATE_GAME_VISITORS_CEILING,
+  type PrivateGameCharacter,
   type PrivateGameRules,
 } from "@clockgrove/world-pack-sdk";
 import {
@@ -51,6 +54,7 @@ import {
 } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
+import { called, capitalized } from "./cave-commands.js";
 import { caveSessions } from "./cave-game.js";
 import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
@@ -66,6 +70,17 @@ import {
   selectHint,
 } from "./hints.js";
 import { answerFacts, type KnownFact, triedFacts } from "./plain-facts.js";
+import {
+  CHARACTER_MEMORY_LINES,
+  CHARACTER_TEXT_LIMIT,
+  type CharacterAnswer,
+  type CharacterReply,
+  type CharacterTalkRequest,
+  characterReply,
+  journaledReply,
+  witnessed as remembered,
+  visitorName,
+} from "./private-game-characters.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
@@ -85,7 +100,15 @@ export type GameAction =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     }
-  | { readonly kind: "talk"; readonly characterId: string; readonly topic?: string }
+  | {
+      readonly kind: "talk";
+      readonly characterId: string;
+      readonly topic?: string;
+      /** In an ordinary game: the model's answer, which the game resolves into `reply`. */
+      readonly answer?: CharacterAnswer;
+      /** The reply as journaled; replay passes it back so no model is asked. */
+      readonly reply?: CharacterReply;
+    }
   | { readonly kind: "say"; readonly text: string }
   /** In a shared game, words only the visitor `personId` names hears. */
   | { readonly kind: "whisper"; readonly personId: string; readonly text: string }
@@ -207,6 +230,11 @@ const refereeRefusals = {
   "referee-budget": "The referee has no budget left for this action.",
   "referee-unavailable": "The referee could not decide this action.",
 } as const;
+const unknownCharacter = {
+  ok: false,
+  code: "unknown-character",
+  reason: "No one here answers to that name.",
+} as const;
 
 type Space = Parameters<typeof decideVisitorMobility>[0]["spaceDefinitions"][number];
 export interface PrivateGameDefinition {
@@ -294,6 +322,8 @@ interface Turn extends MobilityState {
   readonly action: number;
   /** The visitor whose accepted action made this turn. */
   readonly actor?: string;
+  /** The tool a `use` resolved to, as its journaled operand may be a public handle. */
+  readonly tool?: ObjectId;
   /** What that action showed of itself, for whoever could see or hear it. */
   readonly witnessed?: Omit<Parameters<typeof witness>[2], "before" | "after">;
 }
@@ -450,6 +480,13 @@ export interface PlayableGameSession extends PrivateGameSession {
   ):
     | { readonly ok: false; readonly refusal: Refusal }
     | { readonly ok: true; readonly request: RefereeMenu };
+  /** What a model needs to answer `talk` as the character, or why the talk is refused. */
+  characterTalk(input: {
+    readonly characterId: string;
+    readonly topic?: string;
+  }):
+    | { readonly ok: false; readonly refusal: Refusal }
+    | { readonly ok: true; readonly request: CharacterTalkRequest };
   /** The route back to a visited place, by its name. */
   wayBack(
     place: string,
@@ -522,6 +559,10 @@ function caveSession(
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
+    characterTalk: () => ({
+      ok: false,
+      refusal: { code: "policy-denied", reason: "This game's characters answer by its own rules." },
+    }),
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),
@@ -642,6 +683,7 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
     default:
       return (
         event.kind !== "referee" &&
+        event.kind !== "talked" &&
         pattern.kind === event.kind &&
         "objectId" in event &&
         pattern.objectId === event.objectId
@@ -676,6 +718,25 @@ export function createPrivateGameWorld(
   const titles = [...ranks].sort((a, b) => b.score - a.score);
   const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
   const hasSounds = !!policy.standingSounds?.length;
+  const characters = policy.game?.characters ?? [];
+  const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
+  /** A character as `people` and speakers show them. */
+  const inhabitant = (id: string): PrivateGamePerson => {
+    const entity = entityOf(id)!;
+    return { id, name: entity.name, ...nameReading(entity), kind: "inhabitant" };
+  };
+  for (const { id, placeId } of characters) {
+    const seeded = state.entities.find(({ objectId }) => objectId === id);
+    if (seeded?.spaceId !== placeId)
+      throw new Error(`Character ${id} must stand in its place ${placeId}`);
+    // A pack that skipped validation still cannot seat a character a visitor could move.
+    const entity = entityOf(id)!;
+    const archetype = policy.mobility?.archetypes.find(
+      (profile) => profile.id === seeded.archetypeId.split("@")[0],
+    );
+    const why = characterEntityMovable(entity, policy.mobility?.bindings, archetype);
+    if (why) throw new Error(movableCharacterMessage(entity, why));
+  }
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
     throw new Error(`A private game holds at most ${PRIVATE_GAME_VISITORS_CEILING} visitors`);
@@ -1042,6 +1103,7 @@ export function createPrivateGameWorld(
       found?: GameAnswer["found"],
       changes?: readonly SoundExplanation[],
       ruling?: RefereeAnswer,
+      speech?: readonly PrivateGameSpeech[],
     ): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
@@ -1063,7 +1125,12 @@ export function createPrivateGameWorld(
         ),
         light: placeLight(policy, spaceId, { state, senses }),
         inventory: carried(),
-        people: others(spaceId).map(({ index }) => personOf(members, index)),
+        people: [
+          ...others(spaceId).map(({ index }) => personOf(members, index)),
+          ...characters
+            .filter((character) => character.placeId === spaceId)
+            .map(({ id }) => inhabitant(id)),
+        ],
         ...(hasSounds
           ? {
               sounds: audibleStandingSounds(
@@ -1078,6 +1145,7 @@ export function createPrivateGameWorld(
         ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
+        ...(speech?.length ? { speech } : {}),
       };
       const facts = policy.facts?.length
         ? answerFacts(
@@ -1308,6 +1376,8 @@ export function createPrivateGameWorld(
       let event: GameFact | CharacterFact | RefereeEvent;
       let deed: WitnessedDeed = { kind: "other" };
       let ruling: RefereeAnswer | undefined;
+      let speech: PrivateGameSpeech[] | undefined;
+      let used: ObjectId | undefined;
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
@@ -1394,6 +1464,7 @@ export function createPrivateGameWorld(
           });
           if (!result.ok) return result;
           state = result.state;
+          used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
           deed = { kind: "use", toolId: tool.objectId, targetId: target.objectId };
           break;
@@ -1431,6 +1502,8 @@ export function createPrivateGameWorld(
           break;
         }
         case "give": {
+          // Giving to a character is not part of private games' characters yet.
+          if (characters.some(({ id }) => id === input.characterId)) return unknownCharacter;
           const recipient = addressee(input.characterId, spaceId);
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
@@ -1472,12 +1545,51 @@ export function createPrivateGameWorld(
           deed = { kind: "whisper", text: input.text, recipient: recipient.person };
           break;
         }
-        case "talk":
-          return {
-            ok: false,
-            code: "unknown-character",
-            reason: "No one here answers to that name.",
-          } as const;
+        case "talk": {
+          const character = characters.find(({ id }) => id === input.characterId);
+          if (!character) return unknownCharacter;
+          if (character.placeId !== spaceId)
+            return {
+              ok: false,
+              code: "not-present",
+              reason: `${capitalized(called(entityOf(character.id)!))} is not here.`,
+            } as const;
+          const { topic } = input;
+          if (
+            topic !== undefined &&
+            (typeof topic !== "string" || topic.length > CHARACTER_TEXT_LIMIT)
+          )
+            return {
+              ok: false,
+              code: "invalid-action",
+              reason: `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`,
+            } as const;
+          const reply =
+            input.reply === undefined
+              ? characterReply(character, input.answer)
+              : journaledReply(input.reply);
+          if (!reply)
+            return {
+              ok: false,
+              code: "invalid-action",
+              reason: "That reply is not a character's answer.",
+            } as const;
+          action = {
+            kind,
+            characterId: character.id,
+            ...(topic !== undefined && { topic }),
+            reply,
+          };
+          event = { kind: "talked", characterId: character.id };
+          speech = [{ speaker: inhabitant(character.id), text: reply.text }];
+          deed = {
+            kind: "talk",
+            ...(topic !== undefined && { topic }),
+            reply: reply.text,
+            character: speech[0]!.speaker,
+          };
+          break;
+        }
         case "deposit":
           return {
             ok: false,
@@ -1588,6 +1700,8 @@ export function createPrivateGameWorld(
         event,
         deed,
         ruling,
+        speech,
+        used,
         facts,
         spaceId,
         state,
@@ -1656,6 +1770,8 @@ export function createPrivateGameWorld(
         event,
         deed,
         ruling,
+        speech,
+        used,
         facts,
         spaceId,
         state,
@@ -1813,6 +1929,7 @@ export function createPrivateGameWorld(
         places: new Map(top.places).set(guestId, spaceId),
         earned,
         outcome: won ? "won" : "playing",
+        ...(used && { tool: used }),
       });
       lastSeen = turns.length - 1;
       for (const member of members) {
@@ -1825,7 +1942,7 @@ export function createPrivateGameWorld(
         cause: at(change.cause)!,
         position: at(change.position)!,
       }));
-      return remember(cause, read(undefined, found, own, ruling));
+      return remember(cause, read(undefined, found, own, ruling, speech));
     }
     function undo() {
       if (together()) return read(refuse("shared-game"));
@@ -1894,22 +2011,79 @@ export function createPrivateGameWorld(
       const exits = answer.look.ok
         ? new Set(answer.look.exits.map(({ name }) => name))
         : rooms.exits(spaceId);
-      return {
-        spaceId,
+      const offered = actionScene(
         answer,
         exits,
-        ...actionScene(
-          answer,
-          exits,
-          seen.names,
-          policy,
-          state,
-          visitor,
-          issued,
-          protectedItems,
-          decide,
-        ),
+        seen.names,
+        policy,
+        state,
+        visitor,
+        issued,
+        protectedItems,
+        decide,
+      );
+      for (const { id } of answer.people) {
+        const talk = { kind: "talk", characterId: id } as const;
+        if (decide(talk).ok) offered.actions.push(talk);
+      }
+      return { spaceId, answer, exits, ...offered };
+    }
+    /**
+     * What a character perceived of the active turns, oldest first: each visitor's accepted
+     * action that began or ended in its place, seen where that place was lit then, else heard.
+     */
+    function memories(character: PrivateGameCharacter) {
+      const place = character.placeId;
+      const persona = decodeOpaqueId(character.id, "WorldPersonaId");
+      const lines = turns.slice(1).flatMap((turn, index) => {
+        const entry = journal[turn.action - 1];
+        if (entry?.kind !== "action" || turn.actor === undefined) return [];
+        const before = turns[index]!;
+        const from = before.places.get(turn.actor) ?? firstPlace;
+        if (from !== place && turn.places.get(turn.actor) !== place) return [];
+        const then = from === place ? before : turn;
+        const sight = !visitorDark(policy, place, then.state, then.senses);
+        // A thing as the character itself could tell it, by the feed's reading: one it never
+        // discovered is "something", one of a group seen in the light is the group's.
+        const observer = { personaId: persona, senses: turn.senses };
+        const reading = (id: string | undefined) => {
+          const entity = entityOf(id);
+          const view = entity && visitorItem(policy, observer, entity, sight);
+          return view ? called(view) : "something";
+        };
+        // In a shared game a character knows each visitor by the name the others know them by,
+        // kept to one quoted line, as a visitor chose it.
+        const who =
+          maximum > 1
+            ? visitorName(
+                personOf(
+                  members,
+                  members.findIndex((member) => member.guestId === turn.actor),
+                ).name,
+              )
+            : undefined;
+        const deed = turn.witnessed?.deed;
+        const recipient = deed?.kind === "give" ? visitorName(deed.recipient.name) : undefined;
+        return remembered(entry, character, sight, reading, turn.tool, who, recipient);
+      });
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
+      const { characterId, topic } = input;
+      const decided = decide({ kind: "talk", characterId, ...(topic !== undefined && { topic }) });
+      if (!decided.ok)
+        return { ok: false, refusal: { code: decided.code, reason: decided.reason } } as const;
+      const character = characters.find(({ id }) => id === characterId)!;
+      const request: CharacterTalkRequest = {
+        characterId,
+        name: inhabitant(characterId).name,
+        persona: character.persona,
+        speech: character.speech,
+        knew: [...(character.knew ?? [])],
+        memories: memories(character),
+        question: topic ?? "",
       };
+      return clonePlain({ ok: true, request } as const);
     }
     /** Replay the stored game, collecting this visitor's view after each turn since they joined. */
     function viewsSinceJoining(): ReadonlySet<string> {
@@ -1955,6 +2129,7 @@ export function createPrivateGameWorld(
         return !result.ok && explained(input, result).reason !== result.reason;
       },
       referee,
+      characterTalk,
       undo,
       startOver,
       why,
@@ -1978,8 +2153,13 @@ export function createPrivateGameWorld(
           name: look.name,
           description: look.description,
         };
+        // Only the pack's characters: an ordinary game's scene names no other visitor.
+        const people = answer.people.flatMap(({ id, name, kind }) =>
+          kind === "inhabitant" ? [{ id, name }] : [],
+        );
         return {
           ...(place && { place }),
+          ...(people.length && { people }),
           exits: [...exits].map((name) => {
             // In the dark, only a place the visitor has been is named.
             const to =

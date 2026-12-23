@@ -9,7 +9,13 @@ import {
 import { parseBringing } from "./bringing-policy.js";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
-import { type PrivateGameRules, parseGame, uses } from "./game.js";
+import {
+  characterEntityMovable,
+  movableCharacterMessage,
+  type PrivateGameRules,
+  parseGame,
+  uses,
+} from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -568,7 +574,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const standingSounds = Object.hasOwn(policy, "standingSounds")
     ? sounds(policy.standingSounds, `${path}.standingSounds`, spaceIds, entityIds, spaces)
     : undefined;
-  return deepFreeze<VisitorPolicy>({
+  const parsed: VisitorPolicy = {
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
     entrySpaceId,
@@ -617,5 +623,17 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces, entrySpaceId) }
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
+  };
+  // A mobility binding can make a character's entity something a visitor could move.
+  parsed.game?.characters?.forEach((character, i) => {
+    const entity = parsed.entities.find((item) => item.id === character.id)!;
+    const why = characterEntityMovable(entity, parsed.mobility?.bindings);
+    if (why)
+      fail(
+        "INVALID_POLICY",
+        `${path}.game.characters[${i}].id`,
+        movableCharacterMessage(entity, why),
+      );
   });
+  return deepFreeze<VisitorPolicy>(parsed);
 }
