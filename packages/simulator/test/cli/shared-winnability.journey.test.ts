@@ -1,0 +1,68 @@
+import { expect, it, onTestFinished } from "vitest";
+import { writeSharedCave } from "../fixtures/winnability.js";
+import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+
+async function check(variant: "cave" | "trap", maximum?: number) {
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writeSharedCave(path, variant, maximum);
+  const run = await runExecutable(["pack", "winnability", "--pack", path]);
+  expect(run.stderr).toBe("");
+  const envelope = readEnvelope(run.stdout);
+  expect(run.exitCode).toBe(envelope.exitCode);
+  return envelope;
+}
+
+const move = (exit: string) => ({ kind: "move", exit });
+const down = ["mouth", "seep", "stairs", "ledge", "gallery"].map(move);
+
+it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", async () => {
+  const { exitCode, result } = await check("cave");
+  expect(exitCode).toBe(0);
+  expect(result).toEqual({
+    walkthrough: [{ kind: "light", target: "cave.lantern" }],
+    visitors: 2,
+    positions: 3876,
+  });
+});
+
+it("names where a departing finder leaves the other visitor trapped, and the route there", async () => {
+  const { exitCode, refusal, result } = await check("trap");
+  expect(exitCode).toBe(1);
+  expect(refusal?.code).toBe("TRAPPED");
+  expect(refusal?.path).toBe("game.visitors");
+  expect(refusal?.message).toBe(
+    "The visitors who remain cannot win: guest-2 in hut holding nothing; stone in ledge. " +
+      "Route: guest-2 joins, guest-1 moves mouth, guest-1 moves seep, guest-1 moves stairs, " +
+      "guest-1 moves ledge, guest-1 moves gallery, guest-1 touches, guest-1 takes stone, " +
+      "guest-1 moves ledge, guest-1 leaves.",
+  );
+  expect(result).toEqual({
+    position: {
+      visitors: [{ visitor: "guest-2", spaceId: "cave.hut", holding: [] }],
+      things: [{ id: "cave.stone", spaceId: "cave.ledge" }],
+      turns: 8,
+    },
+    route: [
+      { visitor: "guest-2", join: true },
+      ...down.map((action) => ({ visitor: "guest-1", action })),
+      { visitor: "guest-1", action: { kind: "touch" } },
+      { visitor: "guest-1", action: { kind: "pickup", objectId: "visitor-object-0" } },
+      { visitor: "guest-1", action: move("ledge") },
+      { visitor: "guest-1", leave: true },
+    ],
+  });
+});
+
+it("passes the same trap for one visitor, who can always drop the stone they found", async () => {
+  const { exitCode, result } = await check("trap", 1);
+  expect(exitCode).toBe(0);
+  expect(result).toEqual({
+    walkthrough: [
+      ...down,
+      { kind: "touch" },
+      { kind: "pickup", objectId: "visitor-object-0" },
+      { kind: "drop", objectId: "visitor-object-0" },
+    ],
+  });
+});

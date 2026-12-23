@@ -2212,6 +2212,63 @@ export function createPrivateGameWorld(
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return expeditionGames(bindExpedition({ policy, state }, firstPlace), issuer);
     },
+    /**
+     * Serves the winnability check of a game for several visitors. A position is a shared turn and
+     * the present visitors in join order; every step seats a fresh table holding only that turn and
+     * plays through the game's own rules, so the search, not the table, counts turns to the limit.
+     */
+    sharedPlay(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      const { gameId } = issuer.issue();
+      type Position = { readonly turn: Turn; readonly guests: readonly string[] };
+      function seat({ turn, guests }: Position) {
+        const table: Table = {
+          gameId,
+          turns: [turn],
+          journal: guests.map((guestId, index) =>
+            index ? { kind: "joined", guestId } : { kind: "started", gameId, guestId },
+          ),
+          costs: [],
+          verdicts: new Map(),
+          members: [],
+          shared: guests.length > 1,
+          charges: 0,
+        };
+        for (const [index, guestId] of guests.entries())
+          session(table, guestId, undefined, index + 1);
+        return table;
+      }
+      const member = (table: Table, guestId: string) =>
+        table.members.find((seated) => seated.guestId === guestId)!;
+      return {
+        entry: firstPlace,
+        initial: (guestId: string): Position => ({
+          turn: { ...origin, places: new Map([[guestId, firstPlace]]) },
+          guests: [guestId],
+        }),
+        /** Each present visitor's snapshot, in join order. */
+        snapshots: (position: Position) =>
+          seat(position).members.map(({ session }) => ordinarySnapshot(session.snapshot())),
+        /** The position after `guestId`'s accepted action, or undefined when the game refuses it. */
+        act(position: Position, guestId: string, action: GameAction): Position | undefined {
+          const table = seat(position);
+          if (member(table, guestId).session.act(action).refusal) return undefined;
+          return { turn: table.turns.at(-1)!, guests: position.guests };
+        },
+        join: ({ turn, guests }: Position, guestId: string): Position => ({
+          turn: { ...turn, places: new Map(turn.places).set(guestId, firstPlace) },
+          guests: [...guests, guestId],
+        }),
+        leave(position: Position, guestId: string): Position {
+          const table = seat(position);
+          depart(table, guestId);
+          return {
+            turn: table.turns.at(-1)!,
+            guests: position.guests.filter((guest) => guest !== guestId),
+          };
+        },
+      };
+    },
     /** Why `name` cannot be a visitor's in a new game, or in `game` when given. */
     nameRefusal(name: string, game?: PrivateGameSession): Refusal | undefined {
       return nameRefusal(name, (game && tables.get(game)?.members) || []);

@@ -24,6 +24,11 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/shared-winnability.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
+  },
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
