@@ -377,6 +377,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       case "touch":
       case "refill":
       case "whisper":
+      case "pour":
+      case "hold":
         return policyDenied("This cave does not allow that.");
       case "referee":
         return deny("referee-off", "The referee is off for this game.");

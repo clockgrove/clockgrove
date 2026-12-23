@@ -221,6 +221,24 @@ export function action(value: unknown): GameAction | undefined {
           };
       }
       return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
+      return;
+    case "hold":
+      if (fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
+      return;
     case "talk":
       if (
         (fields === 2 || fields === 3) &&

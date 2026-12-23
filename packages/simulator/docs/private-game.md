@@ -218,6 +218,57 @@ starts with the thing's or the place's description, and `touch`, `smell` and `li
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
 
+## Fire, water, heat and cold
+
+In an ordinary game, every thing whose plain facts name a `material` (or declare `capacity`,
+`wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
+`warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
+otherwise. Each accepted action of any visitor is one turn of the elements; `wait` takes a turn
+while something would move on its own and is refused `policy-denied` otherwise.
+
+The first keyword of the material decides how it takes water and fire: paper, straw and the like
+soak and burn in 1 turn; cloth, linen, rope and the like soak and burn in 2; wood, oak, pine and
+the like take water a step at a time and burn in 3; wax sheds water and softens when hot; leather
+and bone take water slowly; metal, stone, clay and glass shed it. A material none names is left alone.
+
+| Cause | Effect |
+| --- | --- |
+| A place's `sky` is `rain` | Things not in a container: absorbent soaked, porous a step wetter, others damp; puts a fire out |
+| A place's `water` is `shallow` or `deep` | Carried things damp in shallow water, soaked in deep; things lying in it soaked; puts a fire out |
+| `pour` water onto a thing | Absorbent and porous soaked, others damp; puts a fire out |
+| A place's `sky` is `sun` | Things not in a container a step drier and a step warmer, up to warm |
+| A fire at the same place | A step drier and a step warmer, up to warm |
+| A fire touching it, or a lit light or fire held to it | A step drier and hot; a hot thing nothing heats cools to warm next turn |
+
+Fire is off unless the visitor policy's `game.fire` is `true`. With it on, a dry fuel that a fire
+touches, or that a lit light or burning thing is held to, catches; a wet one only dries. A thing
+touches its container, what it holds, what lies beside it in the same container and what the same
+visitor carries. A fire that catches spreads from the next turn. A fuel that has burned its turns
+is ash: one hundredth of its `mass` stays (at least 1 g) and the rest is recorded as leaving, as
+smoke and heat. With fire off, a declared `burning` starts `hot`.
+
+A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
+objectId, into? }` pours a carried holder into another holder within reach, the excess spilling
+on the ground, onto another thing, or onto the ground without `into`. Liquids soak in where they
+spill; grain lies there. It is refused `not-carried`, `not-a-holder`, `empty` or `mixed` (the
+other holder holds another substance), taking no turn. `{ kind: "hold", objectId, targetId }`
+holds a carried thing to another; with neither a lit light nor a fire, or a target with no
+material, it is refused `no-effect`. Neither earns a point.
+
+An action's journal entry carries `matter`, what its turn changed in the world's stuff:
+`{ kind: "caught", objectId }`, `{ kind: "put-out", objectId, by: "water" | "rain" }`,
+`{ kind: "burned", objectId, ashGrams?, goneGrams? }`, `{ kind: "poured", from, into,
+substance, amount }` and `{ kind: "spilled", from, onto, spaceId, substance, amount, soaked }`
+(`onto` a thing or `"ground"`). The measures in holders plus those recorded spilled always make
+the start. Answers tell the states under `facts`: `wetness` and `heat` once declared or moved,
+by touch, soaked, frozen, burning and charred also by sight, burning and charred by smell, and
+wax when hot as "It is hot and has gone soft." by sight and touch; a holder's `holds` and `amount`.
+
+A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed as it begins:
+"A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
+smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
+Only the senses the `visitor` body has.
+
 ## Placement and resume
 
 To put a held object in an open container, send `{ kind: "put", objectId, containerId }`.

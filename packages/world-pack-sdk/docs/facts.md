@@ -11,12 +11,21 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
+| | `wetness` | `dry`, `damp`, `soaked` |
+| | `heat` | `frozen`, `cold`, `warm`, `hot`, `burning`, `charred` |
+| | `capacity` | positive integer measures |
+| | `holds` | `water`, `oil`, `grain`; needs `capacity` |
+| | `amount` | integer measures, 0 to `capacity`; needs `holds` |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `weather`, `ground`, `passages` | a phrase |
+| | `sky` | `covered`, `clear`, `sun`, `rain` |
+| | `water` | `none`, `shallow`, `deep` |
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,
-`PLACE_FACTS` and `FACT_*`.
+`PLACE_FACTS` and `FACT_*`. The states (`THING_STATE_FACTS`, `PLACE_STATE_FACTS`) are the
+author's: a build never proposes them. A [private game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
+moves them.
 
 ## The record
 

@@ -35,6 +35,8 @@ const actions = [
   "whisper",
   "give",
   "wait",
+  "pour",
+  "hold",
   "recall",
   "deposit",
   "referee",
@@ -75,6 +77,12 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    // Pour a carried holder into another holder or onto a thing; without `into`, onto the ground.
+    case "pour":
+      return fields({ kind: choice(kind), objectId: string }, { into: string })(value, path);
+    // Hold a carried thing, a lit light say, to another thing.
+    case "hold":
+      return fields({ kind: choice(kind), objectId: string, targetId: string })(value, path);
     case "use":
       return fields({ kind: choice(kind), targetId: string, toolId: string, use })(value, path);
     case "light":
@@ -325,7 +333,7 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light"] as const;
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light", "fire"] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
@@ -337,6 +345,13 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
         { private: yes },
       )(value, path);
+    // A fire's light, smoke or sound reached the visitor.
+    case "fire":
+      return fields({
+        kind: choice(kind),
+        sense: choice("sight", "smell", "hearing"),
+        text: string,
+      })(value, path);
     // The light in the visitor's place changed.
     case "light":
       return fields({ kind: choice(kind), light, text: string })(value, path);

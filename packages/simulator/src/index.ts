@@ -10,6 +10,7 @@ export type { CaveEvent } from "./cave.js";
 export type { SharedMember } from "./cave-game.js";
 export type { CaveChooser, CaveRecord } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
+export type { ElementChange } from "./elements.js";
 export type {
   ExpeditionAction,
   ExpeditionEvent,

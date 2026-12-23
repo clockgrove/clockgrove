@@ -165,16 +165,16 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     if (order < 0) fail("MALFORMED_SOURCE", `manifest.facts[${index}]`, "not sorted");
   });
   // A holder's contents fit its capacity: what it holds needs a capacity, an amount a substance.
-  const valueOf = (subject: string, fact: PlainFactName) =>
+  const factOf = (subject: string, fact: PlainFactName) =>
     entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
   entries.forEach((entry, index) => {
     const loc = `manifest.facts[${index}].value`;
-    if (entry.fact === "holds" && valueOf(entry.subject, "capacity") === undefined)
+    if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
       fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
     if (entry.fact !== "amount" || entry.value === undefined) return;
-    if (valueOf(entry.subject, "holds") === undefined)
+    if (factOf(entry.subject, "holds") === undefined)
       fail("MALFORMED_SOURCE", loc, "an amount needs what the thing holds");
-    const capacity = valueOf(entry.subject, "capacity");
+    const capacity = factOf(entry.subject, "capacity");
     if (typeof capacity === "number" && (entry.value as number) > capacity)
       fail("MALFORMED_SOURCE", loc, "expected an amount within the capacity");
   });

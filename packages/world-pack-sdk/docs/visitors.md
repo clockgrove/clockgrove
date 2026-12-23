@@ -361,6 +361,10 @@ An ordinary game can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
 `expedition` game takes no `visitors`.
 
+Fire is off unless an ordinary game says `"fire": true` (any other value is refused
+`INVALID_POLICY`). Then dry fuel catches, spreads and burns
+([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
+
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
 nonnegative score thresholds up to the maximum. The highest attained threshold gives
