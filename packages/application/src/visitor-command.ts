@@ -16,6 +16,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type {
+  CarryingFact,
   CommonsAction,
   decideVisitorSense,
   decideVisitorUse,
@@ -50,6 +51,8 @@ import type { WorldCommandRequest } from "./world-command.js";
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
+  /** The pack's plain facts a carrying world weighs bodies and things by; none for other worlds. */
+  readonly facts?: readonly CarryingFact[];
   readonly spaceDefinitions?: readonly {
     id: string;
     version: number;
@@ -795,6 +798,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       spaceId,
       exit: payload.exit,
       fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
+      ...("laden" in payload && payload.laden === true && { laden: true as const }),
     };
   throw new PartitionStateIntegrityError("malformed-document");
 }
