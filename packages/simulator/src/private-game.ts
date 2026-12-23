@@ -600,6 +600,11 @@ export interface PlayableGameSession extends PrivateGameSession {
   remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
   perceptions(after?: number): PrivateGameFeedEntry[];
+  /**
+   * The thing `operand` (an id, a name or an issued handle) names for this visitor now, as their
+   * act would resolve it; undefined when it names nothing they reach. A single-visitor game omits it.
+   */
+  target?(operand: string): string | undefined;
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
   /**
@@ -2634,6 +2639,12 @@ export function createPrivateGameWorld(
             ? triedFacts(policy, reached.entity, reached.shown)
             : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
+      },
+      target(operand) {
+        if (departed) return undefined;
+        const before = current();
+        const found = resolveVisitorTarget(policy, before, visitorOf(before), operand);
+        return found.ok ? found.objectId : undefined;
       },
       contested(input) {
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];

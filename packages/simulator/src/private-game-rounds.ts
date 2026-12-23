@@ -23,11 +23,13 @@ export interface OrderOutcome {
 /** What one player gave in a settled round and what came of it. */
 export interface SettledPlayer {
   readonly guestId: string;
+  /** Whether the round was this player's to order; one who was not only perceived it. */
+  readonly ordering: boolean;
   readonly gave: boolean;
   /** A player who gave none and, by the pack's `missing: "leave"`, left the game. */
   readonly left?: true;
   readonly outcomes: readonly OrderOutcome[];
-  /** What the player perceived of the others' orders as they settled. */
+  /** What the player perceived of the orders as they settled. */
   readonly perceived: readonly PrivateGameFeedEntry[];
 }
 
@@ -145,7 +147,7 @@ export function createRoundTable(
     consent: [],
     notices: [],
   };
-  return roundTable(game, definition, rules, record);
+  return roundTable(game, rules, record);
 }
 
 /** Rebuild a table from its stored record and the game resumed from its journal. */
@@ -155,7 +157,7 @@ export function resumeRoundTable(
   record: RoundRecord,
 ): RoundTable {
   if (record.schemaVersion !== 1) throw new Error("Unknown round record");
-  return roundTable(game, definition, rulesOf(definition), structuredClone(record));
+  return roundTable(game, rulesOf(definition), structuredClone(record));
 }
 
 function orderersOf(game: PlayableGameSession, rules: RoundRules) {
@@ -170,23 +172,18 @@ function describe(order: RoundOrder) {
 
 function roundTable(
   game: PlayableGameSession,
-  definition: PrivateGameDefinition,
   rules: RoundRules,
   initial: RoundRecord,
 ): RoundTable {
   let state: RoundRecord = initial;
   const waitMs = rules.waitMinutes * 60_000;
-  const { entities } = definition.policy;
   const gameId = game.read().gameId;
 
   const present = () => new Set(game.visitors().map(({ guestId }) => guestId));
 
-  /** A thing's pack id, from its id or the one name a visitor could type for it. */
-  function thing(operand: string) {
-    if (entities.some(({ id }) => id === operand)) return operand;
-    const key = operand.trim().toLowerCase();
-    const named = entities.filter(({ name }) => name.trim().toLowerCase() === key);
-    return named.length === 1 ? named[0]!.id : operand;
+  /** This visitor's committed orders, read only from the record's own keys. */
+  function given(guestId: string) {
+    return Object.hasOwn(state.orders, guestId) ? state.orders[guestId] : undefined;
   }
 
   function parse(value: unknown): RoundOrder[] | undefined {
@@ -212,7 +209,10 @@ function roundTable(
   function open(round: number, opensAt: number) {
     const orderers = orderersOf(game, rules);
     const closesAt = opensAt + waitMs;
-    const told = orderers.filter((guestId) => state.consent.includes(guestId));
+    // A visitor who left never comes back, so their consent retires; a closed round's notices go.
+    const here = present();
+    const consent = state.consent.filter((guestId) => here.has(guestId));
+    const told = orderers.filter((guestId) => consent.includes(guestId));
     state = {
       ...state,
       round,
@@ -221,10 +221,8 @@ function roundTable(
       closesAt,
       orderers,
       orders: {},
-      notices: [
-        ...state.notices.filter(({ guestId }) => !told.includes(guestId)),
-        ...told.map((guestId) => notice(guestId, round, closesAt)),
-      ],
+      consent,
+      notices: told.map((guestId) => notice(guestId, round, closesAt)),
     };
   }
 
@@ -237,16 +235,34 @@ function roundTable(
     while (state.state === "open") {
       const here = present();
       const ordering = state.orderers.filter((guestId) => here.has(guestId));
-      const everyone = ordering.length > 0 && ordering.every((g) => state.orders[g]);
+      const everyone = ordering.length > 0 && ordering.every((g) => given(g));
       if (!everyone && now < state.closesAt) return;
       const closedAt = everyone ? now : state.closesAt;
       const changed = settle(closedAt, everyone ? "everyone" : "time");
       if (game.standing().finished) {
-        state = { ...state, state: "over", orders: {} };
+        state = { ...state, state: "over", orders: {}, consent: [], notices: [] };
         return;
       }
-      // A round that changed nothing repeats unchanged until someone gives orders: skip ahead.
-      const skipped = changed ? 0 : Math.max(0, Math.floor((now - closedAt) / waitMs));
+      // A round that changed nothing, whose next round has the same orderers, repeats unchanged
+      // until someone acts: skip ahead, settling the last skipped round as it would have settled.
+      const next = orderersOf(game, rules);
+      const stable =
+        !changed &&
+        next.length === state.orderers.length &&
+        next.every((guestId, seat) => state.orderers[seat] === guestId);
+      const skipped = stable ? Math.max(0, Math.floor((now - closedAt) / waitMs)) : 0;
+      if (skipped && state.last) {
+        const { last } = state;
+        state = {
+          ...state,
+          last: {
+            ...last,
+            round: last.round + skipped,
+            closedAt: closedAt + skipped * waitMs,
+            players: last.players.map((player) => ({ ...player, perceived: [] })),
+          },
+        };
+      }
       open(state.round + 1 + skipped, closedAt + skipped * waitMs);
     }
   }
@@ -255,30 +271,41 @@ function roundTable(
   function settle(closedAt: number, closedBy: Settlement["closedBy"]) {
     const here = present();
     const seats = state.orderers.filter((guestId) => here.has(guestId));
-    const from = new Map(seats.map((g) => [g, game.visitor(g)!.history().length]));
+    // Every present visitor perceives the settlement, orderer or not.
+    const from = new Map([...here].map((g) => [g, game.visitor(g)!.history().length]));
     const left = new Set<string>();
     if (rules.missing === "leave")
-      for (const g of seats) if (!state.orders[g] && !game.visitor(g)!.leave().refusal) left.add(g);
+      for (const g of seats) if (!given(g) && !game.visitor(g)!.leave().refusal) left.add(g);
     const outcomes = new Map<string, OrderOutcome[]>(seats.map((g) => [g, []]));
-    const steps = Math.max(0, ...seats.map((g) => state.orders[g]?.length ?? 0));
+    const steps = Math.max(0, ...seats.map((g) => given(g)?.length ?? 0));
     for (let step = 1; step <= steps; step++) {
-      const given = seats.flatMap((guestId, seat) => {
-        const order = state.orders[guestId]?.[step - 1];
-        return order ? [{ guestId, seat, order, claims: claims(order) }] : [];
+      // Each order's things as its own visitor's act would resolve them at the start of the step.
+      const orders = seats.flatMap((guestId, seat) => {
+        const order = given(guestId)?.[step - 1];
+        return order ? [{ guestId, seat, order, claims: claims(guestId, order) }] : [];
       });
-      const settles: ((typeof given)[number] & { readonly won?: true })[] = [];
-      for (const clash of clashes(given)) {
+      const settles: ((typeof orders)[number] & { readonly won?: true })[] = [];
+      for (const clash of clashes(orders)) {
         if (clash.length === 1) {
           settles.push(clash[0]!);
           continue;
         }
         const winner = pick(clash, step);
-        const named = [...new Set(clash.flatMap(({ claims }) => claims))].join(", ");
         for (const entry of clash) {
           if (entry === winner) {
             settles.push({ ...entry, won: true });
             continue;
           }
+          // Name only what this visitor's own order named that another order also named.
+          const others = new Set(
+            clash
+              .filter((other) => other !== entry)
+              .flatMap(({ claims }) => claims.map(({ id }) => id)),
+          );
+          const shared = entry.claims.filter(({ id }) => others.has(id));
+          const named = [
+            ...new Set((shared.length ? shared : entry.claims).map(({ operand }) => operand)),
+          ].join(", ");
           outcomes.get(entry.guestId)!.push({
             order: entry.order,
             step,
@@ -304,35 +331,39 @@ function roundTable(
         });
       }
     }
-    const players = seats.map((guestId): SettledPlayer => {
+    const players = [...here].map((guestId): SettledPlayer => {
       const session = game.visitor(guestId);
       return {
         guestId,
-        gave: !!state.orders[guestId],
+        ordering: seats.includes(guestId),
+        gave: !!given(guestId),
         ...(left.has(guestId) && { left: true as const }),
-        outcomes: outcomes.get(guestId)!,
+        outcomes: outcomes.get(guestId) ?? [],
         perceived: session?.perceptions(from.get(guestId)) ?? [],
       };
     });
     state = { ...state, last: { round: state.round, closedAt, closedBy, players } };
-    return left.size > 0 || seats.some((g) => state.orders[g]);
+    return left.size > 0 || seats.some((g) => given(g));
   }
 
-  function claims(order: RoundOrder) {
+  /** Each thing `order` names, as typed and as the visitor's own act would resolve it now. */
+  function claims(guestId: string, order: RoundOrder) {
+    const session = game.visitor(guestId);
     return things.flatMap((key) => {
       const operand = (order as Partial<Record<(typeof things)[number], string>>)[key];
-      return operand === undefined ? [] : [thing(operand)];
+      return operand === undefined ? [] : [{ operand, id: session?.target?.(operand) ?? operand }];
     });
   }
 
   /** Orders grouped where any two name the same thing, each group in seat order. */
-  function clashes<T extends { readonly seat: number; readonly claims: readonly string[] }>(
-    given: readonly T[],
-  ): T[][] {
+  function clashes<
+    T extends { readonly seat: number; readonly claims: readonly { readonly id: string }[] },
+  >(orders: readonly T[]): T[][] {
     const groups: T[][] = [];
-    for (const entry of given) {
+    for (const entry of orders) {
+      const ids = entry.claims.map(({ id }) => id);
       const touching = groups.filter((group) =>
-        group.some(({ claims }) => claims.some((c) => entry.claims.includes(c))),
+        group.some(({ claims }) => claims.some(({ id }) => ids.includes(id))),
       );
       const merged = [...touching.flat(), entry].sort((a, b) => a.seat - b.seat);
       for (const group of touching) groups.splice(groups.indexOf(group), 1);
@@ -373,7 +404,8 @@ function roundTable(
       state: state.state,
       ...(state.state === "open" && { closesAt: state.closesAt }),
       ordering: ordering && present().has(guestId),
-      orders: (ordering && state.orders[guestId]) || null,
+      // A copy: a caller editing it never changes what was committed.
+      orders: ordering && given(guestId) ? structuredClone([...given(guestId)!]) : null,
     };
   }
 
@@ -421,6 +453,7 @@ function roundTable(
     why(guestId, now) {
       const player = report(guestId, now);
       if (!player) return [];
+      if (!player.ordering) return ["This round was not yours to order."];
       if (player.gave)
         return player.outcomes.length
           ? player.outcomes.map(({ why }) => why)
@@ -434,7 +467,7 @@ function roundTable(
     notify(guestId, enabled) {
       const consent = state.consent.filter((g) => g !== guestId);
       const waiting =
-        enabled && state.state === "open" && view(guestId).ordering && !state.orders[guestId];
+        enabled && state.state === "open" && view(guestId).ordering && !given(guestId);
       state = {
         ...state,
         consent: enabled ? [...consent, guestId] : consent,

@@ -30,8 +30,9 @@ call settles any round that is due. A round closes:
 
 Nothing runs while a round waits: no timer, no polling. `due()` gives the deadline of the open
 round, the one moment a host may wake to settle it and send its notices. A round that ends with
-nothing given and nobody leaving changes nothing, so a host that was away for several rounds
-skips straight to the round open at `now`. Once the game is finished (won, or at the turn
+nothing given and nobody leaving, whose next round has the same orderers, changes nothing, so a
+host that was away for several such rounds skips straight to the round open at `now`; the
+latest settlement is then the last of them, as if each had been settled at its deadline. Once the game is finished (won, or at the turn
 limit), the state is `over` and every order is refused `game-over`.
 
 ## Giving orders
@@ -63,7 +64,8 @@ does nothing. `leave` leaves the game as `leave()` does, except that the last vi
 Then the orders settle in steps: a visitor's n-th order is in step n. Within a step:
 
 1. Orders that name the same thing clash. A thing is an object, container, tool or target,
-   compared by pack id; a name a visitor types resolves to its one pack id. The pack's
+   compared by pack id; each operand (an id, a name or an issued handle) resolves as that
+   visitor's own act would resolve it at the start of the step. The pack's
    `conflicts` rule decides the clash. `none` stops every clashing order. `seat` lets the
    earliest-joined visitor's order happen. `lot` lets one happen, chosen by the SHA-256 of the
    canonical `{ gameId, round, step, clash }`.
@@ -75,11 +77,14 @@ the same report.
 
 ## Results and why
 
-`report(guestId, now)` is the latest settled round as that visitor took part in it:
-`{ round, closedAt, closedBy: "everyone" | "time", guestId, gave, left?, outcomes, perceived }`.
+`report(guestId, now)` is the latest settled round as that visitor, present when it settled,
+took part in it or perceived it:
+`{ round, closedAt, closedBy: "everyone" | "time", guestId, ordering, gave, left?, outcomes, perceived }`.
+A visitor who was not an orderer (`ordering: false`) has no outcomes and only `perceived`.
 Each outcome is `{ order, step, result: "done" | "refused" | "clashed", why }`. `perceived` is
 the visitor's own [feed](private-game.md#play-together) of the settlement: what they saw and
-heard of the others' orders as they resolved, and nothing they could not perceive.
+heard of the others' orders as they resolved, and nothing they could not perceive. A clash's
+why names only the things the visitor's own order named that another order also named.
 
 `why(guestId, now)` lists each outcome's `why`, for example:
 
@@ -89,6 +94,7 @@ heard of the others' orders as they resolved, and nothing they could not perceiv
   game stops every order in a clash."
 - "Step 1: your order to move north could not happen: …" (the game's own refusal)
 - "You gave no orders in time, so you held, as this game rules."
+- "This round was not yours to order."
 
 ## Restarts and messages
 
@@ -104,4 +110,6 @@ they agree while their orders are still owed, the table queues
 `{ guestId, round, closesAt, text: "Round 2 is open: give your orders." }`; the host states
 `closesAt` in the recipient's own time.
 `takeNotices()` hands the queue to the host to deliver and empties it. A newer notice replaces
-an undelivered one for the same visitor.
+an undelivered one for the same visitor. When a round opens, the consent of visitors who have
+left retires and every notice for a closed round goes; when the game is over, both are cleared.
+Every view returns a copy of the visitor's orders: editing it changes nothing committed.

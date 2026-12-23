@@ -23,9 +23,13 @@ const start = Date.UTC(2026, 11, 23, 9);
 const kinds = ["say", "drop", "pickup", "move", "wait"];
 
 // Four Valleys' pace: one set of orders a day, here on the shared lighthouse.
-async function lighthouse(rounds: Record<string, unknown>) {
+async function lighthouse(rounds: Record<string, unknown>, hidden?: string) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
+    // A thing found only by listening: the world then names things by issued handles.
+    entities: policy.entities.map((item) =>
+      item.id === hidden ? { ...item, discoverBy: "listen" } : item,
+    ),
     game: {
       visitors: { maximum: 3 },
       rounds: { orders: { maximum: 2, kinds }, waitMinutes: 1440, ...rounds },
@@ -250,4 +254,80 @@ it("settles the same orders and state the same way, whoever sent first", async (
   expect(other).toBe(one);
   expect(one).toContain('"result":"clashed"');
   expect(one).not.toContain("Changed my mind.");
+});
+
+it("clashes by what each visitor's act resolves, and tells each only their own part", async () => {
+  const { definition, ada, bo } = await lighthouse(
+    { orders: { maximum: 1, kinds: [...kinds, "put"] } },
+    "beacon.axe-01",
+  );
+  ada.act({ kind: "listen" });
+  bo.act({ kind: "listen" });
+  const table = createRoundTable(ada, definition, start);
+  // Bo names the Axe by the handle his look shows it by; Ada by its id.
+  const handle = bo.scene().things.find(({ name }) => name === "Axe")!.id;
+  expect(handle).toMatch(/^visitor-object-/);
+  table.order("guest-1", 1, [{ kind: "pickup", objectId: "beacon.axe-01" }], start + 1);
+  table.order("guest-2", 1, [{ kind: "pickup", objectId: handle }], start + 2);
+  expect(table.report("guest-1", start + 2)!.outcomes[0]!.result).toBe("clashed");
+  expect([...ada.read().inventory, ...bo.read().inventory]).toEqual([]);
+  // Ada's put also names the Chest; Bo, who only reached for the Hammer, hears of the Hammer.
+  const put = { kind: "put", objectId: "beacon.hammer", containerId: "beacon.chest" };
+  table.order("guest-1", 2, [put], start + 3);
+  table.order("guest-2", 2, [{ kind: "pickup", objectId: "beacon.hammer" }], start + 4);
+  expect(table.why("guest-2", start + 4)).toEqual([
+    "Step 1: your order to pickup beacon.hammer clashed with another order for beacon.hammer; this game stops every order in a clash.",
+  ]);
+  // A returned view is a copy: editing it changes nothing committed.
+  const view = table.order("guest-1", 3, [{ kind: "wait" }], start + 5).view;
+  (view.orders as unknown[]).push({ kind: "say", text: "SMUGGLED" });
+  expect(table.view("guest-1", start + 5).orders).toEqual([{ kind: "wait" }]);
+  expect(JSON.stringify(table.record())).not.toContain("SMUGGLED");
+});
+
+it("reports to every present visitor and retires a departed visitor's consent", async () => {
+  const { definition, ada, join } = await lighthouse({ orderers: "leader" });
+  const cal = join("Cal");
+  const table = createRoundTable(ada, definition, start);
+  table.notify("guest-3", true);
+  cal.leave();
+  table.order("guest-1", 1, [{ kind: "say", text: "Follow me." }], start + 1);
+  const bos = table.report("guest-2", start + 1)!;
+  expect(bos).toMatchObject({ round: 1, ordering: false, gave: false, outcomes: [] });
+  expect(bos.perceived.map(({ perception }) => perception)).toMatchObject([{ text: "Follow me." }]);
+  expect(table.why("guest-2", start + 1)).toEqual(["This round was not yours to order."]);
+  expect(table.record().consent).toEqual([]);
+  expect(table.takeNotices()).toEqual([]);
+});
+
+it("skips ahead only over rounds that repeat, settling them as stepping through would", async () => {
+  const play = async (rounds: Record<string, unknown>, stepwise: boolean) => {
+    const { definition, ada, bo, join } = await lighthouse(rounds);
+    join("Cal");
+    const table = createRoundTable(bo, definition, start);
+    ada.leave();
+    if (stepwise) for (const n of [1, 2]) table.view("guest-2", start + n * day);
+    table.view("guest-2", start + 3 * day);
+    return { record: table.record(), visitors: bo.visitors().map(({ name }) => name) };
+  };
+  // Ada, round 1's only orderer, has left: round 2 is Bo's, and he gives none, so he leaves.
+  const leader = { orderers: "leader", missing: "leave" };
+  const [jumped, stepped] = [await play(leader, false), await play(leader, true)];
+  expect(jumped).toEqual(stepped);
+  expect(jumped.visitors).toEqual(["Cal"]);
+  // Nobody orders and everyone holds: the latest settlement is the last round that closed.
+  const [held, walked] = [await play({}, false), await play({}, true)];
+  expect(held).toEqual(walked);
+  expect(held.record).toMatchObject({ round: 4, last: { round: 3, closedAt: start + 3 * day } });
+});
+
+it("reads a guest's orders only from what they committed, whatever their id", async () => {
+  const { definition, issuer, world, ada } = await lighthouse({});
+  issuer.issue = () => ({ gameId: "game-1", guestId: "constructor" });
+  const joined = world.join(issuer, ada, { name: "Cal" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const table = createRoundTable(ada, definition, start);
+  table.order("guest-1", 1, [{ kind: "wait" }], start + 1);
+  table.order("guest-2", 1, [{ kind: "wait" }], start + 2);
+  expect(table.view("constructor", start + 3)).toMatchObject({ round: 1, orders: null });
 });
