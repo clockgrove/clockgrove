@@ -1984,5 +1984,10 @@
     "tier": 0,
     "seconds": 4,
     "claim": "The referee attempt set (63 made-up attempts in English, Spanish and German on Bellwater) runs through the runtime's referee on scripted answers and reports its hit rate per language and each miss; a sentence's orders reach the model only as data, an unlisted answer changes nothing and a listed one plays only that act. With CLOCKGROVE_MODEL_LIVE=1 the same set asks the live referee."
+  },
+  "test/private-game-referee-hosted.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A hosted private game's referee plays the act it picks within the world's usage admission (private_referee), and refuses referee-budget or referee-off in plain words while named actions go on."
   }
 }

@@ -143,6 +143,7 @@ import {
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
 import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
+import { hostedReferee } from "./private-game-referee.js";
 import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
@@ -487,60 +488,85 @@ const privateGamePersonalDetailsPort =
     );
 
 /**
+ * One private-game definition's model calls under `source`: usage-admitted and settled in the
+ * world's PostgreSQL as the world's system principal, in the definition's first space, as the
+ * personal-details door's, and accounted under `feature`.
+ */
+function privateGameUsage(
+  env: RuntimeEnvironment,
+  definition: PrivateGameDefinition,
+  source: "private_character" | "private_referee",
+  feature: string,
+) {
+  const { tenantId, worldId, timelineId } = definition.state;
+  const scope = decodeBrowserScope({
+    tenantId,
+    worldId,
+    timelineId,
+    spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
+  }) as RuntimeScope;
+  const world = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
+    withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
+  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+    waitUntil(
+      write.catch(() => {
+        console.error(JSON.stringify({ event: `${feature}-accounting-failed` }));
+      }),
+    );
+  });
+  return {
+    scope,
+    gateway: worldModelGateway(env),
+    accounting: featureAccounting(connect, scope, feature),
+    admit: async (call: string) =>
+      admitSpaceSpend(
+        await owner((it) => it.personalDetailsAdmission(world, scope, call, source)),
+        globalThis.fetch,
+        () => env.USAGE_WEBHOOK_SECRET,
+      ),
+    // Settlement is idempotent by call, so a failed one is retried under the same call; one that
+    // still fails is logged for recovery before its hold expires.
+    settle: (call: string, usage: TalkUsage) =>
+      waitUntil(
+        settleWithRetry(
+          () => owner((it) => it.settlePersonalDetailsUsage(world, scope, call, usage, source)),
+          { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
+          undefined,
+          feature,
+        ),
+      ),
+  };
+}
+
+/**
  * A private game's characters' words (issue 1925): through the world's model gateway, each call
- * usage-admitted and settled in the world's PostgreSQL as the world's system principal, in the
- * definition's first space, as the personal-details door's. Without the gateway's key, models are off.
+ * usage-admitted and settled under `private_character`. Without the gateway's key, models are off.
  */
 export const privateGameTalkPort =
-  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) => {
-    const { tenantId, worldId, timelineId } = definition.state;
-    const scope = decodeBrowserScope({
-      tenantId,
-      worldId,
-      timelineId,
-      spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
-    }) as RuntimeScope;
-    const world = {
-      tenantId: scope.tenantId,
-      principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
-    };
-    const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
-      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
-    const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
-      waitUntil(
-        write.catch(() => {
-          console.error(JSON.stringify({ event: "private-character-accounting-failed" }));
-        }),
-      );
-    });
-    return hostedCharacterTalk({
-      scope,
-      gateway: worldModelGateway(env),
-      accounting: featureAccounting(connect, scope, "private-character"),
+  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) =>
+    hostedCharacterTalk({
+      ...privateGameUsage(env, definition, "private_character", "private-character"),
       ...(adapter ? { adapter } : {}),
-      admit: async (call) =>
-        admitSpaceSpend(
-          await owner((it) => it.personalDetailsAdmission(world, scope, call, "private_character")),
-          globalThis.fetch,
-          () => env.USAGE_WEBHOOK_SECRET,
-        ),
-      // Settlement is idempotent by call, so a failed one is retried under the same call; one that
-      // still fails is logged for recovery before its hold expires.
-      settle: (call, usage) =>
-        waitUntil(
-          settleWithRetry(
-            () =>
-              owner((it) =>
-                it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
-              ),
-            { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
-          ),
-        ),
     });
-  };
 
-/** Retries a private character's settlement under its call, then logs what is left unsettled. */
+/**
+ * A private game's referee for the player's own words (issue 1952): through the world's model
+ * gateway, each call usage-admitted and settled under `private_referee`. Without the gateway's key,
+ * models are off and referee actions are refused `referee-off`.
+ */
+export const privateGameRefereePort =
+  (env: RuntimeEnvironment, adapter?: DecisionAdapter) => (definition: PrivateGameDefinition) =>
+    hostedReferee({
+      ...privateGameUsage(env, definition, "private_referee", "private-referee"),
+      ...(adapter ? { adapter } : {}),
+    });
+
+/** Retries a private game's settlement under its call, then logs what is left unsettled. */
 export async function settleWithRetry(
   settle: () => Promise<void>,
   record: {
@@ -550,6 +576,7 @@ export async function settleWithRetry(
     readonly usage: TalkUsage;
   },
   delays: readonly number[] = [250, 1_000, 4_000],
+  feature = "private-character",
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -557,7 +584,7 @@ export async function settleWithRetry(
     } catch {
       const delay = delays[attempt];
       if (delay === undefined) {
-        console.error(JSON.stringify({ event: "private-character-settle-failed", ...record }));
+        console.error(JSON.stringify({ event: `${feature}-settle-failed`, ...record }));
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -2599,6 +2626,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
       environment,
       privateGamePersonalDetailsPort(environment),
       privateGameTalkPort(environment),
+      privateGameRefereePort(environment),
     );
   }
 

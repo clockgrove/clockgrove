@@ -2118,7 +2118,8 @@ export class PostgreSqlCommandOwner {
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
-   * personal-details judge's, or a private game's character's (`private_character`).
+   * personal-details judge's, or a private game's character's (`private_character`) or referee's
+   * (`private_referee`).
    */
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,

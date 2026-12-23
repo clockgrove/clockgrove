@@ -89,8 +89,13 @@ export function gatewayReferee(
       state: decision.state,
       question: decision.question,
     });
+    // A label maps back to the very offer the menu holds, so its act is the game's own action.
     if (result.status === "completed")
-      return decision.proposal(result.value.label) ?? { refused: "referee-unavailable" };
+      return (
+        (decision.proposal(result.value.label) as RefereeRuling | undefined) ?? {
+          refused: "referee-unavailable",
+        }
+      );
     return result.code === "spend-cap-reached" || result.code === "budget_exceeded"
       ? { refused: "referee-budget" }
       : { refused: "referee-unavailable" };
