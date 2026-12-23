@@ -81,6 +81,7 @@ it("shows the notice and takes a yes before any ticket, refuses each missing con
   // The stand-in desk: it takes a ticket the world signed, once, reads the file and either passes
   // it with a receipt for the ticket's sender or, for a file that says so, refuses it.
   const used = new Set<string>();
+  const erased: string[] = [];
   let issuer = "";
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -93,6 +94,15 @@ it("shows the notice and takes a yes before any ticket, refuses each missing con
     const refusal = (category: keyof typeof REFUSAL_REASONS, status: number) =>
       answer(status, { error: "media-refused", category, reason: REFUSAL_REASONS[category] });
     try {
+      if (request.url === "/erase") {
+        const { payload } = await jwtVerify(token, world.publicKey, {
+          typ: "media-erase+jwt",
+          audience: "clockgrove-media-desk",
+          issuer,
+        });
+        erased.push(String(payload.item));
+        return answer(200, { erased: true });
+      }
       const { payload } = await jwtVerify(token, world.publicKey, {
         typ: "media-ticket+jwt",
         audience: "clockgrove-media-desk",
@@ -333,6 +343,39 @@ it("shows the notice and takes a yes before any ticket, refuses each missing con
     const look = await tool("shared_look", { token: guest });
     expect(look.error).toBe(false);
     expect(look.value.place).toBeDefined();
+
+    // 2. A report frees a ticket's place, but its file still counts when its receipt comes: the
+    // guest's kept photo and the new ticket fill their two, so the reported ticket's photo is
+    // refused, the desk erases it, and its receipt is spent; the new ticket's own photo still fits.
+    const four = await g("ticket", { kind: "photo" });
+    expect(four.status).toBe(200);
+    const fourId = String(four.body.ticketId);
+    const early = await send(String(three.body.ticket));
+    expect(early.status).toBe("passed");
+    const noRoom = {
+      status: 403,
+      body: {
+        error: "media_player_limit",
+        reason: "You've brought as many of these as this world lets one player bring.",
+      },
+    };
+    expect(await g("receipt", { receipt: early.receipt, ticketId: threeId })).toEqual(noRoom);
+    expect(erased).toEqual([early.item]);
+    expect(await g("receipt", { receipt: early.receipt })).toEqual({
+      status: 410,
+      body: { error: "media_item_erased" },
+    });
+    const fourth = await send(String(four.body.ticket));
+    expect(await g("receipt", { receipt: fourth.receipt, ticketId: fourId })).toEqual({
+      status: 200,
+      body: { item: fourth.item, kind: "photo", words: "A lamp.", kept: "file" },
+    });
+    expect((await follow()).tickets).toEqual([
+      { ticketId: fourId, kind: "photo", state: "passed", item: fourth.item },
+      unreachable,
+      refusedTicket,
+      passedTicket,
+    ]);
 
     // 3. A ticket that runs out unanswered couldn't be checked, and frees its place.
     const memberId = String(memberTicket.body.ticketId);

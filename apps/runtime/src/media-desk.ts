@@ -232,14 +232,17 @@ const ERASED_MARKER_DAYS = 8;
 export interface MediaItems {
   /**
    * Keeps a receipt's item in `state` unless the world has it already, and answers the state it
-   * has.
+   * has. With `room`, an item the world doesn't have yet is kept only if the caller may still
+   * bring one of its kind, counted as for a ticket with `room.ticket`'s place free for it, and the
+   * count and the record are one step; otherwise nothing is recorded and the answer says why.
    */
   keep(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     receipt: MediaReceipt,
     state: "kept" | "words",
-  ): Promise<MediaItemState>;
+    room?: { readonly limits: MediaLimits; readonly ticket?: string },
+  ): Promise<MediaItemState | MediaTicketRefusal>;
   /** The caller's item. */
   find(
     authorization: RuntimeAuthorizationContext,
@@ -257,6 +260,55 @@ export interface MediaItems {
     item: MediaReceipt,
     state: "words" | "erased",
   ): Promise<void>;
+}
+
+/** A kind's limits from the world's bringing rules, as the deployment's cap lowers them. */
+export interface MediaLimits {
+  readonly perVisitor: number;
+  readonly worldTotal: number;
+}
+
+/**
+ * One lock per world and kind, held to the end of the transaction: a new ticket and a new item of
+ * the kind are counted one at a time, so two can't both take the last place.
+ */
+async function lockKind(client: PostgreSqlClient, scope: RuntimeScope, kind: MediaKind) {
+  await client.query(
+    "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_tickets' || '/' || $1 || '/' || $2 || '/' || $3, 1929))",
+    [scope.tenantId, scope.worldId, kind],
+  );
+}
+
+/**
+ * Why the caller has no room for one more of a kind, under `lockKind`: muted, or the player's or
+ * the world's limit full. `ticket`, a ticket of the caller's still being checked, is the place the
+ * new one takes, so it isn't counted against it.
+ */
+async function noRoom(
+  client: PostgreSqlClient,
+  scope: RuntimeScope,
+  kind: MediaKind,
+  limits: MediaLimits,
+  ticket?: string,
+): Promise<MediaTicketRefusal | undefined> {
+  const world = [scope.tenantId, scope.worldId, kind];
+  const { rows } = await client.query("SELECT clockgrove.media_desk_room($1,$2,$3) AS room", world);
+  const room = (rows[0] as { room: { muted: boolean; mine: number; world: number } | null }).room;
+  if (room === null) throw new Error("media desk room unavailable");
+  if (room.muted) return "player_muted";
+  const own =
+    ticket === undefined
+      ? 0
+      : (
+          await client.query(
+            `SELECT 1 AS own FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2
+               AND kind=$3 AND ticket_id=$4 AND state='checking' AND expires_at > statement_timestamp()`,
+            [...world, ticket],
+          )
+        ).rows.length;
+  if (room.mine - own >= limits.perVisitor) return "player_limit";
+  if (room.world - own >= limits.worldTotal) return "world_limit";
+  return undefined;
 }
 
 /** The items in the world's PostgreSQL; the table's policy shows each sender only their own. */
@@ -281,9 +333,23 @@ export class PostgreSqlMediaItems implements MediaItems {
     scope: RuntimeScope,
     receipt: MediaReceipt,
     state: "kept" | "words",
-  ): Promise<MediaItemState> {
+    room?: { readonly limits: MediaLimits; readonly ticket?: string },
+  ): Promise<MediaItemState | MediaTicketRefusal> {
     return withClientTransaction(this.client, { authorization }, async () => {
+      // The kind's lock before the item's, as everywhere, so the count and the insert are one step.
+      if (room !== undefined) await lockKind(this.client, scope, receipt.kind);
       await this.lockItem(scope, receipt.item);
+      if (room !== undefined) {
+        const { rows } = await this.client.query(
+          "SELECT 1 AS held FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
+          [scope.tenantId, scope.worldId, receipt.item],
+        );
+        const refusal =
+          rows.length === 0
+            ? await noRoom(this.client, scope, receipt.kind, room.limits, room.ticket)
+            : undefined;
+        if (refusal !== undefined) return refusal;
+      }
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_items
            (tenant_id,world_id,item_id,principal_id,kind,words,state)
@@ -457,6 +523,15 @@ export const NOT_CHECKED_REASON =
   "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.";
 const NO_LONGER_ALLOWED =
   "This world no longer takes this kind of file, so it was deleted and nothing was kept.";
+/** A ticket refused when its receipt came, because the player or the world had no room left. */
+const NO_ROOM: Readonly<Record<string, string>> = {
+  "player-muted":
+    "A moderator muted you before this file was kept, so it was deleted and nothing was kept.",
+  "player-limit":
+    "You've brought as many of these as this world lets one player bring, so it was deleted and nothing was kept.",
+  "world-limit":
+    "This world has taken as many of these as it can hold, so it was deleted and nothing was kept.",
+};
 
 export type MediaTicketState = "checking" | "passed" | "refused" | "unchecked";
 
@@ -518,7 +593,8 @@ export function followTicket(row: MediaTicketRow): Record<string, unknown> {
       : ticket.state === "refused"
         ? ticket.outcome === "not-allowed"
           ? NO_LONGER_ALLOWED
-          : DESK_REFUSED[ticket.outcome as keyof typeof DESK_REFUSED]
+          : (NO_ROOM[ticket.outcome ?? ""] ??
+            DESK_REFUSED[ticket.outcome as keyof typeof DESK_REFUSED])
         : undefined;
   return { ...ticket, ...(reason && { reason }) };
 }
@@ -648,21 +724,10 @@ export class PostgreSqlMediaTickets implements MediaTickets {
   ): Promise<MediaTicketRefusal | undefined> {
     const world = [scope.tenantId, scope.worldId];
     return withClientTransaction(this.client, { authorization }, async () => {
-      // One ticket of a kind at a time per world, so two can't both take the last place.
-      await this.client.query(
-        "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_tickets' || '/' || $1 || '/' || $2 || '/' || $3, 1929))",
-        [...world, ticket.kind],
-      );
-      const { rows } = await this.client.query(
-        "SELECT clockgrove.media_desk_room($1,$2,$3) AS room",
-        [...world, ticket.kind],
-      );
-      const room = (rows[0] as { room: { muted: boolean; mine: number; world: number } | null })
-        .room;
-      if (room === null) throw new Error("media desk room unavailable");
-      if (room.muted) return "player_muted";
-      if (room.mine >= limits.perVisitor) return "player_limit";
-      if (room.world >= limits.worldTotal) return "world_limit";
+      // One ticket or new item of a kind at a time per world.
+      await lockKind(this.client, scope, ticket.kind);
+      const refusal = await noRoom(this.client, scope, ticket.kind, limits);
+      if (refusal !== undefined) return refusal;
       await this.client.query(
         `DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2 AND ticket_id IN (
            SELECT ticket_id FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2
@@ -1032,21 +1097,38 @@ export async function answerMedia(
     // a `file` receipt whose item the world hasn't reduced to its words; that file is erased, and
     // confirmed gone, before anything less than `file` is recorded, so no row the world writes here
     // ever names a file its rules don't let it keep.
-    const keeps = bringable(await port.bringing(scope, context), receipt.kind);
+    const view = await port.bringing(scope, context);
+    const keeps = bringable(view, receipt.kind);
+    const rule = receipt.kind === "photo" ? view?.photograph : view?.recording;
     const fileAtDesk = receipt.keep === "file" && existing?.state !== "words";
     if (fileAtDesk && keeps !== "file" && !(await deskErase(port, scope, sender, receipt.item)))
       return refused(502, "media_desk_unreachable");
-    if (keeps === undefined) {
+    if (keeps === undefined || rule === undefined) {
       await port.items((store) => store.settle(authorization, scope, receipt, "erased"));
       await follow({ state: "refused", outcome: "not-allowed" });
       return refused(403, "media_not_allowed");
     }
     const wanted = fileAtDesk && keeps === "file" ? "kept" : "words";
-    // The insert and the erased marker share the item's key, so an erased item never comes back.
+    // A new item takes a place under the player's and the world's limits as a ticket does, counted
+    // with the insert, so neither a ticket answered early nor one that ran out lets a player keep
+    // more than the limits allow; its own ticket, still being checked, is the place it takes. The
+    // insert and the erased marker share the item's key, so an erased item never comes back.
+    const room = { limits: rule, ...(ticketId !== undefined && { ticket: ticketId }) };
     const state = await port.items(async (store) => {
-      if (wanted === "words") await store.settle(authorization, scope, receipt, "words");
+      const held = await store.keep(authorization, scope, receipt, wanted, room);
+      if (wanted === "kept" || held !== "kept") return held;
+      await store.settle(authorization, scope, receipt, "words");
       return store.keep(authorization, scope, receipt, wanted);
     });
+    if (state !== "kept" && state !== "words" && state !== "erased") {
+      // No room: the desk erases the file it holds, confirmed, first; the world keeps only the
+      // erased marker, so the receipt is spent.
+      if (wanted === "kept" && !(await deskErase(port, scope, sender, receipt.item)))
+        return refused(502, "media_desk_unreachable");
+      await port.items((store) => store.settle(authorization, scope, receipt, "erased"));
+      await follow({ state: "refused", outcome: state.replace("_", "-") });
+      return noTicket(`media_${state}`);
+    }
     if (state === "erased") return refused(410, "media_item_erased");
     await follow(passed);
     return {
