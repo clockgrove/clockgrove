@@ -1,4 +1,7 @@
--- Rule replay folds a brought thing, as it folds every other visitor state event (issue 1930).
+-- Each visitor command reads the partition's brought things (issue 1930).
+CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
+
+-- Rule replay folds a brought thing, as it folds every other visitor state event.
 CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
