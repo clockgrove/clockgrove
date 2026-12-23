@@ -30,7 +30,16 @@ export type WitnessedDeed =
       readonly reply: string;
       readonly character: PrivateGamePerson;
     }
-  | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson };
+  | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson }
+  | {
+      readonly kind: "hit";
+      readonly toolId: string;
+      readonly targetId?: string;
+      readonly person?: PrivateGamePerson;
+    }
+  | { readonly kind: "mend"; readonly targetId: string; readonly materialId: string }
+  | { readonly kind: "bar"; readonly objectId: string; readonly targetId: string }
+  | { readonly kind: "claim" | "restore"; readonly objectId: string };
 
 interface World {
   readonly state: WorldState;
@@ -43,6 +52,8 @@ export interface WitnessedAct {
   readonly from: SpaceId;
   readonly to: SpaceId;
   readonly deed: WitnessedDeed;
+  /** The things the act moved to another condition step, a break included. */
+  readonly changed?: readonly { readonly objectId: string; readonly step: string }[];
   readonly before: World;
   readonly after: World;
 }
@@ -59,13 +70,19 @@ export function placeLight(
   return visitorDark(policy, spaceId, state, senses) ? "dark" : "lantern";
 }
 
+const BECAME: Readonly<Record<string, string>> = {
+  marked: "was marked",
+  cracked: "cracked",
+  broken: "broke",
+};
+
 /** What `observer` perceives of `act`: what it could see or hear, then any change to its light. */
 export function witness(
   policy: VisitorMap,
   observer: FeedObserver,
   act: WitnessedAct,
 ): Witnessed[] {
-  const { person, from, to, deed, before, after } = act;
+  const { person, from, to, deed, before, after, changed = [] } = act;
   const here = observer.spaceId;
   const was = placeLight(policy, here, before);
   const now = placeLight(policy, here, after);
@@ -97,7 +114,13 @@ export function witness(
       );
     else if (lit) {
       const text = told();
-      if (text) seen.push({ kind: "act", person, text: `${who} ${text}.` });
+      const became = changed.flatMap(({ objectId, step }) => {
+        const verb = BECAME[step];
+        if (!verb || (deed.kind === "mend" && step === "whole")) return [];
+        const name = thing(objectId);
+        return [` ${name[0]!.toUpperCase()}${name.slice(1)} ${verb}.`];
+      });
+      if (text) seen.push({ kind: "act", person, text: `${who} ${text}.${became.join("")}` });
     }
   }
   function told() {
@@ -118,6 +141,22 @@ export function witness(
         return `put out ${thing(deed.objectId)}`;
       case "use":
         return `used ${thing(deed.toolId)} on ${thing(deed.targetId)}`;
+      case "hit": {
+        const struck = deed.person
+          ? observer.id === deed.person.id
+            ? "you"
+            : deed.person.name
+          : thing(deed.targetId!);
+        return `hit ${struck} with ${thing(deed.toolId)}`;
+      }
+      case "mend":
+        return `mended ${thing(deed.targetId)} with ${thing(deed.materialId)}`;
+      case "bar":
+        return `barred ${thing(deed.targetId)} with ${thing(deed.objectId)}`;
+      case "claim":
+        return `claimed ${thing(deed.objectId)}`;
+      case "restore":
+        return `put back ${thing(deed.objectId)}`;
       default:
         return undefined;
     }
