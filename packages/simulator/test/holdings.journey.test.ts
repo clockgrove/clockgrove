@@ -125,26 +125,26 @@ it("refuses an act the pack's needs rule on, telling only the one refused", asyn
   const ready = await table({ pieces: pieces.slice(1, 4), deal: 1, outside: "count", needs });
   const players = seat(ready.world, ready.issuer);
   const holder = players.find((game) => hand(game).includes("moth"))!;
-  const [without, other] = players.filter((game) => game !== holder);
+  const [without, other] = players.filter((game) => game !== holder) as [Game, Game];
   const before = [without, other].map(feed);
-  expect(without!.act(north).refusal).toEqual({
+  expect(without.act(north).refusal).toEqual({
     code: "needs-piece",
     reason: "The stair wants a token.",
   });
-  expect(without!.read().turn).toBe(0);
+  expect(without.read().turn).toBe(0);
   // Nobody learns of the refusal, so nobody learns who lacked or held the piece.
   expect([without, other].map(feed)).toEqual(before);
-  expect(JSON.stringify([other!.read(), other!.history(), holder.read()])).not.toMatch(/token/u);
+  expect(JSON.stringify([other.read(), other.history(), holder.read()])).not.toMatch(/token/u);
 
   expect(holder.act(north).refusal).toBeUndefined();
-  const handle = `visitor-person-${players.indexOf(without!) + 1}`;
+  const handle = `visitor-person-${players.indexOf(without) + 1}`;
   expect(holder.act({ kind: "move", exit: "south" }).refusal).toBeUndefined();
   expect(holder.act({ kind: "pass", pieceId: "moth", personId: handle }).refusal).toBeUndefined();
   expect(holder.act(north).refusal).toEqual({
     code: "needs-piece",
     reason: "The stair wants a token.",
   });
-  expect(without!.act(north).refusal).toBeUndefined();
+  expect(without.act(north).refusal).toBeUndefined();
 });
 
 it("shows, passes and plays one piece, and the others learn only that piece", async () => {
@@ -221,7 +221,8 @@ it("deals from the world's recorded random stream and replays the deal exactly",
   );
   const forged = [{ ...played.journal[0]!, deal: { draw: 1 } }, ...played.journal.slice(1)];
   expect(() => world.replay(forged as never)).toThrow("Inconsistent game journal");
-  expect(() => createPrivateGameWorld({ ...definition, randomState: undefined }, issuer)).toThrow(
+  const { randomState: _recorded, ...unrecorded } = definition;
+  expect(() => createPrivateGameWorld(unrecorded, issuer)).toThrow(
     "A game with holdings deals from the world's recorded random state",
   );
   // A visitor's own history never says where the shuffle began.
