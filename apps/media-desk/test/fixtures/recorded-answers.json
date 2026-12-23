@@ -6,6 +6,8 @@
       "bankCard": false,
       "idDocument": false,
       "child": false,
+      "violence": false,
+      "hateSymbol": false,
       "faces": [],
       "plates": [],
       "text": []
