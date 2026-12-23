@@ -31,6 +31,7 @@ import {
   engineSpan,
   observePrivateCalls,
 } from "./engine-telemetry.js";
+import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -116,6 +117,7 @@ const rules = new Map(
     "referee-budget": "Referee spending cap",
     "referee-unavailable": "Referee decision",
     "shared-game": "Undo and starting over end once someone joins",
+    "not-at-entry": "Calling things back at the world's entry",
   }),
 );
 
@@ -141,6 +143,28 @@ async function body(request: Request, limit = MAX_BODY) {
     bytes.set(value, length);
     length += value.length;
   }
+}
+
+const SENSES: readonly unknown[] = ["look", "touch", "smell", "listen"];
+
+type Examination = {
+  kind: "examine";
+  objectId?: string;
+  sense?: "look" | "touch" | "smell" | "listen";
+};
+
+/** An examination of a thing or person (`objectId`), or the place without one, by one sense. */
+export function examination(value: unknown): Examination | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "examine") return;
+  const { objectId, sense } = value as Record<string, unknown>;
+  if (Object.keys(value).some((key) => !["kind", "objectId", "sense"].includes(key))) return;
+  if (objectId !== undefined && (typeof objectId !== "string" || !objectId)) return;
+  if (sense !== undefined && !SENSES.includes(sense)) return;
+  return {
+    kind: "examine",
+    ...(objectId === undefined ? {} : { objectId }),
+    ...(sense === undefined ? {} : { sense: sense as Examination["sense"] & string }),
+  };
 }
 
 /** One structured private-game action, or undefined. */
@@ -368,6 +392,30 @@ const refusedInvitation = () =>
 const refused = ({ code, reason }: { code: string; reason: string }, status: number) =>
   json({ error: code, reason }, status);
 
+/**
+ * The guest id of the visitor whose handle look's people show as `personId` (`visitor-person-N`,
+ * by join order counting those who left), or undefined.
+ */
+export function visitorAt(journal: readonly GameEvent[], personId: string) {
+  const ordinal = /^visitor-person-([1-9]\d*)$/u.exec(personId)?.[1];
+  if (ordinal === undefined || !Number.isSafeInteger(Number(ordinal))) return undefined;
+  const entries = journal.filter((entry) => entry.kind === "started" || entry.kind === "joined");
+  const entry = entries[Number(ordinal) - 1];
+  return entry && "guestId" in entry ? entry.guestId : undefined;
+}
+
+/** Whether the guest `guestId` started or joined the game the journal records. */
+const visited = (journal: readonly GameEvent[], guestId: string) =>
+  journal.some(
+    (entry) => (entry.kind === "started" || entry.kind === "joined") && entry.guestId === guestId,
+  );
+
+/** The status of each refusal to leave or remove. */
+const departureStatus: Partial<Record<string, number>> = {
+  "not-starter": 403,
+  "unknown-visitor": 404,
+};
+
 /** Whether anyone has joined the game the journal records. */
 const sharedJournal = (journal: readonly GameEvent[]) =>
   journal.some((entry) => entry.kind === "joined");
@@ -547,6 +595,10 @@ export function openPrivateGames(options: {
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
+        case "left":
+          if (entry.by === undefined) as(entry.guestId).leave();
+          else as(entry.by).remove(entry.guestId);
+          break;
         case "undo":
           game.undo();
           break;
@@ -935,6 +987,9 @@ export function openPrivateGames(options: {
         "perceptions",
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
+    // A visitor leaves a shared game, or the leading visitor removes another.
+    const departure =
+      request.method === "POST" && (operation === "leave" || operation === "remove");
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
@@ -948,7 +1003,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || resume || complete || invitations))
+      !(id && (read || write || copy || resume || complete || invitations || departure))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -1141,9 +1196,13 @@ export function openPrivateGames(options: {
       note = undefined;
     }
     let input: GameAction | undefined;
+    // An examination, answered from the current view without spending a turn.
+    let examined: Examination | undefined;
     let enabled: boolean | undefined;
     // The name a visitor starts or joins with, as sent.
     let name: string | undefined;
+    // The visitor the leading visitor removes, by the handle look's people show.
+    let personId: string | undefined;
     // Exactly the object's `keys`, `required` among them, each a string.
     function strings(required: readonly string[], keys: readonly string[]) {
       let value: unknown;
@@ -1204,6 +1263,10 @@ export function openPrivateGames(options: {
         );
         if (!value) return "invalid-body";
         name = value.name;
+      } else if (departure && operation === "remove") {
+        const value = strings(["personId"], ["personId"]);
+        if (!value) return "invalid-body";
+        personId = value.personId;
       } else if (operation === "assists") {
         try {
           const value: unknown = JSON.parse(text);
@@ -1221,7 +1284,10 @@ export function openPrivateGames(options: {
         }
       } else if (operation === "act") {
         try {
-          input = action(JSON.parse(text));
+          const value: unknown = JSON.parse(text);
+          examined = examination(value);
+          if (examined) return undefined;
+          input = action(value);
           if (!input) return "invalid-action";
         } catch {
           return "invalid-body";
@@ -1243,10 +1309,10 @@ export function openPrivateGames(options: {
       if (!member) return notYours();
       const notStarter = () =>
         refused(
-          { code: "not-starter", reason: "Only the visitor who started the game can do that." },
+          { code: "not-starter", reason: "Only the visitor who leads this game can do that." },
           403,
         );
-      if (!member.starter) return notStarter();
+      if (!member.leads) return notStarter();
       if (operation === "withdraw") {
         const result = await store.withdraw(id, owner, invitation!);
         if (result === "ok") return json({ withdrawn: true });
@@ -1268,6 +1334,38 @@ export function openPrivateGames(options: {
         return refused(seat() ?? { code: result, reason: invitationRefusals[result] }, 409);
       return json({ ...result, expiresAt: new Date(result.expiresAt).toISOString() });
     }
+    if (departure && id) {
+      if (!note || error) return invalid();
+      const departNote = note;
+      const world = createPrivateGameWorld(options.definition, issuer);
+      const result = store.depart(id, owner, (saved) => {
+        const game = world.resume(issuer, saved.journal);
+        const mine = own(game);
+        const departed = operation === "leave" ? owner : visitorAt(saved.journal, personId!);
+        const answer = operation === "leave" ? mine.leave() : mine.remove(departed ?? "");
+        if (answer.refusal)
+          return {
+            response: refused(answer.refusal, departureStatus[answer.refusal.code] ?? 409),
+            call: callRecord(departNote, answer.refusal.code),
+          };
+        const journal = game.snapshot().journal;
+        const [leading] = game.visitors();
+        return {
+          response: json(operation === "leave" ? { left: true } : { removed: true }),
+          call: callRecord(departNote, operation === "leave" ? "left" : "removed"),
+          next: {
+            answer: (game.visitor(leading!.guestId) ?? game).read(),
+            standing: game.standing(),
+            journal,
+            departed: departed!,
+          },
+        };
+      });
+      if (!result) return missing();
+      // The others' feeds now tell of the departure.
+      notify(id);
+      return result;
+    }
     if (join) {
       if (!note || error) return invalid();
       const world = createPrivateGameWorld(options.definition, issuer);
@@ -1277,6 +1375,12 @@ export function openPrivateGames(options: {
       const goal = statedGoal(options.definition.policy.game);
       const joinNote = note;
       const result = await store.join(invitation!, owner, (saved) => {
+        // A visitor who left or was removed never joins the game again; their invitation stays.
+        if (visited(saved.journal, owner))
+          return {
+            response: refusedInvitation(),
+            call: callRecord(joinNote, "invitation-refused"),
+          };
         const game = world.resume(issuer, saved.journal);
         const joined = world.join(issuer, game, name === undefined ? undefined : { name });
         if (!joined.ok) {
@@ -1327,6 +1431,15 @@ export function openPrivateGames(options: {
     // A character's words asked before the transaction stand only while the game would still ask
     // the same: an undo or another turn since that changes what the character knows refuses them.
     let talked: { input: GameAction & { kind: "talk" }; request: string } | undefined;
+    // A talk whose words the judge held answers the pack's line without asking a model.
+    let unjudged = false;
+    const present = (
+      journal: NonNullable<ReturnType<typeof store.peek>>,
+      talk: GameAction & { kind: "talk" },
+    ) =>
+      own(createPrivateGameWorld(options.definition, issuer).resume(issuer, journal)).characterTalk(
+        talk,
+      ).ok;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1379,7 +1492,18 @@ export function openPrivateGames(options: {
             settle?.();
             throw error;
           }
-          if (answer) {
+          // A character still answers words the judge could not judge (its call refused by a
+          // spent budget, failed or late): the pack's line, the words dropped, so nothing unjudged
+          // is heard or kept, and the turn is journaled with its answer (issue 1925).
+          if (answer?.status === 503 && input.kind === "talk" && present(journal, input)) {
+            const { characterId } = input;
+            input = {
+              kind: "talk",
+              characterId,
+              answer: { refused: answer.spent ? "budget" : "failed" },
+            };
+            unjudged = true;
+          } else if (answer) {
             settle?.();
             return json(answer.body, answer.status);
           }
@@ -1433,7 +1557,7 @@ export function openPrivateGames(options: {
     // Ask for a character's words outside the store's transaction too. The answer is only words:
     // the game journals it on the talk and nothing else follows from it. A committed action is
     // answered from its record, never asked again.
-    if (operation === "act" && id && !copy && !error && input?.kind === "talk") {
+    if (operation === "act" && id && !copy && !error && input?.kind === "talk" && !unjudged) {
       const journal = store.peek(id, owner);
       const committed = actionId !== null && store.acted(id, owner, actionId);
       if (journal && !committed) {
@@ -1660,6 +1784,13 @@ export function openPrivateGames(options: {
             200,
             "hints-off",
           );
+        }
+        if (operation === "act" && examined) {
+          const view = playerAnswer(game.read(), narrator);
+          const said = observed(view, examined, game.scene().things);
+          return said === undefined
+            ? result({ error: "unknown-id" }, 422, "unknown-id")
+            : result({ ...view, observation: said });
         }
         let answer: GameAnswer;
         switch (operation) {

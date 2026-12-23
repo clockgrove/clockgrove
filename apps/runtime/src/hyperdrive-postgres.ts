@@ -16,7 +16,18 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   /** The SQLSTATE of the fatal error that ended the session, when the server sent one. */
   private fatalCode: string | undefined;
 
-  constructor(connectionString: string) {
+  /**
+   * `bounds`, when given, limits connecting and each query to `timeoutMs` on the client's own
+   * settings, so a database that stops answering fails the call instead of holding it.
+   */
+  constructor(connectionString: string, bounds?: { readonly timeoutMs: number }) {
+    const limits = bounds
+      ? {
+          connectionTimeoutMillis: bounds.timeoutMs,
+          query_timeout: bounds.timeoutMs,
+          statement_timeout: bounds.timeoutMs,
+        }
+      : {};
     const url = new URL(connectionString);
     const socketPath = url.searchParams.get("host");
     // Only the local helper's NUL-prefixed full abstract address needs a stream.
@@ -24,6 +35,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     if (socketPath?.startsWith("\0")) {
       url.searchParams.delete("host");
       this.client = new Client({
+        ...limits,
         connectionString: url.toString(),
         stream: () => {
           const socket = new Socket();
@@ -33,7 +45,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
         },
       });
     } else {
-      this.client = new Client({ connectionString });
+      this.client = new Client({ ...limits, connectionString });
     }
     this.client.on("notice", ({ code, detail }) => {
       if (code !== "CGUB1" || !detail) return;

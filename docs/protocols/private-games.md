@@ -102,8 +102,8 @@ answers the pack's `unavailable` line and play goes on. A local world given a ga
 game's transaction, as one world-attributed call within the cap; a keyed act already stored is
 answered from its record without a call. When the game changed what the character would be
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
-`game-changed` and nothing is stored. A local world without a key, and a hosted world for now,
-replies with that line (`off`). A reply changes nothing: no thing moves and no point is earned.
+`game-changed` and nothing is stored. A local world without a key replies with that line
+(`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -190,12 +190,13 @@ you. A refused name answers 400 `name-invalid` or `name-taken` with the simulato
 and a name in a cave or expedition 409 `single-visitor`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
-  (ISO time, 24 hours on). Only the starter may invite: another member gets 403 `not-starter`
+  (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
   and anyone else 404 `unknown-game` with a reason. A full, won or one-visitor game answers 409 `game-full`,
   `game-finished` or `single-visitor`. Outstanding invitations never exceed the open seats; a
   new one past that withdraws the oldest. The invitation is a secret, stored only as a digest.
 - `POST /v1/private-games/{gameId}/invitations/withdraw` with `{"invitation"}` answers
-  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used.
+  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used. Only the
+  leading visitor may withdraw.
 - `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
   (no credential returns a guest token) and answers what a start answers, for the joiner at
   the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
@@ -224,6 +225,35 @@ happened. `give` with `characterId` set to a visitor's handle hands them a carri
 the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
+
+### Leaving and removal
+
+The visitor who leads the game is its earliest present member: the starter, and once the
+starter leaves, whoever joined first among those still in it. Only they invite, withdraw and
+remove.
+
+- `POST /v1/private-games/{gameId}/leave` with `{}` answers `{"left": true}`. It takes no turn.
+  What the visitor held lies where they stood, their finds and remembered passages go with them,
+  their seat frees for a new invitation and the game goes on. The only visitor present gets 409
+  `last-visitor`: the game needs someone in it, so a game for one never offers leaving.
+- `POST /v1/private-games/{gameId}/remove` with `{"personId"}`, another visitor's handle from
+  `people`, answers `{"removed": true}` and works as that visitor's leaving. Another member gets
+  403 `not-starter`; the caller's own handle or one naming nobody in the game 404 `unknown-visitor`.
+
+The journal records `{kind: "left", guestId, by?}`, `by` naming the remover. A visitor who left
+or was removed is no longer a member: their token reaches the game as a stranger's does (404
+`unknown-game` for play, 403 for reads), and their guest id never joins it again. Undo and start
+over stay refused after others leave.
+
+### Calling things back
+
+At the world's entry place, `act` with `{"kind": "recall", "objectId"}` calls back a thing
+another present visitor holds, named by its pack id or its name. It takes a turn and returns
+the thing to where the game first had it, with whatever it holds. The holder's feed gets
+`{kind: "recalled", text}` ("The Hammer left you: Ada called it back.") and the journal
+`{kind: "recalled", cause, text}`. Anywhere else the refusal is `not-at-entry`; a thing no other
+visitor holds is `not-held`, and one that cannot go back now `unavailable`. A game nobody joined
+refuses recall `policy-denied`.
 
 ## List retained games
 
@@ -286,7 +316,10 @@ The usual authentication, body size and game capacity limits apply.
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
 `outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
-`changes`, `found`, `ruling` and `refusal`. Both the answer and `GET /score` include `maximumScore` for scored
+`changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
+player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
+listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
+`hearing` or `trying`, and `words` says it as a person would. Both the answer and `GET /score` include `maximumScore` for scored
 games and `rank` when the player has reached a title's threshold. The highest qualifying
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
@@ -356,7 +389,11 @@ A player's look lists exits by name. In the dark, an answer's exits are the ones
 can take there: a lit exit or a passage they remember crossing. GET /look's `exits` are always
 the answer's exits. Every id in its `actions` is one the same look lists: a thing, an exit, a
 person or the player's own id. Its `examine` names a thing in `things`, and examine answers
-for every thing listed. It offers only the one of `light` and `extinguish` that would change
+for every thing listed. Examine also takes a person's id, or no `objectId` for the place, and an
+optional `sense` (`look`, the default, `touch`, `smell` or `listen`): it answers the facts that
+sense reaches in words; looking at a thing or the place starts with its description.
+`POST /{gameId}/act` takes the same examination and answers the current answer with its
+`observation`, spending no turn; an id it does not show answers 422 `unknown-id`. It offers only the one of `light` and `extinguish` that would change
 something. It lists `listen` and `touch` whenever the world accepts them or refuses them with
 the pack's own reason (`state-condition`). The player sees public handles for perceived entities,
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.
@@ -641,6 +678,22 @@ Play needs no PostgreSQL. The Worker binds the world's
 environment, as for the shared world: the judge, gateway key, `PERSONAL_DETAILS` and signing secret.
 A guest is no world member, so the judge's call is usage-admitted and settled in the world's
 PostgreSQL as the world's system principal (`system:world:<worldId>`), with no persona.
+
+A hosted game's [characters](#characters) answer `talk` through the world's model gateway
+(`MODEL_GATEWAY` and its key), with the local world's alias and bounds. Each call is
+usage-admitted first, with source `private_character`, as the world's system principal in the
+definition's first space: the world's mode, its world and player `model_call` budgets, then that
+space's [admission hook](usage.md#admission-hook). The call's calls and tokens are then
+settled into the world's tallies, and it is recorded as feature `private-character` in the
+world's model-call accounting. Without the gateway's key, models are off and the character
+answers the pack's `unavailable` line (`off`); a refused admission answers it as `budget`, and an
+admission that cannot be asked or a failed call as `failed`. Play goes on either way. A refused
+admission, or one that never answered, releases its hold with no usage; a settlement that fails
+is retried under the same call and, if it still fails, logged as
+`private-character-settle-failed`. When the personal-details judge cannot judge a talk's topic
+(its own call refused by a spent budget, failed or late), the character still answers: the turn
+is journaled without the topic, with the pack's line as `budget` or `failed`, and no model is
+asked.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,

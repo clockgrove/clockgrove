@@ -1,3 +1,5 @@
+import type { RowAccessReport } from "../live-world/rows.js";
+
 /**
  * Stable machine codes. Every refusal is returned, never thrown out of the executor, and carries
  * no message, stack, host path, timestamp or other nondeterministic text.
@@ -39,6 +41,8 @@ export function refusal(code: RefusalCode, path: string, check?: string): Refusa
 /** Internal carrier used to unwind to the executor boundary; its message is never exposed. */
 export class RefusalSignal extends Error {
   readonly refusal: Refusal;
+  /** The rows a refused act on a live state read and wrote before they were put back. */
+  access?: RowAccessReport;
   constructor(value: Refusal) {
     super(value.code);
     this.name = "RefusalSignal";

@@ -7,7 +7,7 @@ import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { characterTalkMessages } from "../local/character-talk.js";
+import { characterTalkMessages } from "../src/character-talk.js";
 import { call, serve } from "./private-game-http.js";
 import { recordedResponse } from "./referee-scenarios.js";
 

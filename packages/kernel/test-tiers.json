@@ -100,6 +100,11 @@
     "seconds": 1,
     "claim": "A row store's running fingerprint matches one computed from scratch after random acts and undos, is order-free, changes with any one value, and an act hashes only the rows it writes"
   },
+  "test/live-world.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A world round-trips through rows, and an act on the live world writes only the rows it changed, reports its access and is undone when refused"
+  },
   "test/location-rule.test.ts": {
     "tier": 0,
     "seconds": 0.5,

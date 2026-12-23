@@ -112,10 +112,13 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 - `pack build --pack <dir> --out <file>`: runs `buildWorldPack` and writes the pack artifact file
   exclusively. An existing `--out` exits 2 and is left unchanged. `result` is `{ artifact, bundleHash }`.
   An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths. It writes the
-  recorded `materialClasses` of free-text physics materials into the pack's `manifest.json`, to
-  commit; rebuilding then makes no decision call and an identical file. It renames a staged
+  recorded `materialClasses` of free-text physics materials and `facts` into the pack's
+  `manifest.json`, to commit; rebuilding then makes no decision call and an identical file. It renames a staged
   manifest into place; an unwritable, linked or meanwhile-edited manifest stays and exits 2
-  (`PACK_UNWRITABLE`).
+  (`PACK_UNWRITABLE`). With `FACT_PROPOSAL_URL` set to an http(s) endpoint in front of the
+  author's model, it asks that model for missing plain facts: each `FactProposalPort` request is
+  POSTed as JSON, and a 2xx answer's `values` object is the proposal. `FACT_PROPOSAL_BUDGET` caps
+  the calls (default 100). Unset, it asks nothing.
 - `pack test --artifact <file>`: rebuilds the embedded source and runs the checks below. `result` is
   `{ artifact, bundleHash, checks }`; each check is `{ name, scenario, status, refusal, evidence }`, with
   `status` `passed`, `failed` or `skipped`. It exits 0 only when every check passed; otherwise 1, with

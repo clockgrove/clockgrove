@@ -66,6 +66,12 @@ owner assigns the persisted identity later.
 
 The kernel performs no persistence.
 
+## Acts on a live state
+
+`{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded again,
+the act's changed rows are written in one transaction, rolled back on a refusal, and the result's
+`access` lists the rows read and changed. See [live rows](live-world.md#a-live-world).
+
 ## Refusal codes
 
 A refusal is a frozen `{ code, path, check? }`. `path` is a canonical path string; `check` is

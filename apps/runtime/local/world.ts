@@ -450,7 +450,11 @@ export async function runLocalWorld(
       const settings = {
         definition: {
           state: birth.state,
-          policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+          policy: {
+            ...parseVisitorPolicy(policy),
+            spaceDefinitions: validated.value.spaces,
+            ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+          },
         },
         directory: path.join(root, scopeKey),
         now: options.privateGameNow ?? Date.now,

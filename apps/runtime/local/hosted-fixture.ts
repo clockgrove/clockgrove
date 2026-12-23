@@ -140,17 +140,27 @@ export function localWorldPrincipalRows(
  * own rows, so a link an earlier pack version's world left does not pass it. A run stopped part way
  * is finished by the next: provisioning resumes its case, an existing link is kept, and the
  * memberships and epoch commit together. A link or membership an operator revoked stays revoked.
+ * `bounds`, when given, limits connecting and each query of both its clients to `timeoutMs`, so a
+ * database that stops answering fails provisioning instead of holding it.
  */
 export async function provisionHostedWorld(
   pack: string,
   connectionString: string,
   testOwner?: { readonly issuer: string; readonly subject: string },
   environment?: string,
+  bounds?: { readonly timeoutMs: number },
 ): Promise<"provisioned" | "present"> {
   const { source, artifact, birth, firstSpace } = await packWorld(pack);
   const scope = birth.world;
   const spaces = birth.spaces.map((space) => space.spaceId);
-  const client = new Client({ connectionString });
+  const client = new Client({
+    connectionString,
+    ...(bounds && {
+      connectionTimeoutMillis: bounds.timeoutMs,
+      query_timeout: bounds.timeoutMs,
+      statement_timeout: bounds.timeoutMs,
+    }),
+  });
   // Connection errors surface through the awaited calls; an unhandled one would crash the deploy.
   client.on("error", () => {});
   await client.connect();
@@ -241,7 +251,7 @@ export async function provisionHostedWorld(
       principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
       privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
     };
-    const provisioning = new HyperdrivePostgreSqlClient(connectionString);
+    const provisioning = new HyperdrivePostgreSqlClient(connectionString, bounds);
     try {
       await provisionWorld(
         { authorization, caseId: `case-${scope.worldId}`, artifact, source },

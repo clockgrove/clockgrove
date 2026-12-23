@@ -630,6 +630,78 @@ the same host. Authentication readers open their own connections
 and PostgreSQL 400 (`runNativeWorldOwnerProcess` `connections`). Hosted limits and Hyperdrive pooling
 stay with the validation deployment.
 
+### Deployed busy place
+
+The hot-space curve above, measured on staging. Dispatch Qualification with
+`hosted: qualify:busy-place:staging`. The `hosted` job waits for the `staging` environment's approval
+and uses only the secrets that environment already has. It retains `busy-place.json` in the run's
+`hosted-evidence` artifact, under `out/`.
+
+`scripts/ci/qualify-busy-place-staging.mjs` provisions a world of its own: a copy of the fixture
+pack renamed `clockgrove.disposable.r<run>-<attempt>`, owned by the environment's test owner. It
+links 128 client principals to that world.
+Staging's request budget is 60 a minute for each caller, so acts are charged to the principals in
+turn. `scripts/ci/busy-place.mjs` then measures:
+
+| Window | Load | Recorded |
+| --- | --- | --- |
+| Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
+| 1,000 acts | 8 closed-loop clients until 1,000 commit, in at most 2,000 acts; fewer ends `incomplete` | every provider meter below |
+| An hour asleep | none | every provider meter below |
+
+**Placement.** The record holds the colo the world's owner observes itself in: its SpaceDO answers
+`/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner. Beside it
+are the location hint requested, the database's region from config and the region Neon reports. It also holds the owner's median database round trip:
+`lock_wait_ms`, one `begin_command` round trip, at one client. Under `NEAR_DATABASE_MS` (10 ms) the
+owner is `near` the database; above it, `far`. A far owner is badly placed. A near one
+long in the lane is slow.
+
+**Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
+A figure a provider refuses, or reports no row for, is left out, with the reason and the permission
+it needs. It is never estimated; a reported zero is kept.
+
+| Adapter | Figures | Needs |
+| --- | --- | --- |
+| `cloudflareAnalytics` (GraphQL) | Worker and Durable Object requests, Durable Object awake time (`activeTime`), SQLite rows written | Account Analytics: Read on `CLOUDFLARE_API_TOKEN` |
+| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, weighted by `_sample_interval` | as above |
+| `neonConsumption` | the project's region, active time, compute (database) time, data written, in hourly buckets | Neon's consumption API on `NEON_API_KEY`: an organization key on a plan that offers it (Scale or above) |
+| `postgresStatistics` | transactions, rows written, statement time (`pg_stat_database.active_time`), from readings as each window opens and closes | the migration role |
+
+Cloudflare's and PostgreSQL's figures cover the whole Worker and database, including crons, the
+fixture world and the run's readings.
+
+**Limits.** The run ends by itself. It sends at most 7,000 acts and ends, clean-up included, 100
+minutes after it first reads the world, below the hosted command's 110. Every act passes both limits
+first. Acts stop 15 minutes early; the meter reads get 10 and the clean-up 5, which it always
+keeps: every reading and wait is bounded by the time left. A late meter read is left out. An hour
+asleep that no longer fits, or whose reading is late, is never shortened: it is recorded as not
+measured, with the reason, and the run ends `incomplete`. A run that reaches a limit ends `limit`.
+
+**Refusal and clean-up.** Before any act, the run reads the world's ready provisioning case back
+from PostgreSQL. It refuses, sending nothing and cleaning nothing, unless the pack id starts with
+`clockgrove.disposable.`. On success, failure or a limit, it archives the world and revokes every
+principal, identity link and membership it made, in one transaction. That covers a failed
+provisioning or a failed read of the mark too. The clean-up reads the provisioning case first and
+changes nothing for a world not marked disposable. The journal stays, since canonical history is immutable. The command exits 0
+only when the run passed, cleaned up and committed acts at one client.
+`tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
+refusal offline, with an in-memory world and recorded provider answers.
+
+**Results.** Fill one row per run from its `busy-place.json`, beside the local
+figures above:
+
+- `startedAt` gives the date. The run's `hosted-evidence.json` names the commit staging ran.
+- The sizes are the staging environment's `budgets.databaseMinCu` and `databaseMaxCu`, and the
+  fixture pack.
+- Take `curve[]` at 1, 16 and 96 clients, `placement` and `roundTrip`.
+- Take `windows.thousandActs` and `windows.asleep` for the meters. Write "left out" with the
+  permission for each figure in `leftOut`.
+
+| Date | Commit | Sizes | Acts/s at 1 / 16 / 96 clients | Client wait p50 at 1 / 96 (ms) | Lane p50 (ms) | DB round trips per act | Client round trip p50 (ms) | Owner colo and hint, DB region, owner DB round trip (verdict) | 1,000 acts: requests, awake, rows written, DB time | Hour asleep: requests, awake, rows written, DB time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Not yet run | | | | | | | | | | |
+
 ## Metrics
 
 World-command, inspector and operator transactions set only validated correlation IDs in PostgreSQL

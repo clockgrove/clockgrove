@@ -337,7 +337,7 @@ const BODY_STATEMENTS = new Set([
 // one of these names, so an unqualified call always reaches pg_catalog.
 const BUILTINS = new Set(
   `array_agg array_append array_ndims array_position array_remove bool_and bool_or btrim cardinality
-  char_length clock_timestamp convert_from convert_to count current_setting date_trunc encode extract
+  char_length clock_timestamp convert_from convert_to count current_setting date_trunc decode encode extract
   floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_typeof jsonb_agg
   jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
   jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
@@ -402,6 +402,20 @@ const SETTINGS = new Set([
   // Issue 270: the moderation retention functions' transaction-local exemption from the shadows',
   // case audit's and sanction journal's no-delete triggers.
   "clockgrove.moderation_retention",
+  // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each batched act's own caller, as
+  // `installAuthorization` does for a lone command from the same runtime role, so each act's row
+  // security runs as that act's caller; and the world owner's ceiling and the graph writer around
+  // the act's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
+  "app.tenant_id",
+  "app.principal_id",
+  "app.privacy_ceiling",
+  "app.caller_kind",
+  "app.authentication_method",
+  "app.world_step",
+  "app.world_step_timeline",
+  "app.trace_id",
+  "application_name",
+  "lock_timeout",
 ]);
 
 const names = (list) => (list ?? []).map((item) => item.String?.sval);

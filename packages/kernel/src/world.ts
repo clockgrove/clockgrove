@@ -180,6 +180,8 @@ import {
   nextLifecycleTime,
   planLifecycleAt,
 } from "./lifecycle/plan.js";
+import type { RowAccessReport } from "./live-world/rows.js";
+import type { LiveRows, StagedRows } from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
 import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
 import type { ContinuousSystem } from "./scheduler/catch-up.js";
@@ -381,11 +383,13 @@ export interface WorldKernelResult
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly continuation?: WorldContinuation;
+  /** The rows the act read and changed, on an act over a `LiveWorld`; recorded, decides nothing. */
+  readonly access?: RowAccessReport;
 }
 /** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
 export type WorldKernelOutcome =
   | Readonly<{ ok: true; result: WorldKernelResult }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  | Readonly<{ ok: false; error: Refusal; access?: RowAccessReport }>;
 const MAX_TIME = (1n << 63n) - 1n;
 const WETNESS_SCALE = 100_000_000n;
 /**
@@ -750,11 +754,21 @@ export function dispatchWorldDecision(
   return dispatched as ScheduledKernelInput<"world.decision", WorldScheduledPayload>;
 }
 
-function decodeScheduledInput(input: WorldKernelInput): WorldState {
+/**
+ * The partition's state: the live state when the owner handed one over (the input must carry that
+ * very state), else the input's state decoded and validated.
+ */
+function partitionState(input: WorldKernelInput, live: WorldState | undefined): WorldState {
+  if (live === undefined) return createWorldState(input.partition.state);
+  if (input.partition.state !== live) return invalid("partition.state");
+  return live;
+}
+
+function decodeScheduledInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;
   let state: WorldState;
   try {
-    state = createWorldState(input.partition.state);
+    state = partitionState(input, live);
   } catch (error) {
     return invalid(
       error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
@@ -846,9 +860,9 @@ function decodeScheduledInput(input: WorldKernelInput): WorldState {
   return state;
 }
 
-function decodeWorldInput(input: WorldKernelInput): WorldState {
+function decodeWorldInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
   const stimulus = input.input;
-  if (stimulus.kind === "scheduled") return decodeScheduledInput(input);
+  if (stimulus.kind === "scheduled") return decodeScheduledInput(input, live);
   if (stimulus.kind !== "command") return invalid("input.kind");
   const command = stimulus.command;
   const registeredType: string = command.type;
@@ -868,8 +882,9 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
     return invalid("input.branchAuthoringAuthorized");
   let state: WorldState;
   try {
-    state = createWorldState(input.partition.state);
+    state = partitionState(input, live);
   } catch (error) {
+    if (error instanceof RefusalSignal) throw error;
     return invalid(
       error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
     );
@@ -1125,7 +1140,7 @@ function transferReferencePath(
   }
   return undefined;
 }
-function transferAvailablePath(
+export function transferAvailablePath(
   state: WorldState,
   payload: ContainmentPayload<"resource.transfer">,
 ): string | undefined {
@@ -1139,7 +1154,7 @@ function transferAvailablePath(
     return "payload.quantity";
   return undefined;
 }
-function transferBatchPath(
+export function transferBatchPath(
   state: WorldState,
   payload: ContainmentPayload<"resource.transfer">,
 ): string | undefined {
@@ -5401,7 +5416,7 @@ function buildWorldKernel(): WorldKernelCreation {
 }
 
 const WORLD_KERNEL: WorldKernelCreation = buildWorldKernel();
-const PRODUCTION: ExecuteOptions = Object.freeze({ mode: "production" });
+const PRODUCTION: ExecuteOptions<WorldState> = Object.freeze({ mode: "production" });
 
 /** Sorted command/event/reducer/check identities of the production world registry. */
 export function worldRegistryIdentity(): Readonly<{
@@ -5534,9 +5549,41 @@ export function executeWorldKernel(
     | TeachKernelInput
     | LeadKernelInput
     | DemonstrateKernelInput,
-  options: ExecuteOptions = PRODUCTION,
+  /** `live`: the world its owner keeps live; see `LiveWorld`. */
+  options: ExecuteOptions<WorldState> = PRODUCTION,
 ): WorldKernelOutcome {
   const input = candidate as WorldKernelInput;
+  // The executor's kept rows are held here until the world result is built too, so nothing after
+  // the executor can refuse an act whose rows were kept.
+  let held: StagedRows | undefined;
+  // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
+  const live =
+    typeof options === "object" && options !== null
+      ? (options as Partial<ExecuteOptions<WorldState>>).live
+      : undefined;
+  const holding: ExecuteOptions<WorldState> =
+    live === undefined
+      ? options
+      : Object.freeze({
+          ...options,
+          live: Object.freeze({
+            get state() {
+              return live.state;
+            },
+            stage: (next: WorldState): StagedRows => {
+              const staged = live.stage(next);
+              held = staged;
+              return Object.freeze({
+                commit: () => staged.report(),
+                rollback: () => {
+                  held = undefined;
+                  return staged.rollback();
+                },
+                report: () => staged.report(),
+              });
+            },
+          } satisfies LiveRows<WorldState>),
+        });
   try {
     if (!WORLD_KERNEL.ok) return Object.freeze({ ok: false, error: WORLD_KERNEL.error });
     const kernel = WORLD_KERNEL.kernel;
@@ -5550,17 +5597,16 @@ export function executeWorldKernel(
     let outcome;
     try {
       outcome = withProcessVerdicts(verdicts, () =>
-        withActivePolicy(policy, () => kernel.execute(input, options)),
+        withActivePolicy(policy, () => kernel.execute(input, holding)),
       );
     } finally {
       activeSurfaceStates = previousSurfaceStates;
     }
     if (!outcome.ok) return outcome;
     const { extra, ...execution } = outcome.result;
-    if (extra === undefined)
-      return Object.freeze({ ok: false, error: refusal("handler-failed", "handler") });
+    if (extra === undefined) throw new RefusalSignal(refusal("handler-failed", "handler"));
     const { state } = execution;
-    return Object.freeze({
+    const built: WorldKernelOutcome = Object.freeze({
       ok: true,
       result: Object.freeze({
         ...execution,
@@ -5592,11 +5638,16 @@ export function executeWorldKernel(
             }),
       }),
     });
+    held?.commit();
+    held = undefined;
+    return built;
   } catch (error) {
-    return Object.freeze({
-      ok: false,
-      error: error instanceof RefusalSignal ? error.refusal : refusal("invalid-input", "input"),
-    });
+    const refused =
+      error instanceof RefusalSignal ? error.refusal : refusal("invalid-input", "input");
+    const access = held?.rollback();
+    return Object.freeze(
+      access === undefined ? { ok: false, error: refused } : { ok: false, error: refused, access },
+    );
   }
 }
 
@@ -7380,7 +7431,11 @@ function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
   return policy.plots?.entries.find((entry) => entry.id === plotId);
 }
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
-function wateredWetness(policy: WorldBehaviorPolicy, wetness: number, quantity: number): number {
+export function wateredWetness(
+  policy: WorldBehaviorPolicy,
+  wetness: number,
+  quantity: number,
+): number {
   return Number(
     clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
   );

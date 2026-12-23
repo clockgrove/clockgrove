@@ -2,6 +2,7 @@
 import "./start-game.js";
 import "./join-game.js";
 import "./invite.js";
+import "./leave.js";
 import "./wait-for-perceptions.js";
 import "./look.js";
 import "./act.js";
@@ -20,5 +21,6 @@ import "./shared-wait.js";
 import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";
+import "./shared-plot.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

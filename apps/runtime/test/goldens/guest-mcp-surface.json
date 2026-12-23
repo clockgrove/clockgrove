@@ -73,7 +73,7 @@
         },
         {
           "name": "invite",
-          "description": "Invite one more player into the private game you started. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
+          "description": "Invite one more player into the private game you lead: its starter leads, and once the starter leaves, whoever joined first among those still in it. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -124,6 +124,63 @@
           },
           "annotations": {
             "readOnlyHint": false
+          }
+        },
+        {
+          "name": "leave_game",
+          "description": "Leave a private game others joined. What you hold stays where you stand, the game goes on without you, and your token for it stops working. Returns {left: true}.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "gameId": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "gameId",
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true
+          }
+        },
+        {
+          "name": "remove_visitor",
+          "description": "Remove another visitor from the private game you lead, by their id in look's people. It works as their leaving, and their token stops working. Returns {removed: true}.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "gameId": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "personId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "gameId",
+              "token",
+              "personId"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true
           }
         },
         {
@@ -264,7 +321,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1435,7 +1492,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, or propose and vote on settings such as the market's hours. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket, plant it again once its crop is spent, and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1454,7 +1511,12 @@
                   "make",
                   "name",
                   "propose",
-                  "vote"
+                  "vote",
+                  "plot-claim",
+                  "plot-allow",
+                  "plot-water",
+                  "plot-harvest",
+                  "plot-plant"
                 ]
               },
               "exit": {
@@ -1515,6 +1577,24 @@
                   "no"
                 ]
               },
+              "plotId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "harvest",
+                    "water"
+                  ]
+                }
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
               "admit": {
                 "type": "array",
                 "items": {
@@ -1536,6 +1616,34 @@
           },
           "annotations": {
             "readOnlyHint": false
+          }
+        },
+        {
+          "name": "shared_plot",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "plotId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "since": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": true
           }
         }
       ],
@@ -1875,7 +1983,7 @@
         },
         {
           "name": "invite",
-          "description": "Invite one more player into the private game you started. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
+          "description": "Invite one more player into the private game you lead: its starter leads, and once the starter leaves, whoever joined first among those still in it. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1926,6 +2034,63 @@
           },
           "annotations": {
             "readOnlyHint": false
+          }
+        },
+        {
+          "name": "leave_game",
+          "description": "Leave a private game others joined. What you hold stays where you stand, the game goes on without you, and your token for it stops working. Returns {left: true}.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "gameId": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "gameId",
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true
+          }
+        },
+        {
+          "name": "remove_visitor",
+          "description": "Remove another visitor from the private game you lead, by their id in look's people. It works as their leaving, and their token stops working. Returns {removed: true}.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "gameId": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "personId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "gameId",
+              "token",
+              "personId"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true
           }
         },
         {
@@ -2066,7 +2231,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -3237,7 +3402,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, or propose and vote on settings such as the market's hours. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket, plant it again once its crop is spent, and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -3256,7 +3421,12 @@
                   "make",
                   "name",
                   "propose",
-                  "vote"
+                  "vote",
+                  "plot-claim",
+                  "plot-allow",
+                  "plot-water",
+                  "plot-harvest",
+                  "plot-plant"
                 ]
               },
               "exit": {
@@ -3317,6 +3487,24 @@
                   "no"
                 ]
               },
+              "plotId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "harvest",
+                    "water"
+                  ]
+                }
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
               "admit": {
                 "type": "array",
                 "items": {
@@ -3338,6 +3526,34 @@
           },
           "annotations": {
             "readOnlyHint": false
+          }
+        },
+        {
+          "name": "shared_plot",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "plotId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "since": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": true
           }
         }
       ]

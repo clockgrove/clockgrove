@@ -70,6 +70,7 @@ import {
   decodeOpaqueId,
   isAuthoringCommandType,
   type SceneCueKind,
+  type SpaceUsageAdmissionSource,
   type WorldModeState,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -141,6 +142,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
   installedVisitors,
@@ -557,6 +559,32 @@ export class PostgreSqlCommandOwner {
       visitorDark(policy, spaceId, state.document.state, history?.senses),
     );
     return { version: 1, ...scope, places };
+  }
+
+  /** The open plot a visitor holds or helps on, and its away report (`shared_plot`). */
+  async visitorPlot(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    query: VisitorPlotQuery,
+  ) {
+    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
+      scope,
+      context,
+    );
+    return readVisitorPlot(
+      this.client,
+      {
+        authorization,
+        scope: { ...scope, partitionId: state.partitionId },
+        head: state.coveredHeadSequence,
+        state: state.document.state,
+        resources,
+        installed,
+        personaId: visitor.personaId,
+        personaName: (id) => publicVisitor(id).name,
+      },
+      query,
+    );
   }
 
   async look(scope: RuntimeScope, context: TrustedExecutionContext): Promise<VisitorLook> {
@@ -2075,16 +2103,20 @@ export class PostgreSqlCommandOwner {
       branch: kind === "branch",
     };
   }
-  /** Asks the space's mode and budgets, and finds its hook, before the personal-details judge's call. */
+  /**
+   * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
+   * personal-details judge's, or a private game's character's (`private_character`).
+   */
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     call: string,
+    source: SpaceUsageAdmissionSource = "personal_details",
   ): Promise<SpaceAdmissionGrant> {
     const row = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,'personal_details',$5)",
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, call],
+        "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,$5,$6)",
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, source, call],
       );
       return result.rows[0] as {
         decision: "admitted" | "refused";
@@ -2104,7 +2136,7 @@ export class PostgreSqlCommandOwner {
           : { hookId: row.hook_id, url: row.hook_url },
       admission: {
         category: "model_call",
-        source: "personal_details",
+        source,
         resource: null,
         worldId: scope.worldId,
         timelineId: scope.timelineId,
@@ -2117,27 +2149,26 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
-  /** Releases an admitted judge call's hold and adds its usage to the space's budget tallies. */
+  /** Releases an admitted call's hold and adds its usage to the space's budget tallies. */
   async settlePersonalDetailsUsage(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     call: string,
     usage: { calls: number | null; inputTokens: number | null; outputTokens: number | null },
+    source: SpaceUsageAdmissionSource = "personal_details",
   ): Promise<void> {
     await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        "SELECT clockgrove.settle_space_usage($1,$2,$3,$4,'personal_details',$5,$6,$7,$8)",
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.spaceId,
-          call,
-          usage.calls,
-          usage.inputTokens,
-          usage.outputTokens,
-        ],
-      ),
+      this.client.query("SELECT clockgrove.settle_space_usage($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.spaceId,
+        source,
+        call,
+        usage.calls,
+        usage.inputTokens,
+        usage.outputTokens,
+      ]),
     );
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {

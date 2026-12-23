@@ -9,6 +9,16 @@
     "seconds": 5.3,
     "claim": "An answered weather conflict commits one confirmed fresh live command while preserving its preview."
   },
+  "test/wickerfold-visitors.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "Wickerfold guests find, claim, water, share, harvest and plant again an open plot; its holder reads on return what happened, the same after a restart."
+  },
+  "test/wickerfold-plot-reads.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A Wickerfold guest discovers only the open plots the visitor policy shows, and a plot harvest replays at the time it was decided."
+  },
   "test/commons.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 14,
@@ -921,6 +931,11 @@
     "seconds": 2,
     "claim": "In a shared private game each visitor's action IDs, stored answers and calls stay their own, invitations fill open seats without withdrawing one early, a member's repeat join keeps the game alive, the game's turns are everyone's together, and a referee ruling another visitor made impossible is refused naming the change, while a game nobody joined refuses it after any turn as before."
   },
+  "test/shared-private-game-leave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "In a shared private game a visitor leaves and what they held lies where they stood, the earliest present joiner then invites and removes, a removed visitor's token is answered as a stranger's, the last visitor cannot leave, and a visitor calls back at the entry, only there, a thing another holds, whose feed says it left them."
+  },
   "test/hosted-shared-private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 3.5,
@@ -940,6 +955,11 @@
     "tier": 0,
     "seconds": 11,
     "claim": "The packed client gets AI referee rulings from a recorded gateway stand-in, refuses them with the referee off or out of budget, and replays them without a model."
+  },
+  "test/private-game-talk-hosted.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A hosted world's private-game character answers talk through the world's gateway, usage-admitted and settled as the world's system principal, never sending a fact only the player saw; models off, a failed call and a spent world budget answer the pack's line, play goes on and each answer is journaled."
   },
   "test/private-game-talk.journey.postgres.test.ts": {
     "tier": 0,
@@ -1372,6 +1392,11 @@
     "seconds": 9.4,
     "claim": "Decodes WORLD_APPROVER as the id contract does and refuses any other value",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
+  "test/place-journal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, and leaving preconditions, retries, reused IDs and whatever stepping on memory throws to committed rows"
   },
   "test/world-command.postgres.test.ts": {
     "tier": 0,
