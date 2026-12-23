@@ -6,6 +6,7 @@ import {
   resolveVisitorTarget,
   type VisitorSenses,
   visitorDark,
+  visitorHandle,
   visitorItem,
 } from "@clockgrove/kernel";
 import { fasteningOn } from "./fastenings.js";
@@ -86,9 +87,12 @@ export function* actions(
   const local = snapshot.state.entities.flatMap((entity) => {
     if (entity.spaceId !== snapshot.spaceId) return [];
     const item = policy.entities.find(({ id }) => id === entity.objectId);
-    if (!item || (item.group && lit)) return [];
+    if (!item) return [];
     const view = visitorItem(policy, visitor, item, lit);
-    return view ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }] : [];
+    // In the light a group reads as one thing, unless this one was shown to the visitor.
+    return view && view.id === visitorHandle(policy, item)
+      ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }]
+      : [];
   });
   for (const { entity, item, shown, objectId } of local) {
     const held = snapshot.inventory.some(({ id }) => id === shown);
