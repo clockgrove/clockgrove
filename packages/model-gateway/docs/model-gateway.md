@@ -206,6 +206,13 @@ Recognized rejected proposals remain `invalid_output` and only explain refusals.
 Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor confirmation.
 Explain refusals. Retain failure receipts/nullable costs.
 
+`visitorRefereeDecision(menu)` turns a private game's referee menu into one Choice question: a
+label per offer (`act_<n>`, `examine_<n>`, `mark_<grade>[_<n>]`, `found_<n>`) and `none`, each in
+plain words naming its ids, and `proposal(label)` maps a label back to its offer, `undefined` for any
+other. The player's text travels only in the JSON `state`, with the scene and conditions, never in
+the question. `privateRefereeAlias()` is its alias, `private.referee` on
+`anthropic/claude-opus-5.5`: 32 KiB of input, 20 s and a $0.05 ceiling per call.
+
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
 or oversize. Before one `send(signal?)`, commit primary
 `ceilingMicrousd=max(1,ceil(cost(input+schema,maxReply)))`.
