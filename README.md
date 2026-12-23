@@ -2,7 +2,7 @@
 
 <img src="assets/brand/clockgrove/web/icon-192.png" width="96" height="96" alt="Clockgrove mark: tree rings with a twig and a leafy branch for clock hands">
 
-**Worlds that remember what you did.**
+**Worlds that remember.**
 
 Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository. The generator pins the Clockgrove toolchain from npm in the world's package manifest and lockfile. On a fresh clone, run `npm ci --ignore-scripts` to install it.
 
