@@ -1,4 +1,4 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { type Describer, MAX_INSTRUCTION_BYTES } from "../ports.js";
 
 /**
@@ -10,15 +10,24 @@ import { type Describer, MAX_INSTRUCTION_BYTES } from "../ports.js";
 export const IMAGE_TOKEN_CEILING = 5000;
 const FRAMING_TOKENS = 64;
 
-export function anthropicDescriber(
-  client: Anthropic,
-  options: {
-    readonly model: string;
-    readonly maxTokens?: number;
-    readonly inputMicrousdPerToken: number;
-    readonly outputMicrousdPerToken: number;
-  },
-): Describer {
+/**
+ * Builds its own SDK client with one attempt per call: a retry after a lost answer could be billed
+ * twice. It takes no ready-made client and no retry setting.
+ */
+export function anthropicDescriber(options: {
+  readonly apiKey: string;
+  readonly model: string;
+  readonly maxTokens?: number;
+  readonly inputMicrousdPerToken: number;
+  readonly outputMicrousdPerToken: number;
+  /** The transport, for tests; the global `fetch` otherwise. */
+  readonly fetch?: typeof fetch;
+}): Describer {
+  const client = new Anthropic({
+    apiKey: options.apiKey,
+    maxRetries: 0,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
   const maxTokens = options.maxTokens ?? 512;
   return {
     maxCostMicrousd: () =>

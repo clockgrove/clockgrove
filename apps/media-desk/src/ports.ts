@@ -96,10 +96,21 @@ export interface Keeper {
    * so whatever happens to the answer the desk can always erase by it.
    */
   keep(id: string, kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
-  /** Makes a held item a kept item; the desk calls it after the receipt is signed and saved. */
+  /**
+   * Makes a held item a kept item; the desk calls it after the receipt is signed and saved. It is
+   * a conditional commit: it makes a kept item only if the held item is still there at the moment
+   * it commits, in one step of the store. Once `erase` has confirmed `id` absent, a finish still in
+   * flight can never make a kept item, however late it lands.
+   */
   finish(id: string): Promise<void>;
   /** Every item in the holding place, finished items never included. */
   list(): Promise<readonly HeldItem[]>;
+  /**
+   * Erases `id` only while it is held, in one step of the store: a finished item is left as it
+   * is, so a listing that went stale while an item finished can never erase a kept item. Resolves
+   * once the store confirms nothing is held under `id`.
+   */
+  eraseHeld(id: string): Promise<void>;
   /** A short-lived link to a finished item; undefined for an unfinished or missing id. */
   link(id: string): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   /**

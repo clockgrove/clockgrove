@@ -4,7 +4,8 @@ import {
   DetectLabelsCommand,
   DetectModerationLabelsCommand,
   DetectTextCommand,
-  type RekognitionClient,
+  RekognitionClient,
+  type RekognitionClientConfig,
 } from "@aws-sdk/client-rekognition";
 import type { Box, ImageClassifier } from "../ports.js";
 
@@ -54,19 +55,26 @@ function box(b: BoundingBox | undefined): Box {
 }
 
 /**
- * The client must make one attempt per request (`maxAttempts: 1`): a retry after a lost answer can
- * be billed twice, past the reservation. A client that retries is refused before any request.
+ * Builds its own SDK client with one attempt per request (`maxAttempts: 1`): a retry after a lost
+ * answer can be billed twice, past the reservation. It takes credentials, a region and, for tests,
+ * a transport; no ready-made client and no retry setting.
  */
-export function rekognitionClassifier(client: RekognitionClient): ImageClassifier {
+export function rekognitionClassifier(options: {
+  readonly region: string;
+  readonly credentials: NonNullable<RekognitionClientConfig["credentials"]>;
+  readonly requestHandler?: RekognitionClientConfig["requestHandler"];
+}): ImageClassifier {
+  const client = new RekognitionClient({
+    region: options.region,
+    credentials: options.credentials,
+    maxAttempts: 1,
+    ...(options.requestHandler ? { requestHandler: options.requestHandler } : {}),
+  });
   const minConfidence = MIN_CONFIDENCE;
   return {
     maxCostMicrousd: () => 4 * REKOGNITION_GROUP_2_MICROUSD_PER_IMAGE,
     async classify(jpeg, { signal }) {
       signal.throwIfAborted();
-      if ((await client.config.maxAttempts()) !== 1)
-        throw new Error(
-          "The Rekognition client must make one attempt per request (maxAttempts: 1)",
-        );
       const send = { abortSignal: signal };
       const Image = { Bytes: jpeg };
       const [moderation, faces, labels, text] = await Promise.all([

@@ -257,6 +257,16 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     ];
     for (const edits of refused)
       await expect(cleanSound(withEdits(m4a, edits))).rejects.toBeInstanceOf(EditedError);
+    // An edit list whose bytes don't match what it declares can't be read, so it is refused too:
+    // a one-edit list cut to 24 bytes, a list declaring 1,000 entries holding one, version 2.
+    const version2 = withEdits(m4a, [[12_000, 0]]);
+    version2[elstAt(version2) + 8] = 2;
+    for (const malformed of [
+      withEdits(m4a, [[12_000, 0]], { dropBytes: 4 }),
+      withEdits(m4a, [[12_000, 0]], { count: 1_000 }),
+      version2,
+    ])
+      await expect(cleanSound(malformed)).rejects.toBeInstanceOf(EditedError);
   });
 
   it("refuses a recording with more than one audio track, as it can't know which was meant", async () => {
@@ -292,3 +302,10 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     await expect(cleanPhoto(truncated)).rejects.toBeInstanceOf(CleanError);
   });
 });
+
+/** Where the first `elst` box starts. */
+function elstAt(bytes: Uint8Array): number {
+  const at = Buffer.from(bytes).indexOf("elst", 0, "latin1");
+  if (at < 4) throw new Error("no elst");
+  return at - 4;
+}

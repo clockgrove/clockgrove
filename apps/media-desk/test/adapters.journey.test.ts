@@ -1,8 +1,5 @@
 import { readFileSync } from "node:fs";
-import Anthropic from "@anthropic-ai/sdk";
-import { RekognitionClient } from "@aws-sdk/client-rekognition";
 import type { DecisionRequest } from "@clockgrove/model-gateway";
-import OpenAI from "openai";
 import { describe, expect, it, vi } from "vitest";
 import { anthropicDescriber } from "../src/adapters/anthropic.js";
 import { gatewayJudge } from "../src/adapters/judge.js";
@@ -28,10 +25,9 @@ const hangUntilAbort = (signal: AbortSignal | null | undefined) => {
 function rekognition(hang = false) {
   const targets: string[] = [];
   const images: string[] = [];
-  const client = new RekognitionClient({
+  const client = {
     region: "eu-west-1",
     credentials: { accessKeyId: "AKIDRECORDED", secretAccessKey: "recorded" },
-    maxAttempts: 1,
     requestHandler: {
       handle: async (
         request: { headers: Record<string, string>; body: string },
@@ -50,7 +46,7 @@ function rekognition(hang = false) {
         };
       },
     },
-  });
+  };
   return { client, targets, images };
 }
 
@@ -104,27 +100,31 @@ describe("production adapters, offline against recorded answers", () => {
 
   it("each paid adapter states the most one call can cost", () => {
     expect(rekognitionClassifier(rekognition().client).maxCostMicrousd?.({ bytes: 1 })).toBe(4000);
-    const anthropic = anthropicDescriber({} as never, {
+    const anthropic = anthropicDescriber({
+      apiKey: "k",
       model: "m",
       maxTokens: 100,
       inputMicrousdPerToken: 3,
       outputMicrousdPerToken: 15,
     });
     expect(anthropic.maxCostMicrousd?.({ bytes: 1 })).toBe((5000 + 2048 + 64) * 3 + 100 * 15);
-    const openai = openaiTranscriber({} as never, { model: "m", microusdPerMinute: 6000 });
+    const openai = openaiTranscriber({
+      apiKey: "k",
+      model: "m",
+      billing: { kind: "duration", microusdPerMinute: 6000 },
+    });
     expect(openai.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(300);
     expect(openai.maxCostMicrousd?.({ bytes: 1 })).toBeUndefined();
     // A token-billed model sends no output limit, so nothing bounds its cost.
-    const tokens = openaiTranscriber({} as never, {
+    const tokens = openaiTranscriber({
+      apiKey: "k",
       model: "m",
-      microusdPerMinute: 6000,
-      inputMicrousdPerToken: 1,
-      outputMicrousdPerToken: 1,
+      billing: { kind: "tokens", inputMicrousdPerToken: 1, outputMicrousdPerToken: 1 },
     });
     expect(tokens.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBeUndefined();
   });
 
-  it("each paid SDK adapter makes one attempt per call, whatever its client's retry setting", async () => {
+  it("each paid SDK adapter builds its own client: a lost first request leads to exactly one request", async () => {
     // The first request is lost after it was sent; a retry would be a second, billed call.
     const lostThenAnswered =
       (answer: unknown, seen: unknown[]) =>
@@ -138,33 +138,74 @@ describe("production adapters, offline against recorded answers", () => {
         });
       };
     const openaiSeen: unknown[] = [];
-    const transcriber = openaiTranscriber(
-      new OpenAI({ apiKey: "k", fetch: lostThenAnswered(recorded.openai, openaiSeen) }),
-      { model: "whisper-1", microusdPerMinute: 6000 },
-    );
+    const transcriber = openaiTranscriber({
+      apiKey: "k",
+      model: "whisper-1",
+      billing: { kind: "duration", microusdPerMinute: 6000 },
+      fetch: lostThenAnswered(recorded.openai, openaiSeen) as typeof fetch,
+    });
     await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow();
     expect(openaiSeen).toHaveLength(1);
     const anthropicSeen: unknown[] = [];
-    const describer = anthropicDescriber(
-      new Anthropic({ apiKey: "k", fetch: lostThenAnswered(recorded.anthropic, anthropicSeen) }),
-      { model: "m", inputMicrousdPerToken: 3, outputMicrousdPerToken: 15 },
-    );
+    const describer = anthropicDescriber({
+      apiKey: "k",
+      model: "m",
+      inputMicrousdPerToken: 3,
+      outputMicrousdPerToken: 15,
+      fetch: lostThenAnswered(recorded.anthropic, anthropicSeen) as typeof fetch,
+    });
     await expect(
       describer.describe(jpeg, { ...live(), instructions: "Describe." }),
     ).rejects.toThrow();
     expect(anthropicSeen).toHaveLength(1);
-    const retrying = new RekognitionClient({
+    // Rekognition sends four different requests per photo; a lost one is never sent again.
+    const rekognitionSeen: string[] = [];
+    const classifier = rekognitionClassifier({
       region: "eu-west-1",
       credentials: { accessKeyId: "AKIDRECORDED", secretAccessKey: "recorded" },
       requestHandler: {
-        handle: async () => {
-          throw new Error("no request may be sent");
+        handle: async (request: { headers: Record<string, string> }) => {
+          const target = request.headers["x-amz-target"] as string;
+          rekognitionSeen.push(target);
+          if (target === "RekognitionService.DetectModerationLabels")
+            throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+          return {
+            response: {
+              statusCode: 200,
+              headers: { "content-type": "application/x-amz-json-1.1" },
+              body: new TextEncoder().encode(JSON.stringify(recorded.rekognition[target])),
+            },
+          };
         },
-      },
+      } as never,
     });
-    await expect(rekognitionClassifier(retrying).classify(jpeg, live())).rejects.toThrow(
-      "one attempt per request",
+    await expect(classifier.classify(jpeg, live())).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      rekognitionSeen.filter((target) => target === "RekognitionService.DetectModerationLabels"),
+    ).toHaveLength(1);
+    expect(rekognitionSeen).toHaveLength(4);
+  });
+
+  it("refuses a transcription whose usage doesn't fit the declared billing, and every call after it", async () => {
+    const seen: { url?: string; init?: RequestInit }[] = [];
+    const transcriber = openaiTranscriber({
+      apiKey: "k",
+      model: "gpt-4o-transcribe",
+      billing: { kind: "tokens", inputMicrousdPerToken: 1, outputMicrousdPerToken: 1 },
+      fetch: recordedFetch(recorded.openai, seen) as typeof fetch,
+    });
+    // The recorded answer reports seconds, which a token-billed configuration can't price.
+    await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow(
+      "doesn't fit the declared billing",
     );
+    await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow(
+      "fix the configuration",
+    );
+    expect(seen).toHaveLength(1);
+    expect(() =>
+      openaiTranscriber({ apiKey: "k", model: "m", billing: undefined as never }),
+    ).toThrow("must be stated");
   });
 
   it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {
@@ -199,21 +240,19 @@ describe("production adapters, offline against recorded answers", () => {
     const { signal } = controller;
     const pending = [
       rekognitionClassifier(rekognition(true).client).classify(jpeg, { signal }),
-      anthropicDescriber(
-        new Anthropic({ apiKey: "k", maxRetries: 0, fetch: recordedFetch({}, [], true) }),
-        {
-          model: "m",
-          inputMicrousdPerToken: 1,
-          outputMicrousdPerToken: 1,
-        },
-      ).describe(jpeg, { signal, instructions: "Describe." }),
-      openaiTranscriber(
-        new OpenAI({ apiKey: "k", maxRetries: 0, fetch: recordedFetch({}, [], true) }),
-        {
-          model: "m",
-          microusdPerMinute: 1,
-        },
-      ).transcribe(jpeg, { signal }),
+      anthropicDescriber({
+        apiKey: "k",
+        model: "m",
+        inputMicrousdPerToken: 1,
+        outputMicrousdPerToken: 1,
+        fetch: recordedFetch({}, [], true) as typeof fetch,
+      }).describe(jpeg, { signal, instructions: "Describe." }),
+      openaiTranscriber({
+        apiKey: "k",
+        model: "m",
+        billing: { kind: "duration", microusdPerMinute: 1 },
+        fetch: recordedFetch({}, [], true) as typeof fetch,
+      }).transcribe(jpeg, { signal }),
     ].map((call) =>
       call.then(
         () => "resolved",
@@ -244,12 +283,9 @@ describe("production adapters, offline against recorded answers", () => {
 
   it("Anthropic describes the JPEG under the given instructions and prices its usage", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    const client = new Anthropic({
+    const describer = anthropicDescriber({
       apiKey: "k",
-      maxRetries: 0,
-      fetch: recordedFetch(recorded.anthropic, seen),
-    });
-    const describer = anthropicDescriber(client, {
+      fetch: recordedFetch(recorded.anthropic, seen) as typeof fetch,
       model: "claude-sonnet-4-5",
       inputMicrousdPerToken: 3,
       outputMicrousdPerToken: 15,
@@ -268,14 +304,16 @@ describe("production adapters, offline against recorded answers", () => {
       media_type: "image/jpeg",
       data: "/9j/4AECA//Z",
     });
-    const refusing = anthropicDescriber(
-      new Anthropic({
-        apiKey: "k",
-        maxRetries: 0,
-        fetch: recordedFetch({ ...recorded.anthropic, content: [], stop_reason: "refusal" }, []),
-      }),
-      { model: "claude-sonnet-4-5", inputMicrousdPerToken: 3, outputMicrousdPerToken: 15 },
-    );
+    const refusing = anthropicDescriber({
+      apiKey: "k",
+      fetch: recordedFetch(
+        { ...recorded.anthropic, content: [], stop_reason: "refusal" },
+        [],
+      ) as typeof fetch,
+      model: "claude-sonnet-4-5",
+      inputMicrousdPerToken: 3,
+      outputMicrousdPerToken: 15,
+    });
     await expect(
       refusing.describe(jpeg, { ...live(), instructions: "Never name anyone." }),
     ).rejects.toThrow("no finished description (refusal)");
@@ -283,12 +321,12 @@ describe("production adapters, offline against recorded answers", () => {
 
   it("OpenAI transcribes the M4A sent under a neutral name and prices the reported seconds", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    const client = new OpenAI({
+    const transcriber = openaiTranscriber({
       apiKey: "k",
-      maxRetries: 0,
-      fetch: recordedFetch(recorded.openai, seen),
+      model: "whisper-1",
+      billing: { kind: "duration", microusdPerMinute: 6000 },
+      fetch: recordedFetch(recorded.openai, seen) as typeof fetch,
     });
-    const transcriber = openaiTranscriber(client, { model: "whisper-1", microusdPerMinute: 6000 });
     const m4a = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
     expect(await transcriber.transcribe(m4a, live())).toEqual({
       text: "Meet me by the old mill at noon.",

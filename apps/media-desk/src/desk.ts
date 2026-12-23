@@ -229,36 +229,106 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
-  // At most one save runs and one waits behind it; the waiting one takes its snapshot when it
-  // starts, so every caller in between shares it and a stalled save holds no growing queue.
-  let saveRunning: Promise<void> | undefined;
-  let saveWaiting: Promise<void> | undefined;
+  // One loop owns saving the ledger. A change marks the ledger changed; the loop saves again while
+  // it is marked. After a failed save it tries again, at once when something changed, else after a
+  // growing wait that a new change ends, so a correction is kept until a save holds it. A request
+  // that need not know its save finished adds nothing but the mark; one that must waits up to its
+  // own deadline.
+  let changed = 0;
+  let savedUpTo = 0;
+  let saving = false;
+  let wake: (() => void) | undefined;
+  const waiters = new Set<{
+    readonly upTo: number;
+    readonly resolve: () => void;
+    readonly reject: (error: unknown) => void;
+  }>();
 
-  function startSave(): Promise<void> {
-    const save = Promise.resolve().then(() =>
-      ledger.save({
-        counts: { ...counts, refused: { ...counts.refused } },
-        spentMicrousd,
-        appeals: [...appeals],
-      }),
-    );
-    saveRunning = save;
-    save.then(noop, noop).then(() => {
-      if (saveRunning === save) saveRunning = undefined;
-    });
-    return save;
+  function snapshot() {
+    return {
+      counts: { ...counts, refused: { ...counts.refused } },
+      spentMicrousd,
+      appeals: [...appeals],
+    };
   }
 
-  /** Saves the ledger as it is now, or as it is when the save already waiting starts. */
-  function persist(): Promise<void> {
-    if (saveWaiting !== undefined) return saveWaiting;
-    if (saveRunning === undefined) return startSave();
-    const waiting = saveRunning.then(noop, noop).then(() => {
-      saveWaiting = undefined;
-      return startSave();
+  async function saveLoop(): Promise<void> {
+    let wait = eraseRetryMs;
+    while (savedUpTo < changed) {
+      const upTo = changed;
+      try {
+        await ledger.save(snapshot());
+        savedUpTo = upTo;
+        wait = eraseRetryMs;
+        for (const waiter of waiters)
+          if (waiter.upTo <= upTo) {
+            waiters.delete(waiter);
+            waiter.resolve();
+          }
+      } catch (error) {
+        for (const waiter of waiters)
+          if (waiter.upTo <= upTo) {
+            waiters.delete(waiter);
+            waiter.reject(error);
+          }
+        if (changed === upTo) {
+          // A new change ends the wait at once.
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            setTimeout(resolve, wait).unref?.();
+          });
+          wake = undefined;
+          wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS);
+        }
+      }
+    }
+  }
+
+  /** Marks the ledger changed and starts the save loop if it isn't running; returns the change. */
+  function markChanged(): number {
+    changed += 1;
+    wake?.();
+    if (!saving) {
+      saving = true;
+      // The loop's one error handler, attached when it starts.
+      saveLoop()
+        .catch(noop)
+        .finally(() => {
+          saving = false;
+          if (savedUpTo < changed) markChanged();
+        });
+    }
+    return changed;
+  }
+
+  /** Resolves once a save holding `change` finished; rejects if it failed or `signal` aborts. */
+  function savedThrough(change: number, signal: AbortSignal): Promise<void> {
+    if (savedUpTo >= change) return Promise.resolve();
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        waiters.delete(waiter);
+        reject(signal.reason);
+      };
+      const waiter = {
+        upTo: change,
+        resolve: () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        reject: (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      };
+      waiters.add(waiter);
+      signal.addEventListener("abort", onAbort, { once: true });
     });
-    saveWaiting = waiting;
-    return waiting;
+  }
+
+  /** Saves the ledger as it is now and waits for it, at most for the deadline. */
+  function persist(): Promise<void> {
+    return savedThrough(markChanged(), AbortSignal.timeout(deadlineMs));
   }
 
   /**
@@ -295,7 +365,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       .then((actual) => {
         reservedMicrousd -= held;
         spentMicrousd += actual === null || !Number.isFinite(actual) ? held : Math.max(0, actual);
-        void persist().catch(noop);
+        markChanged();
       });
     return call;
   }
@@ -361,12 +431,12 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return refuse(category, token);
   }
 
-  async function eraseLoop(id: string): Promise<void> {
+  async function eraseLoop(id: string, held: boolean): Promise<void> {
     let wait = eraseRetryMs;
     for (;;) {
       try {
         // An erase that never answers is a failed try, so the loop goes on.
-        await bounded(deadlineMs, () => keeper.erase(id));
+        await bounded(deadlineMs, () => (held ? keeper.eraseHeld(id) : keeper.erase(id)));
         return;
       } catch {
         await sleep(wait);
@@ -377,10 +447,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
   /**
    * Erases `id` in the background and keeps trying until the store confirms it is gone; nobody
-   * waits for it. A second call runs again after any erasure already under way.
+   * waits for it. A second call runs again after any erasure already under way. `held`: only
+   * while it is unfinished, as the sweep erases.
    */
-  function eraseUntilGone(id: string): void {
-    const next = (erasing.get(id) ?? Promise.resolve()).then(() => eraseLoop(id));
+  function eraseUntilGone(id: string, held = false): void {
+    const next = (erasing.get(id) ?? Promise.resolve()).then(() => eraseLoop(id, held));
     erasing.set(id, next);
     void next.finally(() => {
       if (erasing.get(id) === next) erasing.delete(id);
@@ -475,7 +546,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     } catch (error) {
       // A match that answers after the deadline is still counted and reported.
       matching.then((late) => {
-        if (late.status === "match") void recordMatch(ticket).then(() => persist().catch(noop));
+        if (late.status === "match") void recordMatch(ticket).then(() => markChanged());
       }, noop);
       throw error;
     }
@@ -596,7 +667,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     counts.passed += 1;
     let finishing: Promise<void> | undefined;
     try {
-      await within(deadline, () => persist());
+      await savedThrough(markChanged(), deadline);
       finishing = Promise.resolve().then(() => keeper.finish(passed.item));
       await within(deadline, () => finishing ?? Promise.resolve());
       return passed;
@@ -607,7 +678,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         state.ticket,
         deadline.aborted ? "timeout" : "check-failed",
       );
-      void persist().catch(noop);
+      // The correction stays marked until a save holds it, however long the store is out.
+      markChanged();
       return refused;
     } finally {
       working.delete(passed.item);
@@ -631,7 +703,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       category = "budget";
     if (category !== undefined || ticket === undefined) {
       const refused = refuse(category ?? "ticket");
-      void persist().catch(noop);
+      markChanged();
       return refused;
     }
     slots += 1;
@@ -660,14 +732,14 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     try {
       if (state === undefined || state.status !== "waiting") {
         const refused = refuse(state?.status === "expired" ? "timeout" : "ticket");
-        void persist().catch(noop);
+        markChanged();
         return refused;
       }
       state.status = "used";
       try {
         const result = await run(state, body);
         if ("error" in result) {
-          void persist().catch(noop);
+          markChanged();
           return result;
         }
         return await finalize(state, result);
@@ -684,8 +756,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   async function sweep(): Promise<void> {
     const held = await bounded(deadlineMs, () => keeper.list());
     const oldest = now() - deadlineMs;
+    // An id already being erased is left to that erasure, so a stalled one gathers no queue. The
+    // listing may be stale by now, so only what is still held is erased.
     for (const entry of held)
-      if (!working.has(entry.id) && entry.at < oldest) eraseUntilGone(entry.id);
+      if (!working.has(entry.id) && !erasing.has(entry.id) && entry.at < oldest)
+        eraseUntilGone(entry.id, true);
   }
   const sweepEveryMs = deps.sweepEveryMs ?? deadlineMs;
   const sweeper =

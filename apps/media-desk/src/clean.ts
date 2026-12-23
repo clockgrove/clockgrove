@@ -164,6 +164,69 @@ function clamp(value: number, min: number, max: number): number {
 /** A recording edited in a way the cleaner can't fully apply; the sender is told to save it anew. */
 export class EditedError extends CleanError {}
 
+/** Each box in `[start, end)`: its type and where its body starts and ends; undefined past bounds. */
+function* boxesIn(
+  view: DataView,
+  start: number,
+  end: number,
+): Generator<{ type: string; body: number; end: number } | undefined> {
+  let at = start;
+  while (at + 8 <= end) {
+    let size = view.getUint32(at);
+    let body = at + 8;
+    if (size === 1) {
+      if (at + 16 > end) return yield undefined;
+      size = Number(view.getBigUint64(at + 8));
+      body = at + 16;
+    } else if (size === 0) size = end - at;
+    const type = String.fromCharCode(
+      view.getUint8(at + 4),
+      view.getUint8(at + 5),
+      view.getUint8(at + 6),
+      view.getUint8(at + 7),
+    );
+    if (size < body - at || at + size > end) return yield undefined;
+    yield { type, body, end: at + size };
+    at += size;
+  }
+  if (at !== end) yield undefined;
+}
+
+/**
+ * Reads every edit box's bounds from the bytes before any parser trusts its entries: an edit box
+ * must hold only edit lists, and an edit list must be version 0 or 1 with exactly the bytes its
+ * entry count declares (12 per entry in version 0, 20 in version 1). Anything else is an edit
+ * list the desk can't read, refused as `EditedError`. Boxes outside the edit boxes are left to the
+ * parser.
+ */
+function checkEditListBounds(bytes: Uint8Array): void {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const unreadable = () => new EditedError("An edit list the desk can't read");
+  const children = (start: number, end: number, types: ReadonlySet<string>) => {
+    const found: { type: string; body: number; end: number }[] = [];
+    for (const box of boxesIn(view, start, end)) {
+      if (box === undefined) return undefined;
+      if (types.has(box.type)) found.push(box);
+    }
+    return found;
+  };
+  for (const moov of children(0, bytes.byteLength, new Set(["moov"])) ?? [])
+    for (const trak of children(moov.body, moov.end, new Set(["trak"])) ?? [])
+      for (const edts of children(trak.body, trak.end, new Set(["edts"])) ?? []) {
+        const inside = children(edts.body, edts.end, new Set(["elst"]));
+        let total = 0;
+        for (const _ of boxesIn(view, edts.body, edts.end)) total += 1;
+        if (inside === undefined || inside.length !== total) throw unreadable();
+        for (const elst of inside) {
+          if (elst.end - elst.body < 8) throw unreadable();
+          const version = view.getUint8(elst.body);
+          const count = view.getUint32(elst.body + 4);
+          if (version > 1) throw unreadable();
+          if (elst.end - elst.body !== 8 + count * (version === 1 ? 20 : 12)) throw unreadable();
+        }
+      }
+}
+
 /**
  * Where the recording's playback ends, in the demuxer's timeline (seconds), from its audio track's
  * edit list, read with mp4box. Mediabunny applies an edit's start (trimmed packets get negative
@@ -173,6 +236,7 @@ export class EditedError extends CleanError {}
  * is refused as `EditedError`.
  */
 export function playbackEndS(bytes: Uint8Array): number | undefined {
+  checkEditListBounds(bytes);
   const file = createFile();
   let failed = false;
   file.onError = () => {

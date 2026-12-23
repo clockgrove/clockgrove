@@ -1,6 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
 import { REFUSAL_REASONS, type RefusalCategory } from "../src/refusals.js";
 import { createDeskServer } from "../src/server.js";
@@ -360,18 +360,25 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     expect(set.items.size).toBe(0);
   });
 
-  it("holds one waiting ledger save however many requests arrive while a save stalls", async () => {
+  it("keeps one ledger save running behind a stall: 50 invalid requests add no save, handler or promise", async () => {
     const saved: number[] = [];
+    let thens = 0;
     let release: () => void = () => undefined;
     const set = await recordedDeps("clear", {
       ledger: {
         load: async () => undefined,
         save: (state) => {
           saved.push(state.counts.refused.ticket ?? 0);
-          // The first save stalls until released; the rest answer at once.
-          return saved.length === 1
-            ? new Promise((resolve) => (release = resolve))
-            : Promise.resolve();
+          if (saved.length > 1) return Promise.resolve();
+          // The first save stalls until released, and counts every handler put on it.
+          const stalled = new Promise<void>((resolve) => (release = resolve));
+          return {
+            // biome-ignore lint/suspicious/noThenProperty: a thenable that counts its handlers
+            then: (...handlers: Parameters<Promise<void>["then"]>) => {
+              thens += 1;
+              return stalled.then(...handlers);
+            },
+          } as Promise<void>;
         },
       },
     });
@@ -382,9 +389,10 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       );
     await later(20);
     expect(saved).toEqual([1]);
+    expect(thens).toBe(1);
     release();
     await later(20);
-    // The 49 requests behind the stalled save shared one save, made with all 50 counted.
+    // The 49 requests behind the stalled save were saved once, with all 50 counted.
     expect(saved).toEqual([1, 50]);
   });
 
@@ -516,5 +524,142 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       item: "item-1",
     });
     await expect((await book()).verifyWorldRequest(token, "link")).rejects.toThrow("already used");
+  });
+
+  it("never keeps a finish that commits after its rollback erase confirmed the id gone", async () => {
+    const { keeper, items } = memoryKeeper();
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      keeper: {
+        ...keeper,
+        // The finish commits at 500 ms, after the deadline's rollback, and never answers.
+        finish: (id) => {
+          setTimeout(() => void keeper.finish(id).catch(() => undefined), 500);
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice()),
+    ).toEqual(refused("timeout"));
+    await desk.settled();
+    const [id] = [...items.keys()];
+    expect(id).toBeUndefined();
+    await later(400);
+    // The finish is a conditional commit: nothing was held, so nothing is kept or linkable.
+    expect(items.size).toBe(0);
+    desk.close();
+  });
+
+  it("leaves a finished item a stale listing still shows as held, and its link works", async () => {
+    let clock = Date.now();
+    const { keeper, items } = memoryKeeper(() => clock);
+    let stale: { id: string; at: number }[] = [];
+    const set = await recordedDeps("clear", {
+      sweepEveryMs: 0,
+      now: () => clock,
+      keeper: {
+        ...keeper,
+        keep: async (id, kind, bytes) => {
+          const kept = await keeper.keep(id, kind, bytes);
+          // The store's listing is taken while the item is still held.
+          stale = (await keeper.list()).map((entry) => ({ ...entry }));
+          return kept;
+        },
+        list: async () => stale,
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const passed = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(passed).toMatchObject({ status: "passed" });
+    const item = (passed as { item: string }).item;
+    clock += 600_000;
+    await desk.sweep();
+    await desk.settled();
+    expect(items.get(item)?.finished).toBe(true);
+    expect(await desk.link(await set.worldRequest("link", item))).toMatchObject({
+      url: expect.stringContaining(item),
+    });
+    desk.close();
+  });
+
+  it("leaves an id it is already erasing to that erasure, however many sweeps list it", async () => {
+    let clock = Date.now();
+    const { keeper } = memoryKeeper(() => clock);
+    let erases = 0;
+    const set = await recordedDeps("clear", {
+      sweepEveryMs: 0,
+      deadlineMs: 60_000,
+      now: () => clock,
+      keeper: {
+        ...keeper,
+        // An abandoned held item whose erase stalls.
+        list: async () => [{ id: "abandoned", at: 0 }],
+        eraseHeld: () => {
+          erases += 1;
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    clock += 120_000;
+    for (let sweep = 0; sweep < 11; sweep += 1) await desk.sweep();
+    await later(20);
+    expect(erases).toBe(1);
+    desk.close();
+  });
+
+  it("keeps the correction of a pass whose finish failed until the ledger saves it, after an outage", async () => {
+    let outage = false;
+    const saved: unknown[] = [];
+    const { keeper, items } = memoryKeeper();
+    const set = await recordedDeps("clear", {
+      eraseRetryMs: 10,
+      ledger: {
+        load: async () => undefined,
+        save: async (state) => {
+          if (outage) throw new Error("store out");
+          saved.push(state.counts);
+        },
+      },
+      keeper: {
+        ...keeper,
+        // The pass is saved; then the store goes out, and the finish and the next save fail.
+        finish: async () => {
+          outage = true;
+          throw new Error("store out");
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice()),
+    ).toEqual(refused("check-failed"));
+    expect(saved.at(-1)).toMatchObject({ passed: 1 });
+    await later(50);
+    outage = false;
+    await vi.waitUntil(() => (saved.at(-1) as { passed: number }).passed === 0, { timeout: 2_000 });
+    expect(saved.at(-1)).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
+    await desk.settled();
+    expect(items.size).toBe(0);
+    desk.close();
+  });
+
+  it("refuses an edit list whose bytes don't match what it declares with the edited reason", async () => {
+    const set = await recordedDeps("clear");
+    const desk = await createDesk(set.deps);
+    for (const malformed of [{ count: 1_000 }, { dropBytes: 4 }])
+      expect(
+        await desk.intake(
+          await set.worldTicket({ kind: "sound", mode: "invited" }),
+          withEdits(sound, [[12_000, 0]], malformed),
+        ),
+      ).toEqual(refused("edited"));
+    expect(set.items.size).toBe(0);
+    desk.close();
   });
 });
