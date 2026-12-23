@@ -42,6 +42,12 @@ const actions = [
   "force",
   "brace",
   "referee",
+  "hit",
+  "mend",
+  "bar",
+  "claim",
+  "allow",
+  "restore",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -111,6 +117,24 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), objectId: string, exit: text })(value, path);
     case "referee":
       return refereeAction(value, path);
+    // Strike a thing in reach, or a visitor where the pack allows harm, with a carried tool.
+    case "hit":
+      return fields({ kind: choice(kind), toolId: text, targetId: text })(value, path);
+    case "mend":
+      return fields({ kind: choice(kind), targetId: text, materialId: text, toolId: text })(
+        value,
+        path,
+      );
+    case "bar":
+      return fields({ kind: choice(kind), objectId: text, targetId: text })(value, path);
+    case "claim":
+      return fields({ kind: choice(kind), objectId: text })(value, path);
+    // The claimer lets the visitor `personId` damage the thing.
+    case "allow":
+      return fields({ kind: choice(kind), objectId: text, personId: text })(value, path);
+    // The game's starter puts a broken thing back, by its pack id or name.
+    case "restore":
+      return fields({ kind: choice(kind), objectId: text })(value, path);
   }
 }
 
@@ -232,6 +256,24 @@ const refusalCodes = [
   "last-visitor",
   "not-starter",
   "unknown-visitor",
+  "harm-not-agreed",
+  "no-matter",
+  "not-damaged",
+  "wrong-material",
+  "no-tool",
+  "no-know-how",
+  "sealed",
+  "not-empty",
+  "too-much",
+  "does-not-fit",
+  "cannot-bar",
+  "nothing-to-bar",
+  "barred",
+  "claimed",
+  "not-yours",
+  "not-owner",
+  "not-broken",
+  "no-harm",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -447,6 +489,8 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** In a game that allows harm: how hurt the visitor's own body is. */
+    hurt: choice("bruised", "hurt"),
     /** Only for a pack with carrying: how laden the visitor is, and what that does. */
     load: fields({
       band: choice("easy", "heavy", "too-much"),
@@ -609,10 +653,41 @@ export interface PrivateGamePlayerOptions extends TraceOptions {
   readonly call?: PrivateGameCallNote;
 }
 
-/** `name` is how other visitors see you; one matching a place, thing or person is refused. */
+/**
+ * `name` is how other visitors see you; one matching a place, thing or person is refused. A game
+ * whose bodies can be harmed needs `agree: ["harm"]`, else it refuses `harm-not-agreed`.
+ */
 export interface PrivateGameStartOptions extends PrivateGamePlayerOptions {
   readonly name?: string;
+  readonly agree?: readonly "harm"[];
 }
+
+function coming(options: PrivateGameStartOptions | undefined) {
+  const { name, agree } = options ?? {};
+  return {
+    ...(name !== undefined && { name: string(name, "name") }),
+    ...(agree !== undefined && { agree: list(choice("harm"))(agree, "agree") }),
+  };
+}
+
+/** One change in a thing's history: `cause` is the act's position in the reader's own journal. */
+const thingChange = fields(
+  {
+    thing: string,
+    cause: positiveInteger,
+    act: string,
+    by: string,
+    how: choice("blow", "fall", "load", "wear", "mend", "restore"),
+    to: string,
+  },
+  { from: string, pieces: list(string), spilled: list(string), used: string },
+);
+/** What the reader may know of a thing's changes, and the condition it shows them now. */
+export const decodePrivateGameThingHistory = fields(
+  { changes: list(thingChange) },
+  { ...assisted, shows: string },
+);
+export type PrivateGameThingHistory = ReturnType<typeof decodePrivateGameThingHistory>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
@@ -697,6 +772,8 @@ export const decodePrivateGameWhyScore = fields(
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
+/** In a game that allows harm: what the visitor agreed to on coming in. */
+const agreed = list(choice("harm"));
 /** In a game someone joined: the guest whose request it was. */
 const by = { by: string };
 function entry(value: unknown, path: string) {
@@ -721,9 +798,12 @@ function entry(value: unknown, path: string) {
   );
   switch (kind) {
     case "started":
-      return fields({ kind: choice(kind), ...player }, { ...visit, name: string })(value, path);
+      return fields({ kind: choice(kind), ...player }, { ...visit, name: string, agreed })(
+        value,
+        path,
+      );
     case "joined":
-      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string })(
+      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string, agreed })(
         value,
         path,
       );
@@ -958,14 +1038,14 @@ export class PrivateGameClient {
   }
 
   start(token?: string, options?: PrivateGameStartOptions): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
+    const body = coming(options);
     return this.request(
       options,
       "",
       token,
       decodePrivateGameStart,
       "POST",
-      name === undefined ? undefined : { name: string(name, "name") },
+      Object.keys(body).length ? body : undefined,
     );
   }
   /**
@@ -976,14 +1056,13 @@ export class PrivateGameClient {
     hostCredential: string,
     options?: PrivateGameStartOptions,
   ): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
     return this.request(
       options,
       "/hosted",
       string(hostCredential, "hostCredential"),
       decodePrivateGameStart,
       "POST",
-      name === undefined ? {} : { name: string(name, "name") },
+      coming(options),
     );
   }
   /**
@@ -1011,10 +1090,9 @@ export class PrivateGameClient {
     token?: string,
     options?: PrivateGameStartOptions,
   ): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
     return this.request(options, "/join", token, decodePrivateGameStart, "POST", {
       invitation: string(invitation, "invitation"),
-      ...(name === undefined ? {} : { name: string(name, "name") }),
+      ...coming(options),
     });
   }
   /**
@@ -1090,21 +1168,23 @@ export class PrivateGameClient {
   }
   /**
    * Copy a recorded game through journal `position` (1 selects `started`) with the world
-   * owner's bearer token. The answer is a guest start: play the copy with its token.
+   * owner's bearer token. The answer is a guest start: play the copy with its token. A game whose
+   * bodies can be harmed needs the copier's own `agree: ["harm"]`.
    */
   copy(
     gameId: string,
     ownerToken: string,
     position: number,
-    options?: PrivateGamePlayerOptions,
+    options?: PrivateGamePlayerOptions & Pick<PrivateGameStartOptions, "agree">,
   ): PlayerResult<PrivateGameStart> {
+    const { agree } = coming(options);
     return this.request(
       options,
       `${gamePath(gameId)}/copy`,
       ownerToken,
       decodePrivateGameStart,
       "POST",
-      { position: positiveInteger(position, "position") },
+      { position: positiveInteger(position, "position"), ...(agree && { agree }) },
     );
   }
   act(
@@ -1128,6 +1208,25 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameAnswer> {
     return this.request(options, gamePath(gameId), token, decodePrivateGameAnswer);
+  }
+  /**
+   * The changes to the thing `thing` (a pack id) and to what it came from, or with none every
+   * change, as far as the caller may know them, and what the thing shows them now.
+   */
+  thingHistory(
+    gameId: string,
+    token: string,
+    thing?: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameThingHistory> {
+    const params = new URLSearchParams();
+    if (thing !== undefined) params.set("thing", text(thing, "thing"));
+    return this.request(
+      options,
+      `${gamePath(gameId)}/history${params.size ? `?${params}` : ""}`,
+      token,
+      decodePrivateGameThingHistory,
+    );
   }
   why(
     gameId: string,
