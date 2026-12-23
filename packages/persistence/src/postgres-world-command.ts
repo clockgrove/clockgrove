@@ -219,7 +219,7 @@ function decodeStoredPartitionState(
   };
 }
 
-function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend): string {
+export function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend): string {
   const state = append.state;
   return encodeSchedules({
     commandId: request.command.commandId,
@@ -1023,7 +1023,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
 }
 
 /** The learning actors that hold a pending decision schedule in the locked partition, in ID order. */
-function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]): string[] {
+export function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]): string[] {
   const due = new Set(
     locked.document.schedules
       .filter((item) => item.kind === "world.decision")

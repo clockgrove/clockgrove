@@ -426,25 +426,47 @@ it("three guests meet in the lighthouse: each sees the others, speech stays in i
     perception: { kind: "speech", speaker: ada1, text: whispered, private: true },
   });
 
-  // Bo picks up the hammer and gives it to Ada.
+  // Bo picks up the hammer and offers it to Ada; it changes hands on her yes.
   const hammer = { objectId: "beacon.hammer" };
+  const held = {
+    id: "beacon.hammer",
+    name: "Hammer",
+    description: "A claw hammer with a worn ash handle.",
+  };
   expect((await act(bo, { kind: "pickup", ...hammer })).refusal).toBeUndefined();
   const gave = await act(bo, { kind: "give", ...hammer, characterId: "visitor-person-1" });
-  expect(gave.inventory).toEqual([]);
-  expect((await ada.call("look")).answer.inventory).toEqual([
-    { id: "beacon.hammer", name: "Hammer", description: "A claw hammer with a worn ash handle." },
-  ]);
+  expect(gave.inventory).toEqual([held]);
+  expect((await ada.call("look")).answer.inventory).toEqual([]);
   expect((await feed(ada)).at(-1)).toEqual({
     position: 9,
     cause: 9,
-    perception: { kind: "act", person: bo2, text: "Bo gave you the Hammer." },
+    perception: {
+      kind: "act",
+      person: bo2,
+      text: "Bo offers you the Hammer. You can accept or decline.",
+    },
   });
+  const yes = { kind: "accept", personId: "visitor-person-2", help: "give", ...hammer };
+  expect((await act(ada, yes)).inventory).toEqual([held]);
+  expect((await bo.call("look")).answer.inventory).toEqual([]);
   const calFeed = await feed(cal);
   expect(
     calFeed.map(({ perception }: { perception: { text: string } }) => perception.text),
-  ).toEqual(["Ada whispered to Bo.", "Bo took the Hammer.", "Bo gave the Hammer to Ada."]);
+  ).toEqual([
+    "Ada whispered to Bo.",
+    "Bo took the Hammer.",
+    "Bo offered the Hammer to Ada.",
+    "Ada said yes to Bo, and took the Hammer.",
+  ]);
   const calSaw = JSON.stringify([calFeed, await cal.call("look"), await cal.call("recap")]);
   expect(calSaw).not.toContain(whispered);
+
+  // Ada carries the Hammer up to the gallery; Cal, at the entry, calls it back by its name, which
+  // no look of Cal's lists.
+  expect((await act(ada, { kind: "move", exit: "north" })).look.name).toBe("Chart gallery");
+  const recalled = await act(cal, { kind: "recall", objectId: "Hammer" });
+  expect(recalled.refusal).toBeUndefined();
+  expect((await ada.call("look")).answer.inventory).toEqual([]);
 
   // No answer to Ada names another guest's guestId or token subject (the guestId is a digest of
   // the token's issuer and subject, so both are checked).

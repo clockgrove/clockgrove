@@ -104,7 +104,8 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
-- `join_game {invitation,name?}` answers likewise; `invite`/`withdraw_invitation {invitation}` serve the starter.
+- `join_game {invitation,name?}` likewise. [Leaders](private-games.md#leaving-and-removal) `invite`,
+  `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -114,8 +115,8 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 - `view_state`: app-only `look`.
 - `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
-  Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
-  and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
+  Actions: `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`,
+  `wait` and [fastening](private-games.md) acts. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
@@ -160,7 +161,8 @@ Otherwise `guests-not-shared`.
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}` waits.
-- `shared_commons {kind,...}` [builds/makes/votes/farms](../../packages/kernel/docs/commons.md#on-a-live-world).
+- `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
+- `shared_media`/`shared_media_page`/`shared_media_bring`: your [media desk](media-desk.md#the-upload-page) notice, tickets, page link, passed file; files never pass here.
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots), or the open plots.
 - `shared_retry {retry}` accepts only that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as

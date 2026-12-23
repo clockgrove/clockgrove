@@ -1,9 +1,18 @@
 import { fail } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
-export const THING_FACTS = ["mass", "size", "material", "condition", "heldBy", "restsOn"] as const;
-export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
-export const PLACE_FACTS = ["light", "weather", "ground", "passages"] as const;
+export const THING_FACTS = [
+  "mass",
+  "size",
+  "material",
+  "condition",
+  "heldBy",
+  "restsOn",
+  "bears",
+  "moves",
+] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses", "mends"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 /** What a thing starts as and holds; the author declares these, a build never proposes them. */
 export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
 /** What rains, shines or stands in a place; declared by the author, never proposed. */
@@ -24,7 +33,45 @@ export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"
 export const FACT_POURABLES = ["water", "oil", "grain"] as const;
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
 export const FACT_WATERS = ["none", "shallow", "deep"] as const;
+/** How well the ground holds a thing set on it against a push. */
+export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
+/** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
+export const FACT_MOVES = ["carried", "rolled"] as const;
+export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
+/** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
+export const MATERIAL_KINDS = [
+  "loose",
+  "cloth",
+  "wood",
+  "bone",
+  "clay",
+  "glass",
+  "stone",
+  "metal",
+] as const;
+export type MaterialKind = (typeof MATERIAL_KINDS)[number] | "other";
+
+const MATERIAL_WORDS: Readonly<Record<(typeof MATERIAL_KINDS)[number], readonly string[]>> = {
+  loose: ["sand", "grain", "flour", "soil", "earth", "dust", "salt", "gravel", "meal", "powder"],
+  cloth: ["cloth", "linen", "wool", "cotton", "silk", "leather", "rope", "hemp", "canvas", "paper"],
+  wood: ["wood", "oak", "pine", "elm", "beech", "birch", "timber", "plank", "wicker", "willow"],
+  bone: ["bone", "horn", "antler", "ivory", "shell"],
+  clay: ["clay", "pottery", "ceramic", "earthenware", "porcelain", "terracotta", "stoneware"],
+  glass: ["glass", "crystal"],
+  stone: ["stone", "rock", "granite", "marble", "slate", "flint", "brick"],
+  metal: ["metal", "iron", "steel", "bronze", "copper", "brass", "tin", "lead", "silver", "gold"],
+};
+
+/** The hardest kind a `material` phrase names by its words, or `other` when it names none. */
+export function materialKind(material: string): MaterialKind {
+  const words = material.toLowerCase().split(/[^a-z]+/u);
+  for (let index = MATERIAL_KINDS.length - 1; index >= 0; index -= 1) {
+    const kind = MATERIAL_KINDS[index]!;
+    if (MATERIAL_WORDS[kind].some((word) => words.includes(word))) return kind;
+  }
+  return "other";
+}
 export type PlainFactValue = number | string | readonly string[];
 
 export interface PlainFactRecord {
@@ -36,7 +83,7 @@ export interface PlainFactRecord {
   readonly secret?: true;
 }
 
-/** The one body subject: every visitor's body. */
+/** The body of every visitor. A character's body is recorded under its kind: its archetype id. */
 export const VISITOR_BODY = "visitor";
 
 /** Asks a model for the missing plain facts of one thing or place, from its description. */
@@ -83,6 +130,7 @@ function phrase(value: unknown): string | undefined {
 export function factValue(fact: PlainFactName, value: unknown): PlainFactValue | undefined {
   switch (fact) {
     case "mass":
+    case "bears":
       return typeof value === "number" && Number.isSafeInteger(value) && value > 0
         ? value
         : undefined;
@@ -116,11 +164,23 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return typeof value === "number" && Number.isSafeInteger(value) && value > 0
         ? value
         : undefined;
+    case "grip":
+      return has(FACT_GRIPS, value) ? value : undefined;
+    case "moves":
+      return has(FACT_MOVES, value) ? value : undefined;
+    case "footing":
+      return has(FACT_FOOTINGS, value) ? value : undefined;
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
         return undefined;
       if (new Set(value).size !== value.length) return undefined;
       return FACT_SENSES.filter((sense) => value.includes(sense));
+    }
+    case "mends": {
+      if (!Array.isArray(value) || !value.every((kind) => has(MATERIAL_KINDS, kind)))
+        return undefined;
+      if (new Set(value).size !== value.length) return undefined;
+      return MATERIAL_KINDS.filter((kind) => value.includes(kind));
     }
     default:
       return phrase(value);
@@ -197,14 +257,16 @@ export interface FactSubject {
 }
 
 /**
- * Refuses a fact whose subject is not of its kind in the visitor policy, and returns each entity
- * then each space, in policy order, with the facts of its kind the record lacks.
+ * Refuses a fact whose subject is not of its kind in the visitor policy (a body is `visitor` or
+ * one of `kinds`, the manifest's archetype ids), and returns each entity then each space, in
+ * policy order, with the facts of its kind the record lacks.
  */
 export function checkFacts(
   record: readonly PlainFactRecord[],
   policy:
     | { readonly entities: readonly Described[]; readonly spaces: readonly Described[] }
     | undefined,
+  kinds: ReadonlySet<string> = new Set(),
 ): FactSubject[] {
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
@@ -215,7 +277,7 @@ export function checkFacts(
         ? things.has(entry.subject)
         : kind === "place"
           ? places.has(entry.subject)
-          : entry.subject === VISITOR_BODY;
+          : entry.subject === VISITOR_BODY || kinds.has(entry.subject);
     if (!policy || !known)
       fail("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
   });

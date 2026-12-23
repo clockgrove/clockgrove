@@ -1,5 +1,7 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
+import { type Fastening, parseFastenings } from "./fastenings.js";
+import { parseRounds, type RoundRules } from "./rounds.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -33,20 +35,52 @@ type GameHints = {
     }
 );
 
+/** How a person came to know something. Nothing else gives know-how, a purchase included. */
+export const knowHowCauses = ["taught", "read", "worked-out"] as const;
+export type KnowHowCause = (typeof knowHowCauses)[number];
+
+/** A named piece of know-how: the uses it opens, where it can be read, and what works it out. */
+export interface KnowHowRule {
+  readonly id: string;
+  readonly name: string;
+  readonly opens: readonly { readonly use: (typeof uses)[number]; readonly targetId: string }[];
+  readonly readIn?: readonly string[];
+  readonly workedOutBy?: GameFact;
+}
+
+/** Tiredness in a game: work adds one up to `limit`; rest, warmth and food take it away. */
+export interface TirednessRule {
+  readonly limit: number;
+  readonly warm?: readonly string[];
+}
+
 export interface PrivateGameCharacter {
   readonly id: string;
   readonly placeId: string;
   readonly persona: string;
   readonly speech: string;
   readonly knew?: readonly string[];
+  /** The know-how the character has from before the game, each with how they came by it. */
+  readonly knows?: readonly { readonly knowHow: string; readonly cause: KnowHowCause }[];
   readonly unavailable: string;
+  /** The help this character will not give when asked, and the words it refuses with. */
+  readonly declines?: {
+    readonly help: readonly ("lift" | "leg-up" | "hold" | "steady")[];
+    readonly line: string;
+  };
 }
+
+const HELP = ["lift", "leg-up", "hold", "steady"] as const;
 
 // One character per possible visitor; the text bounds keep one talk request small.
 const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
 const PERSONA_LIMIT = 2000;
 const LINE_LIMIT = 500;
 const KNEW_LIMIT = 16;
+// Decision: as many kinds of know-how as a character's `knew` lines.
+const KNOW_HOW_LIMIT = KNEW_LIMIT;
+// Decision: like an expedition's capacity, a small bound keeps the winnability search finite.
+const TIREDNESS_LIMIT = 8;
 
 export interface PrivateGameRules {
   readonly cave?: CaveRules;
@@ -75,9 +109,21 @@ export interface PrivateGameRules {
   readonly characters?: readonly PrivateGameCharacter[];
   /** Fire catches, spreads and burns only when the author turns it on. */
   readonly fire?: true;
+  /** Secret orders settled together, round by round; an ordinary game only. */
+  readonly rounds?: RoundRules;
+  /** Bodies may be harmed; each player must agree to it when they start or join. */
+  readonly harm?: true;
+  readonly fastenings?: readonly Fastening[];
+  readonly knowHow?: readonly KnowHowRule[];
+  readonly tiredness?: TirednessRule;
 }
 
 const code = "INVALID_POLICY";
+
+function harmRule(value: unknown, path: string): true {
+  if (value !== true) fail(code, path, "expected true; omit harm to keep bodies unharmed");
+  return true;
+}
 
 function list(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) fail(code, path, "expected an array");
@@ -194,6 +240,47 @@ export function movableCharacterMessage(entity: MovableEntity, why: string) {
   return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something no visitor can move or use up`;
 }
 
+/**
+ * Why a cave or an expedition already plays `id` by its own rules, or undefined: a visitor
+ * carries its items and its lantern, and the cave moves its hermit, its tinker and its guards'
+ * targets. Such an entity cannot also stand as one of the pack's characters.
+ */
+export function playedCharacter(
+  rules: Pick<PrivateGameRules, "cave" | "expedition">,
+  id: string,
+): string | undefined {
+  const { cave, expedition } = rules;
+  if (cave) {
+    if (id === cave.lightId || cave.items.some((item) => item.id === id))
+      return "an item the cave lets a visitor carry";
+    if (id === cave.decisions.hermit.actorId) return "the cave's hermit";
+    if (id === cave.decisions.tinker.actorId) return "the cave's tinker";
+    if (cave.guards.some((guard) => "targetId" in guard && guard.targetId === id))
+      return "a guard's target in the cave";
+  }
+  if (expedition && (id === expedition.lightId || id === expedition.treasureId))
+    return "an item the expedition lets a visitor carry";
+  return undefined;
+}
+
+/** The refusal for a character whose entity a cave or an expedition plays by its own rules. */
+export function playedCharacterMessage(entity: Pick<MovableEntity, "id" | "name">, why: string) {
+  return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something the game does not play by its own rules`;
+}
+
+function playedCharacters(
+  rules: Pick<PrivateGameRules, "cave" | "expedition">,
+  characters: readonly PrivateGameCharacter[],
+  entities: readonly MovableEntity[],
+  path: string,
+) {
+  characters.forEach(({ id }, i) => {
+    const why = playedCharacter(rules, id);
+    const entity = entities.find((item) => item.id === id);
+    if (why && entity) fail(code, `${path}[${i}].id`, playedCharacterMessage(entity, why));
+  });
+}
+
 function parseCharacters(
   value: unknown,
   path: string,
@@ -201,6 +288,7 @@ function parseCharacters(
   entities: ReadonlySet<string>,
   hidden: ReadonlySet<string>,
   described: readonly MovableEntity[],
+  knowHow: ReadonlySet<string>,
 ): PrivateGameCharacter[] {
   const raw = list(value, path);
   if (!raw.length || raw.length > CHARACTERS_CEILING)
@@ -211,7 +299,7 @@ function parseCharacters(
     const character = exact(
       entry,
       ["id", "placeId", "persona", "speech", "unavailable"],
-      ["knew"],
+      ["knew", "knows", "declines"],
       at,
       code,
     );
@@ -233,13 +321,40 @@ function parseCharacters(
         fail(code, `${at}.knew`, `expected at most ${KNEW_LIMIT} lines`);
       knew = lines.map((line, j) => bounded(line, `${at}.knew[${j}]`, LINE_LIMIT));
     }
+    const knows = Object.hasOwn(character, "knows")
+      ? list(character.knows, `${at}.knows`).map((raw, j) => {
+          const where = `${at}.knows[${j}]`;
+          const known = exact(raw, ["knowHow", "cause"], [], where, code);
+          const cause = knowHowCauses.find((name) => name === known.cause);
+          if (!cause) fail(code, `${where}.cause`, "expected taught, read or worked-out");
+          return { knowHow: reference(known.knowHow, `${where}.knowHow`, knowHow), cause };
+        })
+      : undefined;
+    if (knows && new Set(knows.map((known) => known.knowHow)).size !== knows.length)
+      fail(code, `${at}.knows`, "duplicate know-how");
+    let declines: PrivateGameCharacter["declines"];
+    if (Object.hasOwn(character, "declines")) {
+      const raw = exact(character.declines, ["help", "line"], [], `${at}.declines`, code);
+      const help = list(raw.help, `${at}.declines.help`);
+      if (
+        !help.length ||
+        help.some((kind, j) => !HELP.includes(kind as never) || help.indexOf(kind) !== j)
+      )
+        fail(code, `${at}.declines.help`, `expected distinct help kinds of ${HELP.join(", ")}`);
+      declines = {
+        help: help as (typeof HELP)[number][],
+        line: bounded(raw.line, `${at}.declines.line`, LINE_LIMIT),
+      };
+    }
     return {
       id,
       placeId,
       persona,
       speech,
       ...(knew && { knew }),
+      ...(knows && { knows }),
       unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
+      ...(declines && { declines }),
     };
   });
 }
@@ -252,12 +367,26 @@ export function parseGame(
   sounds: ReadonlySet<string>,
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
+  const characters = (raw: unknown, knowHow: ReadonlySet<string> = new Set()) =>
+    parseCharacters(
+      raw,
+      `${path}.characters`,
+      spaces,
+      entities,
+      new Set(visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : []))),
+      visitor.entities,
+      knowHow,
+    );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], [], path, code);
-    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+    exact(value, ["cave"], ["characters"], path, code);
+    const cave = parseCave(value.cave, `${path}.cave`, visitor);
+    if (!Object.hasOwn(value, "characters")) return { cave };
+    const parsed = characters(value.characters);
+    playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
+    return { cave, characters: parsed };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
-    exact(value, ["expedition"], [], path, code);
+    exact(value, ["expedition"], ["characters"], path, code);
     const at = `${path}.expedition`;
     const rules = exact(
       value.expedition,
@@ -287,25 +416,41 @@ export function parseGame(
     const capacity = positive(rules.capacity, `${at}.capacity`);
     // Bound the fuel and reservoir dimensions of exhaustive expedition search.
     if (capacity > 6) fail(code, `${at}.capacity`, "expected at most six units");
-    return {
-      expedition: {
-        lightId,
-        treasureId,
-        source,
-        hazard,
-        capacity,
-        goal: text(rules.goal, `${at}.goal`, code),
-        litWarning: text(rules.litWarning, `${at}.litWarning`, code),
-        darkWarning: text(rules.darkWarning, `${at}.darkWarning`, code),
-        retreat: text(rules.retreat, `${at}.retreat`, code),
-        urgent: text(rules.urgent, `${at}.urgent`, code),
-      },
+    const expedition = {
+      lightId,
+      treasureId,
+      source,
+      hazard,
+      capacity,
+      goal: text(rules.goal, `${at}.goal`, code),
+      litWarning: text(rules.litWarning, `${at}.litWarning`, code),
+      darkWarning: text(rules.darkWarning, `${at}.darkWarning`, code),
+      retreat: text(rules.retreat, `${at}.retreat`, code),
+      urgent: text(rules.urgent, `${at}.urgent`, code),
     };
+    if (!Object.hasOwn(value, "characters")) return { expedition };
+    const parsed = characters(value.characters);
+    playedCharacters({ expedition }, parsed, visitor.entities, `${path}.characters`);
+    return { expedition, characters: parsed };
   }
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "fire"],
+    [
+      "points",
+      "win",
+      "maximumScore",
+      "ranks",
+      "hints",
+      "visitors",
+      "characters",
+      "rounds",
+      "harm",
+      "fastenings",
+      "knowHow",
+      "tiredness",
+      "fire",
+    ],
     path,
     code,
   );
@@ -397,6 +542,54 @@ export function parseGame(
       fail(code, `${at}.points`, "expected a nonempty set of points");
     return { points: required };
   }
+  const knowHowIds = new Set<string>();
+  const knowHow = Object.hasOwn(game, "knowHow")
+    ? list(game.knowHow, `${path}.knowHow`).map((raw, i): KnowHowRule => {
+        const at = `${path}.knowHow[${i}]`;
+        const rule = exact(raw, ["id", "name", "opens"], ["readIn", "workedOutBy"], at, code);
+        const id = text(rule.id, `${at}.id`, code);
+        if (knowHowIds.has(id)) fail(code, `${at}.id`, "duplicate know-how");
+        knowHowIds.add(id);
+        const opens = list(rule.opens, `${at}.opens`).map((entry, j) => {
+          const where = `${at}.opens[${j}]`;
+          const opened = exact(entry, ["use", "targetId"], [], where, code);
+          const use = uses.find((name) => name === opened.use);
+          if (!use) fail(code, `${where}.use`, "unknown use");
+          return { use, targetId: reference(opened.targetId, `${where}.targetId`, entities) };
+        });
+        if (!opens.length) fail(code, `${at}.opens`, "expected at least one use it opens");
+        const readIn = Object.hasOwn(rule, "readIn")
+          ? list(rule.readIn, `${at}.readIn`).map((thing, j) =>
+              reference(thing, `${at}.readIn[${j}]`, entities),
+            )
+          : undefined;
+        if (readIn && !readIn.length) fail(code, `${at}.readIn`, "expected at least one thing");
+        return {
+          id,
+          name: bounded(rule.name, `${at}.name`, LINE_LIMIT),
+          opens,
+          ...(readIn && { readIn }),
+          ...(Object.hasOwn(rule, "workedOutBy") && {
+            workedOutBy: fact(rule.workedOutBy, `${at}.workedOutBy`),
+          }),
+        };
+      })
+    : undefined;
+  if (knowHow && (!knowHow.length || knowHow.length > KNOW_HOW_LIMIT))
+    fail(code, `${path}.knowHow`, `expected 1 to ${KNOW_HOW_LIMIT} kinds of know-how`);
+  let tiredness: TirednessRule | undefined;
+  if (Object.hasOwn(game, "tiredness")) {
+    const at = `${path}.tiredness`;
+    const rule = exact(game.tiredness, ["limit"], ["warm"], at, code);
+    const limit = positive(rule.limit, `${at}.limit`);
+    if (limit > TIREDNESS_LIMIT) fail(code, `${at}.limit`, `expected at most ${TIREDNESS_LIMIT}`);
+    const warm = Object.hasOwn(rule, "warm")
+      ? list(rule.warm, `${at}.warm`).map((place, j) =>
+          reference(place, `${at}.warm[${j}]`, spaces),
+        )
+      : undefined;
+    tiredness = { limit, ...(warm && { warm }) };
+  }
   return {
     ...(game.fire === true && { fire: true as const }),
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
@@ -407,17 +600,15 @@ export function parseGame(
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
+    ...(Object.hasOwn(game, "rounds") && { rounds: parseRounds(game.rounds, `${path}.rounds`) }),
+    ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
     ...(Object.hasOwn(game, "characters") && {
-      characters: parseCharacters(
-        game.characters,
-        `${path}.characters`,
-        spaces,
-        entities,
-        new Set(
-          visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
-        ),
-        visitor.entities,
-      ),
+      characters: characters(game.characters, knowHowIds),
     }),
+    ...(Object.hasOwn(game, "fastenings") && {
+      fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
+    }),
+    ...(knowHow && { knowHow }),
+    ...(tiredness && { tiredness }),
   };
 }

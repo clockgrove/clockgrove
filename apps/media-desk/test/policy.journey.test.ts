@@ -78,8 +78,10 @@ describe("the desk's refusals hold in every world, and children, faces and plate
     const blurred = kept.get("faces/open");
     if (clear === undefined || unblurred === undefined || blurred === undefined)
       throw new Error("missing keeps");
-    expect(Buffer.from(unblurred).equals(Buffer.from(clear))).toBe(true);
-    expect(Buffer.from(blurred).equals(Buffer.from(clear))).toBe(false);
+    // Every kept copy's bytes are its own, so the pictures are compared by their pixels.
+    const pixels = (bytes: Uint8Array) => sharp(bytes).raw().toBuffer();
+    expect((await pixels(unblurred)).equals(await pixels(clear))).toBe(true);
+    expect((await pixels(blurred)).equals(await pixels(clear))).toBe(false);
     expect(await differenceInFace(unblurred, blurred)).toBeGreaterThan(1);
     expect(await differenceInFace(unblurred, clear)).toBe(0);
   });
@@ -116,6 +118,8 @@ describe("the desk's refusals hold in every world, and children, faces and plate
               bankCard: false,
               idDocument: false,
               child: false,
+              violence: false,
+              hateSymbol: false,
               faces: [],
               plates: [unlocated],
               text: [],

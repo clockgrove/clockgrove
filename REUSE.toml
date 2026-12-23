@@ -132,3 +132,16 @@ precedence = "override"
 path = ["apps/media-desk/licenses/libheif-js-LICENSE.txt", "LICENSES/LGPL-3.0-or-later.txt"]
 SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc. <https://fsf.org/>"
 SPDX-License-Identifier = "LGPL-3.0-or-later"
+
+# provenance.json: the LGPL licence texts shipped with the media desk for Assetgrove's sound packages (owner decision on PR 2064).
+[[annotations]]
+precedence = "override"
+path = ["apps/media-desk/licenses/audio-encode-mp3-LICENSE.lame.txt", "LICENSES/LGPL-2.0-or-later.txt"]
+SPDX-FileCopyrightText = "1991 Free Software Foundation, Inc."
+SPDX-License-Identifier = "LGPL-2.0-or-later"
+
+[[annotations]]
+precedence = "override"
+path = ["apps/media-desk/licenses/mpg123-LICENSE.txt", "LICENSES/LGPL-2.1-only.txt"]
+SPDX-FileCopyrightText = "1991, 1999 Free Software Foundation, Inc."
+SPDX-License-Identifier = "LGPL-2.1-only"

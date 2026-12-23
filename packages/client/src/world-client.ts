@@ -2,6 +2,7 @@ import {
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
   type BrowserScope,
+  type ClientPresents,
   type ClientViewTrace,
   type ClientViewTraceRequest,
   COMMAND_RECEIPT_STATUSES,
@@ -458,7 +459,10 @@ export class WorldClient {
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
     credential: CredentialProvider,
-    request: BrowserScope & { readonly readThroughEventId?: EventId },
+    request: BrowserScope & {
+      readonly readThroughEventId?: EventId;
+      readonly presents?: ClientPresents;
+    },
     signal: AbortSignal,
     decode: (value: unknown) => T,
     trace: CallTrace,
@@ -494,9 +498,10 @@ export class WorldClient {
       return value;
     });
   }
+  /** `presents` says what this app can show; without it every media kind reads as text only. */
   readSettings(
     credential: CredentialProvider,
-    scope: BrowserScope,
+    scope: BrowserScope & { readonly presents?: ClientPresents },
     signal: AbortSignal,
     options?: TraceOptions,
   ) {

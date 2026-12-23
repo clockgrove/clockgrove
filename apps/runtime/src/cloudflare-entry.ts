@@ -51,6 +51,7 @@ import {
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
+  capBringing,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeBringingCap,
@@ -137,6 +138,7 @@ import {
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
+import { CallerAuthorityMemory } from "./caller-authority.js";
 import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
@@ -201,6 +203,13 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import {
+  type MediaDeskPort,
+  mediaDeskConfig,
+  mediaDeskSigner,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaTickets,
+} from "./media-desk.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -455,6 +464,43 @@ function personalDetailsPort<
           }),
         ),
       ),
+  };
+}
+
+/**
+ * The world's media desk, when `MEDIA_DESK` turns it on: its mode is the world's own reading of its
+ * space, the one the personal-details check uses, and its items live in the world's PostgreSQL.
+ */
+function mediaDeskPort(
+  env: RuntimeEnvironment,
+  connection: string,
+  bringing: MediaDeskPort["bringing"],
+): MediaDeskPort | "invalid" | undefined {
+  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
+  if (config === undefined || config === "invalid") return config;
+  return {
+    url: config.url,
+    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world. Each
+    // world is named apart within it (worldIssuer).
+    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    bringing,
+    mode: async (scope, context) =>
+      (
+        await withCommandOwner(connection, (owner) =>
+          owner.personalDetailsWorld(worldAuthorization(context), scope),
+        )
+      ).open
+        ? "open"
+        : "invited",
+    items: (operation) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        operation(new PostgreSqlMediaItems(client)),
+      ),
+    tickets: (operation) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        operation(new PostgreSqlMediaTickets(client)),
+      ),
+    fetch: (input, init) => fetch(input, init),
   };
 }
 
@@ -1915,6 +1961,10 @@ export interface RuntimeEnvironment {
   readonly SAFETY_RULES?: string;
   /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
   readonly BRING_MEDIA?: string;
+  /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
+  readonly MEDIA_DESK?: string;
+  /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
+  readonly MEDIA_DESK_SIGNING_JWK?: string;
   /**
    * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
    * owner's many sequential statements stay in that region.
@@ -2289,13 +2339,30 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
+  const guest = guestIssuer(env);
+  const provider = composeTrustedIssuers(env, supplied.identityLinks, { guest });
+  const { memory, ...authentication } = supplied.authentication;
   const injected = {
     ...supplied,
     ...(hosted && { researchConfiguration: hosted.researchConfiguration }),
     logger: composedLogger(supplied, env),
     authentication: {
-      ...supplied.authentication,
-      provider: composeTrustedIssuers(env, supplied.identityLinks, { guest: guestIssuer(env) }),
+      ...authentication,
+      provider,
+      // A remembered identity holds only under the verification settings it was verified with
+      // (issue 1970); a provider that refuses every token remembers nothing.
+      ...(memory === undefined || provider === refusingAuthenticationProvider
+        ? {}
+        : {
+            memory: memory.within(
+              JSON.stringify([
+                env.TRUSTED_ISSUERS ?? "",
+                env.TRUSTED_ISSUER_KEYS ?? "",
+                env.PROVIDER_ENVIRONMENT ?? "",
+                guest?.issuer ?? "",
+              ]),
+            ),
+          }),
     },
   };
   // The world MCP server needs the runtime's own origin and identity links to admit anyone.
@@ -2891,6 +2958,15 @@ function defaultRuntimeComposition(
             ),
         ),
     },
+    // Acts remember who is asking per composition's databases (issue 1970); `composeRuntime`
+    // narrows it to the issuers that verify tokens, or drops it when none can.
+    memory: new CallerAuthorityMemory(
+      JSON.stringify([
+        env.HYPERDRIVE?.connectionString ?? "",
+        env.MANAGEMENT_DATABASE_URL ?? "",
+        env.WORLD_AUTHORIZATION_DATABASE_URL ?? "",
+      ]),
+    ),
     codeVersion: "wave0",
     requestMetadata: (commandId) => ({
       requestId: commandId,
@@ -3349,6 +3425,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         allowedMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
+      mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
+        const bringing = bringingOf(await installedPolicies(scope, context));
+        // An unreadable cap lowers the level to off, as the Settings read reports it.
+        const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+        return bringing && capBringing(bringing, cap);
+      }),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
@@ -3794,7 +3876,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               eventIds,
             ),
           ),
-        prepare: (input, principalId) =>
+        prepare: (input, principalId, externalIdentityId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
             const authorization = {
               tenantId: input.scope.tenantId,
@@ -3802,14 +3884,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               correlationId: input.command.context.correlationId,
               privacyCeiling: NO_PRIVACY_CEILING,
             };
-            const tenantMember = await owner.reader.isTenantMember(authorization, input.scope);
+            const { tenantMember, standing } = await owner.reader.callerStanding(
+              authorization,
+              input.scope,
+              externalIdentityId,
+            );
             if (!tenantMember) return { tenantMember: false, ready: false };
+            const stamp = standing === undefined ? {} : { standing };
             const stored = await owner.stored(input, principalId);
-            if (stored !== undefined) return { tenantMember: true, ready: true, stored };
+            if (stored !== undefined) return { tenantMember: true, ready: true, stored, ...stamp };
             return {
               tenantMember: true,
               ready: await owner.reader.isReady(authorization, input.scope),
               mode: await owner.mode(input.scope, authorization),
+              ...stamp,
             };
           }),
         deny: (input, principalId, denial) =>

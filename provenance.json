@@ -130,6 +130,30 @@
       "source": "The GNU LGPL version 3 text (https://www.gnu.org/licenses/lgpl-3.0.txt), as shipped in libheif-js 1.23.7",
       "license": "LGPL-3.0-or-later",
       "reason": "REUSE needs the text of each licence a file is under; the media desk's libheif-js licence copy is under it."
+    },
+    {
+      "path": "apps/media-desk/licenses/audio-encode-mp3-LICENSE.lame.txt",
+      "source": "@audio/encode-mp3 2.0.2 LICENSE.lame (https://www.npmjs.com/package/@audio/encode-mp3/v/2.0.2), LAME 3.100's COPYING, the GNU LGPL version 2 text",
+      "license": "LGPL-2.0-or-later",
+      "reason": "The licence text shipped with the media desk for the MP3 encoder Assetgrove's library loads (owner decision on PR 2064)."
+    },
+    {
+      "path": "apps/media-desk/licenses/mpg123-LICENSE.txt",
+      "source": "The GNU LGPL version 2.1 text (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt), the licence mpg123's source gives (https://www.mpg123.de/)",
+      "license": "LGPL-2.1-only",
+      "reason": "The licence text shipped with the media desk for mpg123, inside the mpg123-decoder package Assetgrove's library loads (owner decision on PR 2064)."
+    },
+    {
+      "path": "LICENSES/LGPL-2.0-or-later.txt",
+      "source": "The GNU LGPL version 2 text (https://www.gnu.org/licenses/old-licenses/lgpl-2.0.txt)",
+      "license": "LGPL-2.0-or-later",
+      "reason": "REUSE needs the text of each licence a file is under; the media desk's LAME licence copy is under it."
+    },
+    {
+      "path": "LICENSES/LGPL-2.1-only.txt",
+      "source": "The GNU LGPL version 2.1 text (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt)",
+      "license": "LGPL-2.1-only",
+      "reason": "REUSE needs the text of each licence a file is under; the media desk's mpg123 licence copy is under it."
     }
   ]
 }

@@ -7,7 +7,9 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | Thing: a visitor-policy `entities[].id` | `mass` | positive integer grams |
 | | `size` | `palm`, `hand`, `armful`, `two-person`, `fixed` |
 | | `material`, `condition`, `heldBy`, `restsOn` | a phrase |
-| Body: `visitor`, every visitor's body | `hands` | integer 0 to 16 |
+| | `bears` | positive integer grams a container holds |
+| | `moves` | `carried`, `rolled` (pushed on wheels, like a cart) |
+| Body: `visitor`, every visitor's body, or a manifest archetype id, every character's of that kind | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
@@ -16,10 +18,20 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `capacity` | positive integer measures |
 | | `holds` | `water`, `oil`, `grain`; needs `capacity` |
 | | `amount` | integer measures, 0 to `capacity`; needs `holds` |
+| | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
+| | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
+| | `footing` | `firm`, `soft`, `rough` |
 | | `sky` | `covered`, `clear`, `sun`, `rain` |
 | | `water` | `none`, `shallow`, `deep` |
+
+A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
+
+`MATERIAL_KINDS` are `loose`, `cloth`, `wood`, `bone`, `clay`, `glass`, `stone` and `metal`, softest
+first. `materialKind(phrase)` gives the hardest kind the `material` phrase names by a word ("ash and
+iron" is `metal`), or `other`. Damage, pieces and mending follow the kind
+([breakage](../../simulator/docs/breakage.md)).
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,

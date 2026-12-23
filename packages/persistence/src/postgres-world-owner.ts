@@ -271,6 +271,53 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
+  /**
+   * Tenant membership and, given the caller's external identity, the stamp a remembered world
+   * authority is checked against (#1970); without one, or without a stamp, nothing is remembered.
+   */
+  callerStanding(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    externalIdentityId?: string,
+  ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
+    return this.readStanding(authorization, scope, externalIdentityId).catch((error: unknown) => {
+      // A database still on the release before the stamp (deploys run code ahead of the
+      // upgrade) has no such function: the act then authorizes cold, remembering nothing.
+      if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
+      return this.readStanding(authorization, scope, undefined);
+    });
+  }
+
+  private readStanding(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    externalIdentityId: string | undefined,
+  ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT EXISTS (SELECT 1 FROM clockgrove.tenant_principals
+                         WHERE tenant_id = $1 AND principal_id = $2) AS tenant_member,
+                ${externalIdentityId === undefined ? "NULL::text" : "clockgrove.caller_membership_stamp($1, $3, $4, $5, $2, $6)"} AS standing`,
+        externalIdentityId === undefined
+          ? [scope.tenantId, authorization.principalId]
+          : [
+              scope.tenantId,
+              authorization.principalId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+              externalIdentityId,
+            ],
+      );
+      const row = record(result.rows[0], "caller standing");
+      const standing = typeof row.standing === "string" ? row.standing : undefined;
+      return {
+        tenantMember: row.tenant_member === true,
+        ...(standing === undefined ? {} : { standing }),
+      };
+    });
+  }
+
   isReady(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
@@ -386,6 +433,30 @@ export class PostgreSqlWorldOwnerReader {
       };
     });
     return { ...installed, ...metadata };
+  }
+
+  /**
+   * The installed pack's plain facts, kept with its authoring declarations at birth: what a
+   * carrying world weighs its visitors' bodies and things by. None for a pack born without them.
+   */
+  installedFacts(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
+  ): Promise<readonly { subject: string; fact: string; value?: unknown }[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
+         WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
+        [scope.tenantId, pack.packId, pack.packVersion, pack.contentHash],
+      );
+      const facts = (result.rows[0] as { facts?: unknown } | undefined)?.facts;
+      if (!Array.isArray(facts)) return [];
+      return facts.flatMap((value) => {
+        const fact = record(value, "installed plain fact");
+        return [{ subject: text(fact, "subject"), fact: text(fact, "fact"), value: fact.value }];
+      });
+    });
   }
 
   /** Observe only the current member's visitor view at the same cut as the scene. */

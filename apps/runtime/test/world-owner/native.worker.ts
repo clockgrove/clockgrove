@@ -1329,6 +1329,38 @@ export class SpaceDO extends ProductionSpaceDO {
   async sceneHeldTest() {
     return { held: this.sceneReadHeld };
   }
+  /** Where the next place batch kills this owner: before its write, or after its commit and
+   * before any of its answers leaves. */
+  private placeKill: "before-write" | "after-commit" | null = null;
+  /** Arms a kill at `stage` of the next place batch, or (`now`) kills this owner at once, as a
+   * crash or eviction would (issue 1968). */
+  async placeKillTest(stage: string | null) {
+    if (stage === "now") this.state.abort("native kill during the place write");
+    this.placeKill = stage === "before-write" || stage === "after-commit" ? stage : null;
+    return { stage: this.placeKill };
+  }
+  /** The command IDs of each place batch written since the last read of them. */
+  private placeBatches: string[][] = [];
+  protected override placeJournalHooks() {
+    const kill = (stage: "before-write" | "after-commit") => async () => {
+      if (this.placeKill !== stage) return;
+      this.placeKill = null;
+      this.state.abort(`native kill ${stage}`);
+      throw new Error(`native kill ${stage}`);
+    };
+    return {
+      beforeWrite: async (ids: readonly string[]) => {
+        this.placeBatches.push([...ids]);
+        await kill("before-write")();
+      },
+      afterCommit: kill("after-commit"),
+    };
+  }
+  /** How often the place's memory was read, and the batches written since the last call. */
+  async placeMemoryTest() {
+    const journal = (this as unknown as { place?: { journal: { loads: number } } }).place?.journal;
+    return { loads: journal?.loads ?? 0, batches: this.placeBatches.splice(0) };
+  }
   private ruleSettleFault = false;
   private rulePassFault = false;
   private rulePassHeld = false;
@@ -2046,6 +2078,8 @@ export default {
       pathname === "/scene/perception-fault" ||
       pathname === "/scene/perception-passes" ||
       pathname === "/scene/rule-fault" ||
+      pathname === "/scene/place-kill" ||
+      pathname === "/scene/place-memory" ||
       pathname === "/scene/rule-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
@@ -2075,6 +2109,9 @@ export default {
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
+      if (pathname === "/scene/place-memory") return Response.json(await space.placeMemoryTest());
+      if (pathname === "/scene/place-kill")
+        return Response.json(await space.placeKillTest(url.searchParams.get("stage")));
       if (pathname === "/scene/rule-fault")
         return Response.json(
           await space.ruleFaultTest(

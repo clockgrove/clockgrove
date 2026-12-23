@@ -1,12 +1,18 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  bodyOf,
   canonicalSerialize,
+  carriedLoad,
   emptyVisitorSenses,
   remembersVisitorExit,
+  resolveVisitorTarget,
+  VISITOR_BODY_KIND,
   type VisitorSenses,
   visitorDark,
+  visitorHandle,
   visitorItem,
 } from "@clockgrove/kernel";
+import { fasteningOn } from "./fastenings.js";
 import {
   type GameAction,
   type GameSnapshot,
@@ -15,6 +21,7 @@ import {
   type PrivateGameDefinition,
   type PrivateGameSession,
 } from "./private-game.js";
+import { type Helping, helpKey } from "./private-game-together.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 
 type Snapshot = GameSnapshot;
@@ -26,9 +33,32 @@ export function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
+  const fastenings = policy.game?.fastenings ?? [];
+  // Each way past a fastening: its key or by hand, its word, force bare-handed and with each
+  // carried prying tool; and fastening it again, by the same. The game refuses those that do not apply.
+  function* past(target: string, at: Parameters<typeof fasteningOn>[2]): Generator<GameAction> {
+    const fastening = fasteningOn(fastenings, policy.spaces, at);
+    if (!fastening && !("exit" in at)) return;
+    if (fastening) {
+      for (const kind of ["unfasten", "fasten"] as const) {
+        yield { kind, target };
+        if (fastening.word !== undefined) yield { kind, target, word: fastening.word };
+      }
+    }
+    yield { kind: "force", target };
+    for (const { id } of snapshot.inventory) {
+      const tool = policy.entities.find((item) => item.id === id);
+      if (tool?.toolUses?.includes("pry")) yield { kind: "force", target, toolId: id };
+    }
+  }
+  if (fastenings.length)
+    for (const { name } of room.exits) yield* past(name, { spaceId: snapshot.spaceId, exit: name });
   const { points = [], win } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
+  // An act that works out know-how is worth trying as much as one that scores.
+  for (const { workedOutBy } of policy.game?.knowHow ?? [])
+    if (workedOutBy) facts.push(workedOutBy);
   for (const kind of ["listen", "touch"] as const) {
     if (
       policy.entities.some((item) => item.discoverBy === kind) ||
@@ -45,17 +75,62 @@ export function* actions(
     senses: snapshot.senses,
   };
   const lit = !visitorDark(policy, snapshot.spaceId, snapshot.state, snapshot.senses);
+  const here = { ...visitor, spaceId: snapshot.spaceId };
+  const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
+  // The operand that reaches the thing: its shown id, or its name when a group or another thing
+  // makes the id ambiguous here.
+  const operand = <Id extends string>(objectId: string, view: { id: Id; name: string }) => {
+    if (!protectedItems) return view.id;
+    for (const target of [view.id, view.name]) {
+      const resolved = resolveVisitorTarget(policy, snapshot, here, target);
+      // An action's operand is whatever the visitor may type; the game resolves it.
+      if (resolved.ok && resolved.objectId === objectId) return target as Id;
+    }
+    return view.id;
+  };
   const local = snapshot.state.entities.flatMap((entity) => {
     if (entity.spaceId !== snapshot.spaceId) return [];
     const item = policy.entities.find(({ id }) => id === entity.objectId);
-    if (!item || (item.group && lit)) return [];
+    if (!item) return [];
     const view = visitorItem(policy, visitor, item, lit);
-    return view ? [{ entity, item, objectId: view.id }] : [];
+    // In the light a group reads as one thing, unless this one was shown to the visitor.
+    return view && view.id === visitorHandle(policy, item)
+      ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }]
+      : [];
   });
-  for (const { entity, item, objectId } of local) {
-    const held = snapshot.inventory.some(({ id }) => id === objectId);
+  // Help from the people here ([together](../../kernel/docs/together.md)): a leg up or a steadied
+  // way where one takes it, a lift of what is too much for one, a hold of what one carries, a yes
+  // to an ask (a gift's too), and letting go.
+  const people = snapshot.people.map(({ id }) => id);
+  for (const { name, way } of room.exits)
+    for (const personId of people) {
+      if (way?.high) yield { kind: "leg-up", exit: name, personId };
+      if (way?.steady) yield { kind: "steady", exit: name, personId };
+    }
+  for (const line of snapshot.together ?? []) {
+    if (line.kind === "asked")
+      yield {
+        kind: "accept",
+        personId: line.person.id,
+        help: line.help,
+        ...(line.objectId !== undefined && {
+          objectId: decodeOpaqueId(line.objectId, "ObjectId"),
+        }),
+        ...(line.exit !== undefined && { exit: line.exit }),
+      };
+  }
+  if (snapshot.together?.length) yield { kind: "let-go" };
+  const body = bodyOf(policy, VISITOR_BODY_KIND);
+  for (const { entity, item, shown, objectId } of local) {
+    const held = snapshot.inventory.some(({ id }) => id === shown);
     if (entity.containment?.kind === "object") {
       yield { kind: held ? "drop" : "pickup", objectId };
+      if (
+        !held &&
+        policy.carrying &&
+        carriedLoad(policy, snapshot.state, body, [entity.objectId]).band === "too-much"
+      )
+        for (const personId of people) yield { kind: "lift", objectId, personId };
     }
     if (item.light) {
       for (const kind of ["light", "extinguish"] as const) {
@@ -66,6 +141,10 @@ export function* actions(
           yield { kind, target: objectId };
       }
     }
+    // Where hands count, someone here may hold what the visitor carries for them.
+    if (held && policy.carrying)
+      for (const personId of people) yield { kind: "hold", objectId, personId };
+    if (fastenings.length) yield* past(objectId, { entityId: entity.objectId });
     if (held) {
       for (const { objectId: containerId } of local) {
         if (objectId !== containerId) yield { kind: "put", objectId, containerId };
@@ -78,6 +157,21 @@ export function* actions(
       }
     }
   }
+  const knowHow = policy.game?.knowHow ?? [];
+  for (const { item, objectId } of local)
+    if (knowHow.some(({ readIn }) => readIn?.includes(item.id))) yield { kind: "read", objectId };
+  // Teaching a character only matters when another visitor could learn it from them.
+  const shared = (policy.game?.visitors?.maximum ?? 1) > 1;
+  for (const { id: knowHowId } of knowHow) {
+    for (const character of policy.game?.characters ?? [])
+      if (character.placeId === snapshot.spaceId) {
+        yield { kind: "learn", knowHow: knowHowId, from: character.id };
+        if (shared) yield { kind: "teach", knowHow: knowHowId, to: character.id };
+      }
+    for (const person of snapshot.people)
+      if (person.kind === "visitor") yield { kind: "teach", knowHow: knowHowId, to: person.id };
+  }
+  if (snapshot.tiredness?.level) yield { kind: "rest" };
 }
 
 /**
@@ -143,6 +237,14 @@ export function sensesKey(policy: PrivateGameDefinition["policy"]) {
 
 export interface Position {
   spaceId: string;
+  /** The points earned here. */
+  earned: readonly string[];
+  /**
+   * What a report can tell of this position, each a JSON array: `here` and the place, each declared
+   * thing and where it is (`held`, `in` a container or `at` a place), each fastening's condition
+   * and each brace.
+   */
+  facts: readonly string[];
   route: GameAction[];
   previous: Position[];
   moves: { action: GameAction; target: Position }[];
@@ -150,7 +252,7 @@ export interface Position {
 }
 
 type Fork = () => Pick<PrivateGameSession, "act" | "undo" | "snapshot"> &
-  Partial<Pick<PlayableGameSession, "referee">>;
+  Partial<Pick<PlayableGameSession, "referee" | "helping">>;
 
 /** The discoveries the referee could rule for `game`'s visitor where they stand, as actions. */
 export function refereeFinds(game: Partial<Pick<PlayableGameSession, "referee">>): GameAction[] {
@@ -184,17 +286,45 @@ export function explore(
   let complete = true;
 
   const normal = sensesKey(policy).all;
+  const declared = new Set(policy.entities.map(({ id }) => id));
+  const fastenings = policy.game?.fastenings ?? [];
+  function facts({ spaceId, state, possessions, latches = {}, braces = [] }: Snapshot) {
+    const held = new Set(possessions.map(({ objectId }) => objectId as string));
+    return [
+      ["here", spaceId],
+      ...state.entities.flatMap(({ objectId, spaceId: at, containment }) => {
+        if (!declared.has(objectId)) return [];
+        if (held.has(objectId)) return [["thing", objectId, "held"]];
+        const container = containment?.containerId;
+        return [["thing", objectId, ...(container ? ["in", container] : ["at", at])]];
+      }),
+      ...fastenings.map((f) => [
+        "fastening",
+        f.id,
+        latches[f.id] ?? (f.fastened ? "fastened" : "open"),
+      ]),
+      ...braces.map((b) => ["brace", b.objectId, b.spaceId, b.exit]),
+    ].map((fact) => JSON.stringify(fact));
+  }
 
-  function visit(snapshot: Snapshot, route: GameAction[]) {
-    const { spaceId, state, inventory, earned, outcome } = snapshot;
+  function visit(snapshot: Snapshot, helping: Helping | undefined, route: GameAction[]) {
+    const { spaceId, state, inventory, earned, outcome, knowHow = [], tiredness } = snapshot;
     // Journal offsets and point order cannot affect a turn: the kernel asks only whether each is there.
     const key = canonicalSerialize([
       spaceId,
       state.entities,
       normal(snapshot.senses),
       inventory.map(({ id }) => id).sort(),
+      // Help in force or asked for makes a different position: a lift moves two as one. It is
+      // keyed by who and what, as shared play keys it, never by words two people may share.
+      helpKey(helping),
       earned.map(({ id }) => id).sort(),
       outcome,
+      snapshot.latches ?? {},
+      snapshot.braces ?? [],
+      // How a person came by know-how cannot affect a turn, only whether they hold it.
+      knowHow.map(({ id }) => id).sort(),
+      tiredness?.level ?? 0,
     ]);
     const known = positions.get(key);
     if (known) return known;
@@ -205,6 +335,9 @@ export function explore(
     for (const point of earned) reached.add(point.id);
     const position: Position = {
       spaceId,
+      earned: earned.map(({ id }) => id),
+      // Only a complete search reports; the shortest walkthrough tells nothing of a position.
+      facts: mode === "complete" ? facts(snapshot) : [],
       route,
       previous: [],
       moves: [],
@@ -216,8 +349,9 @@ export function explore(
   }
 
   // Map iteration picks up newly discovered positions in BFS order, so first arrival is shortest.
-  const initial = ordinarySnapshot(fork().snapshot());
-  const start = visit(initial, [])!;
+  const first = fork();
+  const initial = ordinarySnapshot(first.snapshot());
+  const start = visit(initial, first.helping?.(), [])!;
   search: for (const position of positions.values()) {
     if (!position.remaining || initial.turn + position.route.length >= SCENARIO_LIMITS.steps)
       continue;
@@ -228,7 +362,10 @@ export function explore(
       ...refereeFinds(game),
     ]) {
       if (game.act(action).refusal) continue;
-      const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
+      const target = visit(ordinarySnapshot(game.snapshot()), game.helping?.(), [
+        ...position.route,
+        action,
+      ]);
       if (!target) break search;
       if (mode === "complete") {
         target.previous.push(position);

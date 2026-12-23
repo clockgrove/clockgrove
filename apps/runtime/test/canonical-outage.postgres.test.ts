@@ -150,8 +150,9 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         });
         expect(await commandCounts(sql, before.commandId)).toBe(first.counts);
 
-        // After commit, before the response: the owner's next read waits behind a lock until the
-        // outage ends its connection. The command committed once; its client gets the same code.
+        // After commit: a place's owner answers from its batch's commit with no further read
+        // (issue 1968), so an outage that starts behind it, while other reads of the owner wait
+        // behind a lock, no longer fails the answer. The command committed once.
         const after = advanceCommand(world, "outage-after", 180_000n, null);
         const second = await expected(after);
         await sql(hold("outage_after", 2));
@@ -173,7 +174,11 @@ describe("canonical-database outage (Wave 3 §17)", () => {
             await locked;
           }),
         );
-        expect(await response).toEqual(UNAVAILABLE);
+        const answered = await response;
+        expect({ status: answered.status, value: value(answered) }).toEqual({
+          status: 200,
+          value: second.value,
+        });
         const committed = await owner.durable();
         expect(await owner.submit(after)).toEqual(UNAVAILABLE);
         // Inspection while PostgreSQL is away: no view, no audit row (runtime.md, causal-chain inspector).

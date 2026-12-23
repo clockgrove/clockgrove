@@ -17,6 +17,8 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 ## Subsystem contracts
 
 - [Private games](docs/private-game.md) via `createPrivateGameWorld`.
+- [Rounds](docs/rounds.md) via `createRoundTable`.
+- [Breakage](docs/breakage.md): things crack, break and are mended.
 - [In-page host](docs/in-page-host.md): bounded command submission, detached snapshots, loopback scene setup and single-player limits.
 - [Genesis](docs/genesis.md): genesis bundles, seeding and seed projection.
 - [Verification](docs/verification.md): genesis bundle checks.
@@ -26,8 +28,8 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
   and external worlds.
 - [World brief](docs/world-brief.md): the `world-brief/1` schema, defaults and authoring check.
 - [CLI](docs/cli.md): `clockgrove` output, exit codes and commands.
-- [Refusal codes](docs/refusal-codes.md): stable refusal codes.
-- [Plot away report](docs/away-report.md).
+- [Refusal codes](docs/refusal-codes.md).
+- [Away report](docs/away-report.md).
 
 ## Package boundary
 

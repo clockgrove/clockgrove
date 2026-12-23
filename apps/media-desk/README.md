@@ -16,8 +16,10 @@ Tests run offline with recorded answers.
 
 ## Running it
 
-This part ships the desk library and its HTTP server (`createDesk`, `createDeskServer`). Keeping
-through GroveStore and the `main.ts` that composes and starts the desk come in the next part.
+`pnpm --filter @clockgrove/media-desk start` composes the desk from its environment and starts it. It keeps files through
+GroveStore in two stores in the owner's bucket: a holding store and a kept store that can share
+links. The owner puts a one-day expiry rule on the holding store's prefix. The settings, and how
+keeping works, are in [the contract document](docs/media-desk.md#running-the-desk).
 
 ## Licences and patents
 
@@ -28,7 +30,7 @@ before running it as a service.
 ## Subsystem contracts
 
 - [Media desk](docs/media-desk.md): tickets, order of checks, refusals, policy by mode, cleaning,
-  words checks, ports, adapters and HTTP routes.
+  words checks, ports, adapters, HTTP routes and pictures drawn from a world's look file.
 
 ## Checks
 

@@ -5,7 +5,7 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { ContractDecodeError } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import { isVisitorTradeOffer, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
   type InstalledWorldResources,
   type PostgreSqlClient,
@@ -59,51 +59,117 @@ type FactPayload = {
   readonly fact?: Readonly<Record<string, unknown>>;
 };
 
-/** A visitor plot fact in the shape the away report reads for the matching kernel event. */
-function factEvent(payload: FactPayload): AwayReportEvent | undefined {
+type Offer = {
+  readonly personaId?: unknown;
+  readonly give?: {
+    readonly objectId?: unknown;
+    readonly kind?: unknown;
+    readonly quantity?: unknown;
+  };
+  readonly want?: {
+    readonly objectId?: unknown;
+    readonly kind?: unknown;
+    readonly quantity?: unknown;
+  };
+  readonly receiveObjectId?: unknown;
+};
+
+/**
+ * A visitor fact in the shape the away report reads for the matching kernel events. An accepted
+ * offer settles as the two transfers and the settlement a grower's acceptance journals, rebuilt
+ * from the offer it names (`offers`, by trade id).
+ */
+function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): AwayReportEvent[] {
   const fact = payload.fact;
   if (typeof payload.simulationTime !== "string" || !DECIMAL.test(payload.simulationTime))
-    return undefined;
+    return [];
   const simulationTime = BigInt(payload.simulationTime);
   const actorId = fact?.personaId;
   switch (fact?.action) {
     case "plot-claim":
-      return { type: "plot.claimed", simulationTime, payload: { actorId, plotId: fact.plotId } };
+      return [{ type: "plot.claimed", simulationTime, payload: { actorId, plotId: fact.plotId } }];
     case "plot-allow":
-      return {
-        type: "plot.granted",
-        simulationTime,
-        payload: {
-          actorId,
-          granteeActorId: fact.helperPersonaId,
-          plotId: fact.plotId,
-          uses: fact.uses,
+      return [
+        {
+          type: "plot.granted",
+          simulationTime,
+          payload: {
+            actorId,
+            granteeActorId: fact.helperPersonaId,
+            plotId: fact.plotId,
+            uses: fact.uses,
+          },
         },
-      };
+      ];
     case "plot-water":
-      return {
-        type: "plot.watered",
-        simulationTime,
-        payload: { actorId, plotId: fact.plotId, quantity: fact.quantity },
-      };
+      return [
+        {
+          type: "plot.watered",
+          simulationTime,
+          payload: { actorId, plotId: fact.plotId, quantity: fact.quantity },
+        },
+      ];
     case "plot-plant":
-      return { type: "plot.planted", simulationTime, payload: { actorId, plotId: fact.plotId } };
+      return [{ type: "plot.planted", simulationTime, payload: { actorId, plotId: fact.plotId } }];
     case "plot-harvest":
-      return {
+      return [
+        {
+          type: "resource.transferred",
+          simulationTime,
+          payload: {
+            actorId,
+            fromObjectId: fact.plantId,
+            toObjectId: fact.toObjectId,
+            kind: "food",
+            quantity: fact.quantity,
+          },
+        },
+      ];
+    case "trade-accept": {
+      const offer = typeof fact.tradeId === "string" ? offers.get(fact.tradeId) : undefined;
+      if (offer === undefined) return [];
+      const transfer = (part: Offer["give"], toObjectId: unknown): AwayReportEvent => ({
         type: "resource.transferred",
         simulationTime,
         payload: {
-          actorId,
-          fromObjectId: fact.plantId,
-          toObjectId: fact.toObjectId,
-          kind: "food",
-          quantity: fact.quantity,
+          fromObjectId: part?.objectId,
+          toObjectId,
+          kind: part?.kind,
+          quantity: part?.quantity,
         },
-      };
+      });
+      return [
+        transfer(offer.give, fact.receiveObjectId),
+        transfer(offer.want, offer.receiveObjectId),
+        {
+          type: "trade.settled",
+          simulationTime,
+          payload: {
+            tradeId: fact.tradeId,
+            actorId,
+            offererPersonaId: offer.personaId,
+            receiveObjectId: fact.receiveObjectId,
+            offererReceiveObjectId: offer.receiveObjectId,
+          },
+        },
+      ];
+    }
     default:
-      return undefined;
+      return [];
   }
 }
+
+/** The payload fields the away report names a party by, and those it names a holder by. */
+const PARTY_FIELDS = ["actorId", "granteeActorId", "offererActorId", "offererPersonaId"];
+const HOLDER_FIELDS = [
+  "objectId",
+  "plantId",
+  "plotId",
+  "fromObjectId",
+  "toObjectId",
+  "receiveObjectId",
+  "offererReceiveObjectId",
+];
 
 /**
  * The open plots a visitor may learn of, and whether each is free to claim: only a plot whose crop
@@ -139,7 +205,8 @@ export function discoverableOpenPlots(
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
  * the plot's claim. A persona holding no plot and naming none gets the open plots it may claim; one
- * naming a plot it neither holds nor helps on gets a refusal.
+ * naming a plot it neither holds nor helps on gets a refusal. `offers` lists the open trade offers the
+ * persona made or was made.
  */
 export async function readVisitorPlot(
   client: PostgreSqlClient,
@@ -178,9 +245,11 @@ export async function readVisitorPlot(
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
-  const publicName = (id: string) => {
+  // A name only for a thing the visitor policy lists; never an id. Each caller says something
+  // neutral for anything else.
+  const publicName = (id: string): string | undefined => {
     const entity = entities.get(id);
-    if (entity === undefined) return id;
+    if (entity === undefined) return undefined;
     return "article" in entity && typeof entity.article === "string"
       ? `${entity.article} ${entity.name}`
       : entity.name;
@@ -191,73 +260,171 @@ export async function readVisitorPlot(
   const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
   const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   const person = (id: string) => ({ id, name: read.personaName(id) });
+  // The open offers the caller made or was made; a grower is named as the visitor policy names it.
+  const offers = (state.trades ?? []).filter(isVisitorTradeOffer).flatMap((offer) => {
+    const to = "toPersonaId" in offer ? person(offer.toPersonaId) : undefined;
+    if (offer.personaId !== personaId && to?.id !== personaId) return [];
+    const toActorId = "toActorId" in offer ? offer.toActorId : undefined;
+    return [
+      {
+        id: offer.tradeId,
+        from: person(offer.personaId),
+        to: to ?? { id: toActorId!, name: publicName(toActorId!) ?? "Someone" },
+        give: { kind: offer.give.kind, quantity: offer.give.quantity },
+        want: { kind: offer.want.kind, quantity: offer.want.quantity },
+      },
+    ];
+  });
 
   const { tenantId, worldId, timelineId, partitionId } = read.scope;
   const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
     AND partition_sequence<=$5`;
   const head = read.head.toString();
-  const { from, rows } = await withClientTransaction(
-    client,
-    { authorization: read.authorization },
-    async () => {
-      let from = since;
-      if (from === undefined) {
-        const claimed = await client.query(
-          `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
+  const {
+    from,
+    rows,
+    offers: offerFacts,
+  } = await withClientTransaction(client, { authorization: read.authorization }, async () => {
+    let from = since;
+    if (from === undefined) {
+      const claimed = await client.query(
+        `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
             WHERE ${scoped} AND event_type='visitor.commons'
               AND payload->'fact'->>'action'='plot-claim' AND payload->'fact'->>'plotId'=$6
             ORDER BY partition_sequence DESC LIMIT 1`,
-          [tenantId, worldId, timelineId, partitionId, head, plot.id],
-        );
-        from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
-      }
-      // The latest events of the window, read newest first and reported in journal order.
-      const events = await client.query(
-        `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
+        [tenantId, worldId, timelineId, partitionId, head, plot.id],
+      );
+      from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
+    }
+    // The latest events of the window, read newest first and reported in journal order.
+    const events = await client.query(
+      `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
           WHERE ${scoped} AND simulation_time>$6::bigint
             AND (event_type='visitor.commons' OR payload ? 'kernelEvent')
           ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}`,
-        [tenantId, worldId, timelineId, partitionId, head, from],
-      );
-      return {
-        from,
-        rows: [...events.rows].reverse() as { event_type: string; payload: unknown }[],
-      };
-    },
-  );
+      [tenantId, worldId, timelineId, partitionId, head, from],
+    );
+    // Journal order; a kernel event is decoded once.
+    const decoded = ([...events.rows].reverse() as { event_type: string; payload: unknown }[]).map(
+      (row) =>
+        row.event_type === "visitor.commons"
+          ? { fact: row.payload as FactPayload }
+          : {
+              kernel: plainValue(
+                decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
+              ) as AwayReportEvent,
+            },
+    );
+    // The visitor offers the window's settlements close, wherever in the journal they were made.
+    const settled = decoded.flatMap((row) => {
+      const id =
+        "fact" in row
+          ? row.fact.fact?.action === "trade-accept"
+            ? row.fact.fact.tradeId
+            : undefined
+          : row.kernel.type === "trade.settled" &&
+              typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
+            ? (row.kernel.payload as Record<string, unknown>).tradeId
+            : undefined;
+      return typeof id === "string" ? [id] : [];
+    });
+    const offered =
+      settled.length === 0
+        ? []
+        : (
+            await client.query(
+              `SELECT payload->'fact'->'offer' AS offer FROM clockgrove.events
+                  WHERE ${scoped} AND event_type='visitor.commons'
+                    AND payload->'fact'->>'action'='trade-offer'
+                    AND payload->'fact'->'offer'->>'tradeId'=ANY($6::text[])`,
+              [tenantId, worldId, timelineId, partitionId, head, settled],
+            )
+          ).rows;
+    return {
+      from,
+      rows: decoded,
+      offers: new Map(
+        (offered as { offer: Offer & { tradeId?: unknown } }[]).map(({ offer }) => [
+          String(offer.tradeId),
+          offer,
+        ]),
+      ),
+    };
+  });
   const personas = new Set<string>();
   const events: AwayReportEvent[] = [];
+  // The holders the reader gave from or received into: its own, whatever the policy shows.
+  const own = new Set<unknown>();
+  for (const offer of offerFacts.values())
+    if (offer.personaId === personaId) own.add(offer.give?.objectId).add(offer.receiveObjectId);
   for (const row of rows) {
-    if (row.event_type === "visitor.commons") {
-      const event = factEvent(row.payload as FactPayload);
-      if (event === undefined) continue;
-      for (const key of ["actorId", "granteeActorId"]) {
-        const id = (event.payload as Record<string, unknown>)[key];
-        if (typeof id === "string") personas.add(id);
+    if ("fact" in row) {
+      const fact = row.fact.fact;
+      if (fact?.personaId === personaId) {
+        if (fact.action === "plot-harvest") own.add(fact.toObjectId);
+        if (fact.action === "trade-accept") {
+          own.add(fact.receiveObjectId);
+          if (typeof fact.tradeId === "string")
+            own.add(offerFacts.get(fact.tradeId)?.want?.objectId);
+        }
       }
-      events.push(event);
-    } else {
-      const kernel = plainValue(
-        decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
-      ) as AwayReportEvent;
-      events.push({
-        type: kernel.type,
-        payload: kernel.payload,
-        simulationTime: BigInt(kernel.simulationTime),
-      });
+      for (const event of factEvents(row.fact, offerFacts)) {
+        for (const key of PARTY_FIELDS) {
+          const id = (event.payload as Record<string, unknown>)[key];
+          if (typeof id === "string") personas.add(id);
+        }
+        events.push(event);
+      }
+      continue;
     }
+    const { kernel } = row;
+    const payload = kernel.payload as Record<string, unknown> | null;
+    const offerer = payload?.offererPersonaId;
+    if (typeof offerer === "string") personas.add(offerer);
+    // A grower's settlement of a visitor's offer also names the holder the visitor received into.
+    const offer =
+      kernel.type === "trade.settled" && typeof offerer === "string"
+        ? offerFacts.get(String(payload?.tradeId))
+        : undefined;
+    events.push({
+      type: kernel.type,
+      payload:
+        offer === undefined
+          ? kernel.payload
+          : { ...payload, offererReceiveObjectId: offer.receiveObjectId },
+      simulationTime: BigInt(kernel.simulationTime),
+    });
   }
+  // Every party and holder a line may name, named as visitors may know it: a visitor by its public
+  // name, a thing or grower the author shows visitors by its public name, the plot's own things by
+  // what they are to its holder, the reader's other holders as its own, anything else neutrally.
+  const crop = publicName(plot.plantId) ?? "your plot";
+  const names = new Map<string, string>([
+    [plot.id, crop],
+    [plot.plantId, crop],
+    [plot.waterObjectId!, publicName(plot.waterObjectId!) ?? "the plot's water"],
+    [plot.foodObjectId!, publicName(plot.foodObjectId!) ?? "the plot's food"],
+    ...[...personas].map((id): [string, string] => [id, read.personaName(id)]),
+  ]);
+  for (const event of events)
+    for (const [fields, unseen] of [
+      [PARTY_FIELDS, () => "Someone"],
+      [
+        HOLDER_FIELDS,
+        (id: string) => (own.has(id) ? "one of your stores" : "a store out of sight"),
+      ],
+    ] as const)
+      for (const key of fields) {
+        const id = (event.payload as Record<string, unknown> | null)?.[key];
+        if (typeof id === "string" && !names.has(id)) names.set(id, publicName(id) ?? unseen(id));
+      }
   const report = plotAwayReport({
     events,
     objectIds: [plot.id, ...objects],
     since: BigInt(from),
     until: state.simulationTime,
     reader: personaId,
-    names: Object.fromEntries([
-      [plot.id, publicName(plot.plantId)],
-      ...objects.map((id) => [id, publicName(id)]),
-      ...[...personas].map((id) => [id, read.personaName(id)]),
-    ]),
+    names: Object.fromEntries(names),
   });
   return {
     ok: true as const,
@@ -276,5 +443,6 @@ export async function readVisitorPlot(
       food: quantity(plot.foodObjectId!),
     },
     report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },
+    offers,
   };
 }

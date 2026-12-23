@@ -159,6 +159,22 @@ Why cites `object.settled`, recording the authenticated persona or, absent one, 
 Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
+### Who is asking, remembered
+
+An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
+the Worker isolate (`apps/runtime/src/caller-authority.ts`): the token's identity and principal,
+and per scope and branch use the workspace and world facts, keyed by the SHA-256 of the
+databases, issuer settings and keys, and token. An entry lives until the earlier of the token's
+expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
+nothing.
+
+Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp`: the scope's
+membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
+principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
+serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
+so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
+runs. Refusals are never remembered; a check that cannot be made refuses, as before.
+
 ## Result and retry identity
 
 Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome`, `value` and
@@ -189,7 +205,7 @@ vocabulary: `failureClass` (always; `internal` when unknown), `sqlState` (a Post
 error's SQLSTATE) and `errorName` (only a platform error class, like `TypeError`).
 Never a message, stack, SQL or identifier; others get the code alone.
 
-The `owner_mailbox_*` answers carry `Retry-After`. On any 5xx, retry with the same accepted
+Every 503 answer carries `Retry-After`. On any 5xx, retry with the same accepted
 bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
 has since changed, with no new decision or effect. A caller without world authority who names an
 unknown space gets the same denial as for a known one.

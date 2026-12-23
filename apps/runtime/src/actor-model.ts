@@ -28,6 +28,7 @@ import {
   CONTAINMENT_PAYLOAD_SCHEMAS,
   compareUtf16,
   sha256Hex,
+  TRADE_PAYLOAD_SCHEMAS,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -271,6 +272,8 @@ type SceneVisit = {
   readonly spaceId: string;
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
+  /** The visitor crossed heavily laden, loudly. */
+  readonly laden?: true;
   readonly quote?: ActorScene["quote"];
   readonly witnessed?: "pickup" | "drop" | "give";
 } | null;
@@ -344,6 +347,11 @@ function listScene(
         digest += "\nYou saw the visitor speaking to you leave.";
       if (visit.arrivals.includes(actor.objectId))
         digest += "\nYou saw the visitor speaking to you arrive.";
+      if (
+        visit.laden &&
+        (visit.arrivals.includes(actor.objectId) || visit.departures.includes(actor.objectId))
+      )
+        digest += "\nYou heard them move noisily, heavily laden.";
       if (visit.witnessed === "pickup")
         digest += "\nYou saw the visitor speaking to you pick up an object.";
       if (visit.witnessed === "drop")
@@ -357,6 +365,14 @@ function listScene(
   let listed = 0;
   // Decision (issue 354): the omission note is at most 64 bytes, kept inside the digest bound.
   const room = SCENE_DIGEST_OCTETS - 64;
+  // The open offers made to this actor, which only its own trade.accept answers.
+  for (const offer of state.trades ?? []) {
+    if (focus.actorId === undefined || !("toActorId" in offer) || offer.toActorId !== focus.actorId)
+      continue;
+    const line = `\nOffer ${offer.tradeId} to you: ${offer.give.quantity} ${offer.give.kind} for ${offer.want.quantity} ${offer.want.kind} from your ${offer.want.objectId}.`;
+    if (octets(digest) + octets(line) > room) break;
+    digest += line;
+  }
   for (const entity of perceived.slice(0, SCENE_DIGEST_ENTITIES)) {
     const resource = resources.get(entity.objectId);
     const holds =
@@ -426,7 +442,11 @@ function commandFieldHint(type: string): string {
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>`;
-  const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = CONTAINMENT_PAYLOAD_SCHEMAS;
+  const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = {
+    ...CONTAINMENT_PAYLOAD_SCHEMAS,
+    "trade.accept": TRADE_PAYLOAD_SCHEMAS["trade.accept"],
+    "trade.withdraw": TRADE_PAYLOAD_SCHEMAS["trade.withdraw"],
+  };
   const schema = Object.hasOwn(schemas, type) ? schemas[type] : undefined;
   const shape = schema === undefined ? {} : schema.unwrap().shape;
   const fields = Object.entries(shape)
@@ -956,7 +976,9 @@ export function actorWorldCommand(
             call.type === "social.promise-break" ||
             call.type === "social.wait" ||
             call.type === "social.refuse" ||
-            call.type === "social.demonstrate"
+            call.type === "social.demonstrate" ||
+            call.type === "trade.accept" ||
+            call.type === "trade.withdraw"
               ? {}
               : { quantity: 1 }),
           },

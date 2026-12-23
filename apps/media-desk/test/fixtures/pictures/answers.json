@@ -1,0 +1,449 @@
+{
+  "ada": [
+    {
+      "gameId": "game-1",
+      "guestId": "guest-1",
+      "turn": 0,
+      "score": 0,
+      "maximumScore": 1,
+      "outcome": "playing",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.hall",
+        "name": "Lighthouse hall",
+        "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+        "exits": [
+          {
+            "name": "north",
+            "to": "beacon.gallery",
+            "destination": "Chart gallery"
+          },
+          {
+            "name": "east",
+            "to": "beacon.store",
+            "destination": "Oil store"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.master",
+            "name": "Keeper",
+            "description": "A watchful keeper in a salt-stained coat."
+          },
+          {
+            "id": "beacon.larder",
+            "name": "Larder",
+            "description": "A wooden cupboard full of oatcakes."
+          },
+          {
+            "id": "beacon.cistern",
+            "name": "Cistern",
+            "description": "A rainwater tank with a brass tap."
+          },
+          {
+            "id": "beacon.hammer",
+            "name": "Hammer",
+            "description": "A claw hammer with a worn ash handle.",
+            "lit": false
+          },
+          {
+            "id": "beacon.desk",
+            "name": "Desk",
+            "description": "A chart desk bolted to the floor."
+          },
+          {
+            "id": "beacon.chair",
+            "name": "Chair",
+            "description": "A high-backed oak chair."
+          },
+          {
+            "id": "beacon.chest",
+            "name": "Chest",
+            "description": "A sea chest with a hinged lid."
+          },
+          {
+            "id": "beacon.glass",
+            "name": "Glass",
+            "description": "A clear drinking glass."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [],
+      "people": [
+        {
+          "id": "visitor-person-2",
+          "name": "Bo",
+          "kind": "visitor"
+        }
+      ]
+    },
+    {
+      "gameId": "game-1",
+      "guestId": "guest-1",
+      "turn": 0,
+      "score": 0,
+      "maximumScore": 1,
+      "outcome": "playing",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.hall",
+        "name": "Lighthouse hall",
+        "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+        "exits": [
+          {
+            "name": "north",
+            "to": "beacon.gallery",
+            "destination": "Chart gallery"
+          },
+          {
+            "name": "east",
+            "to": "beacon.store",
+            "destination": "Oil store"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.master",
+            "name": "Keeper",
+            "description": "A watchful keeper in a salt-stained coat."
+          },
+          {
+            "id": "beacon.larder",
+            "name": "Larder",
+            "description": "A wooden cupboard full of oatcakes."
+          },
+          {
+            "id": "beacon.cistern",
+            "name": "Cistern",
+            "description": "A rainwater tank with a brass tap."
+          },
+          {
+            "id": "beacon.desk",
+            "name": "Desk",
+            "description": "A chart desk bolted to the floor."
+          },
+          {
+            "id": "beacon.chair",
+            "name": "Chair",
+            "description": "A high-backed oak chair."
+          },
+          {
+            "id": "beacon.chest",
+            "name": "Chest",
+            "description": "A sea chest with a hinged lid."
+          },
+          {
+            "id": "beacon.glass",
+            "name": "Glass",
+            "description": "A clear drinking glass."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [],
+      "people": [
+        {
+          "id": "visitor-person-2",
+          "name": "Bo",
+          "kind": "visitor"
+        }
+      ]
+    },
+    {
+      "gameId": "game-1",
+      "guestId": "guest-1",
+      "turn": 1,
+      "score": 1,
+      "maximumScore": 1,
+      "outcome": "won",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.gallery",
+        "name": "Chart gallery",
+        "description": "A brass rail holds old charts flat against the sea breeze.",
+        "exits": [
+          {
+            "name": "south",
+            "to": "beacon.hall",
+            "destination": "Lighthouse hall"
+          },
+          {
+            "name": "up",
+            "to": "beacon.tower",
+            "destination": "Lantern room"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.pilot",
+            "name": "Pilot",
+            "description": "A harbor pilot with a folded tide table."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [],
+      "people": []
+    }
+  ],
+  "bo": [
+    {
+      "gameId": "game-1",
+      "guestId": "guest-2",
+      "turn": 1,
+      "score": 0,
+      "maximumScore": 1,
+      "outcome": "playing",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.hall",
+        "name": "Lighthouse hall",
+        "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+        "exits": [
+          {
+            "name": "north",
+            "to": "beacon.gallery",
+            "destination": "Chart gallery"
+          },
+          {
+            "name": "east",
+            "to": "beacon.store",
+            "destination": "Oil store"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.master",
+            "name": "Keeper",
+            "description": "A watchful keeper in a salt-stained coat."
+          },
+          {
+            "id": "beacon.larder",
+            "name": "Larder",
+            "description": "A wooden cupboard full of oatcakes."
+          },
+          {
+            "id": "beacon.cistern",
+            "name": "Cistern",
+            "description": "A rainwater tank with a brass tap."
+          },
+          {
+            "id": "beacon.hammer",
+            "name": "Hammer",
+            "description": "A claw hammer with a worn ash handle.",
+            "lit": false
+          },
+          {
+            "id": "beacon.desk",
+            "name": "Desk",
+            "description": "A chart desk bolted to the floor."
+          },
+          {
+            "id": "beacon.chair",
+            "name": "Chair",
+            "description": "A high-backed oak chair."
+          },
+          {
+            "id": "beacon.chest",
+            "name": "Chest",
+            "description": "A sea chest with a hinged lid."
+          },
+          {
+            "id": "visitor-object-9",
+            "name": "Axe",
+            "description": "A sharp axe with a red head."
+          },
+          {
+            "id": "beacon.glass",
+            "name": "Glass",
+            "description": "A clear drinking glass."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [],
+      "people": [
+        {
+          "id": "visitor-person-1",
+          "name": "Ada",
+          "kind": "visitor"
+        }
+      ],
+      "found": [
+        {
+          "id": "visitor-object-9",
+          "name": "Axe"
+        }
+      ]
+    },
+    {
+      "gameId": "game-1",
+      "guestId": "guest-2",
+      "turn": 2,
+      "score": 0,
+      "maximumScore": 1,
+      "outcome": "playing",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.hall",
+        "name": "Lighthouse hall",
+        "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+        "exits": [
+          {
+            "name": "north",
+            "to": "beacon.gallery",
+            "destination": "Chart gallery"
+          },
+          {
+            "name": "east",
+            "to": "beacon.store",
+            "destination": "Oil store"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.master",
+            "name": "Keeper",
+            "description": "A watchful keeper in a salt-stained coat."
+          },
+          {
+            "id": "beacon.larder",
+            "name": "Larder",
+            "description": "A wooden cupboard full of oatcakes."
+          },
+          {
+            "id": "beacon.cistern",
+            "name": "Cistern",
+            "description": "A rainwater tank with a brass tap."
+          },
+          {
+            "id": "beacon.desk",
+            "name": "Desk",
+            "description": "A chart desk bolted to the floor."
+          },
+          {
+            "id": "beacon.chair",
+            "name": "Chair",
+            "description": "A high-backed oak chair."
+          },
+          {
+            "id": "beacon.chest",
+            "name": "Chest",
+            "description": "A sea chest with a hinged lid."
+          },
+          {
+            "id": "visitor-object-9",
+            "name": "Axe",
+            "description": "A sharp axe with a red head."
+          },
+          {
+            "id": "beacon.glass",
+            "name": "Glass",
+            "description": "A clear drinking glass."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [
+        {
+          "id": "beacon.hammer",
+          "name": "Hammer",
+          "description": "A claw hammer with a worn ash handle.",
+          "lit": false
+        }
+      ],
+      "people": [
+        {
+          "id": "visitor-person-1",
+          "name": "Ada",
+          "kind": "visitor"
+        }
+      ]
+    },
+    {
+      "gameId": "game-1",
+      "guestId": "guest-2",
+      "turn": 3,
+      "score": 0,
+      "maximumScore": 1,
+      "outcome": "playing",
+      "look": {
+        "ok": true,
+        "spaceId": "beacon.hall",
+        "name": "Lighthouse hall",
+        "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+        "exits": [
+          {
+            "name": "north",
+            "to": "beacon.gallery",
+            "destination": "Chart gallery"
+          },
+          {
+            "name": "east",
+            "to": "beacon.store",
+            "destination": "Oil store"
+          }
+        ],
+        "entities": [
+          {
+            "id": "beacon.master",
+            "name": "Keeper",
+            "description": "A watchful keeper in a salt-stained coat."
+          },
+          {
+            "id": "beacon.larder",
+            "name": "Larder",
+            "description": "A wooden cupboard full of oatcakes."
+          },
+          {
+            "id": "beacon.cistern",
+            "name": "Cistern",
+            "description": "A rainwater tank with a brass tap."
+          },
+          {
+            "id": "beacon.desk",
+            "name": "Desk",
+            "description": "A chart desk bolted to the floor."
+          },
+          {
+            "id": "beacon.chair",
+            "name": "Chair",
+            "description": "A high-backed oak chair."
+          },
+          {
+            "id": "beacon.chest",
+            "name": "Chest",
+            "description": "A sea chest with a hinged lid."
+          },
+          {
+            "id": "visitor-object-9",
+            "name": "Axe",
+            "description": "A sharp axe with a red head."
+          },
+          {
+            "id": "beacon.glass",
+            "name": "Glass",
+            "description": "A clear drinking glass."
+          }
+        ]
+      },
+      "light": "daylight",
+      "inventory": [
+        {
+          "id": "beacon.hammer",
+          "name": "Hammer",
+          "description": "A claw hammer with a worn ash handle.",
+          "lit": true
+        }
+      ],
+      "people": [
+        {
+          "id": "visitor-person-1",
+          "name": "Ada",
+          "kind": "visitor"
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
-import { type LiveDecisionPoint, nameReading, type VisitorMap } from "@clockgrove/kernel";
+import { type LiveDecisionPoint, nameReading, type VisitorMap, wayBears } from "@clockgrove/kernel";
 import type { Rules } from "./cave-choices.js";
+import { opener, sealedLock } from "./fastenings.js";
 
 type Room = VisitorMap["spaces"][number];
 type Entity = VisitorMap["entities"][number];
@@ -81,9 +82,13 @@ export function refusal(
 ) {
   const allows =
     "keyId" in guard
-      ? held(guard.keyId)
+      ? // A key guard is a lock sealed to its key, opened by the rule every fastening follows.
+        opener(sealedLock(`${guard.from}\n${guard.exit}`, guard.keyId), {
+          carries: held,
+          inside: true,
+        }) === "key"
       : "maximumLoad" in guard
-        ? load <= guard.maximumLoad
+        ? wayBears({ bears: guard.maximumLoad }, load)
         : opened.includes(index);
   return allows ? undefined : guard.refusal;
 }
