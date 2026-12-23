@@ -811,12 +811,23 @@ BEGIN
      OR v_state.revision::text IS DISTINCT FROM p_place->>'revision'
      OR v_head::text IS DISTINCT FROM p_place->>'headSequence'
      OR v_content IS DISTINCT FROM p_place->>'packContentHash'
+     -- What can change without a new revision or head: an eventless chunk's continuation, the policy.
+     OR v_state.continuation_hash IS DISTINCT FROM p_place->>'continuationHash'
+     OR v_state.continuation_command_id IS DISTINCT FROM p_place->>'continuationCommandId'
+     OR v_state.clock_policy::text IS DISTINCT FROM p_place->>'clockPolicy'
      OR (p_place ? 'routingEpoch' AND v_epoch::text IS DISTINCT FROM p_place->>'routingEpoch') THEN
     RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
       DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
         'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
   END IF;
   FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) LOOP
+    -- The fence above holds for this place only: every act must target it.
+    IF v_act#>>'{begin,target,tenantId}' IS DISTINCT FROM v_tenant
+       OR v_act#>>'{begin,target,worldId}' IS DISTINCT FROM v_world
+       OR v_act#>>'{begin,target,timelineId}' IS DISTINCT FROM v_timeline
+       OR v_act#>>'{begin,route,partitionId}' IS DISTINCT FROM v_partition THEN
+      RAISE EXCEPTION 'place act outside its place' USING ERRCODE = '22023';
+    END IF;
     PERFORM set_config('app.principal_id', v_act#>>'{authority,principalId}', true),
             set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
             set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true),

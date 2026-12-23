@@ -366,4 +366,118 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       });
     });
   });
+
+  it("decides preconditions, retries and reused IDs against committed rows, and fences everything it holds", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const revision = async () =>
+        BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const generation = await claim(fixture, provisioned, "owner-a");
+      let held: Promise<void> = Promise.resolve();
+      let fail = false;
+      await withClient(fixture.environment, async (raw) => {
+        const { client, statements } = recording(raw);
+        const journal = new PostgreSqlPlaceJournal(client, {
+          ownerGeneration: generation,
+          testHooks: { beforeWrite: () => held, failBeforeCommit: () => fail },
+        });
+        const [one, lone, two, three, four, five, filler] = weather(world, "fenced", 7);
+        await submit(provisioned, journal, one!);
+        // The place and every fact read with it come from one snapshot.
+        expect(statements).toContain("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        await withClient(fixture.environment, (other) =>
+          executeWorldCommand(commandRequest(provisioned, lone!), {
+            journal: new PostgreSqlWorldCommandJournal(other),
+            behavior: provisioned.behavior,
+          }),
+        );
+        // Memory is behind: a caller expecting the committed revision is not refused from memory.
+        const expecting = { ...two!, expected: { partitionRevision: await revision() } };
+        const first = await submit(provisioned, journal, expecting);
+        expect(first.value).toMatchObject({ status: "committed" });
+        // Its exact retry, the revision now past what it expected, gets that first answer.
+        expect(untimed(await submit(provisioned, journal, expecting))).toBe(untimed(first));
+
+        // Memory is ahead: while a write that then fails is held, an act expecting the committed
+        // revision waits for it, and commits once it has failed.
+        let release = () => {};
+        held = new Promise((resolve) => {
+          release = resolve;
+        });
+        fail = true;
+        const failing = submit(provisioned, journal, three!).catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        let settled = false;
+        const waiting = submit(provisioned, journal, {
+          ...four!,
+          expected: { partitionRevision: await revision() },
+        }).finally(() => {
+          settled = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(settled).toBe(false);
+        release();
+        expect(await failing).toBeInstanceOf(Error);
+        fail = false;
+        expect((await waiting).value).toMatchObject({ status: "committed" });
+
+        // A reused command ID in a batch refuses that act alone; the act beside it commits.
+        held = new Promise((resolve) => {
+          release = resolve;
+        });
+        const front = submit(provisioned, journal, filler!);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const reused = submit(provisioned, journal, {
+          ...one!,
+          payload: { schemaVersion: 2, rainIntensity: 7 },
+        }).catch((error: unknown) => error);
+        const beside = submit(provisioned, journal, five!);
+        release();
+        await front;
+        expect(await reused).toMatchObject({ name: "CommandIdempotencyInvariantError" });
+        expect((await beside).value).toMatchObject({ status: "committed" });
+        expect(journal.batches.at(-1)).not.toBe(2);
+
+        // A trusted advance earned under another clock policy gets today's clock-policy conflict.
+        const policy = {
+          executeWorldCommand: (
+            ...args: Parameters<PostgreSqlPlaceJournal["executeWorldCommand"]>
+          ) =>
+            journal.executeWorldCommand(args[0], args[1], args[2], args[3], args[4], args[5], 999n),
+        };
+        await expect(
+          executeWorldCommand(commandRequest(provisioned, weather(world, "policy", 1)[0]!), {
+            journal: policy,
+            behavior: provisioned.behavior,
+          }),
+        ).rejects.toMatchObject({ kind: "clock-policy", expected: 999n });
+        // Answers to paid work are recorded as today's journal records them.
+        await expect(
+          journal.recordUtilityAnswer(commandRequest(provisioned, five!) as never, {}),
+        ).rejects.toThrow("Missing utility dispatch");
+      });
+
+      // The batch function refuses a changed continuation or clock policy, and an act elsewhere.
+      const call = (override: string, acts: string) =>
+        truth(`SELECT clockgrove.commit_place_batch(jsonb_build_object(
+            'tenantId', s.tenant_id, 'worldId', s.world_id, 'timelineId', s.timeline_id,
+            'partitionId', s.partition_id, 'generation', s.clock_owner_generation::text,
+            'revision', s.revision::text, 'headSequence', h.head_sequence::text,
+            'packContentHash', i.content_hash, 'continuationHash', s.continuation_hash,
+            'continuationCommandId', s.continuation_command_id, 'clockPolicy', s.clock_policy::text
+          ) || '${override}'::jsonb, '${acts}'::jsonb)
+          FROM clockgrove.partition_states AS s
+          JOIN clockgrove.timeline_partitions AS h USING (tenant_id, world_id, timeline_id, partition_id)
+          LEFT JOIN clockgrove_birth.pack_installations AS i USING (tenant_id, world_id)`);
+      const elsewhere = `[{"authority":{},"begin":{"target":{},"route":{"partitionId":"elsewhere"}}}]`;
+      await expect(call(`{"continuationHash":"${"0".repeat(64)}"}`, elsewhere)).rejects.toThrow(
+        "place_stale",
+      );
+      await expect(call(`{"clockPolicy":"[]"}`, elsewhere)).rejects.toThrow("place_stale");
+      await expect(call("{}", elsewhere)).rejects.toThrow("place act outside its place");
+    });
+  });
 });

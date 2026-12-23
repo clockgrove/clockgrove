@@ -1370,8 +1370,8 @@
   },
   "test/place-journal.postgres.test.ts": {
     "tier": 0,
-    "seconds": 7,
-    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write and losing to a newer owner"
+    "seconds": 18,
+    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, and leaving preconditions, retries and reused IDs to committed rows"
   },
   "test/world-command.postgres.test.ts": {
     "tier": 0,
