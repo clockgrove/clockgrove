@@ -1,6 +1,6 @@
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, matching, the refusals or the cleaning.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   blurBoxes,
   CleanError,
@@ -22,8 +22,15 @@ import type {
   Keeper,
   KnownImageMatcher,
   Ledger,
+  MadeMedia,
+  MakeAnswer,
+  MakeKind,
+  MakeRequest,
+  Maker,
+  Making,
   MediaKeep,
   MediaKind,
+  ReadRequest,
   ShadowDecider,
   Transcriber,
 } from "./ports.js";
@@ -66,6 +73,8 @@ export interface DeskDeps {
   readonly decider: Judge;
   readonly keeper: Keeper;
   readonly ledger: Ledger;
+  /** Making pictures and sound; absent, making is off and the maker's library is never loaded. */
+  readonly maker?: Maker;
   /**
    * The owner's budget. While it is finite, each paid call first reserves the most its adapter
    * says it can cost, and an adapter that states no maximum is never called.
@@ -142,6 +151,17 @@ export interface Desk {
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
+  /**
+   * Makes a picture or a sound through the maker, after reserving its route's most from the
+   * owner's budget. A reference that is a file a player sent is refused before any call. Once
+   * `signal` aborts the answer is `cancelled`, and a result that lands later is zeroed and dropped.
+   */
+  make(request: MakeRequest, options: { readonly signal: AbortSignal }): Promise<Making<MadeMedia>>;
+  /** Has the maker's reader read a picture, as `make` reserves; a failed reading is read once more. */
+  read<T>(
+    request: ReadRequest<T>,
+    options: { readonly signal: AbortSignal },
+  ): Promise<Making<T | null>>;
 }
 
 /** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
@@ -219,7 +239,8 @@ interface AdmissionState {
 }
 
 export async function createDesk(deps: DeskDeps): Promise<Desk> {
-  const { tickets, matcher, classifier, describer, transcriber, decider, keeper, ledger } = deps;
+  const { tickets, matcher, classifier, describer, transcriber, decider, keeper, ledger, maker } =
+    deps;
   const now = deps.now ?? Date.now;
   const deadlineMs = deps.deadlineMs ?? 60_000;
   const maxHeld = deps.maxHeld ?? 8;
@@ -246,6 +267,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
+  // The SHA-256 of every file a player sent, its clean copy and its kept copy: never made from.
+  const playerMedia = new Set<string>();
+  const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const sentByPlayer = (bytes: Uint8Array) => void playerMedia.add(digest(bytes));
   // One loop owns saving the ledger. A change marks the ledger changed; the loop saves again while
   // it is marked. After a failed save it tries again, at once when something changed, else after a
   // growing wait that a new change ends, so a correction is kept until a save holds it. A request
@@ -530,6 +555,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     // `finalize` confirms the store holds nothing under the id before the receipt goes out.
     const id = randomUUID();
     working.add(id);
+    sentByPlayer(bytes);
     const { keep } = ticket;
     const keeping =
       keep === "file"
@@ -614,6 +640,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return refusal("not-accepted");
     }
     const clean = await within(signal, () => cleanPhoto(held));
+    sentByPlayer(clean.jpeg);
     const classified = await paid(
       item,
       classifier,
@@ -656,6 +683,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const { signal } = item;
     const { judge, transcribe } = budgeted(item);
     const clean = await within(signal, () => cleanSound(held));
+    sentByPlayer(clean.m4a);
     const words = await within(signal, () =>
       soundWords(
         clean.m4a,
@@ -673,6 +701,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (body === "too-large" || body.length > MAX_BYTES[ticket.kind]) return refuse("too-large");
     const holdId = randomUUID();
     hold.set(holdId, body);
+    sentByPlayer(body);
     counts.held += 1;
     const drop = () => {
       body.fill(0);
@@ -914,6 +943,59 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       });
   }
 
+  /**
+   * One making call: refused before any call when making is off, the desk is closing or `media`
+   * holds a file a player sent; else reserved from the budget like every paid call. `close` waits
+   * for it.
+   */
+  function making<T>(
+    call: MakeKind | "read",
+    media: readonly Uint8Array[],
+    signal: AbortSignal,
+    work: (maker: Maker) => Promise<MakeAnswer<T>>,
+    drop: (value: T) => void,
+  ): Promise<Making<T>> {
+    const answered = makeOnce(call, media, signal, work, drop);
+    checking.add(answered);
+    void answered.finally(() => checking.delete(answered)).catch(noop);
+    return answered;
+  }
+
+  async function makeOnce<T>(
+    call: MakeKind | "read",
+    media: readonly Uint8Array[],
+    signal: AbortSignal,
+    work: (maker: Maker) => Promise<MakeAnswer<T>>,
+    drop: (value: T) => void,
+  ): Promise<Making<T>> {
+    if (maker === undefined || closing) return { ok: false, error: "off", costMicrousd: 0 };
+    if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
+    if (media.some((bytes) => playerMedia.has(digest(bytes))))
+      return { ok: false, error: "player-media", costMicrousd: 0 };
+    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) };
+    try {
+      const answer = await paid(
+        { signal, match: "none" },
+        ceiling,
+        { bytes: media.reduce((sum, bytes) => sum + bytes.byteLength, 0) },
+        () => work(maker),
+        (late) => {
+          // A result that lands after the caller cancelled is never handed on or kept.
+          if (signal.aborted && late.ok) drop(late.value);
+          return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
+        },
+      );
+      if (!signal.aborted) return answer;
+      if (answer.ok) drop(answer.value);
+      return { ok: false, error: "cancelled", costMicrousd: answer.costMicrousd };
+    } catch (error) {
+      if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: "unknown" };
+      // A budget stop, or a reservation the ledger could not save: no call went out.
+      if (error instanceof Refused) return { ok: false, error: "budget", costMicrousd: 0 };
+      return { ok: false, error: "provider", costMicrousd: "unknown" };
+    }
+  }
+
   function trimAppeals(): void {
     while (appeals.length > MAX_APPEALS) {
       const decided = appeals.findIndex((appeal) => appeal.status !== "open");
@@ -1008,6 +1090,36 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     close() {
       shutdown ??= handOver();
       return shutdown;
+    },
+
+    make(request, { signal }) {
+      return making(
+        request.kind,
+        (request.references ?? []).map((reference) => reference.bytes),
+        signal,
+        (chosen) => chosen.make(request, { signal }),
+        (made) => made.bytes.fill(0),
+      );
+    },
+
+    async read(request, { signal }) {
+      const once = () =>
+        making(
+          "read",
+          [request.picture.bytes],
+          signal,
+          (chosen) => chosen.read(request, { signal }),
+          noop,
+        );
+      const first = await once();
+      // A picture that fails its reading is read once more before anyone pays to paint it again.
+      if (first.ok || first.error !== "output") return first;
+      const second = await once();
+      const costMicrousd =
+        typeof first.costMicrousd === "number" && typeof second.costMicrousd === "number"
+          ? first.costMicrousd + second.costMicrousd
+          : "unknown";
+      return { ...second, costMicrousd };
     },
 
     async link(worldRequestToken) {

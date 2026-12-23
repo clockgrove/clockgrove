@@ -15,6 +15,7 @@ import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { createDesk, type Desk } from "./desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, storesOverlap } from "./keep.js";
 import { loadPictures } from "./picture/index.js";
+import { DEFAULT_READER, type Maker } from "./ports.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
 import { MEDIA_WORDS_POLICY } from "./words.js";
@@ -57,6 +58,18 @@ export interface DeskConfig {
     readonly model: string;
     readonly priceUsdPerMTok: { readonly input: number; readonly output: number };
   };
+  /** Making pictures and sound through Assetgrove, on the judge's gateway key; absent, off. */
+  readonly making?: MakingConfig;
+}
+
+interface MakingRoute {
+  readonly model: string;
+  readonly maxCostMicrousd: number;
+}
+export interface MakingConfig {
+  readonly painter: MakingRoute;
+  readonly sound: MakingRoute;
+  readonly reader: MakingRoute;
 }
 
 export class ConfigError extends Error {}
@@ -104,6 +117,37 @@ function billing(text: string): TranscriptionBilling {
     };
   }
   throw new ConfigError(`${name} states its kind: "duration" or "tokens"`);
+}
+
+function makingRoute(value: unknown, part: string, defaultModel?: string): MakingRoute {
+  const name = `MEDIA_DESK_MAKING ${part}`;
+  const named =
+    defaultModel === undefined ||
+    (typeof value === "object" && value !== null && Object.hasOwn(value, "model"));
+  const route = exactKeys(value, named ? ["model", "maxMicrousd"] : ["maxMicrousd"], name);
+  const chosen = named ? route.model : defaultModel;
+  if (typeof chosen !== "string" || chosen.trim() === "")
+    throw new ConfigError(`${name} names its model`);
+  if (!Number.isSafeInteger(route.maxMicrousd) || (route.maxMicrousd as number) <= 0)
+    throw new ConfigError(`${name} states maxMicrousd, a whole positive number of µUSD`);
+  return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
+}
+
+/** Reads `MEDIA_DESK_MAKING`; the reader defaults to `DEFAULT_READER` and is never the painter. */
+function making(text: string): MakingConfig {
+  const parts = exactKeys(
+    json(text, "MEDIA_DESK_MAKING"),
+    ["painter", "sound", "reader"],
+    "MEDIA_DESK_MAKING",
+  );
+  const config = {
+    painter: makingRoute(parts.painter, "painter"),
+    sound: makingRoute(parts.sound, "sound"),
+    reader: makingRoute(parts.reader, "reader", DEFAULT_READER),
+  };
+  if (config.reader.model === config.painter.model)
+    throw new ConfigError("MEDIA_DESK_MAKING reader must be a different model from the painter");
+  return config;
 }
 
 function jwk(text: string, name: string, secret: boolean): Record<string, unknown> {
@@ -188,6 +232,7 @@ export function readConfig(env: Env): DeskConfig {
   );
   const sessionToken = env.AWS_SESSION_TOKEN;
   const lookDir = env.MEDIA_DESK_LOOK_DIR;
+  const makingText = env.MEDIA_DESK_MAKING;
   return {
     port,
     holdUri: names.holdUri,
@@ -199,6 +244,7 @@ export function readConfig(env: Env): DeskConfig {
     ownerToken: names.ownerToken,
     budgetMicrousd: Number(names.budget),
     ...(lookDir === undefined || lookDir.trim() === "" ? {} : { lookDir }),
+    ...(makingText === undefined || makingText.trim() === "" ? {} : { making: making(makingText) }),
     aws: {
       region: names.region,
       accessKeyId: names.accessKeyId,
@@ -278,6 +324,13 @@ export async function openDeskStore(
   return store;
 }
 
+/** Loads Assetgrove's library only for a desk with making turned on. */
+async function loadMaker(config: DeskConfig): Promise<Maker | undefined> {
+  if (config.making === undefined) return undefined;
+  const { assetgroveMaker } = await import("./adapters/assetgrove.js");
+  return assetgroveMaker({ ...config.making, apiKey: config.judge.apiKey });
+}
+
 export interface RunningDesk {
   readonly desk: Desk;
   readonly server: Server;
@@ -322,6 +375,7 @@ export async function startDesk(
       recordDecision() {},
     },
   });
+  const maker = await loadMaker(config);
   const desk = await createDesk({
     tickets,
     matcher: noKnownImageMatcher,
@@ -352,6 +406,7 @@ export async function startDesk(
     keeper: groveKeeper(stores),
     ledger: groveLedger(stores.kept),
     budgetMicrousd: config.budgetMicrousd,
+    ...(maker === undefined ? {} : { maker }),
   });
   const server = createDeskServer(desk, { ownerToken: config.ownerToken, pictures });
   const tidy = setInterval(() => void usedTokens.sweep(Date.now()).catch(() => undefined), 60_000);

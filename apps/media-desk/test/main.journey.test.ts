@@ -53,6 +53,25 @@ describe("the desk's configuration is checked before it starts", () => {
     expect(config.port).toBe(8080);
   });
 
+  it("turns making on only when set, and refuses to start with the painter as reader", () => {
+    expect(readConfig(complete).making).toBeUndefined();
+    const route = (model: string) => ({ model, maxMicrousd: 50_000 });
+    const making = (reader: object) =>
+      readConfig({
+        ...complete,
+        MEDIA_DESK_MAKING: JSON.stringify({
+          painter: route("openai/gpt-image-2.6-sunburst"),
+          sound: route("elevenlabs/eleven-text-to-sound-v3"),
+          reader,
+        }),
+      }).making;
+    expect(making({ maxMicrousd: 5_000 })?.reader).toEqual({
+      model: "google/gemini-3-flash",
+      maxCostMicrousd: 5_000,
+    });
+    expect(() => making(route("openai/gpt-image-2.6-sunburst"))).toThrow(/different model/);
+  });
+
   it("refuses a missing or empty secret, naming it and never its value", async () => {
     const env = await environment();
     const error = (() => {

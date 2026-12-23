@@ -48,5 +48,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+  },
+  "test/making.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
   }
 }
