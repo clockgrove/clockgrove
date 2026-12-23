@@ -356,10 +356,10 @@ when the player hears it stop and one for listening. Both awards are needed to w
 }
 ```
 
-An ordinary game can declare how many visitors may share it with
+An ordinary game or a `cave` can declare how many visitors may share it with
 `"visitors": { "maximum": 3 }`. Without it, a game has one visitor. The engine
-sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
-`expedition` game takes no `visitors`.
+sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
+game takes no `visitors`.
 
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
@@ -442,7 +442,7 @@ character says `unavailable`.
 
 ## Cave policy
 
-For a cave, supply only `cave` inside `game`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and `visitors` when several may play it together. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 
@@ -450,11 +450,6 @@ The visitor entry is home.
   unique `id`, each with a positive integer `weight` and optional `sound`
   of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
   `group` for a shared noun such as stone.
-- Set `renewal` to `"per-visitor"` for a shared installation where each visitor
-  starts with fresh treasures, gear, puzzles and character decisions. The first
-  accepted turn journals the renewal once for that subject. Returning visitors
-  keep their progress. Omit the field for a single contested set of items and
-  puzzles. The rule has no effect on private play.
 - `lightId` names an item with `light: true`. `treasures` lists one or more
   distinct item IDs to return home. The light, fork and exchange trinkets
   are separate from the treasures and from each other.

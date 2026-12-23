@@ -34,8 +34,8 @@ Use its state, visitor policy and validated spaces to
 Keep `const cave = world.cave(issuer)` on the host. Both characters use fixed
 decisions and require no model.
 
-Choose [one mode](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
-for the installation. Call `cave.start()` per visitor for private copies.
-For a race, keep one `cave.shared(gameId)` board. Check sign-in and membership
-before calling `board.visitor(subjectId)` with the authenticated identity.
-Serialize turns and save each accepted record before acknowledging it.
+[Host the cave](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
+with `cave.start()` per game. Serialize turns and save each accepted record before
+acknowledging it. Bellwater declares `"visitors": { "maximum": 2 }`: two visitors can
+play one game together, with the invitations of any
+[private game](../../../docs/protocols/private-games.md#play-together).

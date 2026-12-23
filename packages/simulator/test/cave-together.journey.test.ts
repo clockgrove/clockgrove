@@ -23,7 +23,9 @@ it("asks a character by the acting visitor's name with only what it perceived, a
   expect(world.join(issuer, ada).ok).toBe(false);
 
   // Bo takes the key in the hermit's hut and goes; Ada stays to talk, Cy stays to listen.
-  expect(bo.session.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") }).refusal).toBeUndefined();
+  expect(
+    bo.session.act({ kind: "pickup", objectId: decodeOpaqueId("cave.key", "ObjectId") }).refusal,
+  ).toBeUndefined();
   expect(bo.session.act({ kind: "move", exit: "mouth" }).refusal).toBeUndefined();
   expect(ada.read().people.map(({ name, kind }) => ({ name, kind }))).toEqual([
     { name: "hermit", kind: "inhabitant" },
@@ -59,9 +61,9 @@ it("asks a character by the acting visitor's name with only what it perceived, a
     speaker: hermit!.speaker,
     text: hermit!.text,
   });
-  expect(
-    bo.session.perceptions().filter(({ perception }) => perception.kind === "speech"),
-  ).toEqual([]);
+  expect(bo.session.perceptions().filter(({ perception }) => perception.kind === "speech")).toEqual(
+    [],
+  );
   expect(world.resume(issuer, ada.snapshot().journal).visitor("guest-cy")?.perceptions()).toEqual(
     cy.session.perceptions(),
   );

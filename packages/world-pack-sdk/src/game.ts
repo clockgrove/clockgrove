@@ -251,8 +251,14 @@ export function parseGame(
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], [], path, code);
-    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+    // A cave may seat several visitors, as any private game may.
+    exact(value, ["cave"], ["visitors"], path, code);
+    return {
+      cave: parseCave(value.cave, `${path}.cave`, visitor),
+      ...(Object.hasOwn(value, "visitors") && {
+        visitors: parseVisitors(value.visitors, `${path}.visitors`),
+      }),
+    };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
     exact(value, ["expedition"], [], path, code);

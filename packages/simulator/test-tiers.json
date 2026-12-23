@@ -37,7 +37,7 @@
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
-    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater's shared boards included, past its position limit"
+    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater played together included, past its position limit"
   },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,

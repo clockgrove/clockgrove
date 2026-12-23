@@ -29,18 +29,22 @@ simulator's limit; dropped things show in `look.entities` where they lie. Answer
 ## Characters
 
 A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
-is played on the same routes as any private game. Each game is the player's own copy of the cave.
-The hermit and the tinker act by the pack's fixed choices unless the installation allows live
-choices.
+is played on the same routes as any private game. Each game is its own copy of the cave. A cave
+whose `game.visitors.maximum` is more than one is played together with the invitations, routes
+and `/mcp` tools of [Play together](#play-together). Bellwater declares two. The hermit and the
+tinker act by the pack's fixed choices unless the installation allows live choices.
 
 A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
 `lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
 `extinguish` with the held lantern as its `target` to put it out (another target is refused
-`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
-private copy, at home on the shared board.
+`unusable`, one not carried `not-held`). It is offered wherever `light` is. The lantern burns
+only for the visitor who holds it.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
-an action meets is asked of the model before the turn is stored, within the spending cap. A
+an action meets is asked of the model before the turn is stored, within the spending cap. The
+model is given the name of the visitor who acted (their own, else `Visitor N` as `people` shows
+them, never a guest id) and only what that character perceived: each accepted act of a visitor
+in its own place, seen where the place is lit, otherwise heard from "Someone". A
 refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
 every choice, so resume and replay never call a model. An answer adds `explanations`, one line
 per choice and routine behind the turn, live or fixed, such as
@@ -49,36 +53,9 @@ per choice and routine behind the turn, live or fixed, such as
 inspecting owner keeps; a player's lines name characters and say only what they perceived. Send `GET /why?decisions=N` for the
 `{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
 nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
-one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
-chooses, the action is refused with `board-changed` and nothing changes. On the shared board, a
-turn's answer lists the people as the board stands once it is stored, and a turn whose board
-expired while a character chose answers 404 `unknown-game`.
-
-A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
-with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
-member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
-As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
-read-only actions selected from this member's current view. `status` and `inventory` take the
-member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
-visible, `examine` takes the first
-`answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
-answer without spending a turn, even on a won board. An action outside the current suggestions
-for these three kinds returns 400 `invalid-action`. Every answer is marked
-`mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
-`GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
-`cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
-its turn, so a retry answers 409 `duplicate-action`. Answers show a player's projection, without
-space IDs or exit destinations. `score` is the board's common score and `credit` the treasures
-this member deposited. A member's treasures and puzzles renew on their first accepted turn when the
-pack's renewal rule is `per-visitor`; that turn's explanations say so, and `burningLanterns` lists
-the members whose own lanterns burn. At home, `recall` calls back a thing another member carries,
-sending its holder home (`unknown-target` when no one else carries it, `policy-denied` away from
-home). Any authorized access keeps the board a year from then. A member
-perceives their own turns and, in their own feed, the characters arriving, leaving or trading in
-their place on anyone's turn; `say` is refused with `policy-denied`, and the board offers no
-undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
-lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
-stored. Answers record every choice's explanation, with models off by default.
+one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while
+a character chooses, the action is refused with `board-changed` and nothing changes. A
+character's speech and acts are perceived by every visitor in its place.
 
 Any private game can have characters, not only a cave. A pack's
 [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
@@ -184,10 +161,10 @@ game can resume it."), also for unknown, expired or another caller's games; 409 
 
 ## Play together
 
-A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
-several visitors share one game. A start may send `{"name": "Ada"}`: how other visitors see
-you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
-and a name in a cave or expedition 409 `single-visitor`.
+A pack's `game.visitors.maximum` (default 1, at most 8; an expedition holds one) lets
+several visitors share one game, a cave's included. A start may send `{"name": "Ada"}`: how other
+visitors see you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's
+`reason`, and a name in an expedition 409 `single-visitor`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
@@ -448,7 +425,7 @@ Use public handles for objects. All operands are strings.
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
-| recall | objectId (a shared cave board only) |
+| recall | objectId (a game someone joined, at the entry; a cave's home) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and

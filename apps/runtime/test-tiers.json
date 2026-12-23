@@ -1,4 +1,9 @@
 {
+  "test/bellwater-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Two guests win Bellwater together through /mcp: one starts and invites, the other joins, and each banks a treasure."
+  },
   "test/branch-promotion-delivery.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.6,
@@ -984,7 +989,7 @@
   "test/cave-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 15,
-    "claim": "Private cave games isolate inventories and replay live choices under the spend cap, the packed client decodes daylight, lantern and dark, one shared treasure race replays with signed-in player identities, and all of it is played on /v1/private-games."
+    "claim": "Private cave games isolate inventories and replay live choices under the spend cap asking characters by the visitor's name, and the packed client decodes daylight, lantern and dark, all of it played on /v1/private-games."
   },
   "test/world-mcp-game-events.journey.postgres.test.ts": {
     "tier": 0,

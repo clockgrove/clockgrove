@@ -68,7 +68,7 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), exit: string })(value, path);
     case "pickup":
     case "drop":
-    // On a shared cave board, from home: call back a thing another member carries.
+    // In a game someone joined, from the entry: call back a thing another visitor holds.
     case "recall":
     // In a cave, at home: bank a carried treasure; drop only sets a thing down.
     case "deposit":
@@ -419,12 +419,6 @@ export const decodePrivateGameAnswer = fields(
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
-    /** `shared` on a cave's one board for signed-in members. */
-    mode: choice("private", "shared"),
-    /** On a shared board, the treasures this member deposited; `score` is the board's. */
-    credit: nonNegativeInteger,
-    /** On a shared board under per-visitor renewal, the members whose own lanterns burn. */
-    burningLanterns: list(string),
     /** In a game with limited light: the light and how much of its capacity is left. */
     lightLeft: fields({
       id: string,

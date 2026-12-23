@@ -2996,11 +2996,7 @@ export function createPrivateGameWorld(
         if (policy.game?.expedition) throw new Error("An expedition names no visitor");
       }
       if (policy.game?.cave)
-        return caveSession(
-          cavesOnce().start(issuer.issue(), name?.trim()),
-          placeId,
-          caveSeats,
-        );
+        return caveSession(cavesOnce().start(issuer.issue(), name?.trim()), placeId, caveSeats);
       if (policy.game?.expedition) {
         expeditions ??= expeditionSessions({ policy, state }, firstPlace);
         return caveSession(expeditions.start(issuer.issue()), placeId);

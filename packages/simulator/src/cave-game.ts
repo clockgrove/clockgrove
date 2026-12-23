@@ -10,7 +10,13 @@ import {
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave, type CaveState, type CaveTurn } from "./cave.js";
 import { called, capitalized } from "./cave-commands.js";
-import { type CaveChooser, type CaveRecord, explain, type PlayerScope, tell } from "./cave-session.js";
+import {
+  type CaveChooser,
+  type CaveRecord,
+  explain,
+  type PlayerScope,
+  tell,
+} from "./cave-session.js";
 import type {
   EarnedPoint,
   GameAction,
@@ -619,9 +625,13 @@ export function caveSessions(
       ...s,
       visitors: s.visitors.filter((visitor) => visitor.actor !== guestId),
       locations: s.locations.map((loc) =>
-        typeof loc === "object" && "holder" in loc && loc.holder === guestId ? { room: where } : loc,
+        typeof loc === "object" && "holder" in loc && loc.holder === guestId
+          ? { room: where }
+          : loc,
       ),
-      lit: s.lit && !(typeof lantern === "object" && "holder" in lantern && lantern.holder === guestId),
+      lit:
+        s.lit &&
+        !(typeof lantern === "object" && "holder" in lantern && lantern.holder === guestId),
     };
     table.turns.push({ ...top, state });
     const position = table.journal.push({ kind: "left", guestId, ...(by !== undefined && { by }) });
@@ -653,7 +663,10 @@ export function caveSessions(
       // A visitor who left sees the game as they stood when they left.
       const departed = member.departed;
       const s = departed
-        ? { ...departed.state, visitors: [...departed.state.visitors, { actor, place: departed.at }] }
+        ? {
+            ...departed.state,
+            visitors: [...departed.state.visitors, { actor, place: departed.at }],
+          }
         : state;
       const where = place(s, actor);
       return clonePlain({
@@ -743,7 +756,13 @@ export function caveSessions(
       // Every other visitor perceives what happened in their own place.
       for (const other of members) {
         if (other === member) continue;
-        for (const perception of witnessed(before.state, result.state, result.events, other, planned))
+        for (const perception of witnessed(
+          before.state,
+          result.state,
+          result.events,
+          other,
+          planned,
+        ))
           journal.push({ kind: "perception", cause, for: other.guestId, perception });
       }
       const earned = [...before.earned];
@@ -763,8 +782,7 @@ export function caveSessions(
             kind: "won",
             cause,
             for: other.guestId,
-            text:
-              other === member ? "You won the game." : `${member.person.name} won the game.`,
+            text: other === member ? "You won the game." : `${member.person.name} won the game.`,
           });
       turns.push({ state: result.state, action: cause, earned, actor });
       reasons.set(cause, given);
@@ -789,7 +807,14 @@ export function caveSessions(
       const there = place(after, viewer);
       const was = place(before, actor) === there;
       const is = place(after, actor) === there;
-      const seen = perceive(before, after, events, viewer, member.person, is ? planned.said : undefined);
+      const seen = perceive(
+        before,
+        after,
+        events,
+        viewer,
+        member.person,
+        is ? planned.said : undefined,
+      );
       if (was !== is) seen.push({ kind: is ? "arrived" : "left", person: member.person });
       else if (was && litIn(after, there) && planned.said === undefined) {
         const text = deed(planned.action, "", true, true);
@@ -803,9 +828,11 @@ export function caveSessions(
       const { state: s } = current();
       const planned = prepare(input, s);
       if ("code" in planned) return [];
-      return choices(
-        cave.typedSteps(s, planned.key, actor, member.person.name),
-        (point) => choose(point, { visitor: member.person.name, perceived: perceivedBy(table, point.actorId) }),
+      return choices(cave.typedSteps(s, planned.key, actor, member.person.name), (point) =>
+        choose(point, {
+          visitor: member.person.name,
+          perceived: perceivedBy(table, point.actorId),
+        }),
       );
     }
 
@@ -893,7 +920,9 @@ export function caveSessions(
             if (entry.kind === "perception")
               return [{ position, cause: entry.cause, perception: entry.perception }];
             if (entry.kind === "won")
-              return [{ position, cause: entry.cause, perception: { kind: "won", text: entry.text } }];
+              return [
+                { position, cause: entry.cause, perception: { kind: "won", text: entry.text } },
+              ];
             return [];
           }),
         ),
@@ -960,7 +989,8 @@ export function caveSessions(
   }
 
   return {
-    start: (guest: Guest, name?: string) => open({ ...guest, ...(name !== undefined && { name }) }).members[0]!.session,
+    start: (guest: Guest, name?: string) =>
+      open({ ...guest, ...(name !== undefined && { name }) }).members[0]!.session,
     restore,
   };
 }

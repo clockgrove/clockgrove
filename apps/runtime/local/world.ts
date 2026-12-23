@@ -42,7 +42,6 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "../src/hyperdrive-postgres.js";
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
-import type { openCaveBoard } from "./cave-boards.js";
 import { caveDecisions } from "./cave-decisions.js";
 import { characterTalk } from "./character-talk.js";
 import {
@@ -123,8 +122,6 @@ export interface LocalWorldOptions {
   readonly privateGameDirectory?: string;
   /** Exact attempt text to private and shared rulings, overriding the referee gateway. */
   readonly refereeScript?: RefereeScript;
-  /** A cave pack serves a private game per visitor by default, or one board shared by members. */
-  readonly caveMode?: "private" | "shared";
   /** Test journeys: awaited at each step of a guest's keyed shared action, to force an overlap. */
   readonly onGuestAction?: (
     step: "claim" | "bytes" | "check" | "answer" | "wait",
@@ -391,7 +388,6 @@ export async function runLocalWorld(
   );
   const testOwner = options.testOwner;
   let games: ReturnType<typeof openPrivateGames> | undefined;
-  let board: ReturnType<typeof openCaveBoard> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
     options.workerScript ??
@@ -461,20 +457,15 @@ export async function runLocalWorld(
         issuers,
         keys,
       };
-      if (options.caveMode === "shared" && settings.definition.policy.game?.cave) {
-        const { openCaveBoard } = await import("./cave-boards.js");
-        board = openCaveBoard(settings);
-      } else {
-        const { openPrivateGames } = await import("./private-games.js");
-        games = openPrivateGames({
-          ...settings,
-          scope,
-          spaces,
-          telemetry,
-          worldId: scope.worldId,
-          ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
-        });
-      }
+      const { openPrivateGames } = await import("./private-games.js");
+      games = openPrivateGames({
+        ...settings,
+        scope,
+        spaces,
+        telemetry,
+        worldId: scope.worldId,
+        ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
+      });
       break;
     }
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
@@ -647,34 +638,6 @@ export async function runLocalWorld(
               ? characterTalk(scope, spend, cap, options.onRuntimeLog)
               : undefined,
           );
-          // A shared board admits a signed-in member with the world-command grant in every space.
-          const boardFetch = board?.bind(
-            (provider, subject) =>
-              management((reader) => reader.resolveIdentity(provider, subject)),
-            async (identity) => {
-              const principal = await management((reader) => reader.resolvePrincipal(identity));
-              if (!principal) return undefined;
-              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
-                const memberships = new PostgreSqlWorldAuthorizationReader(client);
-                for (const spaceId of spaces) {
-                  const membership = await memberships.resolveWorld(principal, {
-                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
-                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
-                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
-                  });
-                  if (
-                    !membership ||
-                    membership.banned ||
-                    !membership.grants.some((grant) => grant === "runtime:world-command")
-                  )
-                    return undefined;
-                }
-                return principal;
-              });
-            },
-            choices,
-          );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
           const runtime = new Miniflare(
@@ -705,7 +668,6 @@ export async function runLocalWorld(
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
-                ...(boardFetch ? { PRIVATE_GAMES: boardFetch } : {}),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: privateGames.fetch,
@@ -928,7 +890,6 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
-    board?.close();
     await games?.close();
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);
