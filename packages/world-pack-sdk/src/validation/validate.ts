@@ -29,6 +29,7 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { fail } from "../errors.js";
+import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
@@ -68,7 +69,7 @@ import {
   parseMaterialClasses,
 } from "../materials.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
-import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "../visitor-policy.js";
+import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import {
   catalogOf,
   checkPlaceHierarchy,
@@ -730,6 +731,10 @@ export async function validateWorldPackSource(
   readonly materialClasses: readonly MaterialClassRecord[];
   /** Materials of the unfilled definitions that only a decision can class. */
   readonly freeTextMaterials: readonly string[];
+  /** The source's `manifest.facts`, as `pack.facts` holds it. */
+  readonly facts: readonly PlainFactRecord[];
+  /** Things then places of the visitor policy with facts the record lacks. */
+  readonly factSubjects: readonly FactSubject[];
 }> {
   const limits = resolveWorldPackLimits(ports);
   const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], [], "source");
@@ -756,7 +761,7 @@ export async function validateWorldPackSource(
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses"],
+    ["cueBindings", "materialClasses", "facts"],
     "manifest",
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
@@ -839,6 +844,7 @@ export async function validateWorldPackSource(
   const migrationRefs = parseRefs(manifest, "migrations", claimed);
   const randomStreams = parseRandomStreams(manifest);
   const materialClasses = parseMaterialClasses(manifest);
+  const facts = parseFacts(manifest);
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
@@ -884,6 +890,7 @@ export async function validateWorldPackSource(
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
+  let visitorPolicy: VisitorPolicy | undefined;
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
@@ -1020,6 +1027,7 @@ export async function validateWorldPackSource(
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
+      visitorPolicy = visitor;
       if (visitor.mobility) {
         checkVisitorReferences(
           visitor.mobility.archetypes,
@@ -1112,6 +1120,8 @@ export async function validateWorldPackSource(
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
   });
+  // Assigned inside the callback above, which narrowing does not follow.
+  const factSubjects = checkFacts(facts, visitorPolicy as VisitorPolicy | undefined);
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;
@@ -1452,6 +1462,7 @@ export async function validateWorldPackSource(
     behaviorPolicy,
     migrations,
     ...(materialClasses.length ? { materialClasses: deepFreeze([...materialClasses]) } : {}),
+    ...(facts.length ? { facts: deepFreeze(facts.map((entry) => ({ ...entry }))) } : {}),
     definitions: deepFreeze({
       traits: applyMaterialClasses(traitDocuments, materialClasses),
       archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
@@ -1479,6 +1490,8 @@ export async function validateWorldPackSource(
       [...traitDocuments, ...archetypeDocuments],
       actorDefinitions.flatMap((item) => item.overrides),
     ),
+    facts,
+    factSubjects,
   };
 }
 

@@ -7,6 +7,7 @@ import type {
   WorldBehaviorPolicy,
 } from "@clockgrove/domain";
 
+import type { FactProposalPort, PlainFactRecord } from "../facts.js";
 import type { WorldPackLimits } from "../limits.js";
 
 export const WORLD_PACK_SCHEMA_VERSION = 2;
@@ -54,6 +55,8 @@ export interface WorldPackPorts {
   readonly limits?: Partial<WorldPackLimits>;
   /** Classifies free-text physics materials at build; without it they get the default class. */
   readonly materialDecision?: MaterialDecisionPort;
+  /** Proposes missing plain facts of things and places at build; without it none are asked. */
+  readonly factProposal?: FactProposalPort;
 }
 
 /** Chooses one class from the engine's closed list for a free-text material. */
@@ -275,5 +278,7 @@ export interface ValidatedWorldPack {
   readonly migrations: readonly MigrationEntry[];
   /** `manifest.materialClasses` when not empty; already applied to `definitions`. */
   readonly materialClasses?: readonly MaterialClassRecord[];
+  /** `manifest.facts` when not empty, sorted by subject then fact. */
+  readonly facts?: readonly PlainFactRecord[];
   readonly definitions: PackDefinitions;
 }

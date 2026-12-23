@@ -488,6 +488,12 @@ export interface RuntimeOwnerBindings {
       context: TrustedContext,
       query: import("./guest-perceptions.js").VisitorEventQuery,
     ): ReturnType<typeof import("./guest-perceptions.js").readVisitorPage>;
+    /** A visitor's open plot and its away report (`shared_plot`). */
+    visitorPlot?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      query: import("./visitor-plot.js").VisitorPlotQuery,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorPlot"]>;
     /** A shared guest's perceptions since its last read (issue 1761). */
     guestPerceptions?(
       scope: RuntimeScope,
@@ -1113,6 +1119,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorEvents"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/plot")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorPlot"),
+      );
     if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
@@ -1641,15 +1651,24 @@ export class RuntimeWorker {
   private async visitorRead(
     request: Request,
     note: RequestNote,
-    kind: "look" | "visitorMap" | "visitorContext" | "guestPerceptions" | "visitorEvents",
+    kind:
+      | "look"
+      | "visitorMap"
+      | "visitorContext"
+      | "guestPerceptions"
+      | "visitorEvents"
+      | "visitorPlot",
   ): Promise<Response> {
+    // Event and plot reads carry their scope apart from their query.
+    const scoped = kind === "visitorEvents" || kind === "visitorPlot";
     try {
-      let input!: import("./guest-perceptions.js").VisitorEventQuery & { scope: unknown };
+      let input!: import("./guest-perceptions.js").VisitorEventQuery &
+        import("./visitor-plot.js").VisitorPlotQuery & { scope: unknown };
       const identified = await this.authenticator.identifyWith(request, async () => {
         input = (await request.json()) as typeof input;
-        return kind === "visitorEvents" ? input?.scope : input;
+        return scoped ? input?.scope : input;
       });
-      let body: unknown = kind === "visitorEvents" ? input.scope : input;
+      let body: unknown = scoped ? input.scope : input;
       let eventIds: string[] | undefined;
       if (
         kind === "guestPerceptions" &&
@@ -1679,6 +1698,13 @@ export class RuntimeWorker {
         const result = await read(scope, context, input);
         note.outcome = "read";
         return jsonResponse(result, 200);
+      }
+      if (kind === "visitorPlot") {
+        const read = this.bindings.worldCommands?.visitorPlot;
+        if (!read) throw new WorldOwnerUnavailableError();
+        const result = await read(scope, context, { plotId: input.plotId, since: input.since });
+        note.outcome = result.ok ? "read" : "refused";
+        return jsonResponse(result, result.ok ? 200 : 409);
       }
       if (kind !== "look") {
         const read = this.bindings.worldCommands?.[kind];

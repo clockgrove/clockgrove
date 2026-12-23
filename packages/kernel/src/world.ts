@@ -1125,7 +1125,7 @@ function transferReferencePath(
   }
   return undefined;
 }
-function transferAvailablePath(
+export function transferAvailablePath(
   state: WorldState,
   payload: ContainmentPayload<"resource.transfer">,
 ): string | undefined {
@@ -1139,7 +1139,7 @@ function transferAvailablePath(
     return "payload.quantity";
   return undefined;
 }
-function transferBatchPath(
+export function transferBatchPath(
   state: WorldState,
   payload: ContainmentPayload<"resource.transfer">,
 ): string | undefined {
@@ -7380,7 +7380,11 @@ function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
   return policy.plots?.entries.find((entry) => entry.id === plotId);
 }
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
-function wateredWetness(policy: WorldBehaviorPolicy, wetness: number, quantity: number): number {
+export function wateredWetness(
+  policy: WorldBehaviorPolicy,
+  wetness: number,
+  quantity: number,
+): number {
   return Number(
     clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
   );

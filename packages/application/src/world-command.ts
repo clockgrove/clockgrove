@@ -46,6 +46,7 @@ import {
   createDeterministicIdSource,
   decideCommons,
   decideVisitorMedia,
+  decideVisitorPlot,
   decideVisitorUse,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -130,6 +131,8 @@ import {
   characterPresent,
   type InstalledVisitorPolicy,
   isVisitorCommand,
+  isVisitorPlotAction,
+  recordedVisitorFact,
   visitorAction,
   witnessedSpeech,
   witnessedVisit,
@@ -1568,17 +1571,19 @@ function runKernel(
         { ...settlement, action: result.sense },
       );
     if (result.commons) {
-      const decision = decideCommons(
-        policy,
-        state.commons,
-        { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
-        result.commons,
-      );
+      // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
+      const decision = isVisitorPlotAction(result.commons)
+        ? decideVisitorPlot(behavior.policy, state, { personaId, spaceId }, result.commons)
+        : decideCommons(
+            policy,
+            state.commons,
+            { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
+            result.commons,
+          );
       // The journal records a commons refusal as a policy denial; the caller gets its own code.
       if (!decision.ok) return { ...visitorRefusal(decision), visitorDenial: "policy-denied" };
       const next = createWorldState({
-        ...state,
-        commons: decision.commons,
+        ...("state" in decision ? decision.state : { ...state, commons: decision.commons }),
         revision: state.revision + 1n,
       });
       return appendControl(
@@ -1588,7 +1593,7 @@ function runKernel(
         {
           revision: next.revision.toString(),
           simulationTime: next.simulationTime.toString(),
-          fact: decision.fact,
+          fact: recordedVisitorFact(decision.fact),
         },
         undefined,
         spaceId,

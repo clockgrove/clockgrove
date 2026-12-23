@@ -135,7 +135,11 @@ export async function privateGameDefinition(
     if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
     const definition: PrivateGameDefinition = {
       state: seeded.state,
-      policy: { ...parseVisitorPolicy(policy), spaceDefinitions: validated.value.spaces },
+      policy: {
+        ...parseVisitorPolicy(policy),
+        spaceDefinitions: validated.value.spaces,
+        ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+      },
     };
     return { definition, digest: sha256Hex(serializePrivateGameDefinition(definition)) };
   }
