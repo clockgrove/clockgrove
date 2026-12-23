@@ -5,6 +5,14 @@ export {
   type PlotAwayReportInput,
   plotAwayReport,
 } from "./away-report.js";
+export {
+  blowSteps,
+  CONDITION_STEPS,
+  type ConditionStep,
+  fallSteps,
+  loadSteps,
+  piecesOf,
+} from "./breakage.js";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";
 export type { SharedMember } from "./cave-game.js";
@@ -55,6 +63,7 @@ export {
   type GameVisitor,
   type JoinResult,
   journaledAction,
+  type KnowHowRecord,
   type PlayableGameSession,
   type PrivateGameDefinition,
   type PrivateGameFeedEntry,
@@ -73,6 +82,8 @@ export {
   type SkillPreview,
   type SkillRecord,
   type SkillTry,
+  type ThingChange,
+  type ThingHistory,
 } from "./private-game.js";
 export {
   CHARACTER_MEMORY_LINES,
@@ -91,6 +102,19 @@ export {
   type WitnessedDeed,
   witness,
 } from "./private-game-feed.js";
+export {
+  createRoundTable,
+  type OrderOutcome,
+  type RoundNotice,
+  type RoundOrder,
+  type RoundRecord,
+  type RoundResult,
+  type RoundTable,
+  type RoundView,
+  resumeRoundTable,
+  type SettledPlayer,
+  type Settlement,
+} from "./private-game-rounds.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,

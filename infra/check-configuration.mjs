@@ -291,9 +291,14 @@ export const requiredSecrets = Object.fromEntries([
  * @param {{ modelGateway?: keyof typeof modelGatewayCredentials }} manifest
  */
 export function declaredSecrets(manifest) {
-  return manifest.modelGateway === undefined
-    ? requiredSecrets
-    : { ...requiredSecrets, [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" };
+  return {
+    ...requiredSecrets,
+    ...(manifest.modelGateway === undefined
+      ? {}
+      : { [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" }),
+    // The world's key for what it signs to its media desk, only when the desk is on.
+    ...(manifest.mediaDesk === undefined ? {} : { MEDIA_DESK_SIGNING_JWK: "runtime/media-desk" }),
+  };
 }
 
 // Checks Clockgrove's no-account environments and every environment of one world (by default the

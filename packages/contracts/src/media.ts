@@ -11,17 +11,66 @@ export const MEDIA_KINDS = [
 ] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
+/** What a client says it can present. An app that says nothing gets `text`. */
+export const CLIENT_PRESENTS = ["pictures", "sound", "both", "text"] as const;
+export type ClientPresents = (typeof CLIENT_PRESENTS)[number];
+
+/** What each kind needs the app to present. */
+export const MEDIA_NEEDS: Readonly<Record<MediaKind, "pictures" | "sound" | "both">> = freeze({
+  picture: "pictures",
+  ambient_sound: "sound",
+  voice: "sound",
+  comic_strip: "pictures",
+  gazette: "pictures",
+  video: "both",
+});
+
+/** Whether an app that presents `presents` can show a kind. */
+export function canPresent(presents: ClientPresents, kind: MediaKind): boolean {
+  const needs = MEDIA_NEEDS[kind];
+  return presents === "both" || (presents !== "text" && needs === presents);
+}
+
+/** Why a kind is refused, in the order the gates apply: the first that fails is named. */
+export const MEDIA_DENIAL_REASONS = [
+  "world_disallows",
+  "not_granted",
+  "client_cannot",
+  "budget_spent",
+] as const;
+export type MediaDenialReason = (typeof MEDIA_DENIAL_REASONS)[number];
+
+/** A plain sentence for the player per reason, naming the next step where there is one. */
+export const MEDIA_REFUSAL_SENTENCES: Readonly<Record<MediaDenialReason, string>> = freeze({
+  world_disallows: "This world doesn't offer this kind of media, so it comes to you in words.",
+  not_granted: "Your game hasn't given you this kind of media yet, so it comes to you in words.",
+  client_cannot:
+    "Your app can't show this kind of media, so it comes to you in words. Open the world in an app that can, and it shows there.",
+  budget_spent:
+    "This world has used up its media budget for now, so it comes to you in words. Try again later.",
+});
+
 export type MediaEntitlement =
   | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: "world_disallows" | "not_granted" };
+  | { readonly allowed: false; readonly reason: MediaDenialReason };
 export type MediaEntitlements = Readonly<Record<MediaKind, MediaEntitlement>>;
 
-const MEDIA_DENIAL_REASONS = ["world_disallows", "not_granted"] as const;
+/** What decides a visitor's media besides the world's list and the token's grant. */
+export interface MediaGates {
+  /** What the visitor's app presents; `text` when it said nothing. */
+  readonly presents: ClientPresents;
+  /** Whether the owner's media budget is spent. */
+  readonly budgetSpent: boolean;
+}
 
-/** A kind is allowed only when the world allows it and the token grants it; a grant never widens the world. */
+/**
+ * A kind is allowed only when the world allows it, the token grants it, the app can present it
+ * and the budget is not spent; a grant never widens the world.
+ */
 export function mediaEntitlements(
   allowed: readonly MediaKind[],
   granted: readonly MediaKind[] | undefined,
+  gates: MediaGates,
 ): MediaEntitlements {
   const entry = (kind: MediaKind): MediaEntitlement =>
     freeze<MediaEntitlement>(
@@ -29,7 +78,11 @@ export function mediaEntitlements(
         ? { allowed: false, reason: "world_disallows" }
         : !granted?.includes(kind)
           ? { allowed: false, reason: "not_granted" }
-          : { allowed: true },
+          : !canPresent(gates.presents, kind)
+            ? { allowed: false, reason: "client_cannot" }
+            : gates.budgetSpent
+              ? { allowed: false, reason: "budget_spent" }
+              : { allowed: true },
     );
   return freeze(
     Object.fromEntries(MEDIA_KINDS.map((kind) => [kind, entry(kind)])) as Record<

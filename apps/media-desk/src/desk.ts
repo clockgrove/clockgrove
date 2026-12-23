@@ -1,6 +1,6 @@
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, matching, the refusals or the cleaning.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   blurBoxes,
   CleanError,
@@ -10,6 +10,7 @@ import {
   type SniffedType,
   sniffType,
 } from "./clean.js";
+import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
@@ -22,12 +23,28 @@ import type {
   Keeper,
   KnownImageMatcher,
   Ledger,
+  MadeMedia,
+  MakeAnswer,
+  MakeKind,
+  MakeRequest,
+  Maker,
+  Making,
+  MediaKeep,
   MediaKind,
+  PaintingCount,
+  ReadRequest,
   ShadowDecider,
   Transcriber,
 } from "./ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
 import { type TicketBook, TicketError, type UploadTicket } from "./tickets.js";
+import {
+  memoryPageAnswers,
+  PAGE_ANSWER_MS,
+  type PageAnswers,
+  type PageAnswerView,
+  viewAnswer,
+} from "./upload.js";
 import { photoWords, screenText, soundWords } from "./words.js";
 
 /** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
@@ -65,6 +82,8 @@ export interface DeskDeps {
   readonly decider: Judge;
   readonly keeper: Keeper;
   readonly ledger: Ledger;
+  /** Making pictures and sound; absent, making is off and the maker's library is never loaded. */
+  readonly maker?: Maker;
   /**
    * The owner's budget. While it is finite, each paid call first reserves the most its adapter
    * says it can cost, and an adapter that states no maximum is never called.
@@ -77,12 +96,16 @@ export interface DeskDeps {
   readonly eraseRetryMs?: number;
   /** How often the holding place is swept; the deadline by default. 0: only at start and on call. */
   readonly sweepEveryMs?: number;
+  /** Where the answers of uploads through the page are kept for the world; memory by default. */
+  readonly pageAnswers?: PageAnswers;
 }
 
 export interface Passed {
   readonly status: "passed";
   readonly item: string;
   readonly kind: MediaKind;
+  /** `file`: the desk keeps the clean copy; `words`: it kept nothing and erased every copy. */
+  readonly keep: MediaKeep;
   readonly words: string;
   readonly receipt: string;
 }
@@ -91,7 +114,14 @@ export type AppealView = Pick<Appeal, "id" | "status">;
 export type OwnerCounts = DeskCounts & {
   readonly spentMicrousd: number;
   readonly budgetMicrousd: number;
+  /** Paintings that passed their check and that failed it, per world and painter model. */
+  readonly paintings: readonly PaintingCount[];
 };
+/** The holder of a world's media pass that allows the kind asked for. */
+export interface PassHolder {
+  readonly world: string;
+  readonly holder: string;
+}
 
 /**
  * A verified ticket's place at the desk: opaque, single-use, and holding one of the desk's slots
@@ -104,8 +134,11 @@ export interface Admission {
 
 export interface Desk {
   intake(ticketToken: string, bytes: Uint8Array): Promise<IntakeResult>;
-  /** Verifies the ticket and reserves a slot, so a caller knows the kind's cap before reading. */
-  admit(ticketToken: string): Promise<Admission | Refusal>;
+  /**
+   * Verifies the ticket and reserves a slot, so a caller knows the kind's cap before reading.
+   * `page`: the file comes through the upload page, so the desk keeps its answer for the world.
+   */
+  admit(ticketToken: string, options?: { readonly page?: boolean }): Promise<Admission | Refusal>;
   /** Uses the admission once. `"too-large"`: the caller stopped reading at the kind's cap. */
   check(admission: Admission, body: Uint8Array | "too-large"): Promise<IntakeResult>;
   /** Gives back an admission whose file never arrived (a disconnect); a used one is unchanged. */
@@ -139,6 +172,31 @@ export interface Desk {
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
+  /**
+   * Makes a picture or a sound through the maker, after reserving its route's most from the
+   * owner's budget. A reference that is a file a player sent is refused before any call. Once
+   * `signal` aborts the answer is `cancelled`, and a result that lands later is zeroed and dropped.
+   */
+  make(request: MakeRequest, options: { readonly signal: AbortSignal }): Promise<Making<MadeMedia>>;
+  /** Has the maker's reader read a picture, as `make` reserves; a failed reading is read once more. */
+  read<T>(
+    request: ReadRequest<T>,
+    options: { readonly signal: AbortSignal },
+  ): Promise<Making<T | null>>;
+  /** The answer to a page upload, for the world and sender of its ticket only. */
+  pageAnswer(answerRequestToken: string): Promise<PageAnswerView | undefined>;
+  /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
+  budget(worldRequestToken: string): Promise<{ readonly spent: boolean } | undefined>;
+  /**
+   * Whether the desk may make a kind for the holder of a world's media pass, checked before it
+   * makes anything: `not-allowed` without a valid pass naming the kind, `budget-spent` once the
+   * owner's budget is spent.
+   */
+  mayMake(passToken: string, kind: "picture"): Promise<PassHolder | "not-allowed" | "budget-spent">;
+  /** The painter and reader when making is on. */
+  makers(): { readonly painter: string; readonly reader: string } | undefined;
+  /** Counts one painting's check for the owner, per world and painter model. */
+  countPainting(world: string, model: string, passed: boolean): void;
 }
 
 /** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
@@ -149,6 +207,12 @@ class Refused extends Error {
 }
 
 /** Refusals no person can overturn: spending stopped by the owner's budget. */
+/** A filter's finding refuses with its own category; an unanswered question can't be checked. */
+function filtered(status: FilterStatus): void {
+  if (status === "unjudged") throw new Refused("check-failed");
+  if (status !== "clear") throw new Refused(status);
+}
+
 const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
 const MAX_ERASE_RETRY_MS = 30_000;
 const noop = () => undefined;
@@ -211,17 +275,21 @@ interface AdmissionState {
   readonly expiry: AbortController;
   readonly timer: ReturnType<typeof setTimeout>;
   status: "waiting" | "used" | "released" | "expired";
+  /** It came through the upload page: its answer is kept for the world. */
+  readonly page: boolean;
   /** Set when the desk closed while the file was still on its way: its busy refusal is counted. */
   busy?: true;
 }
 
 export async function createDesk(deps: DeskDeps): Promise<Desk> {
-  const { tickets, matcher, classifier, describer, transcriber, decider, keeper, ledger } = deps;
+  const { tickets, matcher, classifier, describer, transcriber, decider, keeper, ledger, maker } =
+    deps;
   const now = deps.now ?? Date.now;
   const deadlineMs = deps.deadlineMs ?? 60_000;
   const maxHeld = deps.maxHeld ?? 8;
   const eraseRetryMs = deps.eraseRetryMs ?? 250;
   const budgetSet = Number.isFinite(deps.budgetMicrousd);
+  const pageAnswers = deps.pageAnswers ?? memoryPageAnswers();
   const loaded = (await ledger.load()) ?? emptyLedgerState();
   const counts = {
     held: loaded.counts.held,
@@ -243,6 +311,16 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
+  // The SHA-256 of every file a player sent, its clean copy and its kept copy: never made from.
+  // The kept copies' digests are saved with the ledger, so a restart forgets none of them.
+  const keptMedia = new Set<string>(loaded.playerMedia ?? []);
+  const playerMedia = new Set<string>(keptMedia);
+  // One count per world and painter model, updated in place.
+  const paintings = new Map<string, PaintingCount>(
+    (loaded.paintings ?? []).map((count) => [JSON.stringify([count.world, count.model]), count]),
+  );
+  const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const sentByPlayer = (bytes: Uint8Array) => void playerMedia.add(digest(bytes));
   // One loop owns saving the ledger. A change marks the ledger changed; the loop saves again while
   // it is marked. After a failed save it tries again, at once when something changed, else after a
   // growing wait that a new change ends, so a correction is kept until a save holds it. A request
@@ -277,6 +355,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       // settles leaves that call's whole reservation on the books.
       spentMicrousd: spentMicrousd + reservedMicrousd,
       appeals: [...appeals],
+      playerMedia: [...keptMedia],
+      paintings: [...paintings.values()],
     };
   }
 
@@ -523,15 +603,25 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   ): Promise<Passed> {
     signal.throwIfAborted();
     // The id is chosen before the write, so the desk can always erase by it. The write goes to the
-    // holding place; only `finalize` makes it a kept item.
+    // holding place; only `finalize` makes it a kept item. Under `words` nothing is written, and
+    // `finalize` confirms the store holds nothing under the id before the receipt goes out.
     const id = randomUUID();
     working.add(id);
-    const keeping = Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes));
+    sentByPlayer(bytes);
+    const { keep } = ticket;
+    // Saved by `finalize` before the item is finished, so no kept file outlives its digest.
+    if (keep === "file") keptMedia.add(digest(bytes));
+    const keeping =
+      keep === "file"
+        ? Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes))
+        : undefined;
     try {
-      const kept = await within(signal, () => keeping);
-      if (kept.id !== id) {
-        eraseUntilGone(kept.id);
-        throw new Error("The store kept the file under another id");
+      if (keeping !== undefined) {
+        const kept = await within(signal, () => keeping);
+        if (kept.id !== id) {
+          eraseUntilGone(kept.id);
+          throw new Error("The store kept the file under another id");
+        }
       }
       const receipt = await within(signal, () =>
         tickets.signReceipt({
@@ -539,10 +629,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
           sender: ticket.sender,
           item: id,
           kind: ticket.kind,
+          keep,
           words,
         }),
       );
-      return { status: "passed", item: id, kind: ticket.kind, words, receipt };
+      return { status: "passed", item: id, kind: ticket.kind, keep, words, receipt };
     } catch (error) {
       discard(id, keeping);
       working.delete(id);
@@ -603,6 +694,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return refusal("not-accepted");
     }
     const clean = await within(signal, () => cleanPhoto(held));
+    sentByPlayer(clean.jpeg);
     const classified = await paid(
       item,
       classifier,
@@ -634,6 +726,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    // The author's filters run only once every fixed check has passed.
+    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, jpeg, words.text, signal);
   }
 
@@ -645,6 +740,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const { signal } = item;
     const { judge, transcribe } = budgeted(item);
     const clean = await within(signal, () => cleanSound(held));
+    sentByPlayer(clean.m4a);
     const words = await within(signal, () =>
       soundWords(
         clean.m4a,
@@ -654,6 +750,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    filtered(
+      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
+    );
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, clean.m4a, words.text, signal);
   }
 
@@ -662,6 +762,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (body === "too-large" || body.length > MAX_BYTES[ticket.kind]) return refuse("too-large");
     const holdId = randomUUID();
     hold.set(holdId, body);
+    sentByPlayer(body);
     counts.held += 1;
     const drop = () => {
       body.fill(0);
@@ -702,10 +803,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Counts the pass, saves it, then finishes the item, all within the deadline: only then is it a
-   * kept item that can be linked. If the save or the finish fails or the deadline passes, the
-   * receipt never reaches the sender: the item is erased, the pass uncounted, and the sender
-   * refused.
+   * Counts the pass, saves it, finishes the item and, for a page upload, keeps the answer for the
+   * world, all within the deadline: only then is it a kept item that can be linked. If the save,
+   * the finish or the answer fails or the deadline passes, the receipt never reaches the sender:
+   * the item is erased, the pass uncounted, and the sender refused.
    */
   async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
     const deadline = state.expiry.signal;
@@ -713,8 +814,14 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     let finishing: Promise<void> | undefined;
     try {
       await savedThrough(markChanged(), deadline);
-      finishing = Promise.resolve().then(() => keeper.finish(passed.item));
+      // Under `words` the item is never kept: the erase confirms, by reading the store, that
+      // nothing is left under its id.
+      finishing = Promise.resolve().then(() =>
+        passed.keep === "file" ? keeper.finish(passed.item) : keeper.erase(passed.item),
+      );
       await within(deadline, () => finishing ?? Promise.resolve());
+      // The page's receipt reaches the world only through its kept answer.
+      if (state.page) await within(deadline, () => answerPage(state.ticket, passed));
       return passed;
     } catch {
       counts.passed -= 1;
@@ -740,11 +847,19 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /** Admits one file; `close` waits for every admission started before it. */
-  function admit(ticketToken: string): Promise<Admission | Refusal> {
-    const admitted = admitOne(ticketToken);
+  function admit(
+    ticketToken: string,
+    options?: { readonly page?: boolean },
+  ): Promise<Admission | Refusal> {
+    const admitted = admitOne(ticketToken, options?.page === true);
     admitting.add(admitted);
     void admitted.finally(() => admitting.delete(admitted)).catch(noop);
     return admitted;
+  }
+
+  /** Spent plus reserved has reached a budget the owner set. */
+  function budgetSpent(): boolean {
+    return budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd;
   }
 
   function admissionStop(ticket: UploadTicket | undefined): RefusalCategory | undefined {
@@ -752,11 +867,25 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     // A closing desk starts nothing more; the sender tries again with the desk that follows it.
     if (closing || slots >= maxHeld) return "busy";
     if (ticket.kind === "photo" && !matcher.ready) return "photos-off";
-    if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd) return "budget";
+    if (budgetSpent()) return "budget";
     return undefined;
   }
 
-  async function admitOne(ticketToken: string): Promise<Admission | Refusal> {
+  /**
+   * Keeps the answer to a page upload under its ticket, before the page is told: a ticket is
+   * spent once read, so the world can learn what became of it only from here.
+   */
+  async function answerPage(ticket: UploadTicket, result: IntakeResult): Promise<void> {
+    const owner = { ticket: ticket.jti, world: ticket.world, sender: ticket.sender };
+    await pageAnswers.record(
+      "error" in result
+        ? { ...owner, status: "refused", category: result.category, reason: result.reason }
+        : { ...owner, status: "passed", receipt: result.receipt },
+      now() + PAGE_ANSWER_MS,
+    );
+  }
+
+  async function admitOne(ticketToken: string, page: boolean): Promise<Admission | Refusal> {
     let ticket: UploadTicket | undefined;
     let category: RefusalCategory | undefined;
     try {
@@ -771,6 +900,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (category !== undefined || ticket === undefined) {
       const refused = refuse(category ?? "ticket");
       markChanged();
+      if (page && ticket !== undefined) await answerPage(ticket, refused);
       return refused;
     }
     slots += 1;
@@ -785,6 +915,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         close(state, "expired");
       }, deadlineMs),
       status: "waiting",
+      page,
     };
     state.timer.unref?.();
     admissions.set(admission, state);
@@ -794,7 +925,12 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
   /** Checks one admitted file; `close` waits for every check started before it. */
   function check(admission: Admission, body: Uint8Array | "too-large"): Promise<IntakeResult> {
-    const checked = checkAdmitted(admission, body);
+    const state = admissions.get(admission);
+    const checked = checkAdmitted(admission, body).then(async (result) => {
+      // A pass kept its answer in `finalize`; a refusal keeps it here.
+      if (state?.page === true && "error" in result) await answerPage(state.ticket, result);
+      return result;
+    });
     checking.add(checked);
     void checked.finally(() => checking.delete(checked)).catch(noop);
     return checked;
@@ -899,6 +1035,59 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       });
   }
 
+  /**
+   * One making call: refused before any call when making is off, the desk is closing or `media`
+   * holds a file a player sent; else reserved from the budget like every paid call. `close` waits
+   * for it.
+   */
+  function making<T>(
+    call: MakeKind | "read",
+    media: readonly Uint8Array[],
+    signal: AbortSignal,
+    work: (maker: Maker) => Promise<MakeAnswer<T>>,
+    drop: (value: T) => void,
+  ): Promise<Making<T>> {
+    const answered = makeOnce(call, media, signal, work, drop);
+    checking.add(answered);
+    void answered.finally(() => checking.delete(answered)).catch(noop);
+    return answered;
+  }
+
+  async function makeOnce<T>(
+    call: MakeKind | "read",
+    media: readonly Uint8Array[],
+    signal: AbortSignal,
+    work: (maker: Maker) => Promise<MakeAnswer<T>>,
+    drop: (value: T) => void,
+  ): Promise<Making<T>> {
+    if (maker === undefined || closing) return { ok: false, error: "off", costMicrousd: 0 };
+    if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
+    if (media.some((bytes) => playerMedia.has(digest(bytes))))
+      return { ok: false, error: "player-media", costMicrousd: 0 };
+    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) };
+    try {
+      const answer = await paid(
+        { signal, match: "none" },
+        ceiling,
+        { bytes: media.reduce((sum, bytes) => sum + bytes.byteLength, 0) },
+        () => work(maker),
+        (late) => {
+          // A result that lands after the caller cancelled is never handed on or kept.
+          if (signal.aborted && late.ok) drop(late.value);
+          return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
+        },
+      );
+      if (!signal.aborted) return answer;
+      if (answer.ok) drop(answer.value);
+      return { ok: false, error: "cancelled", costMicrousd: answer.costMicrousd };
+    } catch (error) {
+      if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: "unknown" };
+      // A budget stop, or a reservation the ledger could not save: no call went out.
+      if (error instanceof Refused) return { ok: false, error: "budget", costMicrousd: 0 };
+      return { ok: false, error: "provider", costMicrousd: "unknown" };
+    }
+  }
+
   function trimAppeals(): void {
     while (appeals.length > MAX_APPEALS) {
       const decided = appeals.findIndex((appeal) => appeal.status !== "open");
@@ -977,6 +1166,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         refused: { ...counts.refused },
         spentMicrousd,
         budgetMicrousd: deps.budgetMicrousd,
+        paintings: [...paintings.values()],
       };
     },
 
@@ -995,9 +1185,48 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return shutdown;
     },
 
+    make(request, { signal }) {
+      return making(
+        request.kind,
+        (request.references ?? []).map((reference) => reference.bytes),
+        signal,
+        (chosen) => chosen.make(request, { signal }),
+        (made) => made.bytes.fill(0),
+      );
+    },
+
+    async read(request, { signal }) {
+      const once = () =>
+        making(
+          "read",
+          [request.picture.bytes],
+          signal,
+          (chosen) => chosen.read(request, { signal }),
+          noop,
+        );
+      const first = await once();
+      // A picture that fails its reading is read once more before anyone pays to paint it again.
+      if (first.ok || first.error !== "output") return first;
+      const second = await once();
+      const costMicrousd =
+        typeof first.costMicrousd === "number" && typeof second.costMicrousd === "number"
+          ? first.costMicrousd + second.costMicrousd
+          : "unknown";
+      return { ...second, costMicrousd };
+    },
+
     async link(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "link"));
       return request === undefined ? undefined : keeper.link(request.item);
+    },
+
+    async pageAnswer(answerRequestToken) {
+      const request = await verified(() => tickets.verifyAnswerRequest(answerRequestToken));
+      if (request === undefined) return undefined;
+      const answer = await pageAnswers.read(request.ticket, now());
+      // Another world's or another player's ticket reads as one with no answer yet.
+      const theirs = answer?.world === request.world && answer.sender === request.sender;
+      return viewAnswer(theirs ? answer : undefined);
     },
 
     async erase(worldRequestToken) {
@@ -1005,6 +1234,34 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (request === undefined) return false;
       await keeper.erase(request.item);
       return true;
+    },
+
+    async budget(worldRequestToken) {
+      const asked = await verified(async () => {
+        await tickets.verifyBudgetRequest(worldRequestToken);
+        return true;
+      });
+      return asked === undefined ? undefined : { spent: budgetSpent() };
+    },
+
+    async mayMake(passToken, kind) {
+      const pass = await verified(() => tickets.verifyPass(passToken));
+      if (pass === undefined || !pass.media.includes(kind)) return "not-allowed";
+      return budgetSpent() ? "budget-spent" : { world: pass.world, holder: pass.holder };
+    },
+
+    makers() {
+      return maker === undefined ? undefined : { painter: maker.painter, reader: maker.reader };
+    },
+
+    countPainting(world, model, passed) {
+      const key = JSON.stringify([world, model]);
+      const count = paintings.get(key) ?? { world, model, passed: 0, failed: 0 };
+      paintings.set(key, {
+        ...count,
+        ...(passed ? { passed: count.passed + 1 } : { failed: count.failed + 1 }),
+      });
+      markChanged();
     },
   };
 }

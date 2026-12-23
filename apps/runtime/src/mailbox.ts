@@ -135,9 +135,11 @@ interface Slot {
   entry: OwnerMailboxEntry;
   /** Clock work's kind and `clockKey`; undefined for a client entry. */
   readonly clock: string | undefined;
-  readonly operation: (entry: OwnerMailboxEntry) => Promise<unknown>;
+  readonly operation: (entry: OwnerMailboxEntry, release: () => void) => Promise<unknown>;
   readonly answer: PromiseWithResolvers<unknown>;
   readonly retryAfterSeconds: number;
+  /** Whether it may give up the lane before settling; any other entry starts only after those that did. */
+  readonly releasable: boolean;
   answered: boolean;
   timer?: ReturnType<typeof setTimeout>;
   work?: Promise<unknown>;
@@ -158,6 +160,11 @@ export interface OwnerMailboxOptions {
 export class OwnerMailbox {
   private readonly queued: Slot[] = [];
   private active: Slot | undefined;
+  /**
+   * Client entries that gave up the lane before settling (issue 1968: an act stepped into its place's
+   * memory waits for its batch's commit). Each keeps its client slot and its deadline until it settles.
+   */
+  private readonly released = new Set<Slot>();
   private enqueued = 0;
   /** Waiting, unstarted clock work by key: at most one entry per key. */
   private readonly waitingClock = new Map<string, Slot>();
@@ -167,11 +174,15 @@ export class OwnerMailbox {
   /**
    * Admits after the caller's authorization (§8); refuses a client request beyond the depth bound.
    * The operation receives its entry as it starts, with its enqueue and start times. Clock work
-   * joins a waiting entry with its key instead of queueing a second.
+   * joins a waiting entry with its key instead of queueing a second. A client operation may call
+   * `release` to let the next entry start before it settles; it still counts toward the depth, and
+   * its deadline still answers its caller. Only a `releasable` client entry may; any other entry
+   * starts once every released entry has settled, as it would have behind them in the lane.
    */
   admit<T>(
     request: OwnerMailboxRequest,
-    operation: (entry: OwnerMailboxEntry) => Promise<T>,
+    operation: (entry: OwnerMailboxEntry, release: () => void) => Promise<T>,
+    releasable = false,
   ): Promise<T> {
     const bounds = this.options.bounds();
     const key = CLOCK_WORK.has(request.kind)
@@ -194,6 +205,7 @@ export class OwnerMailbox {
       operation,
       answer: Promise.withResolvers(),
       retryAfterSeconds: bounds.retryAfterSeconds,
+      releasable: releasable && key === undefined,
       answered: false,
     };
     if (key === undefined)
@@ -205,8 +217,8 @@ export class OwnerMailbox {
   }
 
   state(): OwnerMailboxState {
-    // FIFO: the active entry was enqueued before every waiting one.
-    const oldest = this.active ?? this.queued[0];
+    // FIFO: a released or active entry was enqueued before every waiting one.
+    const oldest = [...this.released][0] ?? this.active ?? this.queued[0];
     return {
       depth: this.depth,
       oldestEntryAgeMs: oldest === undefined ? 0 : clockNow() - oldest.entry.enqueuedAt,
@@ -216,7 +228,7 @@ export class OwnerMailbox {
   }
 
   private get depth(): number {
-    return this.queued.length + (this.active === undefined ? 0 : 1);
+    return this.queued.length + this.released.size + (this.active === undefined ? 0 : 1);
   }
 
   private get clientDepth(): number {
@@ -225,8 +237,9 @@ export class OwnerMailbox {
 
   private pump(): void {
     while (this.active === undefined) {
-      const slot = this.queued.shift();
-      if (slot === undefined) return;
+      const next = this.queued[0];
+      if (next === undefined || (!next.releasable && this.released.size > 0)) return;
+      const slot = this.queued.shift()!;
       if (slot.clock !== undefined) this.waitingClock.delete(slot.clock);
       const { deadlineAt } = slot.entry;
       if (deadlineAt !== null && clockNow() >= deadlineAt) {
@@ -238,7 +251,13 @@ export class OwnerMailbox {
       const entry = { ...slot.entry, startedAt: clockNow() };
       slot.entry = entry;
       // A later microtask, as the former promise chain; a synchronous throw becomes a rejection.
-      const work = Promise.resolve().then(() => slot.operation(entry));
+      const release = () => {
+        if (this.active !== slot || !slot.releasable) return;
+        this.active = undefined;
+        this.released.add(slot);
+        this.pump();
+      };
+      const work = Promise.resolve().then(() => slot.operation(entry, release));
       slot.work = work;
       work.then(
         (value) => this.finish(slot, () => slot.answer.resolve(value)),
@@ -254,7 +273,8 @@ export class OwnerMailbox {
   /** Settles the active entry and starts the next: a failed or cancelled entry strands nothing. */
   private finish(slot: Slot, answer: () => void): void {
     clearTimeout(slot.timer);
-    this.active = undefined;
+    if (this.active === slot) this.active = undefined;
+    this.released.delete(slot);
     if (!slot.answered) {
       slot.answered = true;
       answer();
@@ -267,8 +287,9 @@ export class OwnerMailbox {
     if (waiting >= 0) {
       this.queued.splice(waiting, 1);
       this.refuse(slot, "owner_mailbox_expired");
-    } else if (this.active === slot && slot.work !== undefined) {
-      // Started: it keeps the lane until it settles, so commit order is unchanged.
+    } else if ((this.active === slot || this.released.has(slot)) && slot.work !== undefined) {
+      // Started: it keeps the lane (or, released, its slot) until it settles, so commit order is
+      // unchanged.
       this.options.retain(slot.work);
       this.refuse(slot, "owner_mailbox_timeout");
     }
