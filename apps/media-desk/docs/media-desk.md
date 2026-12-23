@@ -145,7 +145,7 @@ The hold lives only in process memory. It is never written to disk or to the sto
 
 The owner sets `budgetMicrousd` in `DeskDeps`; `Infinity` sets none. Each paid adapter states the most one call can cost (`maxCostMicrousd(size)`, from the input's bytes or a recording's seconds and the output limit it sends). Before each paid call the desk reserves that maximum, atomically in its one thread, and refuses with `budget` when spent plus reserved plus that maximum would pass the budget, so calls running at once can't spend past it together. While a budget is set, the desk never calls an adapter that states no maximum: the item is `check-failed`. Each call settles to its actual cost when it returns, even after the deadline; a call that throws, or whose cost is unknown, keeps its whole reservation as spent. A call that never returns keeps its reservation held. A `budget` stop has no appeal. Each paid call is one attempt, because a lost answer can follow a request the service billed and a retry would spend past the reservation. Each paid adapter builds its own SDK client and sets one attempt itself (`maxRetries: 0`, `maxAttempts: 1`). It takes credentials, a region where the service has one, and a transport for tests; it takes no ready-made client and no retry setting, so there is nothing to misconfigure.
 
-The counts are `held` (items that entered the hold), `passed`, `matched` and `refused` per category, with no content. They, the spend and the appeals are saved through the `Ledger` port after each upload, appeal and decision.
+The counts are `held` (items that entered the hold), `passed`, `matched` and `refused` per category, with no content, and `paintings`: per world (the media pass's `iss`) and painter model, how many paintings passed their check and how many failed. They, the spend and the appeals are saved through the `Ledger` port after each upload, appeal and decision.
 
 ## Appeals
 
@@ -166,8 +166,10 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
 | `POST /upload/answer` | `Bearer <answer request>` | none | `200 { status: "waiting" }`, `200 { status: "passed", receipt }`, `200 { status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
 | `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
+| `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `404` while making is off |
+| `POST /strips` | `Bearer <media pass>` | `{ "panels": [answer, …], "before"? }`, 1 to 6 panels, at most 1 MiB | `200 { panels }`, each a painting or a drawn picture ([comic strips](#comic-strips)); otherwise as `/paintings` |
 | `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
-| `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd }` |
+| `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd, paintings }`, `paintings` being `[{ world, model, passed, failed }]` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
 
@@ -204,6 +206,7 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | `Judge` (the engine's `ShadowDecider`) | `gatewayJudge` (`adapters/judge.ts`, over `@clockgrove/model-gateway`) | Call ids over 1,024 bytes are replaced by their SHA-256. A call the provider took whose cost is unknown reports its gateway reservation, which the gateway charges. Stated maximum: the `maxCostMicrousd` the owner passes, the gateway route's reservation; with none it states no maximum. |
 | `Keeper` | `groveKeeper` (`src/keep.ts`, `@clockgrove/grovestore`) | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). `tidy(olderThanMs)`, optional: removes what no listed file accounts for, in the holding store and, at start and hourly, in the kept store. |
 | `Ledger` | `groveLedger` (`src/keep.ts`); `memoryLedger()` (`src/ledger.ts`) for tests | Epoch-fenced, below. |
+| `PaintingShelf` | `groveShelf` (`src/keep.ts`) | `read(moment)` and `put(moment, painting)`: each painting that passed, in the kept store as `paintings/<moment>`. |
 | `Maker` | `assetgroveMaker` (`adapters/assetgrove.ts`, `@clockgrove/assetgrove-make` 1.3.0) | Makes a picture or a sound and reads a picture; see [Making](#making). Loaded only when making is turned on. |
 
 The Rekognition adapter reads findings this way:
@@ -326,7 +329,7 @@ The known-image matcher is `none` until an outside partner's adapter is approved
 
 ## Making
 
-The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, and has a second model read a picture into a form through the caller's `decode`. Speech comes with #1800. The production adapter calls `make` and `readPicture` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
+The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no making route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, and has a second model read a picture into a form through the caller's `decode`. Speech comes with #1800. The production adapter calls `make` and `readPicture` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
 
 - **Off unless set.** Only `apps/media-desk` depends on the library. Only `startDesk` with `MEDIA_DESK_MAKING` set loads it, by a dynamic `import()`. Otherwise every call answers `off`, as it does once the desk is closing. The engine, the world and the game clients never load it.
 - **One budget.** Each call reserves its route's `maxMicrousd` through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
@@ -376,4 +379,48 @@ The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-medi
 ### Words first
 
 The desk draws only for the holder of the world's media pass naming `picture` while the owner's budget is unspent, and checks both before it reads the request, so a refused one makes and spends nothing ([what a visitor is shown](../../../docs/protocols/media-desk.md#what-a-visitor-is-shown)). The client SDK's `MediaDeskPictures` keeps the latest Settings read (`useSettings(view)`) and sends its pass. `turn(answer, before)` hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address) or the latest read does not allow pictures (in both, no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
+
+## Paintings
+
+A look around, or a return after something of the player's changed, can bring a painting of what the player perceives instead of the drawn picture (`src/picture/paint.ts`, `src/picture/painting.ts`). The painter and the reader are the [making](#making) routes, so painting is on only with `MEDIA_DESK_MAKING`, and every call goes through `Desk.make` and `Desk.read`: it reserves from the owner's one budget and stops at it, and the library labels each picture it makes.
+
+### When
+
+The client says why it asks: `asked` is `look` or `return`. A move asks `/pictures` and is never painted. A `return` is painted only when the record shows a change since the answer before (the player moved, the light changed, a light was lit or put out, something went, someone left, or something is new) or the answer lists `changes`, or when there is no answer before; otherwise the answer is the drawn picture (`why: "unchanged"`).
+
+In the dark nothing is painted and no call is made: the answer is one fixed dark picture (`DARK_SVG`, alt `It is dark.`, `why: "dark"`), the same bytes in every dark place, with no record.
+
+### What is asked
+
+The facts come from the record alone (`factsOf`): the place, each way out by the place it leads to (or its exit), each thing in view and carried with whether a light burns, each person, and the light's amount left (`lightLeft`). Things that share a name and state are one piece with their count, and the amount left is a number: quantities are painted as numbers, never as so many copies. A name is 1 to 64 characters (`MAX_PAINTED_WORDS`; decision: a name lettered on a piece); a longer one is not painted.
+
+The request keeps the facts and the style apart: `prompt` holds the facts in fixed words (`factsPrompt`), `style` holds the look file's `style`, and nothing else differs between two styles. The references are the drawn picture of this moment as a PNG (`layout`) and the look file's pieces this record draws with (`piece`, labelled by key), rasterised by sharp, because Assetgrove takes container images. No earlier painting is ever a reference.
+
+### The check
+
+The reader reads the painting into a form (`decodeForm`): `{ light, pieces }`, `pieces` being `"nothing"` or a list of `{ kind, words, number?, lit? }`, `kind` one of `place`, `way`, `thing`, `carried`, `person` and `gauge`. Any field may be `"cant-tell"`. The reader is never given the facts. Code then compares the form with the facts (`compare`): words after Unicode NFC and trimming, every piece once, nothing more or less. Only an exact match is sent; `"cant-tell"` anywhere fails the painting. A reading allows 4,096 output tokens (`READ_TOKENS`; decision: a busy place's form is far shorter).
+
+Before the first painting the reader must read a board drawn by code, where the truth is known (`factBoard`: each piece's kind, words, number and state in a row). Until it has read one exactly, nothing is painted; a misreading keeps painting off until the desk restarts (`why: "unqualified"`, counted as a failure), and a call that fails leaves it to be tried on the next look.
+
+A painting is sent only if its file carries Assetgrove's AI mark (IPTC `trainedAlgorithmicMedia`; otherwise `why: "unmarked"`).
+
+### The answer
+
+A painting that passed: `{ painted: true, madeBy: "ai", type, image, alt, view }`, `image` its bytes in base64 and `alt` the record's alt text after `Made by AI.`. Otherwise the drawn picture: `{ painted: false, type: "image/svg+xml", svg, alt, view, why }`, `why` being `unchanged`, `off`, `budget`, `unqualified`, `failed` (the painter or reader failed or refused), `unmarked`, `mismatch`, `cant-tell` or `timeout`. A painting gets 90 s for its calls (`PAINT_DEADLINE_MS`; decision: one image call and its readings take well under a minute, and a look is a pause in play), and then gives way.
+
+Each painting that passed or failed its check is counted for the owner per world and painter model; one that made no call (off, budget) or was dropped is not.
+
+### Kept for its moment
+
+A painting that passed is kept in the owner's kept store as `paintings/<moment>` (`groveShelf`), the moment being the SHA-256 of the pass's world and holder, the game, guest and turn, the facts and the look file (its style and pieces). Asking again for that moment returns it with no call. Failed paintings are not kept. The owner can expire the prefix with a bucket rule.
+
+### One picture a turn
+
+One painting is under way per pass holder: a newer request drops the older, whose calls are cancelled and which answers `409 { error: "superseded" }`; a caller that goes drops its painting too. The client's `turn(answer, before, asked)` hands back the answer at once, asks `/paintings`, and asks `/pictures` for the drawn picture when no painting comes within 100 s (`MEDIA_DESK_PAINTING_WAIT_MS`); a later turn drops a painting not yet come, and that turn's picture is then `null`, so a turn gets one picture, never two.
+
+### Comic strips
+
+After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips` for up to six panels (`MAX_PANELS`, from issue 1947), each one of the player's own answers. It asks only after two days away (`MEDIA_DESK_STRIP_AWAY_MS`; decision: "days away"). The desk takes only answers of one game and guest with rising turns, so a strip shows only what the game told this player. Each panel is its own moment: its record, its drawn picture, its facts and its check, exactly as a painting; a panel that fails is its drawn picture, and a dark panel is the dark picture.
+
+It works the same for every kind of private game and for a shared board (`mode: "shared"`), because it reads only the answer the game gave this visitor.
 

@@ -76,6 +76,7 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
       refused: { ticket: 1, "sexual-content": 1 },
       spentMicrousd: 830 + 1000 + 1000,
       budgetMicrousd: 1_000_000,
+      paintings: [],
     });
     expect(leaves(counts).every((value) => typeof value === "number")).toBe(true);
     await desk.close();
