@@ -325,8 +325,10 @@ export function openGameStore(db: GameSql, now: () => number) {
     WHERE game_id = ? AND host = ?
   `);
   const isMember = first("SELECT 1 FROM game_members WHERE game_id = ? AND viewer = ?");
+  // Insertion order is the journal's join order: joins commit one at a time, and a wall clock
+  // that steps back must not reorder who leads.
   const memberRows = statement(
-    "SELECT viewer, name FROM game_members WHERE game_id = ? ORDER BY joined_at, rowid",
+    "SELECT viewer, name FROM game_members WHERE game_id = ? ORDER BY rowid",
   );
   const starter = first("SELECT owner, status FROM games WHERE id = ?");
   // The visitor who leads a game: its earliest present member, the starter until they leave.

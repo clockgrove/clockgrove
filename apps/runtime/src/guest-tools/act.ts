@@ -78,7 +78,8 @@ function unlistedOperand(
   action: Record<string, string>,
   look: Record<string, unknown> | undefined,
 ) {
-  if (["talk", "give", "say", "whisper"].includes(action.kind ?? "")) return;
+  // A recall names a thing another visitor holds, which look never lists: the simulator decides.
+  if (["talk", "give", "say", "whisper", "recall"].includes(action.kind ?? "")) return;
   const things = ids(look?.things);
   for (const [field, value] of Object.entries(action)) {
     if (

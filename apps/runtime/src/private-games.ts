@@ -396,9 +396,9 @@ const refused = ({ code, reason }: { code: string; reason: string }, status: num
  * The guest id of the visitor whose handle look's people show as `personId` (`visitor-person-N`,
  * by join order counting those who left), or undefined.
  */
-function visitorAt(journal: readonly GameEvent[], personId: string) {
-  const ordinal = /^visitor-person-([1-9]\d{0,2})$/u.exec(personId)?.[1];
-  if (ordinal === undefined) return undefined;
+export function visitorAt(journal: readonly GameEvent[], personId: string) {
+  const ordinal = /^visitor-person-([1-9]\d*)$/u.exec(personId)?.[1];
+  if (ordinal === undefined || !Number.isSafeInteger(Number(ordinal))) return undefined;
   const entries = journal.filter((entry) => entry.kind === "started" || entry.kind === "joined");
   const entry = entries[Number(ordinal) - 1];
   return entry && "guestId" in entry ? entry.guestId : undefined;

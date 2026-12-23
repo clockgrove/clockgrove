@@ -7,7 +7,7 @@ import { decodePrivateGamePerceptions } from "../../../packages/client/src/priva
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
-import { openPrivateGames } from "../src/private-games.js";
+import { openPrivateGames, visitorAt } from "../src/private-games.js";
 
 const origin = "https://shared.example";
 
@@ -37,14 +37,18 @@ function storage() {
   };
 }
 
-/** A world serving the lighthouse game for three visitors, and Ada's game with Bo and Cal in it. */
-async function threeVisitors(onTestFinished: (cleanup: () => Promise<void>) => void) {
+/**
+ * A world serving the lighthouse game for three visitors, and Ada's game with Bo and Cal in it.
+ * `rollBack` steps the store's clock back that many milliseconds before Cal joins.
+ */
+async function threeVisitors(onTestFinished: (cleanup: () => Promise<void>) => void, rollBack = 0) {
   const directory = await mkdtemp(join(tmpdir(), "shared-private-game-leave-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const game = { points: [], win: { kind: "moved", spaceId: "beacon.tower" } };
   await writeLighthouseGame(directory, { ...game, visitors: { maximum: 3 } }, "cyclic");
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
-  const store = openGameStore(durableObjectGameSql(storage()), Date.now);
+  let skew = 0;
+  const store = openGameStore(durableObjectGameSql(storage()), () => Date.now() + skew);
   const { tenantId, worldId, timelineId } = definition.state;
   const games = openPrivateGames({
     scope: { tenantId, worldId, timelineId },
@@ -76,6 +80,7 @@ async function threeVisitors(onTestFinished: (cleanup: () => Promise<void>) => v
     return (await call("/join", undefined, { invitation, name })).body;
   };
   const bo = await enter("Bo");
+  skew = -rollBack;
   const cal = await enter("Cal");
   return { call, id, ada, bo, cal };
 }
@@ -150,6 +155,34 @@ it("lets a visitor leave: what they held lies where they stood, the game goes on
     body: { error: "last-visitor" },
   });
   expect((await call(`${id}/act`, bo.token, { kind: "listen" })).status).toBe(200);
+});
+
+it("passes the lead by join order even when the clock steps back between joins", async ({
+  onTestFinished,
+}) => {
+  const { call, id, ada, bo, cal } = await threeVisitors(onTestFinished, 2000);
+  expect(await call(`${id}/leave`, ada.token, {})).toEqual({ status: 200, body: { left: true } });
+  expect(await call(`${id}/invitations`, cal.token, {})).toEqual(notLeading);
+  expect((await call(`${id}/invitations`, bo.token, {})).status).toBe(200);
+  expect(await call(`${id}/remove`, bo.token, { personId: "visitor-person-3" })).toEqual({
+    status: 200,
+    body: { removed: true },
+  });
+});
+
+it("finds every visitor the journal numbers, past the thousandth", () => {
+  const journal = [
+    { kind: "started", guestId: "guest-1" },
+    ...Array.from({ length: 1000 }, (_, index) => ({
+      kind: "joined",
+      guestId: `guest-${index + 2}`,
+    })),
+  ] as never[];
+  expect(visitorAt(journal, "visitor-person-1000")).toBe("guest-1000");
+  expect(visitorAt(journal, "visitor-person-1001")).toBe("guest-1001");
+  expect(visitorAt(journal, "visitor-person-1002")).toBeUndefined();
+  expect(visitorAt(journal, "visitor-person-01")).toBeUndefined();
+  expect(visitorAt(journal, "visitor-person-99999999999999999999")).toBeUndefined();
 });
 
 it("lets the visitor who leads remove another, whose token then stops working, and what they held lies where they stood", async ({
