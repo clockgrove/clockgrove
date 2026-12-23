@@ -1,0 +1,150 @@
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
+import { fixtureIssuer } from "./living-hall-fixture.js";
+import { advanceCommand, truthOf } from "./world-fixture.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer(
+  "it counts logins per role, preloads pg_stat_statements and turns the world reader's login off",
+);
+
+const ROLES = ["clockgrove_management_reader", "clockgrove_world_reader", "clockgrove_runtime"];
+const READERS = ROLES.slice(0, 2);
+// Every login into the world's database, by role; the world's copy of the database keeps the trigger.
+const COUNT_LOGINS = `CREATE EXTENSION pg_stat_statements;
+  CREATE TABLE public.logins (role text NOT NULL);
+  CREATE FUNCTION public.count_login() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog AS $$ BEGIN INSERT INTO public.logins VALUES (session_user); END $$;
+  CREATE EVENT TRIGGER count_login ON login EXECUTE FUNCTION public.count_login()`;
+/** Per role, `[logins, statements]` in the world's database since the last reset. */
+const COUNTS = `SELECT json_object_agg(r, json_build_array(
+    (SELECT count(*) FROM public.logins WHERE role = r),
+    (SELECT coalesce(sum(calls), 0) FROM pg_stat_statements WHERE userid = r::regrole
+      AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database()))))
+  FROM unnest(ARRAY['${ROLES.join("','")}']) r`;
+const PLAYER = "WHERE principal_id = 'principal-runtime'";
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "owns a server whose logins and statements it counts",
+  async () => {
+    await runNativeWorldOwnerProcess(
+      "apps/runtime/test/caller-authority.journey.postgres.test.ts",
+      "fixture",
+      {
+        settings: ["shared_preload_libraries=pg_stat_statements"],
+        prepare: async (fixture) => void (await truthOf(fixture)(COUNT_LOGINS)),
+      },
+    );
+  },
+  180_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "a world act remembers who is asking only while its membership stamp and token hold",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      let acts = 0;
+      const act = (credential: string, commandId = `act-${++acts}`) =>
+        owner.submit(
+          {
+            ...advanceCommand(owner.world, commandId, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity: 0 },
+          },
+          {},
+          credential,
+        );
+      const accepted = async (credential: string) => {
+        const response = await act(credential);
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+      };
+      const measured = async (credential: string) => {
+        await owner.sql("TRUNCATE public.logins; SELECT pg_stat_statements_reset()");
+        const response = await act(credential);
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+        return JSON.parse(await owner.sql(COUNTS)) as Record<string, [number, number]>;
+      };
+      const logins = (counts: Record<string, [number, number]>) =>
+        READERS.map((role) => counts[role]?.[0]);
+      const statements = (counts: Record<string, [number, number]>) =>
+        ROLES.reduce((sum, role) => sum + (counts[role]?.[1] ?? 0), 0);
+
+      // A fresh token resolves as every act did before (issue 1970); its repeat reads no reader.
+      const player = await owner.token();
+      const cold = await measured(player);
+      const warm = await measured(player);
+      // Written past the run's console filter: the counts are the change's evidence.
+      for (const [name, counts] of Object.entries({ cold, warm }))
+        process.stdout.write(
+          `caller-authority [logins, statements] ${name} ${JSON.stringify(counts)}\n`,
+        );
+      expect(logins(cold)).toEqual([3, 1]);
+      expect(logins(warm)).toEqual([0, 0]);
+      expect(statements(warm)).toBeLessThan(statements(cold));
+
+      // Another caller sending the player's very act is answered as itself, never as the player.
+      const own = await act(player, "isolated");
+      expect(own.status).toBe(200);
+      const other = await act("outsider-session-token", "isolated");
+      expect(other.status).toBe(403);
+      for (const id of ["principal-runtime", "membership-runtime", "persona-runtime"])
+        expect(JSON.stringify(other.body)).not.toContain(id);
+
+      // A grant revoked, restored or a ban takes effect at the very next act.
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET grants = array_remove(grants, 'runtime:world-command') ${PLAYER}`,
+      );
+      expect((await act(player)).status).toBe(403);
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-command') ${PLAYER}`,
+      );
+      await accepted(player);
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET banned_at = now(), revoked_at = now() ${PLAYER}`,
+      );
+      expect(await act(player)).toEqual({
+        status: 401,
+        body: { error: "authentication_refused", reason: "membership-banned" },
+      });
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET banned_at = NULL, revoked_at = NULL ${PLAYER}`,
+      );
+      await accepted(player);
+
+      // A changed membership the world reader cannot confirm is refused as a fresh token is: an
+      // authentication read that fails refuses (`authenticationRead`).
+      await accepted(player);
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-observe') ${PLAYER}`,
+      );
+      await owner.sql("ALTER ROLE clockgrove_world_reader NOLOGIN");
+      const unconfirmed = await act(player);
+      const fresh = await act(await owner.token());
+      await owner.sql("ALTER ROLE clockgrove_world_reader LOGIN");
+      expect(fresh).toEqual({ status: 401, body: { error: "authentication_refused" } });
+      expect(unconfirmed).toEqual(fresh);
+      await accepted(player);
+
+      // Past 30 s the same token resolves afresh; a token past its expiry is refused, not remembered.
+      await owner.clock.advance(31_000);
+      expect(logins(await measured(player))).toEqual([3, 1]);
+      const short = await (await fixtureIssuer()).mint("local-subject", {
+        issuedAt: Math.floor(owner.clock.now() / 1000),
+        expiresIn: 5,
+      });
+      await accepted(short);
+      expect(logins(await measured(short))).toEqual([0, 0]);
+      await owner.clock.advance(6_000);
+      expect(await act(short)).toEqual({
+        status: 401,
+        body: { error: "authentication_refused", reason: "token-expired" },
+      });
+    });
+  },
+  120_000,
+);

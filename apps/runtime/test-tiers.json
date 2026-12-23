@@ -1102,6 +1102,11 @@
     "seconds": 1.8,
     "claim": "A confident model score forms the episode the table missed, the validator accepts the recorded score and replay re-forms it with no model, while every fallback and a non-live timeline leave the table's answer."
   },
+  "test/caller-authority.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.4,
+    "claim": "A repeated world act from one token opens no reader connection, yet a revoke, ban, unconfirmable change, 30 s or token expiry resolves or refuses it afresh"
+  },
   "test/scene-admission.postgres.test.ts": {
     "tier": 0,
     "seconds": 8.7,
