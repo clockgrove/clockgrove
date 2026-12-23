@@ -1999,5 +1999,15 @@
     "tier": 0,
     "seconds": 20,
     "claim": "With PostgreSQL away (5 seconds by default, CLOCKGROVE_PLACE_OUTAGE_SECONDS to change it) a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once"
+  },
+  "test/media-desk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "With the media desk on, the world signs a member's ticket for a kind its bringing rules allow, and link and erase requests, keeps only a desk-signed receipt's id, kind and words for that member and world, forgets an item only once the desk confirms its erase and never takes its receipt again, and erases an unregistered item on its expired receipt."
+  },
+  "test/media-desk-bringing.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "The world's bringing rules decide what a member may send to the media desk and what stays: the file under full, only the words under words, and no ticket and nothing kept for a kind they don't allow"
   }
 }

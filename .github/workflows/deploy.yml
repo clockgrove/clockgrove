@@ -211,6 +211,10 @@ jobs:
           # Optional: the OpenRouter key a world whose environment names modelGateway "openrouter"
           # publishes as its Worker secret; the deploy stops before publishing when it is missing.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          # Optional: the world's Ed25519 private JWK it signs media desk requests with (issue 1926);
+          # the deploy publishes it only when the environment names mediaDesk, and then stops when
+          # it is missing or isn't an Ed25519 private JWK.
+          MEDIA_DESK_SIGNING_JWK: ${{ secrets.MEDIA_DESK_SIGNING_JWK }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: pnpm world:deploy --world "$WORLD_DIR" --environment "$DEPLOY_ENVIRONMENT"

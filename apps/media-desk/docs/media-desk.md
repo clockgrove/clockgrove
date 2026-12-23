@@ -8,7 +8,7 @@ The desk is a Node service, not a Worker: sharp is a native module, and the HEIC
 
 - **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
 - **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
-- **Part 3:** the world side. The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on.
+- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`.
 
 `memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 
@@ -18,10 +18,10 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 
 | Token | Signed by | `typ` | `aud` | Claims, exactly | Lifetime |
 | --- | --- | --- | --- | --- | --- |
-| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `iat`, `exp`, `jti` | at most 600 s |
+| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `iat`, `exp`, `jti` | at most 600 s |
 | Link request | world | `media-link+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
-| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `words`, `iat`, `exp` | 7 days |
+| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
 | Appeal token | desk | `media-appeal+jwt` | `clockgrove-media-desk` | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `world`, `refusal`, `category`, `mode`, `iat`, `exp`, `jti` | 30 days |
 
 Rules for the tokens the world signs:
@@ -62,7 +62,7 @@ A photo then goes through:
 14. A child in `open` mode: `child`.
 15. In `open` mode, every face and plate must have a place in the picture: four finite numbers (a missing coordinate is never read as zero), a width and height above zero, and some part inside the picture. Otherwise: `check-failed`, because it can't be blurred. A box partly outside is cut to the picture and blurred.
 16. Describe the photo and check the words. Sexual content in the words: `sexual-content`; any other hit: `words`.
-17. Keep the copy in the store's holding place, sign a receipt, save the pass and finish the item.
+17. Under the ticket's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
 
 A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), keep, receipt.
 
@@ -149,7 +149,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 
 | Route | Authorization | Body | Answer |
 | --- | --- | --- | --- |
-| `POST /intake` | `Bearer <upload ticket>` | the raw file bytes | `200 { status: "passed", item, kind, words, receipt }` or a refusal |
+| `POST /intake` | `Bearer <upload ticket>` | the raw file bytes | `200 { status: "passed", item, kind, keep, words, receipt }` or a refusal |
 | `POST /appeals` | none | `{ "appealToken" }` | `201 { id, status }`, or `401 { error: "invalid-appeal" }` |
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /links` | `Bearer <link request>` | none | `200 { url, expiresInS }`, or `401 { error: "invalid-request" }` |
