@@ -364,6 +364,8 @@ export interface PreparedBuiltCommand {
   readonly storedPersonaId?: WorldPersonaId;
   /** The space's mode, read for a command not yet decided (0085). */
   readonly mode?: WorldModeState;
+  /** The caller's membership stamp, read with its tenant membership (issue 1970). */
+  readonly standing?: string;
 }
 
 /** Reads the server-chosen fields back out of a receipt's canonical command bytes. */
@@ -719,8 +721,12 @@ export class PostgreSqlCommandOwner {
       ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
       privacyCeiling: NO_PRIVACY_CEILING,
     };
-    if (!(await this.reader.isTenantMember(authorization, scope)))
-      return { tenantMember: false, ready: false };
+    const { tenantMember, standing: stamp } = await this.reader.callerStanding(
+      authorization,
+      scope,
+    );
+    if (!tenantMember) return { tenantMember: false, ready: false };
+    const standing = stamp === undefined ? {} : { standing: stamp };
     const prior = await new PostgreSqlJournal(this.client).storedCommandBytes(
       authorization,
       commandId,
@@ -742,6 +748,7 @@ export class PostgreSqlCommandOwner {
           ready: true,
           input,
           stored: result,
+          ...standing,
           ...(personaId === undefined ? {} : { storedPersonaId: personaId }),
         };
       }
@@ -750,6 +757,7 @@ export class PostgreSqlCommandOwner {
         ready: await this.reader.isReady(authorization, scope),
         input,
         mode: await this.mode(scope, authorization),
+        ...standing,
       };
     }
     const route = await this.reader.route(authorization, scope);
@@ -764,6 +772,7 @@ export class PostgreSqlCommandOwner {
       ready: await this.reader.isReady(authorization, scope),
       input,
       mode: await this.mode(scope, authorization),
+      ...standing,
     };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */

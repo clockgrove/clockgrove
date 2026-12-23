@@ -109,6 +109,81 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- The caller's membership stamp (issue 1970): only the runtime role runs it, only for its own
+-- tenant and principal, and it moves with a ban, a revocation or a grant change, and with nothing else.
+DO $$
+DECLARE
+  stamp CONSTANT text := $q$SELECT clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a')$q$;
+  stranger text;
+  base text;
+  again text;
+  granted text;
+  revoked text;
+  banned text;
+BEGIN
+  SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
+   WHERE rolname LIKE 'clockgrove\_%' AND NOT rolsuper
+     AND rolname NOT IN ('clockgrove_runtime', 'clockgrove_migrator')
+     AND has_function_privilege(oid, 'clockgrove.caller_membership_stamp(text,text,text,text,text)', 'EXECUTE');
+  IF stranger IS NOT NULL OR EXISTS (
+       SELECT 1 FROM pg_proc, aclexplode(proacl) AS acl
+        WHERE oid = 'clockgrove.caller_membership_stamp(text,text,text,text,text)'::regprocedure
+          AND acl.grantee = 0) THEN
+    RAISE EXCEPTION 'a role other than the runtime may read the membership stamp: %', coalesce(stranger, 'PUBLIC');
+  END IF;
+  FOREACH stranger IN ARRAY ARRAY['clockgrove_world_reader', 'clockgrove_management_reader'] LOOP
+    EXECUTE format('SET LOCAL ROLE %I', stranger);
+    BEGIN
+      EXECUTE stamp;
+      RAISE EXCEPTION '% read the membership stamp', stranger;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    RESET ROLE;
+  END LOOP;
+
+  PERFORM set_config('app.tenant_id', 'tenant-a', true), set_config('app.principal_id', 'principal-a', true);
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO base;
+  IF base !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'the runtime got no stamp for its own membership: %', base;
+  END IF;
+  IF clockgrove.caller_membership_stamp('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a') IS NOT NULL
+     OR clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a2') IS NOT NULL THEN
+    RAISE EXCEPTION 'the runtime read a stamp for another tenant or principal than its own';
+  END IF;
+  RESET ROLE;
+
+  UPDATE clockgrove.world_memberships SET grants = grants || 'runtime:other'::text
+   WHERE membership_id = 'world-membership-a2';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO again;
+  RESET ROLE;
+  IF again IS DISTINCT FROM base THEN
+    RAISE EXCEPTION 'the stamp moved without a change to the caller''s standing';
+  END IF;
+
+  UPDATE clockgrove.world_memberships SET grants = grants || 'runtime:other'::text
+   WHERE membership_id = 'world-membership-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO granted;
+  RESET ROLE;
+  UPDATE clockgrove.world_memberships SET revoked_at = statement_timestamp()
+   WHERE membership_id = 'world-membership-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO revoked;
+  RESET ROLE;
+  UPDATE clockgrove.world_memberships SET banned_at = statement_timestamp()
+   WHERE membership_id = 'world-membership-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO banned;
+  RESET ROLE;
+  IF granted = base OR revoked = granted OR banned = revoked OR banned = granted
+     OR revoked IS NULL OR banned IS NULL THEN
+    RAISE EXCEPTION 'a grant change, revocation or ban left the stamp in place';
+  END IF;
+END;
+$$;
 ROLLBACK;
 
 SELECT 'identity_bans_ok';

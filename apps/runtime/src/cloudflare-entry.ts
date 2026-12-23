@@ -135,6 +135,7 @@ import {
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
+import { CallerAuthorityMemory } from "./caller-authority.js";
 import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
@@ -2768,6 +2769,16 @@ function defaultRuntimeComposition(
             ),
         ),
     },
+    // Acts remember who is asking per composition's databases and issuers (issue 1970).
+    memory: new CallerAuthorityMemory(
+      JSON.stringify([
+        env.HYPERDRIVE?.connectionString ?? "",
+        env.MANAGEMENT_DATABASE_URL ?? "",
+        env.WORLD_AUTHORIZATION_DATABASE_URL ?? "",
+        env.TRUSTED_ISSUERS ?? "",
+        env.PROVIDER_ENVIRONMENT ?? "",
+      ]),
+    ),
     codeVersion: "wave0",
     requestMetadata: (commandId) => ({
       requestId: commandId,
@@ -3662,14 +3673,19 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               correlationId: input.command.context.correlationId,
               privacyCeiling: NO_PRIVACY_CEILING,
             };
-            const tenantMember = await owner.reader.isTenantMember(authorization, input.scope);
+            const { tenantMember, standing } = await owner.reader.callerStanding(
+              authorization,
+              input.scope,
+            );
             if (!tenantMember) return { tenantMember: false, ready: false };
+            const stamp = standing === undefined ? {} : { standing };
             const stored = await owner.stored(input, principalId);
-            if (stored !== undefined) return { tenantMember: true, ready: true, stored };
+            if (stored !== undefined) return { tenantMember: true, ready: true, stored, ...stamp };
             return {
               tenantMember: true,
               ready: await owner.reader.isReady(authorization, input.scope),
               mode: await owner.mode(input.scope, authorization),
+              ...stamp,
             };
           }),
         deny: (input, principalId, denial) =>

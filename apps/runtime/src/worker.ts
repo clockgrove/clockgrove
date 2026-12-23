@@ -503,6 +503,8 @@ export interface RuntimeOwnerBindings {
       readonly stored?: WorldCommandResult;
       /** The space's mode, read for a command not yet decided (0085). */
       readonly mode?: WorldModeState;
+      /** The caller's membership stamp, read with its tenant membership (issue 1970). */
+      readonly standing?: string;
     }>;
     submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
     /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
@@ -1933,7 +1935,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.authenticator.identifyAct(request.clone());
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -1995,6 +1997,7 @@ export class RuntimeWorker {
           },
           options.grant ?? worldCommandGrant(input),
           physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
+          prepared.standing,
         );
       } catch (error) {
         if (
