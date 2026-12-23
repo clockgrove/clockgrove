@@ -349,7 +349,7 @@ export type GameEvent =
       readonly kind: "started";
       readonly name?: string;
       /** With holdings: where this game's shuffle began in the holdings stream. */
-      readonly deal?: DealStart;
+      readonly deal?: { readonly draw: number; readonly state: readonly string[] };
     } & Guest)
   | ({ readonly kind: "joined" } & GameVisitor)
   | {
