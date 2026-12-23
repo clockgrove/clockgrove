@@ -12,12 +12,17 @@
   },
   "scripts": {
     "check": "tsc --noEmit --project tsconfig.json",
+    "start": "node --import ../../packages/simulator/cli/typescript-hooks.mjs src/main.ts",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.22.0",
     "@aws-sdk/client-rekognition": "3.1195.0",
+    "@aws-sdk/client-s3": "3.1195.0",
+    "@aws-sdk/lib-storage": "3.1195.0",
+    "@aws-sdk/s3-request-presigner": "3.1195.0",
     "@clockgrove/application": "workspace:*",
+    "@clockgrove/grovestore": "1.2.0",
     "@clockgrove/model-gateway": "workspace:*",
     "@clockgrove/runtime": "workspace:*",
     "heic-decode": "2.1.0",

@@ -165,6 +165,8 @@ const FRESH_SESSIONS: Readonly<Record<string, string>> = {
     "its outage turns the clockgrove_runtime role's login off",
   "apps/runtime/test/load-curves.long-run.test.ts":
     "its curves measure the runtime with a session per connection up to the bridge's limit",
+  "apps/runtime/test/caller-authority.journey.postgres.test.ts":
+    "it counts each reader role's logins per act and turns the world reader's login off",
 };
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
@@ -335,6 +337,8 @@ export async function runNativeWorldOwnerProcess(
     connections = undefined as number | undefined,
     /** Runs only the child's tests whose names match (Vitest's `-t`); every test by default. */
     testNamePattern = undefined as string | undefined,
+    /** Server settings (`name=value`), on a server of the file's own. */
+    settings = [] as string[],
   } = {},
 ): Promise<void> {
   // Read before the first await: concurrent tests share the runner's current test.
@@ -506,6 +510,7 @@ export async function runNativeWorldOwnerProcess(
         {
           deadlineMs: timeoutMs + 30_000,
           template: { name: `world-${packName}-${provision ? "provisioned" : "seeded"}`, build },
+          settings,
           ...(connections === undefined ? {} : { maxConnections: connections + 16 }),
         },
       );

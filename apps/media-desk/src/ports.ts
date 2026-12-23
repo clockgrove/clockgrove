@@ -103,8 +103,17 @@ export interface Keeper {
    * flight can never make a kept item, however late it lands.
    */
   finish(id: string): Promise<void>;
-  /** Every item in the holding place, finished items never included. */
+  /**
+   * Every id with a file in the holding place. A finished item's leftover copy there may be
+   * listed; `eraseHeld` then erases only that copy.
+   */
   list(): Promise<readonly HeldItem[]>;
+  /**
+   * Removes, by looking at the stores themselves, what no listed file accounts for and that is
+   * older than `olderThanMs`: a write that landed in part, or after its erase, in the holding place
+   * and in the kept place, and an erase that stopped before it confirmed.
+   */
+  tidy?(olderThanMs: number): Promise<void>;
   /**
    * Erases `id` only while it is held, in one step of the store: a finished item is left as it
    * is, so a listing that went stale while an item finished can never erase a kept item. Resolves
