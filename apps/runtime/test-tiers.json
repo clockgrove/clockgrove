@@ -1989,5 +1989,17 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A character recalls in Talk only the words it heard said or played, quoted as someone's words and never followed"
+  },
+  "test/place-owner-crash.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 60,
+    "claim": "A place's owner killed before its batch write, during it, or after the commit before any answer leaves loses no answered act, runs none twice, and answers each retry with the act's first answer",
+    "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (killing the owner around a held write); it protects a stack claim the testing runbook keeps on the full stack."
+  },
+  "test/place-owner-outage.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 90,
+    "claim": "With PostgreSQL away for 30 seconds a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once",
+    "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (a 30-second outage); it protects a stack claim the testing runbook keeps on the full stack."
   }
 }

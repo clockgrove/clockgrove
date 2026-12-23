@@ -113,6 +113,8 @@ import {
   PostgreSqlGuideSharing,
   PostgreSqlLifecycleWorkflowStore,
   PostgreSqlModerationShadow,
+  PostgreSqlPlaceJournal,
+  type PostgreSqlPlaceJournalTestHooks,
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
   PostgreSqlWorldProvisioningStore,
@@ -1588,6 +1590,8 @@ export class SpaceDO extends OwnerAdapter {
     request: OwnerMailboxRequest,
     scope: RuntimeScope | undefined,
     work: (activation: OwnerActivation, entry: OwnerMailboxEntry) => Promise<T>,
+    /** A client act stepped into the place's memory; any other entry waits for its writes. */
+    batched = false,
   ): Promise<T> {
     // A queue drain can run under the previous command's context. Capture this entry at admission.
     const trace = currentTrace() ?? { traceId: freshTraceId() };
@@ -1595,10 +1599,14 @@ export class SpaceDO extends OwnerAdapter {
       const activation = new OwnerActivation(this.metrics, scope);
       this.activation = activation;
       try {
-        return await withTrace(
-          request.commandId ? { ...trace, commandId: request.commandId } : trace,
-          () => work(activation, entry),
-        );
+        const run = () =>
+          withTrace(request.commandId ? { ...trace, commandId: request.commandId } : trace, () =>
+            work(activation, entry),
+          );
+        // Work beside the batches (an alarm, catch-up, a preview) runs once every queued act is
+        // written, and the place's memory is read afresh after it.
+        const place = this.place;
+        return await (batched || place === undefined ? run() : place.journal.exclusive(run));
       } finally {
         this.activation = undefined;
         activation.settle(entry);
@@ -1627,6 +1635,34 @@ export class SpaceDO extends OwnerAdapter {
         runtimeConnection(this.environment)(operation),
       ),
     );
+  }
+  /**
+   * The place this owner keeps in memory (issue 1968): one journal for its partition under this
+   * incarnation's owner generation. It holds no connection: each load, batch and lone act opens one.
+   */
+  private place:
+    | {
+        readonly key: string;
+        readonly generation: bigint;
+        readonly journal: PostgreSqlPlaceJournal;
+      }
+    | undefined;
+  private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
+    const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
+    const place = this.place;
+    if (place?.key === key && place.generation === generation) return place.journal;
+    const hooks = this.placeJournalHooks();
+    const journal = new PostgreSqlPlaceJournal(runtimeConnection(this.environment), {
+      ownerGeneration: generation,
+      metrics: this.metrics,
+      ...(hooks === undefined ? {} : { testHooks: hooks }),
+    });
+    this.place = { key, generation, journal };
+    return journal;
+  }
+  /** Production has none; a native test owner injects faults around a batch's write. */
+  protected placeJournalHooks(): PostgreSqlPlaceJournalTestHooks | undefined {
+    return undefined;
   }
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
@@ -2033,6 +2069,51 @@ export class SpaceDO extends OwnerAdapter {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
         const entry = requestEntry("command", input.scope, context, input);
+        // A live place's client act goes into a batch: its entry ends once the act is stepped into
+        // the place's memory, so the next act steps while the write is in flight. Its answer, and
+        // everything that shows it, waits for the commit.
+        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
+          const placed = await this.admit(
+            entry,
+            input.scope,
+            async () => {
+              const generation = await this.claimAlarmGeneration(input.scope);
+              await this.retainAlarm(input.scope, generation);
+              const journal = this.placeJournal(input.scope, generation);
+              const stepped = Promise.withResolvers<void>();
+              const answer = this.withOwner(
+                (owner) =>
+                  owner.submit(input, context, () => this.now(), generation, {
+                    journal,
+                    stepped: stepped.resolve,
+                  }),
+                input,
+              );
+              await Promise.race([
+                answer.then(
+                  () => undefined,
+                  () => undefined,
+                ),
+                stepped.promise,
+              ]);
+              return { generation, journal, answer };
+            },
+            true,
+          );
+          let result: WorldCommandResult;
+          try {
+            result = await placed.answer;
+          } catch (error) {
+            this.resetIfSuperseded(error);
+            throw error;
+          }
+          const plan = await this.withOwner((owner) =>
+            owner.clockAlarmPlan(input.scope, this.now(), placed.generation, placed.journal),
+          );
+          this.hydrated([result]);
+          await this.reconcile(input.scope, placed.generation, plan);
+          return result;
+        }
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);
