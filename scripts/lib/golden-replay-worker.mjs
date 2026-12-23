@@ -34,9 +34,11 @@ async function replayScenario(unit) {
     ruleIntents: false,
   });
   const intents = new Set();
+  // A long run's bundle keeps only its intents' count and digest, which name no rule.
   for (const item of evidence)
     for (const run of item.bundle.runs ?? [])
-      for (const intent of run.rules?.intents ?? []) intents.add(String(intent.ruleId));
+      for (const intent of Array.isArray(run.rules?.intents) ? run.rules.intents : [])
+        intents.add(String(intent.ruleId));
   return { intents: [...intents].sort() };
 }
 
