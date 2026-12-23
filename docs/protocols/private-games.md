@@ -466,6 +466,10 @@ Use public handles for objects. All operands are strings.
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
 | force | target, optional toolId (a carried tool; one that pries doubles the push) |
 | brace | objectId (a carried thing), exit (here) |
+| teach | knowHow (an id the player holds), to (a person id or character id here) |
+| learn | knowHow, from (a character id here) |
+| read | objectId (a thing in reach that holds know-how) |
+| rest | none (a game with tiredness only) |
 | hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
 | mend | targetId, materialId, toolId |
 | bar | objectId, targetId |
@@ -476,6 +480,12 @@ Use public handles for objects. All operands are strings.
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
 `hurt`) once the player's body is harmed.
+
+In a game with [know-how](../../packages/simulator/docs/private-game.md#know-how-and-tiredness),
+an answer carries `knowHow`: `{id, name, cause}` for each thing the player knows, the cause
+`taught` (optional `by`, the teacher), `read` (optional `thing`) or `worked-out` (optional `by`,
+the deed; a sound by its kind only). In a game with tiredness, it carries `tiredness`:
+`{level, limit}`.
 
 In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.

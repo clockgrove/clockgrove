@@ -345,6 +345,29 @@ export function action(value: unknown): GameAction | undefined {
       )
         return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId"), exit: value.exit };
       return;
+    // Know-how by its pack id, to or from a person here by id; the game decides who knows what.
+    case "teach":
+    case "learn": {
+      const person = kind === "teach" ? "to" : "from";
+      const record = value as Record<string, unknown>;
+      const knowHow = record.knowHow;
+      const other = record[person];
+      if (
+        fields !== 3 ||
+        typeof knowHow !== "string" ||
+        !knowHow ||
+        typeof other !== "string" ||
+        !other
+      )
+        return;
+      return kind === "teach" ? { kind, knowHow, to: other } : { kind, knowHow, from: other };
+    }
+    case "read":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      return;
+    case "rest":
+      return fields === 1 ? { kind } : undefined;
     // Damage and its record: each field a non-empty string; a target or person may be a visitor.
     case "hit":
     case "mend":
