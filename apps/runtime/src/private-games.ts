@@ -31,6 +31,13 @@ import {
 } from "./engine-telemetry.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
+import {
+  PERSONAL_DETAILS_HEADER,
+  type PersonalDetailsPort,
+  type PersonalDetailsSpace,
+  personalDetailsDoor,
+  personalDetailsSeen,
+} from "./personal-details.js";
 import { gameEventQuery } from "./private-game-events.js";
 import {
   type GameStore,
@@ -63,6 +70,7 @@ import {
   type TrustedIssuerSetting,
   TrustedIssuers,
 } from "./trusted-issuers.js";
+import type { RuntimeScope } from "./types.js";
 
 const rules = new Map(
   Object.entries({
@@ -405,6 +413,34 @@ export function sentTexts(
 
 const json = jsonAnswer;
 
+/** The free text an action carries: words said, whispered or raised, or a referee action. */
+function spokenTexts(input: GameAction): string[] {
+  switch (input.kind) {
+    case "say":
+    case "whisper":
+      return [input.text];
+    case "talk":
+      return input.topic === undefined ? [] : [input.topic];
+    case "referee":
+      return [input.action];
+    default:
+      return [];
+  }
+}
+
+/** A private game's space for the personal-details judge: invited, its pack's names its story. */
+export function privateGamePersonalDetailsWorld(
+  definition: PrivateGameDefinition,
+): PersonalDetailsSpace {
+  const { entities, spaces } = definition.policy;
+  return {
+    names: entities.map(({ name }) => name),
+    places: spaces.map(({ name }) => name),
+    open: false,
+    branch: false,
+  };
+}
+
 type Session = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
 export function openPrivateGames(options: {
@@ -428,6 +464,12 @@ export function openPrivateGames(options: {
    * hold one call there and force another to overlap it.
    */
   onGuestAction?: (step: "claim" | "bytes" | "check" | "answer" | "wait", key: string) => unknown;
+  /**
+   * The personal-details door for text others in the game will hear (issue 1939); absent, nothing
+   * is judged. Used as given: its `world` answers the game's space as invited (`open: false`) with
+   * the definition's names, as `privateGamePersonalDetailsWorld` gives them.
+   */
+  personalDetails?: PersonalDetailsPort<{ readonly principalId: string }>;
 }) {
   const pending = new Set<Promise<unknown>>();
   let authored: ReadonlySet<string> | undefined;
@@ -1293,6 +1335,30 @@ export function openPrivateGames(options: {
     // Any act under an ID still in flight is refused before dispatch, whatever action it is.
     if (id && !copy && actionId !== null && acting.has(`${id}/${owner}/${actionId}`))
       return json({ error: "duplicate-action" }, 409);
+    // Text others in the game will hear waits for the personal-details judge; nothing is recorded
+    // when it holds. A committed action is not judged again: the route answers it as a duplicate.
+    if (operation === "act" && id && !copy && !error && input) {
+      const journal = store.peek(id, owner);
+      const committed = actionId !== null && store.acted(id, owner, actionId);
+      const texts = spokenTexts(input);
+      if (journal && !committed && texts.length) {
+        const scope = guestScope() as unknown as RuntimeScope;
+        const caller = { principalId: owner };
+        const heard =
+          input.kind !== "referee" &&
+          (sharedJournal(journal) || options.definition.policy.game?.cave !== undefined);
+        if (heard) {
+          const answer = await personalDetailsDoor({
+            port: options.personalDetails,
+            texts,
+            scope,
+            context: caller,
+            ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+          });
+          if (answer) return json(answer.body, answer.status);
+        } else personalDetailsSeen({ port: options.personalDetails, texts, scope, context: caller });
+      }
+    }
     // `contested=1` acts on a thing the caller's look no longer lists only when another visitor's
     // turn since the caller's last took it, so the refusal can name that change. Otherwise it is
     // unknown, and nothing is recorded: whether such a thing exists stays the caller's to find.
