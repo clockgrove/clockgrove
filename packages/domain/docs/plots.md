@@ -74,8 +74,9 @@ transfer's `fromObjectId`. Other refusals give `undefined`.
 ## Open plots and visitors
 
 An entry without `ownerActorId` is open. It must name `waterObjectId` and `foodObjectId`; an owned
-entry must name neither. At genesis each is an entity holding `water` or `food`, in the plant's
-space and not carried by an actor (`plotOwnerDisagreement`).
+entry must name neither. No two plots share a plant, can or basket. At genesis each holder is an
+entity holding `water` or `food`, in the plant's space and not carried by an actor
+(`openPlotHolderInPlace`, checked by `plotOwnerDisagreement`).
 
 An open plot's state entry may add `holderPersonaId`, the visitor persona that claimed it, and
 `helpers`: at most 64 `{personaId, uses}`, sorted by persona id, never the holder. `helpers` is
@@ -96,6 +97,7 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}` |
 | `{kind: "plot-water", plotId, quantity}` | `{action: "plot-water", personaId, plotId, plantId, fromObjectId, quantity, wetness, growth}` |
 | `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity}` |
+| `{kind: "plot-plant", plotId}` | `{action: "plot-plant", personaId, plotId, plantId, growth}` |
 
 - A persona holds at most one plot. Claiming needs the visitor where the plant grows.
 - Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes.
@@ -105,11 +107,16 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
   `growth.integrated@1` payload at `state.simulationTime`, or null when already settled.
 - Harvesting moves food from the plant to the plot's basket under the `plot.harvest` transfer
   rules.
+- Watering and harvesting first check again that the can or basket is in place, as at genesis.
+- Only the holder plants, and only a spent crop: one holding no food with no yielding stage left.
+  Its growth settles to `state.simulationTime` (`growth`, as for watering) and restarts at the
+  first stage with no growing time. The food it later yields is that stage's journaled yield.
 
 ### Applying
 
 `applyVisitorPlotFact(state, fact)` replays a fact without policy. Water runs the
-`growth.integrated` and `plot.watered` reducers; harvest runs the `resource.transferred` reducer.
+`growth.integrated` and `plot.watered` reducers; harvest runs the `resource.transferred` reducer;
+planting runs `growth.integrated` and resets the plant's `stage` and `growingMs` to 0.
 Revision and simulation time are unchanged. A fact that cannot apply throws
 `DomainValidationError` at `fact...`.
 
@@ -130,3 +137,5 @@ Revision and simulation time are unchanged. A fact that cannot apply throws
 | `invalid-quantity` | not a positive safe integer |
 | `short` | the can or the plant holds less than asked |
 | `full` | the basket cannot take the harvest |
+| `misplaced` | the can or basket has left the plant's space or is carried by an actor |
+| `growing` | the crop still holds food or has a yielding stage to come |

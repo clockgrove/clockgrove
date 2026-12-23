@@ -285,7 +285,7 @@
   },
   "test/wickerfold.journey.test.ts": {
     "tier": 0,
-    "seconds": 13,
-    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
+    "seconds": 20,
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, a visitor plants a spent open plot again with its own can and basket in place, trades and paid sales settle, an away report narrates the day and the month replays"
   }
 }

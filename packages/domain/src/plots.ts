@@ -35,7 +35,14 @@ const policySchema = z.strictObject({
     .array(entry)
     .max(64)
     .refine((entries) => new Set(entries.map((plot) => plot.id)).size === entries.length)
-    .refine((entries) => new Set(entries.map((plot) => plot.plantId)).size === entries.length),
+    .refine((entries) => new Set(entries.map((plot) => plot.plantId)).size === entries.length)
+    // Each open plot has its own can and basket, never another plot's plant or holder.
+    .refine((entries) => {
+      const ids = entries.flatMap((plot) =>
+        [plot.plantId, plot.waterObjectId, plot.foodObjectId].filter((id) => id !== undefined),
+      );
+      return new Set(ids).size === ids.length;
+    }),
 });
 const grant = z.strictObject({ actorId: name, uses });
 const helper = z.strictObject({ personaId: name, uses });
@@ -112,6 +119,14 @@ export type VisitorPlotFact =
       plantId: string;
       toObjectId: string;
       quantity: number;
+    }>
+  | Readonly<{
+      action: "plot-plant";
+      personaId: string;
+      plotId: string;
+      plantId: string;
+      /** The growth integration to the decision instant, or null when already settled. */
+      growth: GrowthIntegration | null;
     }>;
 export interface PlotGrantPayload {
   readonly schemaVersion: 1;
@@ -218,44 +233,47 @@ export function plotDisagreement(
   return undefined;
 }
 /**
+ * Whether an open plot's water (`waterObjectId`) or food (`foodObjectId`) holder is in place: an
+ * entity of that resource in the plant's space and outside every actor.
+ */
+export function openPlotHolderInPlace(
+  state: WorldState,
+  plot: PlotDeclaration,
+  key: "waterObjectId" | "foodObjectId",
+): boolean {
+  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const holder = entity(plot[key]);
+  if (
+    holder === undefined ||
+    holder.resource?.kind !== (key === "waterObjectId" ? "water" : "food") ||
+    holder.spaceId !== entity(plot.plantId)?.spaceId
+  )
+    return false;
+  const seen = new Set<string>();
+  for (let at: typeof holder | undefined = holder; at !== undefined && !seen.has(at.objectId); ) {
+    seen.add(at.objectId);
+    at = entity(at.containment?.containerId);
+    if (at?.needs !== undefined) return false;
+  }
+  return true;
+}
+/**
  * Genesis: the first plot whose owner is not an actor (an entity with needs), or, for an open plot,
- * whose water or food holder is not an entity of that resource in the plant's space and outside
- * every actor; else undefined.
+ * whose water or food holder is not in place (`openPlotHolderInPlace`); else undefined.
  */
 export function plotOwnerDisagreement(
   policy: WorldBehaviorPolicy,
   state: WorldState,
 ): string | undefined {
-  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
-  const insideActor = (id: string) => {
-    const seen = new Set<string>();
-    for (let at = entity(id); at !== undefined && !seen.has(at.objectId); ) {
-      seen.add(at.objectId);
-      at = entity(at.containment?.containerId);
-      if (at?.needs !== undefined) return true;
-    }
-    return false;
-  };
   for (const [index, plot] of (policy.plots?.entries ?? []).entries()) {
     const at = `policy.plots.entries[${index}]`;
     if (plot.ownerActorId !== undefined) {
-      if (entity(plot.ownerActorId)?.needs === undefined) return `${at}.ownerActorId`;
+      const owner = state.entities.find((entry) => entry.objectId === plot.ownerActorId);
+      if (owner?.needs === undefined) return `${at}.ownerActorId`;
       continue;
     }
-    const spaceId = entity(plot.plantId)?.spaceId;
-    for (const [key, kind] of [
-      ["waterObjectId", "water"],
-      ["foodObjectId", "food"],
-    ] as const) {
-      const holder = entity(plot[key]);
-      if (
-        holder === undefined ||
-        holder.resource?.kind !== kind ||
-        holder.spaceId !== spaceId ||
-        insideActor(holder.objectId)
-      )
-        return `${at}.${key}`;
-    }
+    for (const key of ["waterObjectId", "foodObjectId"] as const)
+      if (!openPlotHolderInPlace(state, plot, key)) return `${at}.${key}`;
   }
   return undefined;
 }

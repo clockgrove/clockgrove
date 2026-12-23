@@ -2,6 +2,7 @@ import {
   type ContainmentPayload,
   createWorldState,
   DomainValidationError,
+  openPlotHolderInPlace,
   PLOT_MAX_HELPERS,
   PLOT_USES,
   type PlotDeclaration,
@@ -32,7 +33,8 @@ export type VisitorPlotAction =
       readonly uses: readonly string[];
     }
   | { readonly kind: "plot-water"; readonly plotId: string; readonly quantity: number }
-  | { readonly kind: "plot-harvest"; readonly plotId: string; readonly quantity: number };
+  | { readonly kind: "plot-harvest"; readonly plotId: string; readonly quantity: number }
+  | { readonly kind: "plot-plant"; readonly plotId: string };
 
 export interface PlotVisitor {
   readonly personaId: string;
@@ -52,7 +54,9 @@ export type VisitorPlotRefusalCode =
   | "not-allowed"
   | "invalid-quantity"
   | "short"
-  | "full";
+  | "full"
+  | "misplaced"
+  | "growing";
 
 export type VisitorPlotDecision =
   | { readonly ok: true; readonly fact: VisitorPlotFact; readonly state: WorldState }
@@ -148,7 +152,66 @@ function decide(
         ? water(policy, state, plot, personaId, quantity)
         : harvest(state, plot, personaId, quantity);
     }
+    case "plot-plant":
+      if (cursor.holderPersonaId !== personaId)
+        return refuse("not-holder", `Only the holder of ${plot.name} may plant it.`);
+      if (!here) return notHere;
+      return plantAgain(policy, state, plot, personaId);
   }
+}
+
+/** A can or basket a visitor uses must still be in place: in the plant's space, outside every actor. */
+function misplaced(
+  state: WorldState,
+  plot: PlotDeclaration,
+  key: "waterObjectId" | "foodObjectId",
+) {
+  return openPlotHolderInPlace(state, plot, key)
+    ? undefined
+    : refuse(
+        "misplaced",
+        `The ${key === "waterObjectId" ? "watering can" : "basket"} of ${plot.name} is not where it grows.`,
+      );
+}
+
+/** The plant's growth integrated to `state.simulationTime`, or null when already settled there. */
+function settledGrowth(policy: WorldBehaviorPolicy, state: WorldState, plantId: string) {
+  const integrated = worldContinuousAt(state, policy, state.simulationTime).plants.find(
+    (entry) => entry.objectId === plantId,
+  );
+  return integrated === undefined ? null : { ...integrated, integratedAt: state.simulationTime };
+}
+
+/**
+ * Plant a spent crop again: one that holds no food and has no yielding stage left. Its growth
+ * restarts at the first stage; the food it yields later is that stage's journaled yield.
+ */
+function plantAgain(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  plot: PlotDeclaration,
+  personaId: string,
+): VisitorPlotFact | Refusal {
+  const stages = policy.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
+  const entry = state.ecology?.plants.find((value) => value.objectId === plot.plantId);
+  const food = entityOf(state, plot.plantId)?.resource?.quantity ?? 0;
+  if (
+    stages === undefined ||
+    entry === undefined ||
+    food > 0 ||
+    stages.slice(entry.stage + 1).some((stage) => stage.yield !== undefined)
+  )
+    return refuse(
+      "growing",
+      `${plot.name} is still growing or holds food; plant it again once it is spent.`,
+    );
+  return {
+    action: "plot-plant",
+    personaId,
+    plotId: plot.id,
+    plantId: plot.plantId,
+    growth: settledGrowth(policy, state, plot.plantId),
+  };
 }
 
 function allowed(cursor: PlotState, personaId: string, use: PlotUse): boolean {
@@ -167,13 +230,11 @@ function water(
   quantity: number,
 ): VisitorPlotFact | Refusal {
   const can = entityOf(state, plot.waterObjectId!);
+  const away = misplaced(state, plot, "waterObjectId");
+  if (away !== undefined) return away;
   if (!active(can) || can.resource?.kind !== "water" || can.resource.quantity < quantity)
     return refuse("short", `The watering can at ${plot.name} holds less than that.`);
-  const integrated = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-    (entry) => entry.objectId === plot.plantId,
-  );
-  const growth =
-    integrated === undefined ? null : { ...integrated, integratedAt: state.simulationTime };
+  const growth = settledGrowth(policy, state, plot.plantId);
   const before = state.ecology!.plants.find((entry) => entry.objectId === plot.plantId)!;
   return {
     action: "plot-water",
@@ -195,6 +256,8 @@ function harvest(
   quantity: number,
 ): VisitorPlotFact | Refusal {
   const basket = entityOf(state, plot.foodObjectId!);
+  const away = misplaced(state, plot, "foodObjectId");
+  if (away !== undefined) return away;
   const source = entityOf(state, plot.plantId)!;
   if (source.resource?.kind !== "food" || source.resource.quantity < quantity)
     return refuse("short", `${plot.name} has not that much food ready.`);
@@ -295,6 +358,41 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
         return withPlot(helpers.length === 0 ? rest : { ...rest, helpers });
       } catch {
         return fail("helperPersonaId", "invalid helper");
+      }
+    }
+    case "plot-plant": {
+      if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
+      const food = entityOf(state, fact.plantId)?.resource?.quantity ?? 0;
+      if (food > 0) fail("plantId", "the plant holds food");
+      let next = state;
+      try {
+        if (fact.growth !== null)
+          next = reduce(next, fact.personaId, fact.growth.integratedAt, {
+            type: "growth.integrated",
+            payload: fact.growth,
+          } as Pick<WorldEvent, "type" | "payload">);
+      } catch (error) {
+        if (error instanceof DomainValidationError) fail("action", error.message);
+        throw error;
+      }
+      const plants = next.ecology?.plants ?? [];
+      if (!plants.some((entry) => entry.objectId === fact.plantId))
+        fail("plantId", "not an ecology plant");
+      try {
+        return createWorldState({
+          ...next,
+          ecology: {
+            ...next.ecology!,
+            plants: plants.map((entry) =>
+              entry.objectId === fact.plantId ? { ...entry, stage: 0, growingMs: 0n } : entry,
+            ),
+          },
+          revision: state.revision,
+          simulationTime: state.simulationTime,
+        });
+      } catch (error) {
+        if (error instanceof DomainValidationError) fail("plantId", error.message);
+        throw error;
       }
     }
     case "plot-water":

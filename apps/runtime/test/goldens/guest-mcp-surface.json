@@ -1430,7 +1430,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot: claim it, water it from its can, harvest into its basket and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket, plant it again once its crop is spent, and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -1453,7 +1453,8 @@
                   "plot-claim",
                   "plot-allow",
                   "plot-water",
-                  "plot-harvest"
+                  "plot-harvest",
+                  "plot-plant"
                 ]
               },
               "exit": {
@@ -1557,7 +1558,7 @@
         },
         {
           "name": "shared_plot",
-          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -3277,7 +3278,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot: claim it, water it from its can, harvest into its basket and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket, plant it again once its crop is spent, and allow a neighbour (`personaId`) to harvest or water it. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -3300,7 +3301,8 @@
                   "plot-claim",
                   "plot-allow",
                   "plot-water",
-                  "plot-harvest"
+                  "plot-harvest",
+                  "plot-plant"
                 ]
               },
               "exit": {
@@ -3404,7 +3406,7 @@
         },
         {
           "name": "shared_plot",
-          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64.",
           "inputSchema": {
             "type": "object",
             "properties": {

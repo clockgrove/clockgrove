@@ -11,8 +11,8 @@
   },
   "test/wickerfold-visitors.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 16,
-    "claim": "Wickerfold guests claim, water, share and harvest an open plot; its holder reads on return what happened, the same after a restart."
+    "seconds": 20,
+    "claim": "Wickerfold guests find, claim, water, share, harvest and plant again an open plot; its holder reads on return what happened, the same after a restart."
   },
   "test/commons.journey.postgres.test.ts": {
     "tier": 0,

@@ -147,6 +147,7 @@ const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly st
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
+  "plot-plant": ["plotId"],
 };
 
 function plotField(field: string, value: unknown): boolean {
@@ -233,19 +234,22 @@ const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly stri
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+  "plot-plant": ["plotId", "plantId", "growth"],
 };
 
-/** The bigint fields of a watering's `growth.integrated` payload. */
+/** The bigint fields of a watering's or planting's `growth.integrated` payload. */
 const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's `growth` carries its bigint fields as decimal strings. `replayCommons` restores them.
+ * watering's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * restores them.
  */
 export function recordedVisitorFact(
   fact: CommonsFact | VisitorPlotFact,
 ): CommonsFact | VisitorPlotFact | Record<string, unknown> {
-  if (fact.action !== "plot-water" || fact.growth === null) return fact;
+  if ((fact.action !== "plot-water" && fact.action !== "plot-plant") || fact.growth === null)
+    return fact;
   const growth: Record<string, unknown> = { ...fact.growth };
   for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
   return { ...fact, growth };
@@ -282,7 +286,11 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
           : plotField(field, record[field]),
     )
   ) {
-    if (record.action !== "plot-water" || record.growth === null) return record as VisitorPlotFact;
+    if (
+      (record.action !== "plot-water" && record.action !== "plot-plant") ||
+      record.growth === null
+    )
+      return record as VisitorPlotFact;
     const growth = restoredGrowth(record.growth as Record<string, unknown>);
     return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
   }
@@ -341,14 +349,20 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
   )
     throw new PartitionStateIntegrityError("revision-mismatch");
   const fact = commonsFact(event.fact);
+  const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
   try {
+    // A plot fact applies at its recorded time, as it was decided: the live clock may have moved
+    // past the last journaled event without one of its own.
     const applied = Object.hasOwn(PLOT_FACT_FIELDS, fact.action)
-      ? applyVisitorPlotFact(state, fact as VisitorPlotFact)
+      ? applyVisitorPlotFact(
+          createWorldState({ ...state, simulationTime }),
+          fact as VisitorPlotFact,
+        )
       : { ...state, commons: applyCommonsFact(state.commons, fact as CommonsFact) };
     return createWorldState({
       ...applied,
       revision: state.revision + 1n,
-      simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
+      simulationTime,
     });
   } catch (error) {
     if (error instanceof DomainValidationError)

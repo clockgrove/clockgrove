@@ -86,6 +86,8 @@ function factEvent(payload: FactPayload): AwayReportEvent | undefined {
         simulationTime,
         payload: { actorId, plotId: fact.plotId, quantity: fact.quantity },
       };
+    case "plot-plant":
+      return { type: "plot.planted", simulationTime, payload: { actorId, plotId: fact.plotId } };
     case "plot-harvest":
       return {
         type: "resource.transferred",
@@ -106,7 +108,8 @@ function factEvent(payload: FactPayload): AwayReportEvent | undefined {
 /**
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
- * the plot's claim. Answers a refusal for a persona with no plot, or a plot it neither holds nor helps on.
+ * the plot's claim. A persona holding no plot and naming none gets the open plots it may claim; one
+ * naming a plot it neither holds nor helps on gets a refusal.
  */
 export async function readVisitorPlot(
   client: PostgreSqlClient,
@@ -129,15 +132,29 @@ export async function readVisitorPlot(
   );
   const plot = policy?.plots?.entries.find((entry) => entry.id === cursor?.plotId);
   if (cursor === undefined || plot === undefined || cursor.holderPersonaId === undefined) {
-    const refusal: Refusal =
-      plotId === undefined
-        ? { ok: false, error: "no-plot", reason: "You hold no plot; claim an open one first." }
-        : {
-            ok: false,
-            error: "not-yours",
-            reason: "You neither hold that plot nor help on it.",
-          };
-    return refusal;
+    if (plotId !== undefined) {
+      const refusal: Refusal = {
+        ok: false,
+        error: "not-yours",
+        reason: "You neither hold that plot nor help on it.",
+      };
+      return refusal;
+    }
+    // A visitor with no plot learns which open plots there are, and which are free to claim.
+    const holders = new Map(state.plots?.map((entry) => [entry.plotId, entry.holderPersonaId]));
+    return {
+      ok: true as const,
+      plot: null,
+      open: (policy?.plots?.entries ?? [])
+        .filter((entry) => entry.ownerActorId === undefined && holders.has(entry.id))
+        .map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          placeId:
+            state.entities.find((value) => value.objectId === entry.plantId)?.spaceId ?? null,
+          free: holders.get(entry.id) === undefined,
+        })),
+    };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
   const publicName = (id: string) => {
