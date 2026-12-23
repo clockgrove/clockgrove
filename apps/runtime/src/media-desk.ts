@@ -36,6 +36,12 @@ export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
 /** What the desk may keep of an item, from the world's bringing rules: its file, or only words. */
 export type MediaKeep = "file" | "words";
+/** The author's optional filters, signed into each ticket: `words` null when bad language is off. */
+export interface MediaFilters {
+  readonly violence: boolean;
+  readonly hate: boolean;
+  readonly words: readonly string[] | null;
+}
 
 /** The world's `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK`, read and checked. */
 export interface MediaDeskConfig {
@@ -123,6 +129,7 @@ export interface MediaDeskSigner {
     kind: MediaKind,
     mode: WorldMode,
     keep: MediaKeep,
+    filters: MediaFilters,
   ): Promise<string>;
   request(
     world: MediaWorld,
@@ -153,7 +160,7 @@ export function mediaDeskSigner(
   const sign = async (
     world: MediaWorld,
     typ: string,
-    claims: Record<string, string>,
+    claims: Record<string, unknown>,
     sender: string,
     lifetimeS: number,
   ) => {
@@ -169,8 +176,14 @@ export function mediaDeskSigner(
       .sign(await worldKey);
   };
   return {
-    ticket: (world, sender, kind, mode, keep) =>
-      sign(world, "media-ticket+jwt", { kind, mode, keep }, sender, UPLOAD_LIFETIME_S),
+    ticket: (world, sender, kind, mode, keep, filters) =>
+      sign(
+        world,
+        "media-ticket+jwt",
+        { kind, mode, keep, filters: { ...filters } },
+        sender,
+        UPLOAD_LIFETIME_S,
+      ),
     request: (world, purpose, sender, item) =>
       sign(world, `media-${purpose}+jwt`, { item }, sender, REQUEST_LIFETIME_S),
     async receipt(world, token, sender, options = {}) {
@@ -411,6 +424,12 @@ export function bringable(
   return view.level === "full" ? "file" : "words";
 }
 
+/** The author's filters as the ticket carries them to the desk; the pack alone sets them. */
+export function mediaFilters(view: BringingView): MediaFilters {
+  const { violence, hate, badLanguage } = view.filters;
+  return { violence, hate, words: badLanguage === null ? null : [...badLanguage] };
+}
+
 const scopeKeys = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
 const routeKeys: Record<MediaRoute, string> = {
   ticket: "kind",
@@ -499,10 +518,11 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     // Only a kind the world's bringing rules let members bring gets a ticket, and the ticket
     // carries what the rules let the desk keep of it.
-    const keep = bringable(await port.bringing(scope, context), kind);
-    if (keep === undefined) return refused(403, "media_not_allowed");
+    const view = await port.bringing(scope, context);
+    const keep = bringable(view, kind);
+    if (view === undefined || keep === undefined) return refused(403, "media_not_allowed");
     const mode = await port.mode(scope, context);
-    const ticket = await port.signer.ticket(scope, sender, kind, mode, keep);
+    const ticket = await port.signer.ticket(scope, sender, kind, mode, keep, mediaFilters(view));
     return {
       status: 200,
       body: { ticket, mode, deskUrl: `${port.url}/intake`, expiresInS: UPLOAD_LIFETIME_S },
