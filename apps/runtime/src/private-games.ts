@@ -18,6 +18,7 @@ import {
   type GameEvent,
   type HintScreen,
   type HintVerdict,
+  journaledAction,
   ownJournal,
   type PrivateGameDefinition,
   type RefereeMenu,
@@ -361,7 +362,7 @@ function replayPrefix(
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        const answer = game.act(entry.action, entry.decisions, !turns);
+        const answer = game.act(journaledAction(entry), entry.decisions, !turns);
         turns?.set(index + 1, answer);
         const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
@@ -613,7 +614,7 @@ export function openPrivateGames(options: {
             throw new Error("Inconsistent hint request");
           break;
         case "action": {
-          const answer = as(entry.by).act(entry.action, entry.decisions);
+          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }

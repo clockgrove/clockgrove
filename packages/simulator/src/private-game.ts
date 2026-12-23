@@ -167,6 +167,20 @@ export type PlainGameAction =
     };
 
 /**
+ * The action a journaled act replays: an app's claimed try again as that claim, so a replay
+ * reaches the same result as the visitor's own word; every other act as it was journaled.
+ */
+export function journaledAction(entry: {
+  readonly action: GameAction;
+  readonly skill?: { readonly source: string; readonly result: SkillResult };
+}): GameAction {
+  const { action, skill } = entry;
+  return skill?.source === "app-claim" && action.kind !== "try"
+    ? { kind: "try", result: skill.result, action }
+    : action;
+}
+
+/**
  * How a test of skill went, as the journal keeps it: the result, and whether it is the claim of
  * the app of the visitor `by` or the fair result the rules give without one.
  */
@@ -1876,7 +1890,13 @@ export function createPrivateGameWorld(
         (["good", "fair", "poor"] as const).map((result) => {
           const { happens, words } = test[result];
           const fact = { kind: "skill", test: test.id, result } as const;
-          const events = happens ? [act.event, fact] : [fact];
+          // A result that happens also changes the standing sounds its act changes, as taking it would.
+          const sounds = happens
+            ? hearingsOf(journal.length + 1, act.before, act.spaceId, act.state, act.senses).map(
+                ({ kind, soundId }) => ({ kind, soundId }) as const,
+              )
+            : [];
+          const events = happens ? [act.event, fact, ...sounds] : [fact];
           const pays = points.flatMap(({ id, when }) =>
             !earned.some((point) => point.id === id) && events.some((event) => matches(when, event))
               ? [id]
@@ -2382,6 +2402,30 @@ export function createPrivateGameWorld(
       const item = policy.entities.find((item) => item.id === id);
       return told(didTo(item, entry.event, entry.facts));
     }
+    /** The standing sound changes an act by this visitor, journaled at `cause`, makes each member hear. */
+    function hearingsOf(
+      cause: number,
+      before: Pick<Turn, "state" | "senses">,
+      spaceId: SpaceId,
+      state: Turn["state"],
+      senses: Turn["senses"],
+    ) {
+      if (!hasSounds) return [];
+      const top = turns[turns.length - 1]!;
+      return standingSoundChanges(
+        policy,
+        decodeOpaqueId(String(cause), "CommandId"),
+        new Map(
+          members.map((member) => [
+            member.personaId,
+            member.guestId === guestId ? spaceId : top.places.get(member.guestId)!,
+          ]),
+        ),
+        new Set(burningSpaces(before.state, before.senses)),
+        new Set(burningSpaces(state, senses)),
+        { before: before.state, after: state },
+      );
+    }
     function act(input: GameAction) {
       if (departed) return read(gone());
       const result = decide(input);
@@ -2434,20 +2478,7 @@ export function createPrivateGameWorld(
       const changes: SoundExplanation[] = [];
       const heard: Turn["heard"][number][] = [];
       if (hasSounds) {
-        const hearings = standingSoundChanges(
-          policy,
-          decodeOpaqueId(String(cause), "CommandId"),
-          new Map(
-            members.map((member) => [
-              member.personaId,
-              member.guestId === guestId ? spaceId : top.places.get(member.guestId)!,
-            ]),
-          ),
-          new Set(burningSpaces(before.state, before.senses)),
-          new Set(burningSpaces(state, senses)),
-          { before: before.state, after: state },
-        );
-        for (const hearing of hearings) {
+        for (const hearing of hearingsOf(cause, before, spaceId, state, senses)) {
           const position = journal.push({ kind: "hearing", cause, hearing });
           const change = {
             kind: hearing.kind,
@@ -3039,11 +3070,7 @@ export function createPrivateGameWorld(
           enter(table, entry.guestId, entry.name);
           break;
         case "action":
-          by(entry.by).act(
-            entry.skill?.source === "app-claim" && entry.action.kind !== "try"
-              ? { kind: "try", result: entry.skill.result, action: entry.action }
-              : entry.action,
-          );
+          by(entry.by).act(journaledAction(entry));
           break;
         case "left": {
           const { members } = table;

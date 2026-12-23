@@ -102,7 +102,9 @@ With [tests of skill](#tests-of-skill), the search also claims a good and a poor
 so a point only a good try earns counts as attainable and no result may trap the player. It then
 searches fair results alone, as a player without an app plays: that play must win, with no trap,
 or the check fails with `UNREACHABLE_GOAL` or `TRAPPED` at path `game.skillTests`. The
-walkthrough is that fair play, and so is every hint. The shared search plays fair results.
+walkthrough is that fair play, and so is every hint. The shared search plays fair results. Every act a
+test covers is a candidate action of both searches, a listen or touch included, even where no
+hidden thing asks for it.
 
 The check treats two positions as the same when nothing that can still affect winning differs.
 The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
@@ -175,7 +177,8 @@ invites.
 
 - `game.skillTest(action)` works out, without a turn, what each result of the test `action` takes
   would cause: `{ ok: true, test: { id, does, results } }`, each result as `{ happens, words,
-  points, won }`, the ids of the points it would earn and whether it would win. The rules decide the
+  points, won }`, the ids of the points it would earn and whether it would win, counting the
+  standing sounds the act would stop or start. The rules decide the
   act first, so an act they refuse (a desk out of reach, an arrow and a wall) answers their refusal
   and no result.
 - The app sends `{ kind: "try", result, action }` with `result` `good`, `fair` or `poor`. The game
@@ -191,8 +194,9 @@ invites.
 The journal keeps the act as the rules decided it, its event (the result's
 `{ kind: "skill", test, result }` when the act did not happen), and
 `skill: { test, result, source, by }`. `source` is `app-claim` when the result is the claim of the
-app of the visitor `by`, and `fair-default` otherwise. Replay and resume read the claim from the
-journal. A claim of a good try every turn earns no more than the good result allows, and each point
+app of the visitor `by`, and `fair-default` otherwise. Replay, resume and a runtime's copy or
+shared replay read the claim from the journal (`journaledAction(entry)`). A character who saw a
+try that did not happen remembers a try that came to nothing, never the act. A claim of a good try every turn earns no more than the good result allows, and each point
 pays once.
 
 ## Play by sound and touch

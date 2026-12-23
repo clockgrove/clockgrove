@@ -108,6 +108,9 @@ export function witnessed(
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
+  // A test of skill whose result does not happen journals only its result: the act never took
+  // place, so it is remembered as a try that came to nothing, never as the act.
+  if (event.kind === "skill") return perceived("try something that came to nothing");
   switch (action.kind) {
     case "move":
       return event.kind === "moved" && event.spaceId === me.placeId

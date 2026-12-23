@@ -524,12 +524,30 @@ export function parseGame(
       fail(code, `${at}.points`, "expected a nonempty set of points");
     return { points: required };
   }
+  const won = Object.hasOwn(game, "win") ? win(game.win, `${path}.win`) : undefined;
+  if (skillTests) {
+    // Without an app that runs a test, every try takes its fair result, and the game must still
+    // be one a player can finish: the fair result lets the act happen, and the win never waits on
+    // a result only a claim reaches.
+    skillTests.forEach(({ fair }, i) => {
+      if (!fair.happens)
+        fail(code, `${path}.skillTests[${i}].fair.happens`, "a fair try must let the act happen");
+    });
+    const claimed = (fact: GameFact) => fact.kind === "skill" && fact.result !== "fair";
+    if (won && "points" in won) {
+      won.points.forEach((id, i) => {
+        if (claimed(points!.find((point) => point.id === id)!.when))
+          fail(code, `${path}.win.points[${i}]`, "the win cannot wait on a good or poor try");
+      });
+    } else if (won && claimed(won))
+      fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
+  }
   return {
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),
     ...(ranks && { ranks }),
-    ...(Object.hasOwn(game, "win") && { win: win(game.win, `${path}.win`) }),
+    ...(won && { win: won }),
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),

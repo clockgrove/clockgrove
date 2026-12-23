@@ -28,9 +28,11 @@ export function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
-  const { points = [], win } = policy.game ?? {};
+  const { points = [], win, skillTests = [] } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
+  // A tested act yields a skill fact a point or the win may name, so the act is worth trying.
+  facts.push(...skillTests.map(({ act }) => act));
   for (const kind of ["listen", "touch"] as const) {
     if (
       policy.entities.some((item) => item.discoverBy === kind) ||

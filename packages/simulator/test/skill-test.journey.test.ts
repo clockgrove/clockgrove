@@ -11,6 +11,7 @@ import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
   type GameAction,
+  journaledAction,
   seedGenesis,
 } from "../src/index.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
@@ -54,13 +55,33 @@ function game(extra: Record<string, unknown> = {}) {
 
 /**
  * `carriedGlass`: the glass can be carried, so one visitor can hold what another might strike.
- * `shut`: the hall has no way out.
+ * `shut`: the hall has no way out. `hum`: lighting the hammer silences a standing hum.
  */
-async function lighthouse(rules: unknown, { carriedGlass = false, shut = false } = {}) {
+async function lighthouse(
+  rules: unknown,
+  { carriedGlass = false, shut = false, hum = false } = {},
+) {
   // Forward only, with an anchored hammer that still strikes: the checks' searches stay small.
   const source = await lighthouseSource((policy) => ({
     ...policy,
     game: rules,
+    ...(hum && {
+      // The hammer burns as a light, and the hall's hum falls silent while it burns nearby.
+      entities: policy.entities.map((item) =>
+        item.id === hammer ? { ...item, light: true } : item,
+      ),
+      standingSounds: [
+        {
+          id: "hum",
+          spaceId: "beacon.hall",
+          radius: 1,
+          silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+          description: "A low hum.",
+          stopped: "Silence.",
+          returned: "The hum returns.",
+        },
+      ],
+    }),
     spaces: policy.spaces.map((space) => ({
       ...space,
       exits: space.exits.filter(({ name }) => !shut && (name === "north" || name === "up")),
@@ -192,6 +213,17 @@ it("the rules settle every result first; the app's claim only picks one, recorde
   // Replay and resume read the claim from the record and reach the same game.
   expect(world.replay(journal).score).toBe(4);
   expect(world.resume(issuer, journal).read().score).toBe(4);
+  // A copy replays each journaled act into a fresh game, as the runtime does: a claim stays one.
+  const copy = world.start(issuer);
+  for (const entry of journal) if (entry.kind === "action") copy.act(journaledAction(entry));
+  expect(copy.read().score).toBe(4);
+  expect(
+    copy
+      .snapshot()
+      .journal.flatMap((entry) =>
+        entry.kind === "action" && entry.skill ? [entry.skill.source] : [],
+      ),
+  ).toEqual(["app-claim", "app-claim", "app-claim"]);
 });
 
 it("without an app the player gets the fair result and the game can still be won", async () => {
@@ -220,15 +252,101 @@ it("without an app the player gets the fair result and the game can still be won
     status: "ok",
     result: { walkthrough: [north, up] },
   });
-  // A win only a good try reaches is refused: a player without an app could never finish.
-  const needsGood = await lighthouse(
-    game({ points: game().points.slice(2), win: { points: ["true"] } }),
-    { shut: true },
-  );
-  expect(checkWinnability(needsGood.definition)).toMatchObject({
-    status: "failed",
-    refusal: { code: "UNREACHABLE_GOAL", path: "game.skillTests" },
+  // A win only a good try reaches, or a fair try that does nothing, is refused when the pack is
+  // read: a player without an app could never finish such a game, so none is ever started.
+  await expect(
+    lighthouse(game({ points: game().points.slice(2), win: { points: ["true"] } }), { shut: true }),
+  ).rejects.toThrow("the win cannot wait on a good or poor try");
+  const parsedGame = await parser();
+  expect(
+    parsedGame({ win: { kind: "skill", test: "swing", result: "good" }, skillTests: [swingTest] }),
+  ).toThrow("the win cannot wait on a good or poor try");
+  expect(
+    parsedGame({ skillTests: [{ ...swingTest, fair: { happens: false, words: "Missed." } }] }),
+  ).toThrow("a fair try must let the act happen");
+
+  // A tested act the win does not otherwise name is still tried: listening earns its bonus.
+  const ear = {
+    id: "ear",
+    act: { kind: "sensed", sense: "listen" },
+    does: "Listen for the bell.",
+    good: { happens: true, words: "You hear the bell." },
+    fair: { happens: true, words: "You hear something." },
+    poor: { happens: false, words: "Only the wind." },
+  };
+  const listening = await lighthouse({
+    points: [{ id: "bell", when: { kind: "skill", test: "ear", result: "good" } }],
+    win: { kind: "moved", spaceId: "beacon.gallery" },
+    skillTests: [ear],
   });
+  expect(checkWinnability(listening.definition)).toMatchObject({ status: "ok" });
+});
+
+it("a preview counts what an act's sounds cause, and a try that came to nothing is remembered so", async () => {
+  const lamp = {
+    id: "lamp",
+    act: { kind: "sensed", sense: "light" },
+    does: "Strike a light.",
+    good: { happens: true, words: "It catches at once." },
+    fair: { happens: true, words: "It catches." },
+    poor: { happens: false, words: "The spark dies." },
+  };
+  const { world, issuer } = await lighthouse(
+    {
+      points: [{ id: "quiet", when: { kind: "sound-stopped", soundId: "hum" } }],
+      win: { points: ["quiet"] },
+      skillTests: [lamp],
+    },
+    { hum: true },
+  );
+  const session = world.start(issuer);
+  const light = { kind: "light", target: hammer } as const;
+  const preview = session.skillTest(light);
+  console.log(
+    "DBG",
+    JSON.stringify(preview),
+    JSON.stringify(session.act({ kind: "try", result: "good", action: light })),
+  );
+  expect(preview).toMatchObject({
+    ok: true,
+    test: {
+      results: {
+        good: { happens: true, points: ["quiet"], won: true },
+        poor: { happens: false, points: [], won: false },
+      },
+    },
+  });
+  expect(session.act({ kind: "try", result: "good", action: light })).toMatchObject({
+    score: 1,
+    outcome: "won",
+  });
+
+  // A poor move leaves the visitor where they stood, and a witness never saw them leave.
+  const move = {
+    id: "climb",
+    act: { kind: "moved", spaceId: "beacon.tower" },
+    does: "Climb the ladder.",
+    good: { happens: true, words: "You climb." },
+    fair: { happens: true, words: "You climb." },
+    poor: { happens: false, words: "You slip back." },
+  };
+  const pilot = {
+    id: "beacon.pilot",
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot.",
+    speech: "Short.",
+    unavailable: "The Pilot only grunts.",
+  };
+  const climbing = await lighthouse({ skillTests: [move], characters: [pilot] });
+  const climber = climbing.world.start(climbing.issuer);
+  climber.act(north);
+  expect(climber.act({ kind: "try", result: "poor", action: up })).toMatchObject({
+    skill: { happens: false },
+  });
+  const talk = climber.characterTalk({ characterId: "beacon.pilot" });
+  if (!talk.ok) throw new Error(JSON.stringify(talk.refusal));
+  expect(talk.request.memories.join("\n")).not.toMatch(/leave/u);
+  expect(talk.request.memories.at(-1)).toMatch(/came to nothing/u);
 });
 
 it("a claim never takes from another invited player", async () => {

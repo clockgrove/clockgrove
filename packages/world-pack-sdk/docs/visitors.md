@@ -417,7 +417,9 @@ without the field has none, and plays as before.
 result says whether the act's own effect `happens` and the `words` the player is told, each at most
 500 characters. A result can only let the act happen or stop it: what the act does, the rules
 decide. A point or the win that names `{ "kind": "skill", "test": "swing", "result": "good" }` is
-earned by that result alone. A game with `ranks` cannot declare tests, since a claimed try is the
+earned by that result alone. So that a player without an app that runs the test can still finish,
+the `fair` result must let the act happen, and the win (or a point it requires) cannot name a
+`good` or `poor` result. A game with `ranks` cannot declare tests, since a claimed try is the
 player's own word. Caves and expeditions take none. How a game plays a test, and how the
 winnability check counts it, is in [private games](../../simulator/docs/private-game.md#tests-of-skill).
 
