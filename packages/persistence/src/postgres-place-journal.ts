@@ -223,8 +223,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     }
   }
 
-  /** How many batches this journal has written, and how many acts they held (for tests and metrics). */
+  /**
+   * How many acts each of the last batches this journal wrote held (for tests and metrics). Only the
+   * last {@link BATCH_HISTORY} are kept, so an owner that keeps its journal for the life of a busy
+   * place holds a bounded history; `batchesWritten` and `actsWritten` count every batch.
+   */
   readonly batches: number[] = [];
+  batchesWritten = 0;
+  actsWritten = 0;
 
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -722,6 +728,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
     this.batches.push(live.length);
+    if (this.batches.length > BATCH_HISTORY) this.batches.shift();
+    this.batchesWritten += 1;
+    this.actsWritten += live.length;
     for (const act of live)
       recordMetric(this.#metrics, {
         tenantId: act.request.authorization.tenantId,
@@ -808,6 +817,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
 /** SQLSTATE 42883, undefined_function. */
 const UNDEFINED_FUNCTION = "42883";
+/** How many recent batch sizes a journal keeps; its counters keep the totals. */
+const BATCH_HISTORY = 64;
 
 function encodeAct(act: QueuedAct): string {
   const { request } = act;
