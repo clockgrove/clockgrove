@@ -14,6 +14,7 @@ import { explore, type Position } from "../src/walkthrough.js";
 import { caveStrategy } from "./cave-strategy.js";
 import { failed, succeed } from "./envelope.js";
 import { exploreShared } from "./shared-cave.js";
+import { checkSharedPlay } from "./shared-play.js";
 
 /**
  * Decision: the default bound on positions an ordinary check records, above the largest world issue
@@ -138,7 +139,9 @@ export function checkWinnability(
     }
     for (const { target } of position.moves) seen.add(target);
   }
-  return succeed({ walkthrough: first.route });
+  if ((definition.policy.game?.visitors?.maximum ?? 1) === 1)
+    return succeed({ walkthrough: first.route });
+  return checkSharedPlay(world, issuer, definition.policy, first.route, limit) ?? tooLarge(limit);
 }
 
 interface SearchPosition {
