@@ -16,6 +16,7 @@ import {
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 
+import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
 import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
@@ -31,6 +32,8 @@ export interface RuntimeAuthenticationDependencies {
   readonly recordedReadWorld?: WorldAuthorizationPort;
   /** Conversation authority comes from the active branch’s own committed membership. */
   readonly conversationWorld?: WorldAuthorizationPort;
+  /** Who is asking, remembered for world acts (issue 1970); absent, every act resolves afresh. */
+  readonly memory?: CallerAuthorityMemory;
   readonly codeVersion: string;
   readonly requestMetadata: (commandId: string) => {
     readonly requestId: string;
@@ -43,6 +46,10 @@ export interface AuthenticatedRuntimePrincipal {
   readonly identity: VerifiedExternalIdentity;
   readonly principalId: PrincipalId;
   readonly correlationHeader: string | null;
+  /** The remembered caller's key (a digest of its token), set only by `identifyAct`. */
+  readonly caller?: string;
+  /** The identity and principal came from memory, not from the token and Management just now. */
+  readonly remembered?: true;
 }
 
 /** An authenticated request: a verified identity mapped to its principal, before authorization. */
@@ -89,17 +96,38 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     readBody: () => Promise<unknown>,
   ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
-    const body: unknown = await readBody();
-    if (typeof body !== "object" || body === null)
-      throw new AuthenticationRefusedError("scope required");
-    const input = body as Record<string, unknown>;
-    const scope = {
-      tenantId: decodeOpaqueId(input.tenantId, "TenantId"),
-      worldId: decodeOpaqueId(input.worldId, "WorldId"),
-      timelineId: decodeOpaqueId(input.timelineId, "TimelineId"),
-      spaceId: decodeOpaqueId(input.spaceId, "SpaceId"),
+    const { scope, commandId } = scopeOf(await readBody());
+    return { ...(await this.principalOf(request, identity)), scope, commandId };
+  }
+
+  /**
+   * `identify` for a world act: the token's identity and principal are remembered (issue 1970) for
+   * at most `CALLER_AUTHORITY_TTL_MS` and never past the token's expiry, so a repeated act from the
+   * same token verifies and maps nothing. Pass the act's membership stamp to `authorize`.
+   */
+  async identifyAct(request: Request): Promise<IdentifiedRuntimeRequest> {
+    const memory = this.dependencies.memory;
+    if (memory === undefined) return this.identify(request);
+    const caller = await memory.caller(bearer(request));
+    const known = memory.identity(caller);
+    if (known === undefined) {
+      const identified = await this.identify(request);
+      memory.rememberIdentity(caller, {
+        identity: identified.identity,
+        principalId: identified.principalId,
+      });
+      return { ...identified, caller };
+    }
+    const { scope, commandId } = scopeOf(await request.clone().json());
+    return {
+      identity: known.identity,
+      principalId: known.principalId,
+      correlationHeader: request.headers.get("x-correlation-id"),
+      caller,
+      remembered: true,
+      scope,
+      commandId,
     };
-    return { ...(await this.principalOf(request, identity)), scope, commandId: input.commandId };
   }
 
   /**
@@ -122,11 +150,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   }
 
   private async verifiedIdentity(request: Request): Promise<VerifiedExternalIdentity> {
-    const credential = request.headers.get("authorization");
-    if (credential === null || !/^Bearer \S+$/u.test(credential)) {
-      throw new AuthenticationRefusedError("session credential required");
-    }
-    return this.dependencies.provider.authenticate(credential.slice(7));
+    return this.dependencies.provider.authenticate(bearer(request));
   }
 
   private async principalOf(
@@ -154,12 +178,19 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     };
   }
 
-  /** Authorization: refuses with AuthorizationRefusedError, carrying its denial when recordable. */
+  /**
+   * Authorization: refuses with AuthorizationRefusedError, carrying its denial when recordable.
+   * `standing` is the caller's membership stamp the act's own transaction read (`callerStanding`):
+   * for a caller from `identifyAct`, facts resolved for the same scope and branch use under the same
+   * stamp are reused, and any other stamp resolves afresh, mapping a remembered identity again.
+   * Every check below runs either way.
+   */
   async authorize(
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
     branchUse?: "command" | "read" | "recorded-read" | "conversation" | "usage-callback",
+    standing?: string,
   ): Promise<TrustedExecutionContext> {
     const requestMetadata = metadata ?? this.metadata(identified);
     const person = (identified.identity.callerKind ?? "person") === "person";
@@ -175,16 +206,70 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       identified.scope.timelineId.startsWith("branch:") && branchUse !== undefined
         ? readers[branchUse]
         : undefined;
+    const memory = this.dependencies.memory;
+    const caller = identified.caller;
+    const remembering = memory !== undefined && caller !== undefined && standing !== undefined;
+    const known = remembering
+      ? memory.authority(caller, identified.scope, branchUse, standing)
+      : undefined;
+    // A remembered identity whose authority is not confirmed by this act's stamp is mapped again,
+    // so a revoked identity link or principal refuses the act at once, as a fresh token would.
+    if (known === undefined && identified.remembered === true && caller !== undefined) {
+      const principalId = await resolveRuntimePrincipal(
+        identified.identity,
+        this.dependencies.mapping,
+      ).catch((error: unknown) => {
+        memory?.forget(caller);
+        throw error;
+      });
+      if (principalId !== identified.principalId) {
+        memory?.forget(caller);
+        throw new TokenRefusedError("unmapped-identity");
+      }
+    }
+    const base = {
+      workspace: this.dependencies.workspace,
+      world: branchWorld ?? this.dependencies.world,
+    };
+    const resolved: { -readonly [Key in keyof RememberedAuthority]?: RememberedAuthority[Key] } =
+      {};
+    const ports =
+      known !== undefined
+        ? {
+            workspace: { resolveWorkspace: async () => known.workspace },
+            world: { resolveWorld: async () => known.world },
+          }
+        : remembering
+          ? {
+              workspace: {
+                resolveWorkspace: async (
+                  ...args: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>
+                ) => (resolved.workspace = await base.workspace.resolveWorkspace(...args)),
+              },
+              world: {
+                resolveWorld: async (...args: Parameters<WorldAuthorizationPort["resolveWorld"]>) =>
+                  (resolved.world = await base.world.resolveWorld(...args)),
+              },
+            }
+          : base;
     const authority = await authorizeRuntimePrincipal(
       identified.identity,
       identified.principalId,
       identified.scope,
-      branchWorld === undefined
-        ? this.dependencies
-        : { workspace: this.dependencies.workspace, world: branchWorld },
+      ports,
       requiredGrant,
       requestMetadata,
     );
+    // Only an authorized answer is remembered; a refusal resolves afresh next time.
+    if (remembering && known === undefined && "world" in resolved)
+      memory.rememberAuthority(
+        caller,
+        identified.scope,
+        branchUse,
+        standing,
+        identified.identity.authentication.expiresAt,
+        { workspace: resolved.workspace, world: resolved.world },
+      );
     return constructTrustedExecutionContext({
       version: 1,
       ...identified.scope,
@@ -194,6 +279,28 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       protocolVersion: 1,
     });
   }
+}
+
+function bearer(request: Request): string {
+  const credential = request.headers.get("authorization");
+  if (credential === null || !/^Bearer \S+$/u.test(credential))
+    throw new AuthenticationRefusedError("session credential required");
+  return credential.slice(7);
+}
+
+function scopeOf(body: unknown): { scope: RuntimeAuthorizationScope; commandId: unknown } {
+  if (typeof body !== "object" || body === null)
+    throw new AuthenticationRefusedError("scope required");
+  const input = body as Record<string, unknown>;
+  return {
+    scope: {
+      tenantId: decodeOpaqueId(input.tenantId, "TenantId"),
+      worldId: decodeOpaqueId(input.worldId, "WorldId"),
+      timelineId: decodeOpaqueId(input.timelineId, "TimelineId"),
+      spaceId: decodeOpaqueId(input.spaceId, "SpaceId"),
+    },
+    commandId: input.commandId,
+  };
 }
 
 /**

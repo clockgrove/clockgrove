@@ -503,12 +503,16 @@ export interface RuntimeOwnerBindings {
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
+      /** The caller's external identity: with it, `standing` is read (issue 1970). */
+      externalIdentityId?: string,
     ): Promise<{
       readonly ready: boolean;
       readonly tenantMember: boolean;
       readonly stored?: WorldCommandResult;
       /** The space's mode, read for a command not yet decided (0085). */
       readonly mode?: WorldModeState;
+      /** The caller's membership stamp, read with its tenant membership (issue 1970). */
+      readonly standing?: string;
     }>;
     submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
     /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
@@ -1813,7 +1817,10 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { correlationId: metadata.correlationId },
+            {
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         } catch (error) {
           if (
@@ -1880,7 +1887,12 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { revision: true, priorPrincipal: true, correlationId: metadata.correlationId },
+            {
+              revision: true,
+              priorPrincipal: true,
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         let notGranted = false;
         if (decoded.action === "refund") {
@@ -1959,7 +1971,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.authenticator.identifyAct(request.clone());
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -2003,7 +2015,13 @@ export class RuntimeWorker {
       note.routingEpoch = input.epochs.routingEpoch;
       const bindings = this.bindings.worldCommands;
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
-      const prepared = decoded.prepared ?? (await bindings.prepare(input, identified.principalId));
+      const prepared =
+        decoded.prepared ??
+        (await bindings.prepare(
+          input,
+          identified.principalId,
+          identified.identity.externalIdentityId,
+        ));
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
@@ -2021,6 +2039,7 @@ export class RuntimeWorker {
           },
           options.grant ?? worldCommandGrant(input),
           physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
+          prepared.standing,
         );
       } catch (error) {
         if (

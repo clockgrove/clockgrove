@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { crc32, deflateSync } from "node:zlib";
 import {
@@ -52,6 +53,34 @@ interface RawImage {
   readonly channels: 1 | 2 | 3 | 4;
 }
 
+/** Fresh random bytes in each kept file, so no two kept files share bytes, and so no blob. */
+const UNIQUE_BYTES = 16;
+
+/**
+ * Puts 16 fresh random bytes in a comment segment right after the JPEG's start marker. Viewers
+ * ignore it; it isn't made from the file, the item or the player.
+ */
+function withUniqueComment(jpeg: Uint8Array): Uint8Array {
+  const length = 2 + UNIQUE_BYTES;
+  const marked = new Uint8Array(jpeg.length + 2 + length);
+  marked.set(jpeg.subarray(0, 2));
+  marked.set([0xff, 0xfe, length >> 8, length & 0xff], 2);
+  marked.set(randomBytes(UNIQUE_BYTES), 6);
+  marked.set(jpeg.subarray(2), 6 + UNIQUE_BYTES);
+  return marked;
+}
+
+/** Appends a top-level `free` box holding 16 fresh random bytes, which players skip. */
+function withUniqueFreeBox(m4a: Uint8Array): Uint8Array {
+  const size = 8 + UNIQUE_BYTES;
+  const marked = new Uint8Array(m4a.length + size);
+  marked.set(m4a);
+  new DataView(marked.buffer).setUint32(m4a.length, size);
+  marked.set([0x66, 0x72, 0x65, 0x65], m4a.length + 4);
+  marked.set(randomBytes(UNIQUE_BYTES), m4a.length + 8);
+  return marked;
+}
+
 /** Builds the JPEG from pixels alone; sharp writes no metadata unless asked. */
 async function encodeFresh(
   raw: RawImage,
@@ -61,7 +90,7 @@ async function encodeFresh(
     .flatten({ background: "#ffffff" })
     .jpeg({ quality: JPEG_QUALITY })
     .toBuffer();
-  return { jpeg: new Uint8Array(jpeg), width, height };
+  return { jpeg: withUniqueComment(new Uint8Array(jpeg)), width, height };
 }
 
 /** Decodes to upright 8-bit sRGB pixels, honouring the embedded profile and EXIF orientation. */
@@ -379,7 +408,7 @@ async function copySound(
     throw new CleanError("The recording could not be decoded", { cause: error });
   }
   if (!m4a) throw new CleanError("The recording produced no output");
-  const fresh = new Uint8Array(m4a);
+  const fresh = withUniqueFreeBox(new Uint8Array(m4a));
   const durationS = await new Input({
     source: new BufferSource(fresh),
     formats: ALL_FORMATS,

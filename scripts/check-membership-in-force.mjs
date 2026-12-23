@@ -96,6 +96,10 @@ export const BANS = new Map([
     "clockgrove.physical_membership_scope_is_addressable(bool):m",
     "Addresses the scope of the row the world reader has already admitted through scoped_authority_read, banned rows included, so a banned principal is told 'banned'.",
   ],
+  [
+    "clockgrove.caller_membership_stamp(text,text,text,text,text,text):m",
+    "Digests the row scoped_authority_read would return to the caller, banned included, so a ban changes the stamp and a remembered authority is re-resolved; it returns only a hash, never roles or grants.",
+  ],
 ]);
 
 // The table as reviewed, by the digest of each statement's parse tree, locations aside: every CREATE
