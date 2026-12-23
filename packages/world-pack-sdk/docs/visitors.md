@@ -440,6 +440,45 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+A character can also hold know-how from before the game in `knows`, each entry
+naming a `knowHow` id of this game and how the character came by it (`cause`:
+`taught`, `read` or `worked-out`), for example
+`"knows": [{ "knowHow": "simple-locks", "cause": "worked-out" }]`.
+
+### Know-how
+
+People grow by what they learn, never by levels. An ordinary game can list 1
+to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
+characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
+use of a thing that only someone with this know-how can perform. The pack's
+`toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
+at all. Optional `readIn` lists the things a visitor can read it in, and
+optional `workedOutBy` is an event, written like a point's `when`, that teaches
+it to whoever does it.
+
+```json
+{
+  "id": "simple-locks",
+  "name": "picking a simple lock",
+  "opens": [{ "use": "open", "targetId": "beacon.desk" }],
+  "readIn": ["beacon.chest"],
+  "workedOutBy": { "kind": "use", "use": "pry", "targetId": "beacon.chest" }
+}
+```
+
+Know-how is held or not, with the cause that gave it: taught, read, or worked
+out by doing. Doing a thing again, or any number of times, adds nothing. No
+attribute or know-how can be bought: a purchase grants only a thing
+([usage events](../../../docs/protocols/usage.md#purchase-grants)).
+
+### Tiredness
+
+An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
+limit from 1 to 8, and optional `warm`, a list of places of this policy where
+rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-and-tiredness)
+for how it rises and passes. A `cave` or `expedition` game takes neither
+`knowHow` nor `tiredness`.
+
 ## Cave policy
 
 For a cave, supply only `cave` inside `game`. The SDK validates the following
