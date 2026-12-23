@@ -654,8 +654,8 @@ turn. `scripts/ci/busy-place.mjs` then measures:
 `/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner. Beside it
 are the location hint requested, the database's region from config and the region Neon reports. It also holds the owner's median database round trip:
 `lock_wait_ms`, one `begin_command` round trip, at one client. Under `NEAR_DATABASE_MS` (10 ms) the
-owner is `near` the database; above it, `far`. A far owner is badly placed. A near owner with a long
-time in the lane is slow.
+owner is `near` the database; above it, `far`. A far owner is badly placed. A near one
+long in the lane is slow.
 
 **Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
 A figure a provider refuses, or reports no row for, is left out, with the reason and the permission
@@ -688,7 +688,7 @@ only when the run passed, cleaned up and committed acts at one client.
 `tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
 refusal offline, with an in-memory world and recorded provider answers.
 
-**Results.** Fill one row for each dispatched run from its `busy-place.json`, beside the local
+**Results.** Fill one row per run from its `busy-place.json`, beside the local
 figures above:
 
 - `startedAt` gives the date. The run's `hosted-evidence.json` names the commit staging ran.
