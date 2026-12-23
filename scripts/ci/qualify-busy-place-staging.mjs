@@ -161,7 +161,9 @@ async function run() {
           worldId,
         });
         assert.equal(
-          await provisionHostedWorld(pack, connectionString, testOwner, "staging"),
+          await provisionHostedWorld(pack, connectionString, testOwner, "staging", {
+            timeoutMs: READING_MS,
+          }),
           "provisioned",
         );
         await withClient(connectionString, async (client) => {

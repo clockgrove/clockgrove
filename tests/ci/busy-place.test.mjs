@@ -514,32 +514,59 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
   });
 });
 
+/** A Postgres server that accepts the client and then never answers its query. */
+async function silentPostgres() {
+  let queried;
+  const queryArrived = new Promise((resolve) => {
+    queried = resolve;
+  });
+  const sockets = new Set();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    let started = false;
+    socket.on("data", () => {
+      if (started) return queried();
+      started = true;
+      const ready = Buffer.alloc(15);
+      ready.write("R", 0);
+      ready.writeInt32BE(8, 1); // AuthenticationOk
+      ready.writeInt32BE(0, 5);
+      ready.write("Z", 9);
+      ready.writeInt32BE(5, 10); // ReadyForQuery, idle
+      ready.write("I", 14);
+      socket.write(ready);
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, sockets, queryArrived };
+}
+
 describe("the staging run's ending (issue 1967)", () => {
+  it("fails provisioning within its bound when the database stops answering", async () => {
+    const { provisionHostedWorld } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    const { FIXTURE_PACK } = await import("../../apps/runtime/local/world-pack.ts");
+    const { server, sockets, queryArrived } = await silentPostgres();
+    try {
+      const startedAt = Date.now();
+      const provisioning = provisionHostedWorld(
+        FIXTURE_PACK,
+        `postgres://busy@127.0.0.1:${server.address().port}/busy`,
+        undefined,
+        "staging",
+        { timeoutMs: 500 },
+      );
+      await expect(provisioning).rejects.toThrow("Query read timeout");
+      await queryArrived; // The query was sent and left unanswered.
+      expect(Date.now() - startedAt).toBeLessThan(10_000);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    }
+  }, 30_000);
+
   it("ends the process with the run's code and writes the report while a query never answers", async () => {
-    // A Postgres server that accepts the client and then never answers its query.
-    let queried;
-    const queryArrived = new Promise((resolve) => {
-      queried = resolve;
-    });
-    const sockets = new Set();
-    const server = createServer((socket) => {
-      sockets.add(socket);
-      let started = false;
-      socket.on("data", (bytes) => {
-        if (started) return queried();
-        started = true;
-        const ready = Buffer.alloc(15);
-        ready.write("R", 0);
-        ready.writeInt32BE(8, 1); // AuthenticationOk
-        ready.writeInt32BE(0, 5);
-        ready.write("Z", 9);
-        ready.writeInt32BE(5, 10); // ReadyForQuery, idle
-        ready.write("I", 14);
-        socket.write(ready);
-      });
-      socket.on("error", () => {});
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { server, sockets, queryArrived } = await silentPostgres();
     const out = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "busy-place-ending-"));
     const script = pathToFileURL(
       path.join(
