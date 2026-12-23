@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type Desk, MAX_BYTES } from "./desk.js";
 import type { Pictures } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
+import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
 const JSON_LIMIT = 16 * 1024;
 /** Decision: a picture request holds two answers of a busy place, each far under 100 KiB. */
@@ -133,8 +134,14 @@ export function createDeskServer(
     return presented !== "" && timingSafeEqual(digest(presented), ownerDigest);
   };
 
-  async function intake(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const admitted = await desk.admit(bearer(request));
+  const page = loadUploadPage();
+
+  async function intake(
+    request: IncomingMessage,
+    response: ServerResponse,
+    fromPage = false,
+  ): Promise<void> {
+    const admitted = await desk.admit(bearer(request), { page: fromPage });
     if ("error" in admitted) {
       // The unread body is not drained for a sender without a ticket.
       response.setHeader("connection", "close");
@@ -205,6 +212,18 @@ export function createDeskServer(
     const path = new URL(request.url ?? "/", "http://desk").pathname;
     const method = request.method;
     if (method === "POST" && path === "/intake") return intake(request, response);
+    if (method === "POST" && path === "/upload/intake") return intake(request, response, true);
+    if (method === "POST" && path === "/upload/answer") {
+      const answer = await desk.pageAnswer(bearer(request));
+      return answer === undefined
+        ? send(response, 401, { error: "invalid-request" })
+        : send(response, 200, answer);
+    }
+    const file = method === "GET" ? page.get(path) : undefined;
+    if (file !== undefined) {
+      response.writeHead(200, { ...PAGE_HEADERS, "content-type": file.type });
+      return void response.end(file.body);
+    }
     if (path.startsWith("/owner/")) return owner(request, response, path);
     if (method === "POST" && path === "/appeals") {
       const appeal = await desk.appeal(field(await readJson(request), "appealToken"));

@@ -36,6 +36,8 @@ export interface CarriedThing {
   readonly mass: number;
   readonly size?: string;
   readonly rolled: boolean;
+  /** Borne with another person: this body takes half its mass and half its grip. */
+  readonly shared?: true;
 }
 
 export interface Load {
@@ -58,7 +60,9 @@ export interface CarryingRefusal {
     | "too-laden"
     | "too-wide"
     | "no-footing"
-    | "too-heavy-for-way";
+    | "too-heavy-for-way"
+    | "out-of-reach"
+    | "unsteady";
   readonly reason: string;
 }
 
@@ -77,6 +81,11 @@ export const STRENGTH_GRAMS: Readonly<Record<Strength, readonly [number, number]
 
 /** Decision: a hand grips two hand-sized things or four palm-sized ones; an armful takes both. */
 export const UNITS_PER_HAND = 4;
+
+/** `body` with `steadying` of its hands kept on ways it steadies, which carry nothing else. */
+export function freeHands(body: Body, steadying = 0): Body {
+  return steadying ? { ...body, hands: Math.max(0, body.hands - steadying) } : body;
+}
 const SIZE_UNITS: Readonly<Record<string, number>> = {
   palm: 1,
   hand: 2,
@@ -142,27 +151,37 @@ export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
   return [id, ...contents(state, id)].reduce((total, each) => total + mass(policy, each), 0);
 }
 
-/** The load of a body holding `held` (inventory roots) in this state. */
+/**
+ * The load of a body holding `held` (inventory roots) in this state. A thing in `shared` is borne
+ * with another person ([together](../docs/together.md)): it counts here even when another holds
+ * it, at half its mass and half its grip, rounded up.
+ */
 export function carriedLoad(
   policy: CarryingMap,
   state: WorldState,
   body: Body,
   held: readonly ObjectId[],
+  shared: readonly ObjectId[] = [],
 ): Load {
-  const things = held.map((objectId) => {
+  const ids = [...held, ...shared.filter((id) => !held.includes(id))];
+  const things = ids.map((objectId) => {
     const size = sizeOf(policy, objectId);
+    const half = shared.includes(objectId);
+    const whole = thingMass(policy, state, objectId);
     return {
       objectId,
-      mass: thingMass(policy, state, objectId),
+      mass: half ? Math.ceil(whole / 2) : whole,
       ...(size !== undefined && { size }),
       rolled: factOf(policy, objectId, "moves") === "rolled",
+      ...(half && { shared: true as const }),
     };
   });
   let felt = 0;
   let units = 0;
   for (const thing of things) {
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
-    units += thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
+    const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
+    units += thing.shared ? Math.ceil(grip / 2) : grip;
   }
   const [easy, heavy] = STRENGTH_GRAMS[body.strength];
   const band: LoadBand =
@@ -254,6 +273,7 @@ function wayProblem(
   exit: Exit,
   from: SpaceId,
   to: SpaceId,
+  bearing = load.mass,
 ): CarryingRefusal | undefined {
   const way = exit.way ?? {};
   const here = looseGround(policy, from);
@@ -288,7 +308,7 @@ function wayProblem(
         reason: `${capital(thingName(policy, bulky.objectId))} will not fit through ${exit.name}.`,
       };
   }
-  if (!wayBears(way, load.mass))
+  if (!wayBears(way, bearing))
     return {
       code: "too-heavy-for-way",
       reason: `${capital(exit.name)} would not bear all you carry.`,
@@ -299,7 +319,8 @@ function wayProblem(
 /**
  * Why the visitor cannot take `exit` from `from` into `to` with what they hold, with one thing
  * that would work: putting down a named thing `canDrop` allows, everything, or staying. Undefined
- * when the way allows the load.
+ * when the way allows the load. The way bears all that crosses it at once: a thing in `shared`
+ * whole, though the body takes half, and `alongside`, what another carries through with them.
  */
 export function wayDenial(
   policy: CarryingMap,
@@ -309,16 +330,31 @@ export function wayDenial(
   exit: Exit,
   ways: { readonly from: SpaceId; readonly to: SpaceId },
   canDrop: (id: ObjectId) => boolean,
+  shared: readonly ObjectId[] = [],
+  alongside: readonly ObjectId[] = [],
 ): CarryingRefusal | undefined {
+  const whole = (ids: readonly ObjectId[]) =>
+    [...new Set(ids)].reduce((total, id) => total + thingMass(policy, state, id), 0);
   const problem = (load: readonly ObjectId[]) =>
-    wayProblem(policy, carriedLoad(policy, state, body, load), exit, ways.from, ways.to);
+    wayProblem(
+      policy,
+      carriedLoad(policy, state, body, load, shared),
+      exit,
+      ways.from,
+      ways.to,
+      whole([...load, ...shared, ...alongside]),
+    );
   const found = problem(held);
   if (!found) return;
-  const lighter = held.find((id) => canDrop(id) && !problem(held.filter((other) => other !== id)));
+  const lighter = held.find(
+    (id) => !shared.includes(id) && canDrop(id) && !problem(held.filter((other) => other !== id)),
+  );
   const instead = lighter
     ? `You could put down ${thingName(policy, lighter)} first.`
-    : held.every(canDrop)
-      ? "You could put down what you carry first."
-      : "You could stay where you are.";
+    : shared.length
+      ? "You could let go of what you carry together first."
+      : held.every(canDrop)
+        ? "You could put down what you carry first."
+        : "You could stay where you are.";
   return { code: found.code, reason: `${found.reason} ${instead}` };
 }
