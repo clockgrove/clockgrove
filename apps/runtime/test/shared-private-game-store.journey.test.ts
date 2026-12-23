@@ -24,6 +24,7 @@ const completion = { answerBytes: 1, elapsedMs: 1, modelCalls: [] };
 function storage() {
   const db = new DatabaseSync(":memory:");
   return {
+    db,
     sql: {
       exec(query: string, ...bindings: unknown[]) {
         const many = query.split(";").filter((part) => part.trim()).length > 1;
@@ -54,7 +55,8 @@ async function world(maximum: number, onTestFinished: (cleanup: () => Promise<vo
   await writeLighthouseGame(directory, { ...game, visitors: { maximum } }, "cyclic");
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   let shift = 0;
-  const store = openGameStore(durableObjectGameSql(storage()), () => Date.now() + shift);
+  const sqlite = storage();
+  const store = openGameStore(durableObjectGameSql(sqlite), () => Date.now() + shift);
   const { tenantId, worldId, timelineId } = definition.state;
   const games = openPrivateGames({
     scope: { tenantId, worldId, timelineId },
@@ -108,7 +110,10 @@ async function world(maximum: number, onTestFinished: (cleanup: () => Promise<vo
     );
     return JSON.parse(await response.text());
   };
-  return { call, pending, store, later, observe };
+  /** The game's state as its row holds it. */
+  const row = (gameId: string) =>
+    String(sqlite.db.prepare("SELECT state FROM games WHERE id = ?").get(gameId)?.state);
+  return { call, pending, store, later, observe, row };
 }
 
 it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
@@ -326,4 +331,29 @@ it("lets a contested act name an id that was in the visitor's view after another
   const struck = await call(`${id}/act?contested=1`, ada.token, use);
   expect(struck.status).toBe(200);
   expect(struck.body.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+});
+
+it("keeps a visitor's words once in the game's row, however many hear them", async ({
+  onTestFinished,
+}) => {
+  const { call, row } = await world(3, onTestFinished);
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const listeners = [];
+  for (const name of ["Bo", "Cy"]) {
+    const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
+    listeners.push((await call("/join", undefined, { invitation, name })).body);
+  }
+  const words = 'The tide turns at the third bell, "quoted" and plain.';
+  expect((await call(`${id}/act`, ada.token, { kind: "say", text: words })).status).toBe(200);
+  // Each listener's speech entry takes the words from Ada's act, so the row holds them once.
+  expect(row(ada.answer.gameId).split(JSON.stringify(words).slice(1, -1))).toHaveLength(2);
+  for (const listener of listeners) {
+    const { perceptions } = (await call(`${id}/perceptions?after=0`, listener.token)).body;
+    expect(perceptions).toContainEqual(
+      expect.objectContaining({
+        perception: expect.objectContaining({ kind: "speech", text: words }),
+      }),
+    );
+  }
 });

@@ -366,6 +366,20 @@ it("tells a player only what acted in their room, in the pack's own names", () =
   );
 });
 
+it("refuses a whisper in a cave, alone or on a shared board, without taking a turn", () => {
+  const whisper = { kind: "whisper", personId: "p1", text: "psst" } as const;
+  const alone = world.start(issuer);
+  const board = world.sharedCave(issuer)("board-whisper").visitor("alice");
+  for (const game of [alone, board]) {
+    const before = game.read().turn;
+    expect(game.act(whisper).refusal).toEqual({
+      code: "policy-denied",
+      reason: "This cave does not allow that.",
+    });
+    expect(game.read().turn).toBe(before);
+  }
+});
+
 it("keeps a shared board's common score, recall and renewal reasons in structured play", async () => {
   const shared = world.sharedCave(issuer)("board-1");
   const [alice, bob] = ["alice", "bob"].map((s) => shared.visitor(s));
