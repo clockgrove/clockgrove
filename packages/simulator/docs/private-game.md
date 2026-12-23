@@ -224,9 +224,12 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitors.md#fastenings) hold doors,
 passages, lids and things in an ordinary game. While one is fastened, or a thing is set against a
 door, a `move` through it, a `pickup` of a thing held to another (or of the thing it is held to,
-or of a container holding either) or out of any fastened container around it, and a `put` into
-one are refused `fastened`. A container's fastening also decides whether it stands open. An exit
-too dark to find is refused `too-dark` before anything of its fastening is told, as a `move` is.
+or of a container holding either) or out of any fastened container around it, a `put` into
+one, and a `put` of a tied thing into something carried or a `give` of one are refused
+`fastened`. A container's fastening also decides whether it stands open, and so whether a
+carrying refusal offers it. In a dark place an exit not lit or remembered is refused `too-dark`,
+in the same words whether or not a way is there, before anything of its fastening is told, as a
+`move` is; so is a target there that is neither such an exit nor a thing in reach.
 The refusal says what holds it and one way past the visitor could sense, by sight in the light,
 else by touch, each only when the body's `senses` fact has it:
 
@@ -239,8 +242,8 @@ fastening with neither opens from, a thing set against it, and whether a push wo
 - `{ kind: "unfasten" | "fasten", target, word? }` names an exit here or a thing's handle, in
   view here or carried (else `unavailable`). It takes the carried key, the `word`, or a hand from
   the inside. It is quiet: only visitors and characters who see the place notice ("Ada opened
-  what fastened the way north."). A thing is fastened to another only where both lie here, else
-  `apart`. It works again and again;
+  what fastened the way north."). A thing is fastened to another only where both lie here, out of anyone's
+  hands and in nothing anyone holds, else `apart`. It works again and again;
   it is refused `fastening-unchanged` when nothing would change and `broken` once forced.
 - `{ kind: "force", target, toolId? }` pushes with the body's strength: `weak` 20, `ordinary`
   40 (the default), `strong` 80 kilogram-force, twice that with a carried tool whose

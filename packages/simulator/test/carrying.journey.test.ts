@@ -293,6 +293,23 @@ it("names only a way out that works, and holds containers and carts to the whole
   expect(refused(seen.take("Glass"))?.[1]).toBe(
     "The glass is too much for you to carry: it needs more hands than you have. You could put it in the chest.",
   );
+  // A chest a lock holds shut is never offered.
+  const lock = {
+    id: "beacon.chest-lock",
+    kind: "lock" as const,
+    on: { entityId: "beacon.chest" },
+    word: "mariner",
+    withstands: 30,
+    fastened: true,
+  };
+  const locked = (policy: Policy): Policy => ({
+    ...policy,
+    game: { ...policy.game!, fastenings: [lock] },
+  });
+  const shut = actor((await play(true, { facts: oneHand, policy: locked })).ada);
+  expect(refused(shut.take("Glass"))?.[1]).toBe(
+    "The glass is too much for you to carry: it needs more hands than you have. You could leave it where it is.",
+  );
   // A chest the visitor has not yet discovered is never offered.
   const unheard = actor((await play(true, { facts: oneHand, policy: hidden })).ada);
   expect(refused(unheard.take("Glass"))?.[1]).toBe(

@@ -335,7 +335,7 @@ export function decideVisitorMobility(
       !entities.get(id)?.containment?.containerId &&
       state.entities.find((entity) => {
         const at = entity.objectId;
-        if (at === id || !local(entity) || !profile(entity)?.container?.open) return false;
+        if (at === id || !local(entity) || !containerOpen(mobility, entity)) return false;
         // A bag the visitor holds, or one lying loose: never one inside another or another's.
         if (!entity.containment || entity.containment.containerId) return false;
         const holder = held.get(at);

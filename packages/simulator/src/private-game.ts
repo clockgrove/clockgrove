@@ -1744,11 +1744,12 @@ export function createPrivateGameWorld(
     function exitHere(before: Seat, exit: string) {
       const room = policy.spaces.find(({ id }) => id === before.spaceId);
       const way = room?.exits.find(({ name }) => name === exit);
-      if (!room || !way) return undefined;
+      // The dark comes first, as in a move: a guess in the dark tells no real way from a made-up one.
+      if (!visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses)) return way;
       const found =
-        !visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses) ||
-        way.lit ||
-        remembersVisitorExit(policy, { personaId, senses: before.senses }, room, way);
+        room &&
+        way &&
+        (way.lit || remembersVisitorExit(policy, { personaId, senses: before.senses }, room, way));
       return found ? way : ("dark" as const);
     }
     const tooDark = {
@@ -1756,10 +1757,14 @@ export function createPrivateGameWorld(
       code: "too-dark",
       reason: "It is too dark to find that way.",
     } as const;
-    /** Whether `id` lies here, loose or in a container, and not in anyone's hands. */
+    /**
+     * Whether `id` lies here, loose or in a container, with neither it nor any container around
+     * it in anyone's hands: this visitor's, another's or a character's.
+     */
     function liesHere(before: Seat, id: string) {
+      const chain = new Set([id, ...enclosing(before, id)]);
       return (
-        !before.possessions.some(({ objectId }) => objectId === id) &&
+        !before.possessions.some(({ objectId }) => chain.has(objectId)) &&
         before.state.entities.find(({ objectId }) => objectId === id)?.spaceId === before.spaceId
       );
     }
@@ -1891,14 +1896,17 @@ export function createPrivateGameWorld(
      */
     function holdOf(before: Seat, target: string) {
       const way = exitHere(before, target);
-      if (way === "dark") return tooDark;
-      if (way) return { ok: true, hold: doorAt(before, target)! as Hold } as const;
+      if (way && way !== "dark")
+        return { ok: true, hold: doorAt(before, target)! as Hold } as const;
+      // In the dark, a name that is neither a way found nor a thing in reach is too dark to find.
       const thing = resolverOf(before)(target as ObjectId);
-      if (!thing.ok) return thing;
+      if (!thing.ok) return way === "dark" ? tooDark : thing;
       // A pack without discovery passes raw ids: only a thing in view here, or carried, is reached.
       const here = visitorInView(seenPolicy(before), before, { personaId }, before.spaceId);
       if (!here?.has(thing.objectId))
-        return { ok: false, code: "unavailable", reason: "That is not within reach." } as const;
+        return way === "dark"
+          ? tooDark
+          : ({ ok: false, code: "unavailable", reason: "That is not within reach." } as const);
       const entity = entityOf(thing.objectId);
       const hold = entity && thingHold(before, thing.objectId, called(entity));
       if (!hold)
@@ -2081,6 +2089,11 @@ export function createPrivateGameWorld(
           if (!object.ok) return object;
           const container = resolve(input.containerId);
           if (!container.ok) return container;
+          // A thing held to another goes into nothing carried, or the tie would walk off with it.
+          const tied = liesHere(before, container.objectId)
+            ? undefined
+            : tieAcross(before, object.objectId);
+          if (tied) return holdRefusal(before, tied);
           // Every fastened lid around the container keeps it shut, the outermost too.
           const lid = shutLid(before, [
             container.objectId,
@@ -2206,6 +2219,9 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
+          // A thing held to another, or holding one, is not handed over.
+          const tied = tieAcross(before, object.objectId);
+          if (tied) return holdRefusal(before, tied);
           const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
             policy,

@@ -469,9 +469,52 @@ it("a refusal hints only by the senses the body has, and never at a way too dark
   // In the dark gallery the way up is not found, so nothing of its bar is told or forced.
   const { ada } = await lighthouse([hatch], [], darkened("beacon.gallery"));
   done(ada, { kind: "move", exit: "north" });
-  expect(refusal(ada, { kind: "move", exit: "up" })?.code).toBe("too-dark");
-  expect(refusal(ada, { kind: "force", target: "up" })?.code).toBe("too-dark");
-  expect(refusal(ada, { kind: "unfasten", target: "up" })?.code).toBe("too-dark");
+  // A hidden way and a made-up one get the same refusal, whichever act names them.
+  done(ada, { kind: "move", exit: "south" });
+  done(ada, { kind: "pickup", objectId: hammer });
+  done(ada, { kind: "move", exit: "north" });
+  for (const exit of ["up", "nowhere"]) {
+    for (const action of [
+      { kind: "move", exit },
+      { kind: "force", target: exit },
+      { kind: "unfasten", target: exit },
+      { kind: "fasten", target: exit },
+      { kind: "brace", objectId: hammer, exit },
+    ] as GameAction[])
+      expect(refusal(ada, action), JSON.stringify(action)).toEqual({
+        code: "too-dark",
+        reason: "It is too dark to find that way.",
+      });
+  }
+});
+
+it("keeps a tied thing out of anything carried, whether fastened in it or put into it", async () => {
+  const hammerChain = {
+    ...chairChain,
+    id: "beacon.hammer-chain",
+    on: { entityId: "beacon.hammer" },
+  };
+  const { keyId: _key, ...worded } = { ...hammerChain, word: "anchor" };
+  const glass = id("beacon.glass");
+  const open = container("beacon.glass-kind", true);
+  const loose = await lighthouse([{ ...worded, fastened: false }], [], open);
+  done(loose.ada, { kind: "pickup", objectId: hammer });
+  done(loose.ada, { kind: "pickup", objectId: glass });
+  done(loose.ada, { kind: "put", objectId: hammer, containerId: glass });
+  // In a carried glass the Hammer does not lie beside the Desk.
+  expect(
+    refusal(loose.ada, { kind: "fasten", target: "beacon.hammer", word: "anchor" })?.code,
+  ).toBe("apart");
+  done(loose.ada, { kind: "drop", objectId: glass });
+  done(loose.ada, { kind: "fasten", target: "beacon.hammer", word: "anchor" });
+  expect(refusal(loose.ada, { kind: "pickup", objectId: glass })?.code).toBe("fastened");
+  expect(refusal(loose.ada, { kind: "pickup", objectId: hammer })?.code).toBe("fastened");
+  // A chained Hammer is not put into a carried glass either.
+  const chained = await lighthouse([worded], [], open);
+  done(chained.ada, { kind: "pickup", objectId: glass });
+  expect(refusal(chained.ada, { kind: "put", objectId: hammer, containerId: glass })?.code).toBe(
+    "fastened",
+  );
 });
 
 it("a sealed container keeps what is in a container inside it, and an inherited id seals too", async () => {
