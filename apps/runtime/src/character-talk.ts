@@ -89,6 +89,9 @@ export interface TalkUsage {
   readonly outputTokens: number | null;
 }
 
+/** A call admission let through, or held, but never made. */
+export const NO_CALL: TalkUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };
+
 export interface HostedTalkOptions {
   readonly scope: { readonly tenantId: string; readonly worldId: string };
   /** The world's chosen gateway and its key (`worldModelGateway`); without a key, models are off. */
@@ -126,6 +129,9 @@ export function hostedCharacterTalk(options: HostedTalkOptions): TalkPort | unde
     if (!fitted) return { refused: "failed" };
     const callId = crypto.randomUUID();
     const admission = await options.admit(callId).catch(() => undefined);
+    // A refusal may follow the database's hold (a hook's refusal, or one that never answered), so
+    // the hold is released with no usage, as the personal-details door's is.
+    if (admission === undefined || !admission.admitted) options.settle(callId, NO_CALL);
     if (admission === undefined) return { refused: "failed" };
     if (!admission.admitted) return { refused: "budget" };
     const result = await gateway

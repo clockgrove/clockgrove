@@ -650,7 +650,13 @@ space's [admission hook](usage.md#admission-hook). The call's calls and tokens a
 settled into the world's tallies, and it is recorded as feature `private-character` in the
 world's model-call accounting. Without the gateway's key, models are off and the character
 answers the pack's `unavailable` line (`off`); a refused admission answers it as `budget`, and an
-admission that cannot be asked or a failed call as `failed`. Play goes on either way.
+admission that cannot be asked or a failed call as `failed`. Play goes on either way. A refused
+admission, or one that never answered, releases its hold with no usage; a settlement that fails
+is retried under the same call and, if it still fails, logged as
+`private-character-settle-failed`. When the personal-details judge cannot judge a talk's topic
+(its own call refused by a spent budget, failed or late), the character still answers: the turn
+is journaled without the topic, with the pack's line as `budget` or `failed`, and no model is
+asked.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,

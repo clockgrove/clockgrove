@@ -141,7 +141,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
-import { hostedCharacterTalk } from "./character-talk.js";
+import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
 import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
@@ -523,15 +523,45 @@ export const privateGameTalkPort =
           globalThis.fetch,
           () => env.USAGE_WEBHOOK_SECRET,
         ),
-      // An unsettled hold expires with its reservation; the budget then misses this call's usage.
+      // Settlement is idempotent by call, so a failed one is retried under the same call; one that
+      // still fails is logged for recovery before its hold expires.
       settle: (call, usage) =>
         waitUntil(
-          owner((it) =>
-            it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
-          ).catch(() => undefined),
+          settleWithRetry(
+            () =>
+              owner((it) =>
+                it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
+              ),
+            { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
+          ),
         ),
     });
   };
+
+/** Retries a private character's settlement under its call, then logs what is left unsettled. */
+export async function settleWithRetry(
+  settle: () => Promise<void>,
+  record: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly call: string;
+    readonly usage: TalkUsage;
+  },
+  delays: readonly number[] = [250, 1_000, 4_000],
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await settle();
+    } catch {
+      const delay = delays[attempt];
+      if (delay === undefined) {
+        console.error(JSON.stringify({ event: "private-character-settle-failed", ...record }));
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(

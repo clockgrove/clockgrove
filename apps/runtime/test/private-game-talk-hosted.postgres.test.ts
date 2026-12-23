@@ -5,14 +5,20 @@ import { createHash } from "node:crypto";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedModelProvider } from "@clockgrove/model-gateway";
 import { PostgreSqlUsageAdmission } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
-import { privateGameTalkPort, type RuntimeEnvironment } from "../src/cloudflare-entry.js";
+import { hostedCharacterTalk, NO_CALL } from "../src/character-talk.js";
+import {
+  privateGameTalkPort,
+  type RuntimeEnvironment,
+  settleWithRetry,
+} from "../src/cloudflare-entry.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { worldModelGateway } from "../src/model-gateway-choice.js";
 import { objectStorage } from "./object-storage.js";
 import { connect, connectionString, type DatabaseFixture } from "./world-fixture.js";
 
@@ -214,3 +220,56 @@ it("a hosted character answers within the world's usage admission, and the pack'
     expect(await off.replies()).toEqual([{ text: GRUNT, source: "fallback", why: "off" }]);
   });
 }, 120_000);
+
+it("releases the hold of an admission refused after the database's hold, or never answered, with no usage", async () => {
+  const settled: [string, object][] = [];
+  const port = (admit: () => Promise<{ admitted: false; cause: string }>) =>
+    hostedCharacterTalk({
+      scope,
+      gateway: worldModelGateway({ VERCEL_AI_GATEWAY_API_KEY: "v" }),
+      admit,
+      settle: (call, usage) => void settled.push([call, usage]),
+      accounting: { record: async () => undefined } as never,
+      adapter: new ScriptedModelProvider({ [ROUTE]: [] }),
+    })!;
+  const request = {
+    characterId: "beacon.pilot",
+    name: "the Pilot",
+    persona: "",
+    speech: "",
+    knew: [],
+    memories: [],
+    question: "Who are you?",
+  };
+  expect(
+    await port(async () => ({ admitted: false, cause: "usage_admission_refused:hook" }))(request),
+  ).toEqual({ refused: "budget" });
+  expect(
+    await port(async () => {
+      throw new Error("hook timed out");
+    })(request),
+  ).toEqual({ refused: "failed" });
+  expect(settled.map(([, usage]) => usage)).toEqual([NO_CALL, NO_CALL]);
+});
+
+it("retries a failed settlement under the same call, and logs one still unsettled", async () => {
+  const record = { tenantId: "tenant-a", worldId: "world-a", call: "c-1", usage: NO_CALL };
+  let failures = 2;
+  const flaky = vi.fn(async () => {
+    if (failures-- > 0) throw new Error("connection reset");
+  });
+  await settleWithRetry(flaky, record, [0, 0, 0]);
+  expect(flaky).toHaveBeenCalledTimes(3);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const down = vi.fn(async () => {
+    throw new Error("down");
+  });
+  await settleWithRetry(down, record, [0, 0]);
+  expect(down).toHaveBeenCalledTimes(3);
+  expect(error).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(error.mock.calls[0]![0]))).toMatchObject({
+    event: "private-character-settle-failed",
+    call: "c-1",
+  });
+  error.mockRestore();
+});
