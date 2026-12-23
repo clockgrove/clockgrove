@@ -812,14 +812,42 @@ export function createPrivateGameWorld(
         }
       }
     }
+    // A thing that must stay in its room, or a binding that keeps it there, holds the whole call.
+    const archetypes = policy.mobility?.archetypes ?? [];
+    const bindings = policy.mobility?.bindings ?? [];
+    const stays = (entity: WorldState["entities"][number]) => {
+      const kind = entity.archetypeId.split("@")[0]!;
+      return (
+        archetypes.find(({ id }) => id === kind)?.mobility !== "world" ||
+        bindings.some(
+          ({ scopeType, scopeId, rules }) =>
+            ((scopeType === "archetype" && scopeId === kind) ||
+              (scopeType === "object" && scopeId === entity.objectId)) &&
+            rules.crossSpace === "deny",
+        )
+      );
+    };
+    if (
+      now.entities.some(
+        (entity) => moving.has(entity.objectId) && entity.spaceId !== seed.spaceId && stays(entity),
+      )
+    )
+      return undefined;
     const home = seed.containment?.containerId;
     const container = now.entities.find((entity) => entity.objectId === home);
+    // The seed container and every container around it lie loose, not carried or moving.
+    const around: string[] = [];
+    for (
+      let at = container;
+      at && !around.includes(at.objectId);
+      at = now.entities.find(({ objectId }) => objectId === at!.containment?.containerId)
+    )
+      around.push(at.objectId);
     const fits =
       home !== undefined &&
       container?.containment !== undefined &&
       container.spaceId === seed.spaceId &&
-      !moving.has(home) &&
-      !possessions.some((held) => held.objectId === home) &&
+      around.every((id) => !moving.has(id) && !possessions.some((held) => held.objectId === id)) &&
       now.entities.filter((entity) => entity.containment?.containerId === home).length <
         container.containment.capacity;
     const entities = now.entities.map((entity) => {
@@ -1509,15 +1537,19 @@ export function createPrivateGameWorld(
           action = { kind, objectId: input.objectId };
           const wanted = String(input.objectId).trim().toLowerCase();
           const holders = new Map(members.map((member) => [member.personaId, member.guestId]));
-          const held = possessions.find(({ objectId, holder }) => {
-            if (holder.kind !== "persona" || holder.personaId === personaId) return false;
-            if (!holders.has(holder.personaId)) return false;
-            const item = policy.entities.find(({ id }) => id === objectId);
-            return (
-              objectId === input.objectId ||
-              (item !== undefined && item.name.trim().toLowerCase() === wanted)
-            );
-          });
+          const others = possessions.filter(
+            ({ holder }) =>
+              holder.kind === "persona" &&
+              holder.personaId !== personaId &&
+              holders.has(holder.personaId),
+          );
+          // An exact pack id wins over a name, whichever was taken first.
+          const held =
+            others.find(({ objectId }) => objectId === input.objectId) ??
+            others.find(({ objectId }) => {
+              const item = policy.entities.find(({ id }) => id === objectId);
+              return item !== undefined && item.name.trim().toLowerCase() === wanted;
+            });
           if (held?.holder.kind !== "persona") return { ok: false, ...refuse("not-held") } as const;
           possessions = possessions.filter((possession) => possession !== held);
           const returned = recalled(state, possessions, held.objectId);

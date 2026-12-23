@@ -11,7 +11,9 @@ import type { GameAnswer, PlayableGameSession } from "../src/private-game.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
-async function lighthouse() {
+type Definition = Parameters<typeof createPrivateGameWorld>[0];
+
+async function lighthouse(edit: (definition: Definition) => Definition = (same) => same) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     game: { visitors: { maximum: 3 } },
@@ -29,10 +31,10 @@ async function lighthouse() {
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
   const world = createPrivateGameWorld(
-    {
+    edit({
       state: seeded.value.bundle.state,
       policy: { ...policy, spaceDefinitions: validated.value.spaces },
-    },
+    }),
     issuer,
   );
   const join = (game: PlayableGameSession, name: string) => {
@@ -144,4 +146,100 @@ it("calls back at the entry a thing another visitor holds, and tells its holder"
   });
   const { journal } = ada.snapshot();
   expect(world.replay(journal)).toEqual(ada.snapshot());
+});
+
+const recall = (objectId: string) =>
+  ({ kind: "recall", objectId: decodeOpaqueId(objectId, "ObjectId") }) as const;
+const id = (objectId: string) => decodeOpaqueId(objectId, "ObjectId");
+const held = (session: PlayableGameSession) => session.read().inventory.map(({ name }) => name);
+
+/**
+ * The chest can travel and holds things; `inChest` seeds the hammer inside it, and otherwise the
+ * chair, which must stay in its room, waits in the gallery.
+ */
+function travellingChest(inChest: boolean, axeHolds = false) {
+  return ({ state, policy }: Definition): Definition => ({
+    policy: {
+      ...policy,
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" || (axeHolds && kind.id === "beacon.axe-01-kind")
+            ? { ...kind, mobility: "world", container: { open: true } }
+            : kind,
+        ),
+      },
+    },
+    state: {
+      ...state,
+      entities: state.entities.map((entity) => {
+        if (inChest && entity.objectId === "beacon.hammer")
+          return {
+            ...entity,
+            containment: { ...entity.containment!, containerId: id("beacon.chest") },
+          };
+        if (!inChest && entity.objectId === "beacon.chair")
+          return { ...entity, spaceId: decodeOpaqueId("beacon.gallery", "SpaceId") };
+        return entity;
+      }),
+    },
+  });
+}
+
+it("calls back the thing whose pack id was asked for before one only named so", async () => {
+  const { issuer, world, join } = await lighthouse(({ state, policy }) => ({
+    state,
+    policy: {
+      ...policy,
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.axe-01" ? { ...item, name: "beacon.hammer" } : item,
+      ),
+    },
+  }));
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  expect(bo.act({ kind: "pickup", objectId: id("beacon.axe-01") }).refusal).toBeUndefined();
+  expect(bo.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(ada.act(recall("beacon.hammer")).refusal).toBeUndefined();
+  expect(held(bo)).toEqual(["beacon.hammer"]);
+});
+
+it("returns a thing loose when its seed container lies inside one a visitor carries", async () => {
+  const { issuer, world, join } = await lighthouse(travellingChest(true, true));
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  const axe = id("beacon.axe-01");
+  const chest = id("beacon.chest");
+  for (const action of [
+    { kind: "pickup", objectId: hammer },
+    { kind: "pickup", objectId: chest },
+    { kind: "put", objectId: chest, containerId: axe },
+    { kind: "pickup", objectId: axe },
+  ] as const)
+    expect([action, bo.act(action).refusal]).toEqual([action, undefined]);
+  expect(ada.act(recall("beacon.hammer")).refusal).toBeUndefined();
+  expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(held(ada)).toEqual(["Hammer"]);
+});
+
+it("refuses to call back a thing carrying another that must stay in its room", async () => {
+  const { issuer, world, join } = await lighthouse(travellingChest(false));
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  const chest = id("beacon.chest");
+  const chair = id("beacon.chair");
+  for (const action of [
+    { kind: "pickup", objectId: chest },
+    north,
+    { kind: "drop", objectId: chest },
+    { kind: "pickup", objectId: chair },
+    { kind: "put", objectId: chair, containerId: chest },
+    { kind: "pickup", objectId: chest },
+  ] as const)
+    expect([action, bo.act(action).refusal]).toEqual([action, undefined]);
+  expect(ada.act(recall("beacon.chest")).refusal).toMatchObject({
+    code: "unavailable",
+    reason: expect.stringMatching(/^That cannot be called back now\./),
+  });
+  expect(held(bo)).toEqual(["Chest"]);
 });
