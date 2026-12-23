@@ -8,6 +8,7 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { buildPorts } from "../cli/ports.js";
 import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
@@ -247,4 +248,132 @@ it("plays a pack that says nothing new exactly as before", async () => {
   const { session } = await play(source);
   const answers = [session.read(), session.act({ kind: "pickup", objectId: hammer })];
   for (const answer of answers) expect(Object.hasOwn(answer, "facts")).toBe(false);
+});
+
+it("asks again when the model would be asked about a renamed subject", async () => {
+  const { port, requests } = scripted();
+  await build(await lighthouseSource((policy) => policy), port);
+  const renamed = await lighthouseSource((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.hammer" ? { ...item, name: "Mallet" } : item,
+    ),
+  }));
+  const asked = requests.length;
+  await build(renamed, port);
+  expect(requests.slice(asked).map(({ subject, name }) => `${subject} ${name}`)).toEqual([
+    "beacon.hammer Mallet",
+  ]);
+});
+
+const confirmed = (subject: string, fact: string, value: unknown, secret = false) =>
+  ({ subject, fact, status: "confirmed", value, ...(secret && { secret }) }) as PlainFactRecord;
+
+it("names facts by the scene's handles, in the dark too, and a lift tells only what it felt", async () => {
+  const lit = await lighthouseSource((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) => {
+      if (item.id === "beacon.master") return { ...item, discoverBy: "listen" as const };
+      if (item.id === "beacon.desk") return { ...item, name: "beacon.chair" };
+      return item;
+    }),
+  }));
+  lit.manifest.facts = [
+    confirmed("beacon.chair", "condition", "rickety"),
+    confirmed("beacon.chair", "material", SECRET, true),
+    confirmed("beacon.hammer", "material", OTHER_ROOM, true),
+  ];
+  const { session } = await play(lit);
+  const chair = session.scene().things.find(({ name }) => name === "Chair")!.id;
+  expect(chair).toMatch(/^visitor-object-/);
+  const start = session.read();
+  expect(start.facts?.filter(({ fact }) => fact === "condition")).toEqual([
+    {
+      subject: chair,
+      fact: "condition",
+      senses: ["sight", "touch", "smell"],
+      value: "rickety",
+      words: "It is rickety.",
+    },
+  ]);
+  expect(examineText(start, chair, "touch", session.scene().things)).toBe("It is rickety.");
+  // "beacon.chair" names the desk now: lifting it tells nothing of the chair.
+  const desk = decodeOpaqueId("beacon.chair", "ObjectId");
+  expect(text(session.act({ kind: "pickup", objectId: desk }))).not.toContain(SECRET);
+  expect(text(session.act({ kind: "pickup", objectId: hammer }))).toContain(OTHER_ROOM);
+  // A refused lift touched nothing new.
+  const again = session.act({ kind: "pickup", objectId: hammer });
+  expect(again.refusal).toBeDefined();
+  expect(again.facts?.some(({ senses }) => senses.includes("trying"))).toBeFalsy();
+
+  const numb = await lighthouseSource((policy) => policy);
+  numb.manifest.facts = [
+    confirmed("beacon.hammer", "mass", 3000),
+    confirmed("beacon.hammer", "material", SECRET, true),
+    { subject: "visitor", fact: "senses", status: "sealed", value: [] },
+  ];
+  const unfeeling = (await play(numb)).session.act({ kind: "pickup", objectId: hammer });
+  expect(unfeeling.inventory.map(({ id }) => id)).toEqual([hammer]);
+  expect(text(unfeeling)).not.toContain(SECRET);
+  expect(unfeeling.facts ?? []).toEqual([]);
+
+  const dark = await lighthouseSource((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, discoverBy: "touch" as const } : item,
+    ),
+  }));
+  dark.manifest.facts = [
+    confirmed("beacon.hammer", "mass", 3000),
+    confirmed("beacon.hammer", "material", "ash and iron"),
+  ];
+  const groping = (await play(dark)).session;
+  const felt = groping.act({ kind: "touch" });
+  const found = groping.scene().things.find(({ name }) => name === "Hammer")!;
+  expect(felt.facts?.filter(({ subject }) => subject === found.id)).toEqual([
+    {
+      subject: found.id,
+      fact: "mass",
+      senses: ["touch"],
+      value: "weighty",
+      words: "It has some weight to it.",
+    },
+    {
+      subject: found.id,
+      fact: "material",
+      senses: ["touch", "smell"],
+      value: "ash and iron",
+      words: "It is made of ash and iron.",
+    },
+  ]);
+  expect(examineText(felt, found.id, "touch", groping.scene().things)).toBe(
+    "It has some weight to it. It is made of ash and iron.",
+  );
+});
+
+it("pack build asks the model the author configured, and nothing without one", async () => {
+  const source = await lighthouseSource((policy) => policy);
+  expect(buildPorts({}).factProposal).toBeUndefined();
+  expect(() => buildPorts({ FACT_PROPOSAL_URL: "file:///model" })).toThrow(/http/);
+  expect(() =>
+    buildPorts({ FACT_PROPOSAL_URL: "https://m.example", FACT_PROPOSAL_BUDGET: "-1" }),
+  ).toThrow(/nonnegative/);
+  const sent: { url: string; body: { subject: string; name: string } }[] = [];
+  const ports = buildPorts(
+    { FACT_PROPOSAL_URL: "https://model.example/facts", FACT_PROPOSAL_BUDGET: "2" },
+    async (url, init) => {
+      sent.push({ url, body: JSON.parse(String(init.body)) });
+      return Response.json({ values: { size: "palm" } });
+    },
+  );
+  const built = await buildWorldPack(source, ports);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  expect(sent.map(({ url }) => url)).toEqual(Array(2).fill("https://model.example/facts"));
+  const asked = sent.map(({ body }) => body.subject);
+  expect(
+    built.value.facts
+      .filter(({ fact, value }) => fact === "size" && value === "palm")
+      .map(({ subject }) => subject),
+  ).toEqual([...asked].sort());
 });

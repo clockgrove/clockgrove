@@ -38,13 +38,7 @@ export function observation(
   if (action.kind === "examine") {
     const sense = SENSES.find((sense) => sense === action.sense);
     if (action.objectId === undefined) return examineText(answer, undefined, sense);
-    const id = String(action.objectId);
-    return (
-      examineText(answer, id, sense) ??
-      ((sense ?? "look") === "look"
-        ? things.find((thing) => thing.id === id)?.description
-        : undefined)
-    );
+    return examineText(answer, String(action.objectId), sense, things);
   }
   if (action.characterId !== answer.guestId) return undefined;
   if (action.kind === "status")

@@ -227,7 +227,14 @@ export async function proposeFacts(
   if (!outcomes) asked.set(port, (outcomes = new Map()));
   let calls = 0;
   for (const subject of subjects) {
-    const key = JSON.stringify([subject.subject, subject.description, subject.facts]);
+    // The whole request the model is sent: a subject renamed or redescribed is asked afresh.
+    const key = JSON.stringify([
+      subject.subject,
+      subject.kind,
+      subject.name,
+      subject.description,
+      subject.facts,
+    ]);
     let outcome = outcomes.get(key);
     if (!outcome) {
       if (calls >= port.budget) continue;

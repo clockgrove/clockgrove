@@ -410,6 +410,8 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** Only on an examination sent to act: what that look, touch, smell or listen told. */
+    observation: string,
     changes: list(
       fields({
         kind: sound,

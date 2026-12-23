@@ -1,6 +1,6 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { type VisitorMap, type VisitorSenses, visitorDark, visitorItem } from "@clockgrove/kernel";
+import { type VisitorMap, type VisitorSenses, visitorDark } from "@clockgrove/kernel";
 import type { PlainFactName, PlainFactRecord, PlainFactValue } from "@clockgrove/world-pack-sdk";
 import type { GameAnswer } from "./private-game.js";
 
@@ -133,8 +133,7 @@ function tell(
   kind: "thing" | "body" | "place",
   reached: readonly FactSense[],
 ): KnownFact[] {
-  const own = bodyValue(policy, "senses");
-  const senses = Array.isArray(own) ? reached.filter((sense) => own.includes(sense)) : reached;
+  const senses = ownSenses(policy, reached);
   const vocabulary = kind === "thing" ? THING : kind === "body" ? BODY : PLACE;
   const known: KnownFact[] = [];
   for (const fact of vocabulary) {
@@ -158,19 +157,27 @@ export interface FactViewer {
   readonly state: WorldState;
 }
 
-/** The pack entity id a shown handle names, or undefined for a group or an unknown handle. */
-function entityOf(policy: FactPolicy, viewer: FactViewer, shown: string, lit: boolean) {
-  const visitor = { personaId: viewer.personaId, senses: viewer.senses };
-  return policy.entities.find(
-    (item) => !item.group && visitorItem(policy, visitor, item, lit)?.id === shown,
-  )?.id;
+/** A thing the scene shows: its pack entity id and the one handle the visitor holds for it. */
+export interface ShownThing {
+  readonly entity: string;
+  readonly shown: string;
 }
 
-/** The facts the visitor's senses reach from their place, in the order an answer shows them. */
+/** The senses the visitor's body has of `reached`: all of them unless the pack says otherwise. */
+function ownSenses(policy: FactPolicy, reached: readonly FactSense[]) {
+  const own = bodyValue(policy, "senses");
+  return Array.isArray(own) ? reached.filter((sense) => own.includes(sense)) : reached;
+}
+
+/**
+ * The facts the visitor's senses reach from their place, about the place, each thing the scene
+ * shows them (under the handle the scene issues it) and each visitor they see.
+ */
 export function answerFacts(
   policy: FactPolicy,
   viewer: FactViewer,
-  answer: Pick<GameAnswer, "look" | "inventory" | "people">,
+  things: readonly ShownThing[],
+  people: GameAnswer["people"],
 ): KnownFact[] {
   if (!policy.facts?.length) return [];
   const lit = !visitorDark(policy, viewer.spaceId, viewer.state, viewer.senses);
@@ -181,37 +188,21 @@ export function answerFacts(
     "smell",
     "hearing",
   ]);
-  if (answer.look.ok)
-    for (const { id } of answer.look.entities) {
-      const entity = entityOf(policy, viewer, id, true);
-      if (entity) known.push(...tell(policy, entity, id, "thing", [...sight, "touch", "smell"]));
-    }
-  for (const { id } of answer.inventory) {
-    const entity = entityOf(policy, viewer, id, lit);
-    if (entity) known.push(...tell(policy, entity, id, "thing", [...sight, "touch", "smell"]));
-  }
+  for (const { entity, shown } of things)
+    known.push(...tell(policy, entity, shown, "thing", [...sight, "touch", "smell"]));
   if (lit)
-    for (const person of answer.people)
+    for (const person of people)
       if (person.kind === "visitor")
         known.push(...tell(policy, "visitor", person.id, "body", ["sight"]));
   return known;
 }
 
-/** What trying to pick up the thing shown as `shown` reveals: its secret heft, size and make. */
-export function triedFacts(
-  policy: FactPolicy,
-  viewer: FactViewer,
-  answer: Pick<GameAnswer, "look" | "inventory">,
-  shown: string,
-): KnownFact[] {
-  if (!policy.facts?.length) return [];
-  const lit = !visitorDark(policy, viewer.spaceId, viewer.state, viewer.senses);
-  const inView =
-    answer.inventory.some(({ id }) => id === shown) ||
-    (answer.look.ok && answer.look.entities.some(({ id }) => id === shown));
-  if (!inView) return [];
-  const entity = entityOf(policy, viewer, shown, lit);
-  if (!entity) return [];
+/**
+ * What lifting the thing `entity`, shown as `shown`, reveals to a body that can feel it: its
+ * secret heft, size, make and condition. Nothing to a body without touch.
+ */
+export function triedFacts(policy: FactPolicy, entity: string, shown: string): KnownFact[] {
+  if (!policy.facts?.length || !ownSenses(policy, ["touch"]).length) return [];
   return TRIED.flatMap((fact) => {
     const record = policy.facts!.find(
       (record) => record.subject === entity && record.fact === fact,
@@ -248,12 +239,14 @@ export function examineText(
   },
   subject: string | undefined,
   sense: "look" | "touch" | "smell" | "listen" = "look",
+  /** The scene's things under its handles, those found in the dark too. */
+  things: readonly { readonly id: string; readonly description: string }[] = [],
 ): string | undefined {
   const target = subject ?? "here";
   const thing =
     target === "here"
       ? undefined
-      : [...(answer.look.ok ? answer.look.entities : []), ...answer.inventory].find(
+      : [...things, ...(answer.look.ok ? answer.look.entities : []), ...answer.inventory].find(
           ({ id }) => id === target,
         );
   const person = answer.people.find(({ id }) => id === target);

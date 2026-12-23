@@ -42,7 +42,13 @@ import {
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameRules,
 } from "@clockgrove/world-pack-sdk";
-import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";
+import {
+  actionScene,
+  type availableActions,
+  type SceneThing,
+  sceneItems,
+  visitedRooms,
+} from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { caveSessions } from "./cave-game.js";
@@ -801,6 +807,11 @@ export function createPrivateGameWorld(
     const { gameId, turns, journal, costs, verdicts, members } = table;
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
     let seen = observations();
+    // Each seat's issued handles, kept so every answer and scene of one turn agree on them.
+    const handles = new WeakMap<
+      Seat,
+      { readonly issued: ReadonlyMap<string, ObjectId>; readonly lost: ReadonlySet<string> }
+    >();
     let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
     let route: GameAction[] | undefined;
@@ -1068,7 +1079,14 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
       };
-      const facts = answerFacts(policy, { personaId, senses, spaceId, state }, answer);
+      const facts = policy.facts?.length
+        ? answerFacts(
+            policy,
+            { personaId, senses, spaceId, state },
+            shownThings(answer),
+            answer.people,
+          )
+        : [];
       return clonePlain({ ...answer, ...(facts.length ? { facts } : {}) });
     }
     // Keep the view at each journal position, including visits later undone or reset.
@@ -1119,10 +1137,6 @@ export function createPrivateGameWorld(
         };
       return undefined;
     }
-    const handles = new WeakMap<
-      Seat,
-      { readonly issued: ReadonlyMap<string, ObjectId>; readonly lost: ReadonlySet<string> }
-    >();
     /**
      * The handle the world issues each thing here that the visitor's resolution reaches (in a world
      * with hidden things, or a light) when its public id does not resolve to exactly it (another
@@ -1834,10 +1848,12 @@ export function createPrivateGameWorld(
       journal.push({ kind: "start-over" });
       return remember(journal.length, read());
     }
-    function scene() {
-      const before = current();
+    /**
+     * What the scene works from: the state without other visitors' holdings, which look leaves
+     * out, and the handle the scene issues each thing (`null` for one no handle reaches).
+     */
+    function sceneView(before: Seat) {
       const { spaceId, senses, possessions } = before;
-      // Another visitor's holdings are out of reach, as look leaves them out.
       const own = new Set<string>(visitorInventory(possessions, personaId));
       const state = {
         ...before.state,
@@ -1847,13 +1863,37 @@ export function createPrivateGameWorld(
         ),
       };
       const visitor = { personaId, spaceId, senses };
+      const { issued: byHandle, lost } = handlesOf(before);
+      const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
+      for (const [handle, id] of byHandle) issued.set(id, handle);
+      return { state, visitor, issued: (itemId: string) => issued.get(itemId) };
+    }
+    /** Each thing the scene shows with this answer, under the handle the scene issues it. */
+    function shownThings(answer: Pick<GameAnswer, "look" | "inventory">) {
+      if (!answer.look.ok) return [];
+      const { state, visitor, issued } = sceneView(current());
+      const perceived = new Set([
+        ...seen.names.keys(),
+        ...answer.look.entities.map(({ id }) => id),
+      ]);
+      return sceneItems(
+        answer.look,
+        answer.inventory,
+        perceived,
+        policy,
+        state,
+        visitor,
+        issued,
+      ).map(({ item, id }) => ({ entity: item.id, shown: id }));
+    }
+    function scene() {
+      const before = current();
+      const { spaceId } = before;
+      const { state, visitor, issued } = sceneView(before);
       const answer = read();
       const exits = answer.look.ok
         ? new Set(answer.look.exits.map(({ name }) => name))
         : rooms.exits(spaceId);
-      const { issued: byHandle, lost } = handlesOf(before);
-      const issued = new Map<string, string | null>([...lost].map((id) => [id, null]));
-      for (const [handle, id] of byHandle) issued.set(id, handle);
       return {
         spaceId,
         answer,
@@ -1865,7 +1905,7 @@ export function createPrivateGameWorld(
           policy,
           state,
           visitor,
-          (itemId) => issued.get(itemId),
+          issued,
           protectedItems,
           decide,
         ),
@@ -1889,15 +1929,17 @@ export function createPrivateGameWorld(
       read: () => read(),
       standing: () => standing(table),
       act(action) {
+        if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
+        // Only a lift of the very thing the handle names reveals its secrets: one the world
+        // carried out, or refused because the thing is fixed in place.
+        const target = resolverOf(current())(action.objectId);
         const answer = act(action);
-        if (action.kind !== "pickup") return answer;
-        const { spaceId, state, senses } = current();
-        const tried = triedFacts(
-          policy,
-          { personaId, senses, spaceId, state },
-          answer,
-          action.objectId,
-        );
+        const tried =
+          target.ok &&
+          (answer.refusal === undefined || answer.refusal.code === "anchored") &&
+          policy.entities.some((item) => item.id === target.objectId)
+            ? triedFacts(policy, target.objectId, action.objectId)
+            : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
       },
       contested(input) {
