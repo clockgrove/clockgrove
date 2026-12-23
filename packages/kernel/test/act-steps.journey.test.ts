@@ -1,0 +1,557 @@
+import { decodeAttributionEnvelope, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  parseSpatialRegion,
+  reduceWorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import {
+  canonicalSerialize,
+  countListingSteps,
+  executeWorldKernel,
+  fingerprintOfRows,
+  indexVisitorMap,
+  LiveWorld,
+  type LiveWorldSteps,
+  lookAsVisitor,
+  lookAsVisitorOnLiveWorld,
+  type Possession,
+  RowStore,
+  type VisitorMap,
+  type WorldKernelInput,
+  worldRows,
+} from "../src/index.js";
+import { containmentFixture, containmentInput } from "./containment.scenario.js";
+import { BATCH_SPEC, CEDAR_SPEC, ecologyWorld } from "./ecology.scenario.js";
+import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
+
+const SIZES = [128, 1_280, 12_800, 50_000] as const;
+const FAR_SPACES = 8;
+const frame = { frameId: "zone-ground", frameVersion: 1 };
+const same = (left: unknown, right: unknown) =>
+  expect(canonicalSerialize(left)).toBe(canonicalSerialize(right));
+
+/** The weather scenario's yard: a movable den, a porch step and a resident, in space "zone". */
+async function yard(): Promise<WorldKernelInput> {
+  const sample = scenarios.weather;
+  const base = await scenarioInput({
+    ...sample,
+    initialState: {
+      ...sample.initialState,
+      entities: sample.initialState.entities.map((entity) =>
+        entity.objectId === "subject"
+          ? entity
+          : {
+              ...entity,
+              physics: {
+                movable: entity.objectId === "den-mouth",
+                mass: 320,
+                material: "granite",
+                shape: "sphere",
+                breakable: false,
+              },
+            },
+      ),
+    },
+  });
+  const state = createWorldState({
+    ...base.partition.state,
+    spatialRegions: [
+      parseSpatialRegion({
+        ...frame,
+        regionId: "yard",
+        version: 1,
+        shape: { kind: "rectangle", min: [-10n, -10n], max: [10n, 10n] },
+      }),
+    ],
+  });
+  // Random streams, so an act can be given one that cannot be copied.
+  const { randomState } = await containmentFixture();
+  return { ...base, randomState, partition: { ...base.partition, state } };
+}
+
+/** The yard with `size` things: the rest are shelters spread over other spaces, some movable. */
+function worldOf(base: WorldState, size: number): WorldState {
+  const step = base.entities.find((entity) => entity.objectId === "porch-step")!;
+  const far = Array.from({ length: size - base.entities.length }, (_, index) => ({
+    ...step,
+    objectId: farId(index),
+    spaceId: `far-${index % FAR_SPACES}`,
+    physics: { ...step.physics!, movable: index % 3 === 0 },
+  }));
+  return createWorldState({ ...base, entities: [...base.entities, ...far] } as WorldState);
+}
+
+/** Settling an object at `(x, y)`, as a visitor in the object's space. */
+function settle(
+  base: WorldKernelInput,
+  state: WorldState,
+  objectId: string,
+  [x, y]: readonly [number, number],
+  id: string,
+  /** The object's space, for a `state` that is a live world's stand-in, which holds no things. */
+  space?: string,
+): ReturnType<typeof containmentInput> {
+  const spaceId = space ?? state.entities.find((entity) => entity.objectId === objectId)!.spaceId;
+  const attribution = decodeAttributionEnvelope({
+    ...base.attribution,
+    principalId: "visitor",
+    effectiveActorId: "visitor",
+  });
+  const { authorityDecisionId: _decision, ...intent } = attribution;
+  const world = {
+    ...base,
+    attribution,
+    authorizedSpaceId: spaceId as SpaceId,
+    partition: { ...base.partition, revision: state.revision, state },
+    simulationTime: state.simulationTime,
+  };
+  const input = containmentInput(
+    world,
+    "object.move_within_space",
+    { schemaVersion: 1, objectId, pose: { ...frame, coordinates: [String(x), String(y)] } },
+    id,
+  );
+  if (input.input.kind !== "command") throw new Error("command required");
+  return {
+    ...input,
+    input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+  };
+}
+
+/** A random stream that passes validation but cannot be copied: the act is refused after its rows are written. */
+function uncopyable<T extends WorldKernelInput | ReturnType<typeof containmentInput>>(input: T): T {
+  const [name, stream] = Object.entries(input.randomState)[0]!;
+  return {
+    ...input,
+    randomState: {
+      ...input.randomState,
+      [`${name}-odd`]: { ...stream, name: `${name}-odd`, state: { length: 1 } },
+    },
+  } as unknown as T;
+}
+
+const label = (id: string) => ({ id, name: id, description: id });
+const farId = (index: number) => `far-${String(index).padStart(5, "0")}`;
+
+/**
+ * The pack's map for a world of `size` things: every thing described, and far-0's flames lighting
+ * the yard, which the pack keeps lit, so far-0's things cannot change what a look there sees.
+ */
+function mapOf(size: number): VisitorMap {
+  return {
+    entrySpaceId: "zone",
+    spaces: [
+      { ...label("zone"), exits: [] },
+      ...Array.from({ length: FAR_SPACES }, (_, index) => ({
+        ...label(`far-${index}`),
+        exits: [],
+        ...(index === 0 ? { lights: ["zone"] } : {}),
+      })),
+    ],
+    entities: [
+      label("den-mouth"),
+      label("porch-step"),
+      ...Array.from({ length: size - 3 }, (_, index) => label(farId(index))),
+    ],
+  } as unknown as VisitorMap;
+}
+
+/** Half the far things, held by someone who is not looking. */
+function possessionsOf(size: number): readonly Possession[] {
+  return Object.freeze(
+    Array.from({ length: size / 2 }, (_, index) => ({
+      objectId: farId(index) as ObjectId,
+      holder: { kind: "persona", personaId: "keeper" },
+    })) as unknown as Possession[],
+  );
+}
+
+function delta(before: LiveWorldSteps, after: LiveWorldSteps): LiveWorldSteps {
+  return Object.fromEntries(
+    Object.entries(after).map(([name, count]) => [
+      name,
+      count - before[name as keyof LiveWorldSteps],
+    ]),
+  ) as unknown as LiveWorldSteps;
+}
+
+function measure<T>(live: LiveWorld, run: () => T): { result: T; steps: LiveWorldSteps } {
+  const before = live.steps();
+  const result = run();
+  return { result, steps: delta(before, live.steps()) };
+}
+
+it("an act, its undo, one replayed event and a look take the same steps at 128, 1,280, 12,800 and 50,000 things", async () => {
+  const base = await yard();
+  const counted: unknown[] = [];
+  for (const size of SIZES) {
+    const policy = mapOf(size);
+    // The pack's own look indexes are built with the pack, as a host loads it. No look runs, and
+    // nothing indexes the possessions, before the look is counted.
+    indexVisitorMap(policy);
+    let possessions = possessionsOf(size);
+    // The possessions' owner keeps who holds what as a lookup, built once.
+    const holders = new Map(possessions.map((p) => [p.objectId as string, p.holder] as const));
+    const initial = worldOf(base.partition.state, size);
+    const live = LiveWorld.from(initial);
+    const start = live.state;
+
+    // One act: the den is settled elsewhere in the yard.
+    const move = settle(base, start, "den-mouth", [-10, 4], "settle");
+    const act = measure(live, () => executeWorldKernel(move, { mode: "production", live }));
+    if (!act.result.ok) throw new Error(`${act.result.error.path}`);
+    const kept = act.result.result;
+    expect(kept.events.map((event) => event.type)).toEqual(["object.settled"]);
+    expect(kept.access).toEqual({
+      reads: [
+        ["thing", "den-mouth"],
+        ["thing", "porch-step"],
+        ["thing", "subject"],
+        ["world", "header"],
+      ],
+      writes: [
+        ["thing", "den-mouth"],
+        ["world", "header"],
+      ],
+    });
+    if (size === SIZES[0]) {
+      // The act on the yard alone gives what the act on the whole world gives.
+      const whole = executeWorldKernel(move, { mode: "test" });
+      if (!whole.ok) throw new Error(whole.error.path);
+      same({ ...kept }, { ...whole.result, access: kept.access });
+      same(live.state, whole.result.state);
+      expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(whole.result.state)));
+    }
+
+    // Its undo: the same act refused after its rows were written puts them back. The input names
+    // the live world by its stand-in, so the whole state is never put together between acts.
+    const after = live.current;
+    const held = live.fingerprint;
+    const refused = settle(base, after, "den-mouth", [3, 3], "refused", "zone");
+    const undo = measure(live, () =>
+      executeWorldKernel(uncopyable(refused), { mode: "production", live }),
+    );
+    expect(undo.result).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(live.fingerprint).toBe(held);
+    expect(live.current).toBe(after);
+
+    // One replayed event, on a world rebuilt from the same rows.
+    const again = LiveWorld.fromRows(worldRows(start));
+    const settled = kept.events[0]!;
+    const replay = measure(again, () => again.replay(settled));
+    if (size === SIZES[0]) same(again.state, reduceWorldEvent(start, settled));
+
+    // A look from the yard, after one change to who holds what: the owner changes only that
+    // entry of its lookup.
+    const given = farId(size / 2) as ObjectId;
+    const holder = { kind: "persona", personaId: "keeper" } as Possession["holder"];
+    possessions = Object.freeze([...possessions, { objectId: given, holder } as Possession]);
+    holders.set(given, holder);
+    const look = measure(live, () =>
+      countListingSteps(() => lookAsVisitorOnLiveWorld(policy, "zone" as SpaceId, live, holders)),
+    );
+    same(look.result.result, lookAsVisitor(policy, "zone" as SpaceId, live.state, possessions));
+
+    counted.push({
+      act: act.steps,
+      undo: undo.steps,
+      replay: replay.steps,
+      look: { ...look.steps, listing: look.result.steps },
+    });
+  }
+  // Nothing elsewhere is read, hashed, indexed or put together: every size takes these steps.
+  const expected = {
+    act: { reads: 4, writes: 2, hashed: 2, restored: 0, lookups: 9, updates: 0, materialized: 0 },
+    undo: { reads: 4, writes: 2, hashed: 2, restored: 2, lookups: 9, updates: 0, materialized: 0 },
+    replay: {
+      reads: 4,
+      writes: 2,
+      hashed: 2,
+      restored: 0,
+      lookups: 9,
+      updates: 0,
+      materialized: 0,
+    },
+    look: {
+      reads: 4,
+      writes: 0,
+      hashed: 0,
+      restored: 0,
+      lookups: 9,
+      updates: 0,
+      materialized: 0,
+      listing: { visited: 6, lookups: 25 },
+    },
+  };
+  for (const steps of counted) expect(steps).toEqual(expected);
+});
+
+it("acts on a place agree with the whole world over a long random run", async () => {
+  const base = await yard();
+  const live = LiveWorld.from(worldOf(base.partition.state, 256));
+  const movable = live.state.entities.filter((entity) => entity.physics?.movable);
+  let seed = 7;
+  const next = (bound: number) => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+    return seed % bound;
+  };
+  let kept = 0;
+  for (let index = 0; index < 60; index += 1) {
+    const thing = movable[next(movable.length)]!;
+    const at = [next(21) - 10, next(21) - 10] as const;
+    // Test mode runs each act on the whole world too and refuses any act on a place that differs.
+    const outcome = executeWorldKernel(
+      settle(base, live.state, thing.objectId, at, `random-${index}`),
+      { mode: "test", live },
+    );
+    if (outcome.ok) kept += 1;
+    else expect(outcome.error.path).not.toBe("options.live.place");
+  }
+  expect(kept).toBeGreaterThan(40);
+  expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
+  expect(LiveWorld.from(live.state).fingerprint).toBe(live.fingerprint);
+  // The place indexes still find exactly each space's things, with every actor.
+  for (const space of [
+    "zone",
+    ...Array.from({ length: FAR_SPACES }, (_, index) => `far-${index}`),
+  ]) {
+    const place = live.place({ spaces: [space] })!;
+    expect(place.state.entities.map((entity) => entity.objectId)).toEqual(
+      live.state.entities
+        .filter((entity) => entity.spaceId === space || entity.needs !== undefined)
+        .map((entity) => entity.objectId),
+    );
+    place.release();
+  }
+});
+
+it("an act on a place checks the whole decision queue, with its resident in another space", async () => {
+  const base = await yard();
+  const away = createWorldState({
+    ...base.partition.state,
+    entities: base.partition.state.entities.map((entity) =>
+      entity.objectId === "subject" ? { ...entity, spaceId: "far-0" } : entity,
+    ),
+  } as WorldState);
+  const live = LiveWorld.from(worldOf(away, 128));
+  const move = settle(base, live.state, "den-mouth", [-10, 4], "away");
+  // Without the resident's decision the queue is refused, on the whole state and on the place.
+  const missing = {
+    ...move,
+    schedules: move.schedules.filter(
+      (item) => (item.payload as { objectId?: string }).objectId !== "subject",
+    ),
+  };
+  expect(executeWorldKernel(missing, { mode: "production" })).toMatchObject({
+    ok: false,
+    error: { path: "schedules" },
+  });
+  const named = { ...missing, partition: { ...missing.partition, state: live.current } };
+  expect(executeWorldKernel(named, { mode: "production", live })).toMatchObject({
+    ok: false,
+    error: { path: "schedules" },
+  });
+  // With it, the act runs on its place, which holds the resident too, and reports reading it.
+  const kept = executeWorldKernel(move, { mode: "production", live });
+  if (!kept.ok) throw new Error(kept.error.path);
+  expect(kept.result.access?.reads).toContainEqual(["thing", "subject"]);
+  expect(live.steps().materialized).toBe(0);
+});
+
+it("a place is staged once", async () => {
+  const base = await yard();
+  const live = LiveWorld.from(worldOf(base.partition.state, 128));
+  const held = live.fingerprint;
+  const place = live.place({ things: ["den-mouth"] });
+  const staged = place.stage(place.state);
+  expect(() => place.stage(place.state)).toThrow("a place is staged once");
+  staged.rollback();
+  expect(live.fingerprint).toBe(held);
+});
+
+it("a collection a policy orders keeps its order on a place", async () => {
+  const state = (await ecologyWorld(BATCH_SPEC)).state;
+  const order = state.ecology!.perishables.map((entry) => entry.objectId);
+  expect(order).not.toEqual([...order].sort());
+  const live = LiveWorld.from(state);
+  const place = live.place({ things: [order[0]!] });
+  expect(place.whole).toBeUndefined();
+  const held = place.state.ecology!.perishables.map((entry) => entry.objectId);
+  expect(held.length).toBeGreaterThan(0);
+  expect(held).toEqual(order.filter((id) => held.includes(id)));
+  place.release();
+});
+
+it("a pack that declares ecology runs its acts on the whole state, as the whole kernel does", async () => {
+  const world = await ecologyWorld(CEDAR_SPEC);
+  const sample = world.state.entities.find(
+    (entity) => entity.needs === undefined && entity.resource === undefined,
+  )!;
+  const stone = {
+    ...sample,
+    objectId: "stone",
+    spaceId: "elsewhere",
+    physics: { movable: true, mass: 320, material: "granite", shape: "sphere", breakable: false },
+  };
+  const live = LiveWorld.from(
+    createWorldState({ ...world.state, entities: [...world.state.entities, stone] } as WorldState),
+  );
+  const attribution = decodeAttributionEnvelope({
+    ...world.template.attribution,
+    principalId: "visitor",
+    effectiveActorId: "visitor",
+  });
+  const { authorityDecisionId: _decision, ...intent } = attribution;
+  const [x, y] = stone.pose.coordinates;
+  const input = containmentInput(
+    {
+      ...world.template,
+      attribution,
+      authorizedSpaceId: "elsewhere" as SpaceId,
+      partition: { ...world.template.partition, revision: live.state.revision, state: live.state },
+      simulationTime: live.state.simulationTime,
+    },
+    "object.move_within_space",
+    {
+      schemaVersion: 1,
+      objectId: "stone",
+      pose: {
+        frameId: stone.pose.frameId,
+        frameVersion: stone.pose.frameVersion,
+        coordinates: [String(x! + 1n), String(y!)],
+      },
+    },
+    "stone",
+  );
+  if (input.input.kind !== "command") throw new Error("command required");
+  const move = {
+    ...input,
+    input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+  };
+  const whole = executeWorldKernel(move, { mode: "production" });
+  if (!whole.ok) throw new Error(`${whole.error.path}`);
+  const onLive = executeWorldKernel(move, { mode: "production", live });
+  if (!onLive.ok) throw new Error(`${onLive.error.path}`);
+  const { access: _access, ...kept } = onLive.result;
+  same(kept, whole.result);
+});
+
+it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {
+  const base = await yard();
+  const counted: LiveWorldSteps[] = [];
+  // The header row each act writes and hashes, by its size: the same with any number of records.
+  const headers: number[] = [];
+  const world = worldOf(base.partition.state, 128);
+  const far = world.entities.map((entity) => entity.objectId).filter((id) => id.startsWith("far-"));
+  for (const records of [128, 50_000]) {
+    // Asset bindings on far things, listed newest first: an order kept as given, not key order.
+    const order = Array.from(
+      { length: records },
+      (_, index) => `binding-${String(records - index).padStart(5, "0")}`,
+    );
+    const live = LiveWorld.from(
+      createWorldState({
+        ...world,
+        assetBindings: order.map((bindingId, index) => ({
+          bindingId,
+          subjectId: far[index % far.length]!,
+          assetId: "asset",
+        })),
+      } as WorldState),
+    );
+    const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+    const act = measure(live, () => executeWorldKernel(move, { mode: "production", live }));
+    if (!act.result.ok) throw new Error(`${act.result.error.path}`);
+    expect(act.result.result.access?.writes).toEqual([
+      ["thing", "den-mouth"],
+      ["world", "header"],
+    ]);
+    counted.push(act.steps);
+    const header = [...live.rows()].find(([table]) => table === "world")!;
+    headers.push(canonicalSerialize(header[2]).length);
+    // The order is kept in a rank row per record, and the whole state still has it.
+    expect([...live.rows()].filter(([table]) => table === "asset-binding-rank")).toHaveLength(
+      records,
+    );
+    expect(live.state.assetBindings!.map((binding) => binding.bindingId)).toEqual(order);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+  expect(counted[0]).toMatchObject({ hashed: 2, materialized: 0 });
+  expect(headers[1]).toBe(headers[0]);
+});
+
+it("a rollback whose observer always throws still puts every row back, and the live world then refuses", async () => {
+  // The two-row case on the store: each write throws after placing its row, and so does the rollback.
+  let failing = false;
+  const fail = (): void => {
+    if (failing) throw new Error("observer");
+  };
+  const store = RowStore.from(
+    [
+      ["t", "a", 1],
+      ["t", "b", 2],
+    ],
+    fail,
+  );
+  const held = store.fingerprint;
+  const transaction = store.begin();
+  failing = true;
+  expect(() => transaction.write("t", "a", 10)).toThrow("observer");
+  expect(() => transaction.write("t", "b", 20)).toThrow("observer");
+  expect(() => transaction.rollback()).toThrow("observer");
+  failing = false;
+  expect(store.fingerprint).toBe(held);
+  expect([...store.rows()]).toEqual([
+    ["t", "a", 1],
+    ["t", "b", 2],
+  ]);
+  expect(() => store.begin()).toThrow("rebuild from the rows");
+
+  // A live world whose rollback threw refuses the next act; its rows rebuild a working one.
+  const base = await yard();
+  failing = false;
+  const live = LiveWorld.from(worldOf(base.partition.state, 128), fail);
+  const before = live.fingerprint;
+  const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+  failing = true;
+  expect(executeWorldKernel(move, { mode: "production", live })).toMatchObject({ ok: false });
+  failing = false;
+  expect(live.fingerprint).toBe(before);
+  expect(executeWorldKernel(move, { mode: "production", live })).toMatchObject({
+    ok: false,
+    error: { path: "options.live" },
+  });
+  const rebuilt = LiveWorld.fromRows(live.rows());
+  expect(rebuilt.fingerprint).toBe(before);
+  const again = executeWorldKernel(settle(base, rebuilt.state, "den-mouth", [-10, 4], "settle"), {
+    mode: "production",
+    live: rebuilt,
+  });
+  expect(again.ok).toBe(true);
+});
+
+it("an act whose staging fails and is rolled back still reports what it read and wrote", async () => {
+  // The measurement observer throws once, on the header write; the rollback then puts both rows back.
+  const base = await yard();
+  let throwOnHeader = false;
+  const live = LiveWorld.from(worldOf(base.partition.state, 128), (table) => {
+    if (throwOnHeader && table === "world") {
+      throwOnHeader = false;
+      throw new Error("observer");
+    }
+  });
+  const before = live.fingerprint;
+  const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+  throwOnHeader = true;
+  const refused = executeWorldKernel(move, { mode: "production", live });
+  expect(refused).toMatchObject({ ok: false, error: { path: "options.live" } });
+  const access = (refused as { access?: { reads: unknown[]; writes: unknown[] } }).access;
+  expect(access?.reads.length).toBeGreaterThan(0);
+  expect(access?.writes).toContainEqual(["world", "header"]);
+  expect(access!.writes.length).toBeGreaterThan(1);
+  expect(live.fingerprint).toBe(before);
+  // The rollback finished, so the live world takes the act again.
+  expect(executeWorldKernel(move, { mode: "production", live }).ok).toBe(true);
+});

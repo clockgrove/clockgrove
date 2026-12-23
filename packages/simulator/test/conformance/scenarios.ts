@@ -1,3 +1,4 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   compareWithReference,
   describeMismatch,
@@ -145,6 +146,21 @@ export interface CheckScenariosOptions {
   readonly ruleIntents?: boolean;
 }
 
+/**
+ * Settles when the next request from this process has been written, by undici's own signal. Race it
+ * with the answer, so a request that never signals still lets the caller go on.
+ */
+function requestSent(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = "undici:request:bodySent";
+    const done = () => {
+      unsubscribe(channel, done);
+      resolve();
+    };
+    subscribe(channel, done);
+  });
+}
+
 interface ScenarioOutcome {
   readonly problems: readonly ConformanceProblem[];
   readonly evidence: ScenarioEvidence | undefined;
@@ -187,9 +203,14 @@ export async function checkScenarios(
       resourceBytes: pack.resourceBytes,
       scenarioBytes: scenario.bytes,
     });
-    const node = withNode ? await runInNode(request) : undefined;
-    const workers =
-      session === undefined ? undefined : await runInWorkers(pack.name, session, request);
+    // workerd is its own process, so the two runs go side by side: the Node run, which holds this
+    // process to its end, starts once the request to workerd has left.
+    const sending = withNode && session !== undefined ? requestSent() : undefined;
+    const sent = session === undefined ? undefined : runInWorkers(pack.name, session, request);
+    const [workers, node] = await Promise.all([
+      sent,
+      withNode ? Promise.race([sending, sent]).then(() => runInNode(request)) : undefined,
+    ]);
     const nodeDecoded = node === undefined ? undefined : decodeRun(node);
     const workersDecoded = workers === undefined ? undefined : decodeRun(workers);
     const label = `scenario ${scenario.name}`;
