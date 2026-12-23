@@ -1011,12 +1011,15 @@ export function createPrivateGameWorld(
     readonly forced: readonly { readonly place: string; readonly subject: string }[];
   }
   const words = new WeakMap<Turn, Word>();
+  const idle: Word = { state: foldWord(characters, []), prints: new Map(), forced: [] };
   /**
    * What every character believes after the turn at `upTo`, folded from the turns on demand, with
    * the prints and forced fastenings lying about: nothing of it is stored.
    */
   function wordOf(turns: readonly Turn[], journal: readonly GameEvent[], upTo: number): Word {
     const last = turns[upTo]!;
+    // A game with no characters, soft ground or fastenings has nothing to fold.
+    if (!characters.length && !soft.size && !fastenings.length) return idle;
     const known = words.get(last);
     if (known) return known;
     const prints = new Map<string, Height>();

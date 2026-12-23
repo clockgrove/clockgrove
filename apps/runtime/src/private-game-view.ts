@@ -38,6 +38,7 @@ type PlayerAnswer = {
     | "ruling"
     | "facts"
     | "fastenings"
+    | "traces"
     | "load"
   >]: GameAnswer[K];
 } & {
@@ -46,6 +47,7 @@ type PlayerAnswer = {
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
+  traces?: NonNullable<GameAnswer["traces"]>;
   load?: NonNullable<GameAnswer["load"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
@@ -124,6 +126,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
+    ...(answer.traces === undefined ? {} : { traces: answer.traces }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     look: look.ok
       ? {

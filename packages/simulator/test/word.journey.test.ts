@@ -203,6 +203,12 @@ it("passes word on only when characters meet, told weaker than seen and weighted
   expect(beliefs(doubting.ada, PILOT)[0]).toMatchObject({ sure: 1500, source: "told" });
 });
 
+it("refuses a day that does not begin where the character stands", async () => {
+  await expect(
+    lighthouse({ characters: [{ ...pilot, rounds: [{ placeId: "beacon.hall", turns: 2 }] }] }),
+  ).rejects.toThrow("expected a day that begins at the character's placeId");
+});
+
 it("lets a character choose to tell another as they meet, unless asked not to", async () => {
   // After six turns the pilot has come to the hall and the keeper gone to the store; at turn 7
   // Ada takes the Axe before the pilot alone.
@@ -321,7 +327,7 @@ it("leaves traces that can be read: a forced lock, and prints in soft ground unt
   ]);
 });
 
-it("keeps no global reputation: a deed no one witnessed is known to no character", async () => {
+it("keeps no global reputation: a deed with no witness is known to no character", async () => {
   const { ada } = await lighthouse({ fastenings: [] });
   // Turn 5: the keeper is in the store and the pilot in the gallery; Ada takes the Axe unseen.
   pace(ada, 2);
