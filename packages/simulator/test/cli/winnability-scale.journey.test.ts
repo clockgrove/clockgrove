@@ -59,28 +59,37 @@ it("reports the shortest route into a well with no way out", async () => {
   const failure = await winnability(path);
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
-  expect(failure.result).toMatchObject({
+  // Every way into the well, once each, and what it loses for good.
+  const all = ["hives", "pond", "cellar", "press", "win"];
+  const into = (from: string, name: string, route: string[], lost = all) => {
+    const quoted = lost.map((goal) => `"${goal}"`);
+    const never = `You can never get back to ${name}.`;
+    const how = {
+      lost,
+      lasting: [never],
+      words: `After it, ${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)} can no longer be reached. ${never}`,
+    };
+    return { spaceId: from, step: move(route.at(-1)!), route: route.map(move), how };
+  };
+  const gate = into("orchard.gate", "Gate", ["south"]);
+  expect(failure.result).toEqual({
     spaceId: "orchard.well",
     step: move("south"),
     route: [move("south")],
     goals: [],
-    how: {
-      lost: ["hives", "pond", "cellar", "press", "win"],
-      lasting: ["You can never get back to Gate."],
-      words:
-        'After it, "hives", "pond", "cellar", "press" and "win" can no longer be reached. You can never get back to Gate.',
-    },
+    how: gate.how,
+    traps: [
+      gate,
+      into("orchard.green", "Green", ["east", "south", "west"]),
+      into(
+        "orchard.pond",
+        "Pond",
+        ["east", "south", "south", "west", "north"],
+        ["hives", "cellar", "press", "win"],
+      ),
+    ],
+    routes: { ...unguarded("hives", "pond", "cellar", "press", "win"), checked: expect.any(Number) },
   });
-  // Every way into the well, once each.
-  expect(
-    (failure.result as { traps: { spaceId: string; step: unknown }[] }).traps.map(
-      ({ spaceId, step }) => [spaceId, step],
-    ),
-  ).toEqual([
-    ["orchard.gate", move("south")],
-    ["orchard.green", move("west")],
-    ["orchard.pond", move("north")],
-  ]);
 });
 
 it("refuses a world with more positions than its limit", async () => {
