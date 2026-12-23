@@ -15,6 +15,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { importJWK, type JWK, jwtVerify, SignJWT } from "jose";
+import { now as wallClock } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
 
 const DESK = "clockgrove-media-desk";
@@ -103,7 +104,7 @@ export interface MediaDeskSigner {
 export function mediaDeskSigner(
   config: MediaDeskConfig,
   issuer: string,
-  now: () => number = Date.now,
+  now: () => number = wallClock,
 ): MediaDeskSigner {
   const worldKey = importJWK(config.worldKey, ALG);
   const deskKey = importJWK(config.deskKey, ALG);
