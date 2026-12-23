@@ -550,6 +550,8 @@ interface Table {
   /** Someone has joined, so the game stays shared after others leave. */
   shared: boolean;
   charges: number;
+  /** A search's throwaway table: its visitors take in no answers, only the turns count. */
+  readonly quiet?: true;
 }
 
 interface Member extends GameVisitor {
@@ -565,6 +567,8 @@ interface Member extends GameVisitor {
   views(): ReadonlySet<string>;
   /** Mark the visitor gone, keeping their view of `turn` from the place they stood. */
   depart(turn: Turn, spaceId: SpaceId): void;
+  /** Play `action` without composing any answer: whether the game took it. */
+  attempt(action: GameAction): boolean;
 }
 
 /** A turn as one visitor stands in it. */
@@ -1854,7 +1858,7 @@ export function createPrivateGameWorld(
     member!.depart(turn, spaceId);
     for (const other of table.members) {
       other.forget();
-      other.observe();
+      if (!table.quiet) other.observe();
     }
   }
 
@@ -2238,7 +2242,7 @@ export function createPrivateGameWorld(
       }
       return answer;
     }
-    remember(position, read());
+    if (!table.quiet) remember(position, read());
     function blocked(): Refusal | undefined {
       if (current().outcome === "won")
         return {
@@ -4057,6 +4061,17 @@ export function createPrivateGameWorld(
       if (departed) return read(gone());
       const result = decide(input);
       if (!result.ok) return read(explained(input, result));
+      const { cause, changes } = play(result);
+      const { at } = ownJournal(journal, guestId);
+      const own = changes.map((change) => ({
+        ...change,
+        cause: at(change.cause)!,
+        position: at(change.position)!,
+      }));
+      return remember(cause, read(undefined, result.found, own, result.ruling, result.speech));
+    }
+    /** Record the decided action's turn, and what the other visitors present take in of it. */
+    function play(result: Extract<ReturnType<typeof decide>, { ok: true }>) {
       const {
         before,
         visitor,
@@ -4065,14 +4080,12 @@ export function createPrivateGameWorld(
         event,
         deed,
         ruling,
-        speech,
         used,
         facts,
         spaceId,
         state,
         senses,
         possessions,
-        found,
         book,
         changed,
         latches,
@@ -4326,15 +4339,9 @@ export function createPrivateGameWorld(
       lastSeen = turns.length - 1;
       for (const member of members) {
         member.forget();
-        if (member.guestId !== guestId) member.observe();
+        if (member.guestId !== guestId && !table.quiet) member.observe();
       }
-      const { at } = ownJournal(journal, guestId);
-      const own = changes.map((change) => ({
-        ...change,
-        cause: at(change.cause)!,
-        position: at(change.position)!,
-      }));
-      return remember(cause, read(undefined, found, own, ruling, speech));
+      return { cause, changes };
     }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
@@ -4866,6 +4873,13 @@ export function createPrivateGameWorld(
         notice(answer);
       },
       views: () => show(read(), new Set(shown)),
+      attempt: (action) => {
+        if (departed) return false;
+        const result = decide(action);
+        if (!result.ok) return false;
+        play(result);
+        return true;
+      },
       depart: (turn, spaceId) => {
         // Called once the visitor is out of `members`, so those listed are the ones who stay.
         const people = members
@@ -5025,11 +5039,19 @@ export function createPrivateGameWorld(
           members: [],
           shared: guests.length > 1 || turn.shared === true,
           charges: 0,
+          quiet: true,
         };
         for (const [index, guestId] of guests.entries())
           session(table, guestId, undefined, index + 1);
         return table;
       }
+      // The search asks everything of one position before the next, so the table it last seated
+      // serves them all: reading changes nothing, and an act is rolled back once its turn is taken.
+      let last: { readonly position: Position; readonly table: Table } | undefined;
+      const view = (position: Position) => {
+        if (last?.position !== position) last = { position, table: seat(position) };
+        return last.table;
+      };
       const member = (table: Table, guestId: string) =>
         table.members.find((seated) => seated.guestId === guestId)!;
       return {
@@ -5040,19 +5062,25 @@ export function createPrivateGameWorld(
         }),
         /** Each present visitor's snapshot, in join order. */
         snapshots: (position: Position) =>
-          seat(position).members.map(({ session }) => ordinarySnapshot(session.snapshot())),
+          view(position).members.map(({ session }) => ordinarySnapshot(session.snapshot())),
         /** The position after `guestId`'s accepted action, or undefined when the game refuses it. */
         act(position: Position, guestId: string, action: GameAction): Position | undefined {
-          const table = seat(position);
-          if (member(table, guestId).session.act(action).refusal) return undefined;
-          return { turn: table.turns.at(-1)!, guests: position.guests };
+          const table = view(position);
+          const { length } = table.journal;
+          try {
+            if (!member(table, guestId).attempt(action)) return undefined;
+            return { turn: table.turns.at(-1)!, guests: position.guests };
+          } finally {
+            table.turns.length = 1;
+            table.journal.length = length;
+          }
         },
         /**
          * Each gift `guestId` could offer: every thing they carry to every visitor beside them, by
          * its id and by its name, since a group or another thing here can make the id ambiguous.
          */
         gifts(position: Position, guestId: string): GameAction[] {
-          const { inventory, people } = member(seat(position), guestId).session.read();
+          const { inventory, people } = member(view(position), guestId).session.read();
           return people.flatMap(({ id: characterId }) =>
             inventory.flatMap(({ id, name }) =>
               // A name is an operand the visitor may type, as the game resolves it.
@@ -5067,7 +5095,7 @@ export function createPrivateGameWorld(
         /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
         rulings(position: Position, guestId: string): GameAction[] {
           const action = "search";
-          const menu = member(seat(position), guestId).session.referee({
+          const menu = member(view(position), guestId).session.referee({
             action,
           });
           if (!menu.ok) return [];

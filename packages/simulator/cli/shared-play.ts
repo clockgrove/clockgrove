@@ -67,9 +67,11 @@ export function checkSharedPlay(
     return found;
   };
   // Other visitors' names cannot change a turn, so positions that differ only by who is who are one.
+  // Past the entities and loose holdings, a key holds only strings, string arrays, null and integers
+  // in a fixed shape, where plain JSON tells apart exactly what the canonical form does.
   const key = ({ turn, guests }: Shared) => {
     const loose = turn.possessions.flatMap((held) =>
-      held.holder.kind === "persona" ? [] : [canonicalSerialize(held)],
+      held.holder.kind === "persona" ? [] : [entityKey(held)],
     );
     // Who last carried each thing decides whether it can be called back: a present visitor, or
     // one who has left. A thing lying just as the game began gains nothing from a recall.
@@ -80,7 +82,7 @@ export function checkSharedPlay(
     const lastCarried = (guest: string) =>
       carried.flatMap(([objectId, by]) => (by === guest ? [objectId] : [])).sort();
     const visitors = guests.map((guest) =>
-      canonicalSerialize([
+      JSON.stringify([
         identity(guest),
         lastCarried(guest),
         turn.places.get(guest)!,
@@ -98,7 +100,7 @@ export function checkSharedPlay(
     const taught = (policy.game?.characters ?? []).map(({ id }) =>
       (turn.knows.get(holderOf({ characterId: id })) ?? []).map((known) => known.id).sort(),
     );
-    return canonicalSerialize([
+    return JSON.stringify([
       turn.state.entities.map(entityKey),
       loose.sort(),
       [...turn.senses.burning].sort(),
