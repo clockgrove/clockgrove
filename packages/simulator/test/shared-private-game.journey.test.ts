@@ -143,8 +143,10 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     { kind: "won", cause: light, for: "guest-1", text: "Bo won the game." },
     { kind: "won", cause: light, for: "guest-2", text: "You won the game." },
   ]);
-  expect(journal.slice(1, 3)).toEqual([
+  const bo2 = { id: "visitor-person-2", name: "Bo", kind: "visitor" } as const;
+  expect(journal.slice(1, 4)).toEqual([
     { kind: "joined", guestId: "guest-2", name: "Bo" },
+    { kind: "perception", cause: 2, for: "guest-1", perception: { kind: "arrived", person: bo2 } },
     {
       kind: "action",
       action: { kind: "listen" },
@@ -160,7 +162,10 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
 
   // Each visitor reads only their own entries, numbered from 1.
   const kinds = (game: typeof ada) => game.history().map(({ entry }) => entry.kind);
-  expect(kinds(ada)).toEqual(["started", "hint-request", "hint", "hearing", "won"]);
+  expect(kinds(ada)).toEqual([
+    ...["started", "perception", "perception", "perception"],
+    ...["hint-request", "hint", "hearing", "won"],
+  ]);
   expect(kinds(bo)).toEqual([
     ...["joined", "action", "action", "action", "point", "action"],
     ...["hint-request", "hint", "action", "hearing", "point", "won"],
@@ -170,20 +175,27 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
   // Ada heard the hum stop; what Bo did to stop it is not hers to know.
   expect(ada.whySounds()).toEqual([
-    { kind: "sound-stopped", text: "The hum stops.", cause: 4, position: 4 },
+    { kind: "sound-stopped", text: "The hum stops.", cause: 7, position: 7 },
   ]);
   expect(bo.why()).toEqual([
     { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },
     { id: "quiet", cause: 10, event: stopped, by: "guest-2" },
   ]);
   expect(ada.why()).toEqual([]);
-  expect(ada.hintCosts()).toEqual([{ cause: 2, cost: 0 }]);
+  expect(ada.hintCosts()).toEqual([{ cause: 5, cost: 0 }]);
   expect(bo.hintCosts()).toEqual([{ cause: 7, cost: 0 }]);
   expect(ada.perceptions()).toEqual([
-    { position: 4, cause: 4, perception: { kind: "heard", text: "The hum stops." } },
-    { position: 5, cause: 5, perception: { kind: "won", text: "Bo won the game." } },
+    { position: 2, cause: 2, perception: { kind: "arrived", person: bo2 } },
+    {
+      position: 3,
+      cause: 3,
+      perception: { kind: "act", person: bo2, text: "Bo took the Hammer." },
+    },
+    { position: 4, cause: 4, perception: { kind: "left", person: bo2 } },
+    { position: 7, cause: 7, perception: { kind: "heard", text: "The hum stops." } },
+    { position: 8, cause: 8, perception: { kind: "won", text: "Bo won the game." } },
   ]);
-  expect(ada.perceptions(4)).toEqual(ada.perceptions().slice(1));
+  expect(ada.perceptions(7)).toEqual(ada.perceptions().slice(4));
   expect(bo.perceptions()).toEqual([
     { position: 10, cause: 9, perception: { kind: "heard", text: "The hum stops." } },
     { position: 12, cause: 9, perception: { kind: "won", text: "You won the game." } },
@@ -390,4 +402,129 @@ it("decides each earlier turn with the turns that stood then, so the last turn's
   expect(refusal?.reason).toBe(
     "The game is over: it reached its turn limit. Since you last looked, Bo took the Hammer.",
   );
+});
+
+it("lets visitors in one place see and hear each other, whisper, give and share a light", async () => {
+  const shared = (give: "allow" | "deny") =>
+    lighthouse((policy) => ({
+      ...policy,
+      spaces: policy.spaces.map((space) =>
+        space.id === "beacon.gallery" ? { ...space, dark: true } : space,
+      ),
+      entities: policy.entities.map((item) =>
+        item.id === hammer ? { ...item, light: true } : item,
+      ),
+      mobility: {
+        ...policy.mobility!,
+        bindings: policy.mobility!.bindings.map((binding) =>
+          binding.scopeType === "world"
+            ? { ...binding, rules: { ...binding.rules, give } }
+            : binding,
+        ),
+      },
+      game: { visitors: { maximum: 3 } },
+    }));
+  const { issuer, world } = await shared("allow");
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = joined(world.join(issuer, ada, { name: "Bo" }));
+  const cal = joined(world.join(issuer, ada, { name: "Cal" }));
+  const [ada1, bo2, cal3] = ["Ada", "Bo", "Cal"].map(
+    (name, index) => ({ id: `visitor-person-${index + 1}`, name, kind: "visitor" }) as const,
+  );
+  const since = (game: PlayableGame) => {
+    const at = game.history().length;
+    return () => game.perceptions(at).map(({ perception }) => perception);
+  };
+  const play = (game: PlayableGame, ...actions: Parameters<PlayableGame["act"]>[0][]) => {
+    for (const action of actions) expect(game.act(action).refusal).toBeUndefined();
+  };
+  expect(ada.read().people).toEqual([bo2, cal3]);
+  expect(cal.read().people).toEqual([ada1, bo2]);
+  expect(ada.perceptions().map(({ perception }) => perception)).toEqual([
+    { kind: "arrived", person: bo2 },
+    { kind: "arrived", person: cal3 },
+  ]);
+
+  // In the lit hall Ada sees each of Bo's acts; Cal is the one given the hammer.
+  const pickup = { kind: "pickup", objectId: hammer } as const;
+  const chest = decodeOpaqueId("beacon.chest", "ObjectId");
+  const desk = decodeOpaqueId("beacon.desk", "ObjectId");
+  let seen = since(ada);
+  const told = since(cal);
+  play(bo, pickup, { kind: "drop", objectId: hammer }, pickup);
+  play(bo, { kind: "put", objectId: hammer, containerId: chest }, pickup);
+  play(bo, { kind: "use", toolId: hammer, targetId: desk, use: "strike" });
+  play(bo, { kind: "light", target: hammer }, { kind: "extinguish", target: hammer });
+  play(bo, { kind: "give", objectId: hammer, characterId: "visitor-person-3" });
+  expect(seen()).toEqual(
+    [
+      ...["Bo took the Hammer.", "Bo dropped the Hammer.", "Bo took the Hammer."],
+      ...["Bo put the Hammer in the Chest.", "Bo took the Hammer."],
+      ...["Bo used the Hammer on the Desk.", "Bo lit the Hammer.", "Bo put out the Hammer."],
+      "Bo gave the Hammer to Cal.",
+    ].map((text) => ({ kind: "act", person: bo2, text })),
+  );
+  expect(told().at(-1)).toEqual({ kind: "act", person: bo2, text: "Bo gave you the Hammer." });
+  expect(cal.read().inventory.map(({ id }) => id)).toEqual([hammer]);
+
+  // Words said aloud reach everyone there; a whisper's words only the one it names.
+  seen = since(ada);
+  const heard = since(cal);
+  play(bo, { kind: "say", text: "Meet me upstairs." });
+  play(bo, { kind: "whisper", personId: "visitor-person-3", text: "Bring the light." });
+  expect(seen()).toEqual([
+    { kind: "speech", speaker: bo2, text: "Meet me upstairs." },
+    { kind: "act", person: bo2, text: "Bo whispered to Cal." },
+  ]);
+  expect(heard()).toEqual([
+    { kind: "speech", speaker: bo2, text: "Meet me upstairs." },
+    { kind: "speech", speaker: bo2, text: "Bring the light.", private: true },
+  ]);
+
+  // Ada waits in the dark gallery: she hears nothing said below and sees no one come in.
+  play(ada, north);
+  seen = since(ada);
+  play(bo, { kind: "say", text: "Ada?" });
+  expect(bo.act({ kind: "whisper", personId: "visitor-person-1", text: "Hi" }).refusal).toEqual({
+    code: "not-present",
+    reason: "Choose another visitor in this room.",
+  });
+  expect(bo.act({ kind: "whisper", personId: "visitor-person-9", text: "Hi" }).refusal).toEqual({
+    code: "unknown-character",
+    reason: "No one here answers to that name.",
+  });
+  play(bo, north);
+  expect(seen()).toEqual([]);
+  expect(ada.read()).toMatchObject({ light: "dark", people: [bo2] });
+
+  // Cal carries the burning hammer up: it lights the gallery for Ada, and leaves it dark again.
+  play(cal, { kind: "light", target: hammer }, north);
+  expect(ada.read()).toMatchObject({ light: "lantern", people: [bo2, cal3] });
+  play(cal, { kind: "move", exit: "south" });
+  const light = { kind: "light", light: "lantern", text: "Light reaches you now." } as const;
+  const dark = { kind: "light", light: "dark", text: "It is dark here now." } as const;
+  const lit = [{ kind: "arrived", person: cal3 }, light, { kind: "left", person: cal3 }, dark];
+  expect(seen()).toEqual(lit);
+  // The same reading gives a character's feed: the keeper, had it stood in the gallery.
+  const keeper = decodeOpaqueId("beacon.keeper", "WorldPersonaId");
+  const gallery = decodeOpaqueId("beacon.gallery", "SpaceId");
+  expect(ada.feedFor!({ personaId: keeper, spaceId: gallery })).toEqual(lit);
+
+  const journal = ada.snapshot().journal;
+  expect(JSON.stringify([ada.read(), ada.history(), ada.perceptions()])).not.toMatch(
+    /guest-2|guest-3/u,
+  );
+  expect(world.replay(journal)).toEqual(ada.snapshot());
+  expect(world.resume(issuer, journal).visitor("guest-3")!.perceptions()).toEqual(
+    cal.perceptions(),
+  );
+
+  // Where the pack's rules forbid giving, a gift is refused.
+  const denied = await shared("deny");
+  const dee = denied.world.start(denied.issuer, { name: "Dee" });
+  const eve = joined(denied.world.join(denied.issuer, dee, { name: "Eve" }));
+  play(eve, pickup);
+  expect(
+    eve.act({ kind: "give", objectId: hammer, characterId: "visitor-person-1" }).refusal?.code,
+  ).toBe("policy-denied");
 });

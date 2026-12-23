@@ -65,6 +65,8 @@ export const resourcePrefix: (world: string | undefined, environment: string) =>
 const derivedSuffixes = ["rate-limit", "waf"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
+const bringCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
+const bringLimits = z.strictObject({ perVisitor: bringCount, worldTotal: bringCount });
 const manifestShape = z.strictObject({
     environment: environmentName,
     resources: z.strictObject({
@@ -187,6 +189,14 @@ const manifestShape = z.strictObject({
       .optional(),
     // "opt-out" lets the confirmable personal-detail kinds through (PERSONAL_DETAILS); absent is "on".
     personalDetails: z.enum(["on", "opt-out"]).optional(),
+    // The ceiling on what the world's pack lets visitors bring (visitorPolicy.bringing); it only lowers, published as BRING_MEDIA.
+    bringing: z
+      .strictObject({
+        level: z.enum(["off", "words", "full"]).optional(),
+        photograph: bringLimits.optional(),
+        recording: bringLimits.optional(),
+      })
+      .optional(),
     // The judge for the personal-details check, published as MODERATION_SHADOW_CONFIG.
     moderationJudge: z
       .strictObject({

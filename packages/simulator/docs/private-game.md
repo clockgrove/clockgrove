@@ -254,6 +254,35 @@ hearings and `{ kind: "won", text }` when the game is won ("You won the game." f
 Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
 `perception` entries.
 
+Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1. An
+answer's `people` lists the other visitors at the caller's place, in the dark too, as
+`{ id, name, kind: "visitor" }`; a visitor without a name is "Visitor n". No answer or feed
+names another visitor's guest id.
+
+After each accepted action, and each join, every other visitor gets what they saw or heard,
+journalled as `{ kind: "perception", cause, for, perception }` and read back from
+`perceptions()`:
+
+- At a lit place (lit before or after the act), another's arrival and leaving give
+  `{ kind: "arrived" | "left", person }`. Taking, dropping, putting, giving, lighting,
+  putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
+  in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
+  are named as the viewer knows them, or "something". In the dark none of these come.
+- `say { text }` (refused `policy-denied` with no one else in the game) reaches everyone at
+  the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
+- `whisper { personId, text }` names another visitor at the same place. They get the speech
+  with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
+  that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
+- `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
+  the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
+- When another's act changes the light where the visitor stands, the act's entry is followed
+  by `{ kind: "light", light, text }`: "Light reaches you now." or "It is dark here now.". A
+  burning light lights its place for everyone there, whoever carries it.
+
+`witness(policy, observer, act)` works this out for any observer `{ personaId, spaceId, id? }`.
+`session.feedFor(observer)` applies it to every active turn, so a character standing at a
+place gets the same feed a visitor there would.
+
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
 or arrival and after each turn since; the cause is the latest turn where it went from possible to

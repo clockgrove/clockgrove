@@ -51,6 +51,7 @@ export {
   type PrivateGameFeedEntry,
   type PrivateGameFeedPerception,
   type PrivateGameLight,
+  type PrivateGameLightChange,
   type PrivateGamePerception,
   type PrivateGamePerson,
   type PrivateGameSession,
@@ -60,6 +61,14 @@ export {
   type RefereeProposal,
   type RefereeRuling,
 } from "./private-game.js";
+export {
+  type FeedObserver,
+  placeLight,
+  type Witnessed,
+  type WitnessedAct,
+  type WitnessedDeed,
+  witness,
+} from "./private-game-feed.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,

@@ -1,10 +1,12 @@
 import {
+  type BringingPolicy,
   ContractDecodeError,
   decodeNarrator,
   MEDIA_KINDS,
   type MediaKind,
   type Narrator,
 } from "@clockgrove/contracts";
+import { parseBringing } from "./bringing-policy.js";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
 import { type PrivateGameRules, parseGame, uses } from "./game.js";
@@ -139,6 +141,8 @@ export interface VisitorPolicy {
   };
   /** Media kinds the world allows visitors; absent allows none. */
   readonly allowedMedia?: readonly MediaKind[];
+  /** What visitors may bring in as photographs and recordings; absent, visitors bring nothing. */
+  readonly bringing?: BringingPolicy;
   readonly game?: PrivateGameRules;
   readonly stateConditions?: readonly StateCondition[];
   readonly standingSounds?: readonly StandingSound[];
@@ -405,6 +409,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "narrator",
       "gazette",
       "allowedMedia",
+      "bringing",
     ],
     path,
     "INVALID_POLICY",
@@ -582,6 +587,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { narrator: parseNarrator(policy.narrator, `${path}.narrator`) }
       : {}),
     ...(gazette !== undefined && { gazette }),
+    ...(Object.hasOwn(policy, "bringing") && { bringing: parseBringing(policy.bringing, path) }),
     ...(Object.hasOwn(policy, "stateConditions")
       ? {
           stateConditions: stateConditions(

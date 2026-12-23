@@ -633,6 +633,11 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/bringing-settings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "A Settings read reports the installed pack's bringing rules lowered, never raised, by the deployment cap, and omits them when the pack declares none"
+  },
   "test/media-entitlements.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
@@ -920,6 +925,11 @@
     "tier": 0,
     "seconds": 12,
     "claim": "A player importing only the packed client wins a private game on a running local world, and decodes daylight, lantern and dark on /v1/private-games."
+  },
+  "test/private-game-resume.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "A host process starts a guest's private game with the owner's credential and keeps only its id; after the process ends, a new one resumes it as the same guest and wins, and resume refuses an ended game, another caller's game, a guest token and an untrusted credential with fixed reasons."
   },
   "test/private-game-referee.journey.postgres.test.ts": {
     "tier": 0,
@@ -1312,8 +1322,8 @@
   },
   "test/guest-together.journey.test.ts": {
     "tier": 0,
-    "seconds": 6,
-    "claim": "Two guests play the cave over /mcp: they part, one lights the lantern by the hum three places away, the other hears it stop in her feed, both win, their recaps differ as their perceptions did, and a reopened Worker replays both."
+    "seconds": 11,
+    "claim": "Two guests play the cave over /mcp: they part, one lights the lantern by the hum three places away, the other hears it stop in her feed, both win, their recaps differ as their perceptions did, and a reopened Worker replays both. Three guests meet in the lighthouse: each sees the others by name and handle, speech is heard only in its place, a whisper's words reach only its recipient, a gift moves the hammer between them, and no answer names another guest's id or token subject."
   },
   "test/guest-mcp-surface.journey.test.ts": {
     "tier": 0,
