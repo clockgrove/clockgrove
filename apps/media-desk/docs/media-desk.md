@@ -168,6 +168,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
 | `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `404` while making is off |
 | `POST /strips` | `Bearer <media pass>` | `{ "panels": [answer, …], "before"? }`, 1 to 6 panels, at most 1 MiB | `200 { panels }`, each a painting or a drawn picture ([comic strips](#comic-strips)); otherwise as `/paintings` |
+| `POST /sounds` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "audio/mpeg", audio, transcript, view }` (`audio` base64), `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `429 { error: "busy" }`; `404 { error: "no-sounds" }` when the look file gives no sound; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `ambient_sound`; see [Sounds](#sounds) |
 | `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd, paintings }`, `paintings` being `[{ world, model, passed, failed }]` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
@@ -207,6 +208,7 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | `Keeper` | `groveKeeper` (`src/keep.ts`, `@clockgrove/grovestore`) | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). `tidy(olderThanMs)`, optional: removes what no listed file accounts for, in the holding store and, at start and hourly, in the kept store. |
 | `Ledger` | `groveLedger` (`src/keep.ts`); `memoryLedger()` (`src/ledger.ts`) for tests | Epoch-fenced, below. |
 | `PaintingShelf` | `groveShelf` (`src/keep.ts`) | `read(moment)` and `put(moment, painting)`: each painting that passed, in the kept store as `paintings/<moment>`. |
+| `Mixer` | `assetgroveMixer` (`adapters/assetgrove.ts`, `mixScene` of `@clockgrove/assetgrove-make` 1.3.0) | Mixes the look file's sounds into one MP3, locally and free, at 24 kHz, −16 LUFS ±1 and −1 dBTP (`SOUND_PROFILE`; decisions: a third of CD rate's bytes, and the common loudness for speech and ambience on phones). The library encodes MP3 itself, so no FFmpeg is needed. `seconds` measures one file. Loaded only when the look file gives sounds. |
 | `Maker` | `assetgroveMaker` (`adapters/assetgrove.ts`, `@clockgrove/assetgrove-make` 1.3.0) | Makes a picture or a sound and reads a picture; see [Making](#making). Loaded only when making is turned on. |
 
 The Rekognition adapter reads findings this way:
@@ -424,3 +426,29 @@ After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips
 
 It works the same for every kind of private game and for a shared board (`mode: "shared"`), because it reads only the answer the game gave this visitor.
 
+## Sounds
+
+A returning player can hear how their world is in ten seconds (#1948). The clip comes from the same record as the [picture](#one-record), the visitor's own answers and nothing else, and from the look file's sounds. Assetgrove's library mixes it. The desk only chooses which sounds go in.
+
+### The look file's sounds
+
+`picture/look.json` may give `sounds`, a map from a fact to a sound file inside the directory (any format the library reads, such as WAV, MP3 or Ogg, up to 2 MiB). The facts are:
+
+| Key | Stands for | Plays |
+| --- | --- | --- |
+| `light.daylight`, `light.lantern`, `light.dark` | the light, the time of day | the bed, from 0 s; exactly 10 s (±0.05 s) |
+| `new` | anything new since the last look | an effect |
+| `person.inhabitant`, `person.visitor` | someone with you | an effect |
+| `thing:<id>` | that thing in view or carried (a world that shows weather in view, such as rain, gives it a sound this way) | an effect |
+
+A look file with any sound gives all three beds, so every clip is ten seconds long. An effect is at most 2 s. The desk measures each file through the mixer when it starts and refuses a file that breaks these rules, or any other key. A world whose look file has no `sounds` sends none. The desk then never loads the library for sound, and `/sounds` answers `404 no-sounds`.
+
+### The clip
+
+`chooseSounds` (`src/picture/sounds.ts`) takes the bed for the record's light. It then takes up to four effects, starting at 1, 3, 5 and 7 s, in this order: anything new, inhabitants, other visitors, then things in view and carried, in the record's order. A fact without a sound in the look file is skipped, and so is any fact past the fourth effect. Each part is named for its fact in the alt text's words (`You are in Lighthouse hall, in daylight.`, `With you: Bo (visitor).`, `Here: Glass.`). The library's transcript gives each fact with when it plays. These are decisions: four two-second cues end by nine seconds, under the bed.
+
+The same record and sounds always give the same bytes. A mix is bounded by 10 s (`MIX_DEADLINE_MS`), and at most 2 run at once (`MIXES_AT_ONCE`); another gets `429 busy`. Both are decisions: a mix measured well under a second, in one small service. Mixing costs nothing, so it reserves nothing from the budget. Like a picture, it needs the world's pass naming `ambient_sound`, and the desk refuses it once the budget is spent.
+
+### On a return, and when asked
+
+The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its pass. `message(answer, before?, { asked? })` hands back the answer at once. It asks for a clip only on a return or when `asked` is set, and on any other message no request is made. A return is the first message it sees, or the first after `returnAfterMs` without one (30 minutes by default, `MEDIA_DESK_RETURN_AFTER_MS`; decision: a coffee break is not a return, a meal is). The clip promise resolves `null`, and never rejects, when no clip is due, media is off, ambient sound is not allowed, the world sends no sound, the desk refuses or is down, or after `waitMs` (15 s by default; decision: a clip is about the visit, not the move just made). Where a page stays open, a downstream client may play the world's sound the whole time. In a chat, the clip comes only on a return and when asked.
