@@ -362,6 +362,48 @@ leave. After a win, actions are refused `won` with "The game is over: it was won
 and `replay` rebuild every visitor from the journal. Resuming returns the starter's session,
 which only reads if the starter has left; reach present visitors with `visitor(guestId)`.
 
+### Together
+
+Visitors in one place can do what one cannot, by the rules of
+[together](../../kernel/docs/together.md). Each act names a person by their id in `people`:
+another visitor's handle, or a character's id.
+
+- `{ kind: "lift", objectId, personId }`: lift a loose thing with them.
+- `{ kind: "hold", objectId, personId }`: have them hold a thing you carry.
+- `{ kind: "leg-up", exit, personId }`: have them give you a leg up through a `high` way.
+- `{ kind: "steady", exit, personId }`: have them steady a `steady` way.
+
+Asking another visitor changes nothing of theirs. It records your one open ask, which replaces
+any earlier one, and their feed gets an `act` such as "Ada asks you to help lift the Chest. You
+can accept or decline." They answer `{ kind: "accept", personId }` or `{ kind: "decline",
+personId }`, naming you. Only a yes does what was asked: it is their own turn, so the journal
+replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
+the way. A failing ask or yes is refused, for example `cannot-help` ("Bo needs both hands free to
+give a leg up.") or `busy`. An ask lapses when either of you moves away or leaves.
+
+A character answers at once. It refuses `declined` with its pack's `declines` line for the help
+that line names ("The Pilot will not: My back is not what it was."). Otherwise it helps when its
+kind's body can. A character never leaves its place, so a move while you lift with one is refused
+`stays`.
+
+A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
+way must take each bearer's load, and the partner's feed says "Ada carried the Chest through the
+way north with you." Others see both arrive and leave. A held thing is in the helper's hands. A leg up
+takes the asker through the way while the helper stays. A steadied way holds while the helper
+stands at it.
+
+`{ kind: "let-go" }` ends everything you are part of and withdraws your ask, and the others are
+told. A lifted thing is set down where you stand, even where the policy denies `drop`. A held
+thing goes back to its owner when they stand there and can carry it, and is set down otherwise.
+With nothing to let go of, it is refused `not-together`. A visitor leaving, or removed by the
+leading visitor, sets down what they bore or held. A partner left behind reads "Bo left: the
+Chest is set down."
+
+Each answer lists the visitor's part in `together`, as `{ kind, person, help, text }`. `asked` is
+an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
+with Ada."). A pickup that is too much, where nothing else would work, names someone there who
+could lift it with them: "You could ask Bo to help lift it."
+
 ## Find a way back or list actions
 
 The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).

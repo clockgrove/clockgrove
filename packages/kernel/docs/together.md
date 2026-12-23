@@ -1,0 +1,48 @@
+# Together
+
+Some things take two. The rules are in `src/together.ts`. Their [carrying](carrying.md) part is
+in `src/carrying.ts`. The [shared private game](../../simulator/docs/private-game.md#together)
+plays them.
+
+## Kinds of help
+
+`HelpKind` is one of four:
+
+- `lift`: two bear one thing between them;
+- `hold`: one holds a thing for the other, freeing their hands;
+- `leg-up`: one adds their reach to the other's, through a `high` way;
+- `steady`: one keeps a `steady` way still for the other. Bracing is the same act.
+
+## Shared loads
+
+`carriedLoad(policy, state, body, held, shared)` counts each thing in `shared` as borne with
+another person. It counts whether this body or the other holds it. Each body takes half its mass
+and half its grip units, rounded up. A `two-person` thing (16 units) then takes 8 units from each
+of two bodies, which is two hands each. A visitor's `shared` things (`Visitor.shared` in
+`decideVisitorMobility`) count in every pickup, put and crossing it decides. `wayDenial` reads them
+too. It never suggests putting a shared thing down: it suggests letting go first.
+
+## Ways that take two
+
+An exit's `way` may be `high` or `steady`
+([visitor policy](../../world-pack-sdk/docs/visitors.md#carrying)).
+`wayHelpDenial(exit, {legUp, steadied})` refuses:
+
+- **`out-of-reach`** for a `high` way without a leg up: "The way east is out of your reach alone.
+  You could ask someone here for a leg up."
+- **`unsteady`** for a `steady` way that no one else steadies: "The way up will not hold still for
+  one. You could ask someone here to steady it."
+
+These apply whether or not the world carries.
+
+## Who can help
+
+`helperDenial(policy, state, body, held, help, thing?, shared?)` says why a helper's body cannot
+help, in words after its name. It is undefined when the body can. The same rule judges visitors
+and characters, each by their own [body](carrying.md#bodies):
+
+- any help needs at least one hand ("has no hands to help with");
+- `lift` needs the helper's half share, with what they hold, not to be too much;
+- `hold` needs the thing, with what they hold, not to be too much;
+- `leg-up` needs two hands, both free;
+- `steady` needs one free hand.

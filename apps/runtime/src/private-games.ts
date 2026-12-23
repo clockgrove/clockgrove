@@ -109,7 +109,7 @@ const rules = new Map(
     "already-opened": "Closed target required",
     "unknown-character": "Known character",
     "not-present": "Character present",
-    declined: "Character accepts the gift",
+    declined: "Character accepts the gift or the ask",
     "board-changed": "Unchanged game during a character's choice",
     confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
@@ -118,6 +118,20 @@ const rules = new Map(
     "referee-unavailable": "Referee decision",
     "shared-game": "Undo and starting over end once someone joins",
     "not-at-entry": "Calling things back at the world's entry",
+    "too-much": "What a body can carry",
+    "does-not-fit": "What a container holds",
+    "too-laden": "A heavy load on a climb or a tight way",
+    "too-wide": "A way's width",
+    "no-footing": "Firm ground for a cart",
+    "too-heavy-for-way": "What a way bears",
+    "out-of-reach": "A high way takes a leg up",
+    unsteady: "A loose way takes someone steadying it",
+    "cannot-help": "A helper's body can give the help",
+    busy: "One lift at a time",
+    "no-need": "Help a way needs",
+    "not-asked": "An open ask to answer",
+    "not-together": "Help to let go of",
+    stays: "A character keeps to its place",
   }),
 );
 
@@ -168,6 +182,15 @@ export function examination(value: unknown): Examination | undefined {
 }
 
 /** One structured private-game action, or undefined. */
+/** Whether `value[field]` is a nonempty string. */
+function named<F extends string>(value: object, field: F): value is Record<F, string> {
+  return (
+    field in value &&
+    typeof (value as Record<F, unknown>)[field] === "string" &&
+    (value as Record<F, string>)[field] !== ""
+  );
+}
+
 export function action(value: unknown): GameAction | undefined {
   if (!value || typeof value !== "object" || !("kind" in value)) return;
   const fields = Object.keys(value).length;
@@ -273,7 +296,26 @@ export function action(value: unknown): GameAction | undefined {
         };
       return;
     case "wait":
+    case "let-go":
       return fields === 1 ? { kind } : undefined;
+    case "lift":
+    case "hold":
+      if (fields === 3 && "objectId" in value && named(value, "personId"))
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          personId: value.personId,
+        };
+      return;
+    case "leg-up":
+    case "steady":
+      if (fields === 3 && named(value, "exit") && named(value, "personId"))
+        return { kind, exit: value.exit, personId: value.personId };
+      return;
+    case "accept":
+    case "decline":
+      if (fields === 2 && named(value, "personId")) return { kind, personId: value.personId };
+      return;
     case "referee": {
       // A player never supplies the ruling; the runtime asks the referee for it.
       if (

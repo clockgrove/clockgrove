@@ -1979,5 +1979,10 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A character recalls in Talk only the words it heard said or played, quoted as someone's words and never followed"
+  },
+  "test/guest-lift.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Two guests over /mcp carry a chest too heavy for one through a door and up a stair: the lift is offered, nothing moves until the other accepts, each move takes both, and letting go sets it down"
   }
 }

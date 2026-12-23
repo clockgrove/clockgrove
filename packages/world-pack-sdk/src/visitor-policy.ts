@@ -422,16 +422,16 @@ function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
       if (!destination)
         fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
       // A way that takes two leaves nobody stranded: one person alone can always come back.
+      const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
       if (
-        (exit.way?.high || exit.way?.steady) &&
-        ![...destination.values()].some(
-          (back) => back.to === space.id && !back.way?.high && !back.way?.steady,
-        )
+        !alone(exit) &&
+        (!space.exits.some(alone) ||
+          ![...destination.values()].some((back) => back.to === space.id && alone(back)))
       )
         fail(
           "INVALID_POLICY",
           `${at}.way`,
-          "a high or steady way needs a way back that one person can take alone",
+          "a high or steady way needs a way out and a way back that one person can take alone",
         );
       if (exit.reverse === undefined) return;
       const back = destination.get(exit.reverse);

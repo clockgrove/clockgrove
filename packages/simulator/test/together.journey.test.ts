@@ -79,7 +79,7 @@ async function lighthouse(ways: Record<string, Way> = {}, characters: readonly o
     spaceDefinitions: validated.value.spaces,
     facts: [
       ...validated.value.facts!,
-      { subject: kind, fact: "hands", status: "confirmed" as const, value: 1 },
+      { subject: kind, fact: "hands" as const, status: "confirmed" as const, value: 1 },
     ],
   };
   let serial = 0;
@@ -151,11 +151,11 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   // They move as one: Ada through the door north, then Bo up the stair, each taking the other.
   expect(ada.act({ kind: "move", exit: "north" }).look).toMatchObject({ name: "Chart gallery" });
   expect(bo.where()).toBe("Chart gallery");
-  expect(bo.feed().at(-1)).toBe("Ada carried the Chest north with you.");
+  expect(bo.feed().at(-1)).toBe("Ada carried the Chest through the way north with you.");
   expect(bo.act({ kind: "move", exit: "up" }).look).toMatchObject({ name: "Lantern room" });
   expect(ada.where()).toBe("Lantern room");
   expect(ada.holds()).toEqual(["Chest"]);
-  expect(ada.feed().at(-1)).toBe("Bo carried the Chest up with you.");
+  expect(ada.feed().at(-1)).toBe("Bo carried the Chest through the way up with you.");
 
   // Bo lets go, even where nothing may be dropped: the chest is set down, and both are free.
   const released = bo.act({ kind: "let-go" });
@@ -254,39 +254,50 @@ it("a character helps by the same rules, and refuses for its own reason", async 
     persona: "The harbour pilot, who watches the gallery.",
     speech: "Short and gruff.",
     unavailable: "The Pilot only grunts.",
-    declines: { help: ["lift"], line: "My back is not what it was." },
+    declines: { help: ["leg-up"], line: "My back is not what it was." },
   };
-  const { ada, bo } = await lighthouse(
-    {
-      "beacon.gallery up": { steady: true },
-      "beacon.hall east": { high: true },
-    },
-    [character],
-  );
+  const { ada, bo } = await lighthouse({ "beacon.gallery up": { steady: true } }, [character]);
   expect(ada.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
   expect(ada.act({ kind: "move", exit: "up" }).refusal?.code).toBe("unsteady");
-  // Its own reason, said when asked; and its one hand cannot give a leg up.
-  expect(ada.act({ kind: "lift", objectId: chest, personId: pilot }).refusal).toEqual({
+  // Its own reason, said when asked.
+  expect(ada.act({ kind: "leg-up", exit: "up", personId: pilot }).refusal).toEqual({
     code: "declined",
     reason: "The Pilot will not: My back is not what it was.",
   });
-  expect(ada.act({ kind: "leg-up", exit: "up", personId: pilot }).refusal).toEqual({
-    code: "cannot-help",
-    reason: "The Pilot needs two hands to give a leg up.",
-  });
-  // It steadies the stair at once: a character answers for itself.
-  const steadied = ada.act({ kind: "steady", exit: "up", personId: pilot });
-  expect(steadied.refusal).toBeUndefined();
-  expect(steadied.together?.[0]?.text).toBe("The Pilot steadies the way up for you.");
-  expect(ada.act({ kind: "move", exit: "up" }).look).toMatchObject({ name: "Lantern room" });
-  // Asked to hold a thing, it takes it into its own hand, as a visitor would.
+  // Asked to hold a thing, it takes it into its one hand at once, as a visitor would on a yes.
   expect(bo.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
   expect(bo.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
   const held = bo.act({ kind: "hold", objectId: hammer, personId: pilot });
   expect(held.refusal).toBeUndefined();
   expect(held.inventory).toEqual([]);
   expect(held.together?.[0]?.text).toBe("The Pilot holds the Hammer for you.");
+  // With its one hand full it cannot steady the stair: the body rule a visitor's follows.
+  expect(ada.act({ kind: "steady", exit: "up", personId: pilot }).refusal).toMatchObject({
+    code: "cannot-help",
+    reason: expect.stringMatching(/^The Pilot has no hand free\./u),
+  });
   expect(bo.act({ kind: "let-go" }).inventory.map(({ name }) => name)).toEqual(["Hammer"]);
+  const steadied = ada.act({ kind: "steady", exit: "up", personId: pilot });
+  expect(steadied.refusal).toBeUndefined();
+  expect(steadied.together?.[0]?.text).toBe("The Pilot steadies the way up for you.");
+  expect(ada.act({ kind: "move", exit: "up" }).look).toMatchObject({ name: "Lantern room" });
+  // It lifts with Bo, but keeps to its place, so Bo lets go to leave.
+  expect(bo.act({ kind: "drop", objectId: hammer }).refusal).toBeUndefined();
+  expect(bo.act({ kind: "lift", objectId: hammer, personId: pilot }).together?.[0]?.text).toBe(
+    "You carry the Hammer with the Pilot.",
+  );
+  expect(bo.act({ kind: "move", exit: "south" }).refusal).toEqual({
+    code: "stays",
+    reason: "The Pilot will not leave this place. You could let go first.",
+  });
+  expect(bo.act({ kind: "let-go" }).inventory).toEqual([]);
+  expect(bo.act({ kind: "move", exit: "south" }).refusal).toBeUndefined();
+});
+
+it("a way that takes two always leaves one person a way out and a way back", async () => {
+  await expect(lighthouse({ "beacon.tower down": { high: true } })).rejects.toThrow(
+    "a high or steady way needs a way out and a way back that one person can take alone",
+  );
 });
 
 it("a friend leaving or removed mid-lift leaves the chest set down and nobody stuck", async () => {

@@ -1905,7 +1905,7 @@ export function createPrivateGameWorld(
         case "leg-up":
         case "steady": {
           const exit = exitAt(at.spaceId, operand.exit!);
-          if (!exit) return fail("unknown-exit", "There is no way by that name here.");
+          if (!exit) return fail("no-exit", "There is no such exit here.");
           if (help === "steady") {
             if (!exit.way?.steady)
               return fail("no-need", `The way ${exit.name} holds still without help.`);
@@ -2228,7 +2228,7 @@ export function createPrivateGameWorld(
               person: mate,
               from: before.spaceId,
               to: spaceId,
-              text: `carried ${thingOf(lift.objectId)} ${input.exit} with you`,
+              text: `carried ${thingOf(lift.objectId)} through the way ${input.exit} with you`,
             };
           }
           event = { kind: "moved", spaceId };
