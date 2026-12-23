@@ -2024,5 +2024,10 @@
     "tier": 0,
     "seconds": 12,
     "claim": "Before a player's first photo the world shows who will see it, which services check it and how to delete it, and gives no ticket until they say yes, which they can take back; refuses a ticket for a kind its rules don't allow, a muted player, or a full player's or world's limit, each by name; binds a ticket to one player, kind and world, answers it once and lets it run out; shows only that player, over HTTP and /mcp, that it is being checked, passed, refused with the desk's reason or couldn't be checked, while play goes on; and never lets the file into a world route, /mcp, its database or its log."
+  },
+  "test/held-things.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A thing put in an open chest shows in the look with its holder over HTTP through the client SDK and over the guest /mcp, for the player who put it and another who joined"
   }
 }
