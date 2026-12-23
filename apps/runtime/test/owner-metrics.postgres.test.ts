@@ -167,4 +167,36 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
     },
     120_000,
   );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
+    "keeps the place in memory through an alarm with nothing due, so the next act reads nothing again",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const sql = async (label: string) =>
+          (
+            (await owner.request("/owner-metrics", { scope: owner.scope }))
+              .body as RuntimeMetricPoint[]
+          )
+            .filter((point) => point.name === "activation_db_transactions" && point.label === label)
+            .map(({ value, count }) => [value, count]);
+        const act = async (key: string) => {
+          const command = {
+            ...advanceCommand(owner.world, key, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity: 5000 },
+          };
+          expect((await owner.submit(command)).status).toBe(200);
+          return sql("command");
+        };
+        const [[, loading]] = (await act("quiet-loads")) as [[number, number]];
+        expect(loading).toBeGreaterThan(0);
+        expect(await act("quiet-in-memory")).toEqual([[0, 0]]);
+        // What an act slower than its recovery alarm meets: that alarm, delivered behind it.
+        expect((await owner.request("/advance-clock", owner.scope)).status).toBe(200);
+        expect(await sql("alarm")).toEqual([[0, 0]]);
+        expect(await act("quiet-after-alarm")).toEqual([[0, 0]]);
+      });
+    },
+    60_000,
+  );
 });

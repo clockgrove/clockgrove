@@ -279,6 +279,47 @@ export function modelGatewaySecrets(config, declarations, env) {
 }
 
 /**
+ * The world's private Ed25519 JWK it signs media desk requests with, as the Worker secret
+ * `MEDIA_DESK_SIGNING_JWK`. A world without `mediaDesk` publishes none. Refuses, never showing the
+ * key, one the environment's secret declaration does not name, the deploy environment does not hold
+ * or that is no Ed25519 private JWK.
+ * @param {{ mediaDesk?: { url: string, publicKey: { kty: "OKP", crv: "Ed25519", x: string } } }} config
+ * @param {{ environment: string, secrets: { name: string }[] }} declarations
+ * @param {Record<string, string | undefined>} env
+ * @returns {{ MEDIA_DESK_SIGNING_JWK?: string }}
+ */
+export function mediaDeskSecrets(config, declarations, env) {
+  if (config.mediaDesk === undefined) return {};
+  const name = "MEDIA_DESK_SIGNING_JWK";
+  assert(
+    declarations.secrets.some((secret) => secret.name === name),
+    `mediaDesk needs ${name} declared in ${declarations.environment}.secrets.json`,
+  );
+  const value = env[name];
+  assert(value?.trim(), `mediaDesk needs ${name} in the deploy environment`);
+  let key;
+  try {
+    key = JSON.parse(value);
+  } catch {
+    key = undefined;
+  }
+  // Exactly what the runtime reads (apps/runtime/src/media-desk.ts), so a key it would refuse,
+  // turning the desk off, never deploys.
+  const part = /^[A-Za-z0-9_-]{43}$/u;
+  assert(
+    typeof key === "object" &&
+      key !== null &&
+      Object.keys(key).sort().join() === "crv,d,kty,x" &&
+      key.kty === "OKP" &&
+      key.crv === "Ed25519" &&
+      part.test(key.d) &&
+      part.test(key.x),
+    `${name} must be an Ed25519 private JWK`,
+  );
+  return { [name]: value };
+}
+
+/**
  * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
  * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
  * absent. Without them the runtime exports no telemetry and the services qualification fails.
@@ -303,16 +344,21 @@ export function telemetrySecrets(endpoint, headers) {
 /**
  * The plain variables published with the Worker: the Wrangler file's own, with the runtime origin
  * and authentication settings taken from the environment configuration. `PERSONAL_DETAILS`,
- * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap as
- * the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep an
- * old opt-out, a removed judge or an old cap.
- * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
+ * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
+ * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
+ * an old opt-out, a removed judge or an old cap. `MEDIA_DESK` is written only when the world names
+ * a desk. Off, it is left out: Wrangler deletes every var before setting the file's own, so an
+ * earlier desk goes. Only a file with `keep_vars: true`, which keeps earlier vars, gets it as the
+ * empty string, which the runtime reads as off.
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown>, mediaDesk?: { url: string, publicKey: { kty: "OKP", crv: "Ed25519", x: string } } }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
+ * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
  * @returns {Record<string, string>}
  */
-export function workerVariables(config, vars) {
+export function workerVariables(config, vars, keepVars = false) {
+  const { MEDIA_DESK: _earlier, ...own } = vars ?? {};
   return {
-    ...vars,
+    ...own,
     RUNTIME_ORIGIN: `https://${config.domains.runtime}`,
     PROVIDER_ENVIRONMENT: config.authentication.providerEnvironment,
     TRUSTED_ISSUERS: JSON.stringify(config.authentication.trustedIssuers),
@@ -321,6 +367,11 @@ export function workerVariables(config, vars) {
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
+    ...(config.mediaDesk
+      ? { MEDIA_DESK: JSON.stringify(config.mediaDesk) }
+      : keepVars
+        ? { MEDIA_DESK: "" }
+        : {}),
   };
 }
 
@@ -1052,6 +1103,7 @@ export async function runDeployment() {
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const gateway = modelGatewaySecrets(config, declarations, env);
+    const mediaDesk = mediaDeskSecrets(config, declarations, env);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -1175,7 +1227,10 @@ export async function runDeployment() {
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
       wrangler.ratelimits = [requestLimitBinding(config, scope)];
-      wrangler.vars = { ...workerVariables(config, wrangler.vars), ...gateway.vars };
+      wrangler.vars = {
+        ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
+        ...gateway.vars,
+      };
       assert.equal(
         config.authentication.providerEnvironment,
         target,
@@ -1217,6 +1272,7 @@ export async function runDeployment() {
           demoGatewayKey(config, env),
         ),
         ...gateway.secrets,
+        ...mediaDesk,
         ...telemetry,
       });
       await apply("routing");

@@ -27,6 +27,7 @@ export function refereeWord(code: unknown) {
     : undefined;
 }
 
+// Know-how and tiredness reach hosted players with the acts that change them (#1960, part 2).
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
@@ -37,6 +38,9 @@ type PlayerAnswer = {
     | "lightLeft"
     | "ruling"
     | "facts"
+    | "knowHow"
+    | "tiredness"
+    | "hurt"
     | "fastenings"
     | "load"
   >]: GameAnswer[K];
@@ -45,6 +49,7 @@ type PlayerAnswer = {
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
+  hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
   load?: NonNullable<GameAnswer["load"]>;
   burningLanterns?: readonly string[];
@@ -123,6 +128,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
+    ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     look: look.ok

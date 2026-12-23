@@ -205,6 +205,12 @@ uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 
+In an ordinary private game, a use that marks or breaks a thing is damage
+([breakage](../../simulator/docs/breakage.md)). A stronger mark counts too: it
+needs a claimer's yes and is on record. A thing with `mass` and `material` facts
+that a use breaks leaves pieces, like a blow. A thing without them stays broken
+in place and can still be put back.
+
 ## Found media
 
 An entity can hold a found recording, photograph or film in an optional `media`
@@ -377,6 +383,10 @@ An ordinary game can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
 `expedition` game takes no `visitors`.
 
+Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
+every player must agree to harm when they start or join, or they are refused
+([breakage](../../simulator/docs/breakage.md)). Any other value is refused.
+
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
 nonnegative score thresholds up to the maximum. The highest attained threshold gives
@@ -499,9 +509,51 @@ container's lid, or a thing to another thing. The simulator's
   kilogram-force.
 - `fastened` is `false` for one that starts open; the default is `true`.
 - `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
-  and no force breaks it.
+  and no force breaks it. Seal a fastening to close a route you did not write:
+  [`pack winnability`](../../simulator/docs/private-game.md#routes-traps-and-seals)
+  lists each route the seal closes.
 
 Faults refuse the pack with `INVALID_POLICY` at the field.
+
+A character can also hold know-how from before the game in `knows`, each entry
+naming a `knowHow` id of this game and how the character came by it (`cause`:
+`taught`, `read` or `worked-out`), for example
+`"knows": [{ "knowHow": "simple-locks", "cause": "worked-out" }]`.
+
+### Know-how
+
+People grow by what they learn, never by levels. An ordinary game can list 1
+to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
+characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
+use of a thing that only someone with this know-how can perform. The pack's
+`toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
+at all. A use two kinds open takes both, and a referee's mark takes what a
+strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
+optional `workedOutBy` is an event, written like a point's `when`, that teaches
+it to whoever does it.
+
+```json
+{
+  "id": "simple-locks",
+  "name": "picking a simple lock",
+  "opens": [{ "use": "open", "targetId": "beacon.desk" }],
+  "readIn": ["beacon.chest"],
+  "workedOutBy": { "kind": "use", "use": "pry", "targetId": "beacon.chest" }
+}
+```
+
+Know-how is held or not, with the cause that gave it: taught, read, or worked
+out by doing. Doing a thing again, or any number of times, adds nothing. No
+attribute or know-how can be bought: a purchase grants only a thing
+([usage events](../../../docs/protocols/usage.md#purchase-grants)).
+
+### Tiredness
+
+An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
+limit from 1 to 8, and optional `warm`, a list of places of this policy where
+rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-and-tiredness)
+for how it rises and passes. A `cave` or `expedition` game takes neither
+`knowHow` nor `tiredness`.
 
 ## Cave policy
 
