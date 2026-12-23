@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { grovePageAnswers } from "../src/keep.js";
 import { REFUSAL_REASONS } from "../src/refusals.js";
 import { answerState, describe as describePage, readTicket, say } from "../src/upload/say.js";
+import { memoryPageAnswers } from "../src/upload.js";
 import { fixture, startDesk } from "./recorded.js";
 
 type Node = DefaultTreeAdapterTypes.ChildNode | DefaultTreeAdapterTypes.Document;
@@ -176,6 +177,32 @@ describe("the upload page works once for one player, says what happens and holds
       category: "unsupported-type",
       reason: REFUSAL_REASONS["unsupported-type"],
     });
+    await desk.close();
+  });
+
+  it("erases a page upload whose pass it could not keep for the world, and says so", async () => {
+    const kept = memoryPageAnswers();
+    const desk = await startDesk("clear", {
+      pageAnswers: {
+        async record(answer, untilMs) {
+          if (answer.status === "passed") throw new Error("the store is out");
+          await kept.record(answer, untilMs);
+        },
+        read: (ticket, atMs) => kept.read(ticket, atMs),
+      },
+    });
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const response = await fetch(`${desk.url}/upload/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ticket}` },
+      body: sound.slice(),
+    });
+    expect(response.status).toBe(503);
+    expect(await kept.read(decodeJwt(ticket).jti as string, Date.now())).toMatchObject({
+      status: "refused",
+      category: "check-failed",
+    });
+    expect(desk.desk.counts()).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
     await desk.close();
   });
 

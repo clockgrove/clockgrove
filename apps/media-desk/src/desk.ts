@@ -730,10 +730,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Counts the pass, saves it, then finishes the item, all within the deadline: only then is it a
-   * kept item that can be linked. If the save or the finish fails or the deadline passes, the
-   * receipt never reaches the sender: the item is erased, the pass uncounted, and the sender
-   * refused.
+   * Counts the pass, saves it, finishes the item and, for a page upload, keeps the answer for the
+   * world, all within the deadline: only then is it a kept item that can be linked. If the save,
+   * the finish or the answer fails or the deadline passes, the receipt never reaches the sender:
+   * the item is erased, the pass uncounted, and the sender refused.
    */
   async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
     const deadline = state.expiry.signal;
@@ -747,6 +747,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         passed.keep === "file" ? keeper.finish(passed.item) : keeper.erase(passed.item),
       );
       await within(deadline, () => finishing ?? Promise.resolve());
+      // The page's receipt reaches the world only through its kept answer.
+      if (state.page) await within(deadline, () => answerPage(state.ticket, passed));
       return passed;
     } catch {
       counts.passed -= 1;
@@ -847,7 +849,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   function check(admission: Admission, body: Uint8Array | "too-large"): Promise<IntakeResult> {
     const state = admissions.get(admission);
     const checked = checkAdmitted(admission, body).then(async (result) => {
-      if (state?.page === true) await answerPage(state.ticket, result);
+      // A pass kept its answer in `finalize`; a refusal keeps it here.
+      if (state?.page === true && "error" in result) await answerPage(state.ticket, result);
       return result;
     });
     checking.add(checked);
