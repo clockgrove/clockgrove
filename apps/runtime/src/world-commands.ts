@@ -58,6 +58,7 @@ import {
   WorldContinuationPendingError,
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
+  withBrought,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
@@ -670,7 +671,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, resources, visitor } = read;
     const { personaId } = visitor;
     const guest = isWorldGuest(context);
-    const { anchor, possessions } = await currentVisitorView(
+    const { anchor, possessions, brought } = await currentVisitorView(
       this.client,
       authorization,
       visitor,
@@ -678,8 +679,9 @@ export class PostgreSqlCommandOwner {
     );
     const { commons, simulationTime } = state.document.state;
     // Built rooms, their exits and closures, as this persona's moves read them.
+    // Brought things are seen like any other thing in the room or the visitor's hands.
     const policy = commonsVisitorMap(
-      installed.policy,
+      withBrought(installed.policy, brought),
       commons,
       personaId,
       simulationTime,

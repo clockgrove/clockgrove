@@ -15,6 +15,7 @@ import "./shared-look.js";
 import "./shared-go.js";
 import "./shared-attempt.js";
 import "./shared-emote.js";
+import "./shared-bring.js";
 import "./shared-say.js";
 import "./shared-whisper.js";
 import "./shared-wait.js";

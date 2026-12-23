@@ -2118,6 +2118,7 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
         'visitor.referee',

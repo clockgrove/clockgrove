@@ -2,6 +2,7 @@ import { DomainValidationError, replayWorldEvents, type WorldState } from "@cloc
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import {
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -19,6 +20,7 @@ import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-s
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
+import { replayBrought } from "./visitor-bring.js";
 import { replayCommons } from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
@@ -152,6 +154,7 @@ export async function replayPartition(
         visitor &&
         visitor.type !== VISITOR_MOBILITY &&
         visitor.type !== VISITOR_COMMONS &&
+        visitor.type !== VISITOR_BROUGHT &&
         visitor.type !== VISITOR_USE &&
         visitor.type !== VISITOR_REFEREE
       )
@@ -177,6 +180,7 @@ export async function replayPartition(
           state = replayRecordedReferee(state, (visitor.payload as VisitorRefereePayload).effect);
         else if (visitor.type === VISITOR_USE) state = replayRecordedUse(state, visitor.payload);
         else if (visitor.type === VISITOR_COMMONS) state = replayCommons(state, visitor.payload);
+        else if (visitor.type === VISITOR_BROUGHT) state = replayBrought(state, visitor.payload);
         else state = replayMobility(state, visitor.payload);
         eventsApplied++;
       }
