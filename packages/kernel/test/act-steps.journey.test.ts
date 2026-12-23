@@ -531,3 +531,27 @@ it("a rollback whose observer always throws still puts every row back, and the l
   });
   expect(again.ok).toBe(true);
 });
+
+it("an act whose staging fails and is rolled back still reports what it read and wrote", async () => {
+  // The measurement observer throws once, on the header write; the rollback then puts both rows back.
+  const base = await yard();
+  let throwOnHeader = false;
+  const live = LiveWorld.from(worldOf(base.partition.state, 128), (table) => {
+    if (throwOnHeader && table === "world") {
+      throwOnHeader = false;
+      throw new Error("observer");
+    }
+  });
+  const before = live.fingerprint;
+  const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+  throwOnHeader = true;
+  const refused = executeWorldKernel(move, { mode: "production", live });
+  expect(refused).toMatchObject({ ok: false, error: { path: "options.live" } });
+  const access = (refused as { access?: { reads: unknown[]; writes: unknown[] } }).access;
+  expect(access?.reads.length).toBeGreaterThan(0);
+  expect(access?.writes).toContainEqual(["world", "header"]);
+  expect(access!.writes.length).toBeGreaterThan(1);
+  expect(live.fingerprint).toBe(before);
+  // The rollback finished, so the live world takes the act again.
+  expect(executeWorldKernel(move, { mode: "production", live }).ok).toBe(true);
+});

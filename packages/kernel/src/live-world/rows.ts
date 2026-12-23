@@ -38,6 +38,22 @@ export class RowStoreError extends Error {
   }
 }
 
+/**
+ * Staging rows that failed part way and was rolled back: `failure` is what it failed with and
+ * `access` the rollback's report, so the act's refusal still says what it read and wrote.
+ */
+export class StagingFailed extends Error {
+  readonly failure: unknown;
+  readonly access: RowAccessReport;
+
+  constructor(failure: unknown, access: RowAccessReport) {
+    super(failure instanceof Error ? failure.message : "staging the rows failed");
+    this.name = "StagingFailed";
+    this.failure = failure;
+    this.access = access;
+  }
+}
+
 const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 function name(value: unknown, what: string): string {

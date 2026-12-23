@@ -12,6 +12,7 @@ import {
   RowStore,
   RowStoreError,
   type RowTransaction,
+  StagingFailed,
 } from "./rows.js";
 
 /** A world's per-thing collection kept one row per item, keyed by what makes the item unique. */
@@ -593,8 +594,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     try {
       writeWorldRows(transaction, before, next);
     } catch (error) {
-      transaction.rollback();
-      throw error;
+      throw new StagingFailed(error, transaction.rollback());
     }
     return Object.freeze({
       commit: () => {
@@ -705,8 +705,7 @@ export class LiveWorld implements LiveRows<WorldState> {
             version = base.after(header, changes);
           }
         } catch (error) {
-          transaction.rollback();
-          throw error;
+          throw new StagingFailed(error, transaction.rollback());
         }
         return Object.freeze({
           state: () => version.state(this.#count),

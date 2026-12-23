@@ -2,7 +2,7 @@ import type { CommandEnvelope } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
-import type { RowAccessReport } from "../live-world/rows.js";
+import { type RowAccessReport, StagingFailed } from "../live-world/rows.js";
 import type {
   LivePlace,
   LiveRows,
@@ -492,8 +492,11 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
           staged = onPlace;
           whole = onPlace.state;
         }
-      } catch {
-        throw signal("invalid-input", "options.live");
+      } catch (error) {
+        // Staging that was rolled back still reports what the act read and wrote.
+        const refused = signal("invalid-input", "options.live");
+        if (error instanceof StagingFailed) refused.access = error.access;
+        throw refused;
       }
     }
     let result: KernelExecution<TState, TEvent, TExtra>;
