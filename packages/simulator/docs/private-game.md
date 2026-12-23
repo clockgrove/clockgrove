@@ -136,8 +136,8 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
-remain and take every action, recall, every discovery a found condition allows and every
-referee ruling included. Joining and leaving take no turn. From every position reached by its
+remain and take every action, recall, every gift of a carried thing to a visitor beside them,
+every discovery a found condition allows and every referee ruling included. Joining and leaving take no turn. From every position reached by its
 cheapest arrival, the visitors present must still win by their own actions within the turn limit.
 Positions that differ only by who is who count as one. A persona a mobility binding names keeps
 its identity: it may start or join, and a route it starts begins with `{ visitor, start: true }`. The search
@@ -224,7 +224,8 @@ The last visitor is refused `last-visitor`. The leading visitor's `remove(guestI
 to another visitor and records `{ kind: "left", guestId, by }`. Anyone else is refused
 `not-starter`, and an id that is not another present visitor gets `unknown-visitor`. A departed
 session's actions, `leave` and `remove` are refused `left` ("You have left this game.") and its
-hints `no-hint` with that reason. Its reads still answer its last view.
+hints `no-hint` with that reason. Its reads still answer its last view, `people` as they stood
+when it left.
 
 The visitors share the world, its things where they lie, burning lights, the score, hint
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
@@ -254,7 +255,8 @@ hearings and `{ kind: "won", text }` when the game is won ("You won the game." f
 Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
 `perception` entries.
 
-Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1. An
+Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1, counting
+visitors who left: a handle is never reused, so words or gifts for one who left are refused. An
 answer's `people` lists the other visitors at the caller's place, in the dark too, as
 `{ id, name, kind: "visitor" }`; a visitor without a name is "Visitor n". No answer or feed
 names another visitor's guest id.
@@ -268,7 +270,7 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
   putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
   in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
   are named as the viewer knows them, or "something". In the dark none of these come.
-- `say { text }` (refused `policy-denied` with no one else in the game) reaches everyone at
+- `say { text }` (refused `policy-denied` with no one else in the game now) reaches everyone at
   the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
 - `whisper { personId, text }` names another visitor at the same place. They get the speech
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle

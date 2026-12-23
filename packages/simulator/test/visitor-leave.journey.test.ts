@@ -243,3 +243,47 @@ it("refuses to call back a thing carrying another that must stay in its room", a
   });
   expect(held(bo)).toEqual(["Chest"]);
 });
+
+const person = (ordinal: number, name: string) =>
+  ({ id: `visitor-person-${ordinal}`, name, kind: "visitor" }) as const;
+
+it("keeps each visitor's handle after another leaves, so words meant for one never reach another", async () => {
+  const { issuer, world, join } = await lighthouse();
+  const ada = world.start(issuer, { name: "Ada" });
+  join(ada, "Bo");
+  const cal = join(ada, "Cal");
+  expect(ada.remove("guest-2").refusal).toBeUndefined();
+  expect(ada.read().people).toEqual([person(3, "Cal")]);
+  const whisper = { kind: "whisper", text: "Meet me upstairs." } as const;
+  expect(ada.act({ ...whisper, personId: "visitor-person-2" }).refusal?.code).toBe(
+    "unknown-character",
+  );
+  expect(cal.perceptions().some((entry) => JSON.stringify(entry).includes("upstairs"))).toBe(false);
+  expect(ada.act({ ...whisper, personId: "visitor-person-3" }).refusal).toBeUndefined();
+  expect(cal.read().people).toEqual([person(1, "Ada")]);
+});
+
+it("shows a removed visitor the others as they stood when they left, not later arrivals", async () => {
+  const { issuer, world, join } = await lighthouse();
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  const cal = join(ada, "Cal");
+  expect(ada.remove("guest-2").refusal).toBeUndefined();
+  const then = [person(1, "Ada"), person(3, "Cal")];
+  expect(bo.read().people).toEqual(then);
+  cal.act(north);
+  join(ada, "Dee");
+  expect(bo.read().people).toEqual(then);
+  expect(bo.act(south)).toMatchObject({ refusal: left, people: then });
+});
+
+it("refuses say to the last visitor left, without spending a turn", async () => {
+  const { issuer, world, join } = await lighthouse();
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  expect(ada.act({ kind: "say", text: "Hello?" }).refusal).toBeUndefined();
+  expect(bo.leave().refusal).toBeUndefined();
+  const { turn } = ada.read();
+  expect(ada.act({ kind: "say", text: "Anyone?" }).refusal?.code).toBe("policy-denied");
+  expect(ada.read().turn).toBe(turn);
+});

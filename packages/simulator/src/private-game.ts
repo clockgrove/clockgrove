@@ -373,6 +373,8 @@ interface Table {
 
 interface Member extends GameVisitor {
   readonly personaId: WorldPersonaId;
+  /** The visitor's place in join order, counting those who left: their handle never passes on. */
+  readonly ordinal: number;
   readonly session: PlayableGameSession;
   /** Drop the visitor's walkthrough once the shared world has changed. */
   forget(): void;
@@ -754,13 +756,25 @@ function isGameFact(
   return event.kind !== "referee" && !characterFacts.has(event.kind);
 }
 
-/** A visitor as the others know them: a handle by join order, never their guest id. */
-function personOf(members: readonly GameVisitor[], index: number): PrivateGamePerson {
+/**
+ * A visitor as the others know them: a handle by join order, counting visitors who left, so a
+ * handle is never reused; never their guest id.
+ */
+function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
   return {
-    id: `visitor-person-${index + 1}`,
-    name: members[index]?.name ?? `Visitor ${index + 1}`,
+    id: `visitor-person-${ordinal}`,
+    name: name ?? `Visitor ${ordinal}`,
     kind: "visitor",
-  };
+  } satisfies PrivateGamePerson;
+}
+
+/** `guestId`'s place in the journal's join order, from 1, counting visitors who left. */
+function ordinalOf(journal: readonly GameEvent[], guestId: string) {
+  return (
+    journal
+      .filter((entry) => entry.kind === "started" || entry.kind === "joined")
+      .findIndex((entry) => entry.guestId === guestId) + 1
+  );
 }
 
 /** Bind a validated pack and its seeded state once. Only the embedding game holds the issuer. */
@@ -912,8 +926,10 @@ export function createPrivateGameWorld(
       guestId,
       ...(name !== undefined && { name }),
     });
-    const visitors = [...table.members, { guestId, ...(name !== undefined && { name }) }];
-    const person = personOf(visitors, table.members.length);
+    const person = personOf({
+      ...(name !== undefined && { name }),
+      ordinal: ordinalOf(table.journal, guestId),
+    });
     if (placeLight(policy, firstPlace, top) !== "dark")
       for (const member of table.members)
         if (top.places.get(member.guestId) === firstPlace)
@@ -1063,6 +1079,8 @@ export function createPrivateGameWorld(
   ): Member {
     const { gameId, turns, journal, costs, verdicts, members } = table;
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
+    const ordinal = ordinalOf(journal, guestId);
+    const self = personOf({ ...(name !== undefined && { name }), ordinal });
     let seen = observations();
     let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
@@ -1073,8 +1091,14 @@ export function createPrivateGameWorld(
       level = "nudge";
     }
     const together = () => table.shared;
-    // Once the visitor has left: the turn they left at and the place they stood.
-    let departed: { readonly turn: Turn; readonly spaceId: SpaceId } | undefined;
+    // Once the visitor has left: the turn they left at, the place they stood and who stood there.
+    let departed:
+      | {
+          readonly turn: Turn;
+          readonly spaceId: SpaceId;
+          readonly people: readonly PrivateGamePerson[];
+        }
+      | undefined;
     const gone = () => ({ code: "left", reason: refusals.left });
     function hint(verdict?: HintVerdict): HintResult {
       // A hint refusal has no code for this; its reason says why.
@@ -1146,24 +1170,22 @@ export function createPrivateGameWorld(
     /** The other visitors standing at `spaceId` in the turn viewed, with their join index. */
     function others(spaceId: string) {
       const { places } = turns[viewing ?? turns.length - 1]!;
-      return members.flatMap((member, index) =>
-        member.guestId !== guestId && places.get(member.guestId) === spaceId
-          ? [{ member, index }]
-          : [],
+      return members.filter(
+        (member) => member.guestId !== guestId && places.get(member.guestId) === spaceId,
       );
     }
     /** Another visitor by handle, or why they cannot be addressed from `spaceId`. */
     function addressee(handle: string, spaceId: string) {
-      const index = members.findIndex(
-        (member, index) => member.guestId !== guestId && personOf(members, index).id === handle,
+      const member = members.find(
+        (member) => member.guestId !== guestId && personOf(member).id === handle,
       );
-      if (index < 0)
+      if (!member)
         return {
           ok: false,
           code: "unknown-character",
           reason: "No one here answers to that name.",
         } as const;
-      if (!others(spaceId).some((other) => other.index === index))
+      if (!others(spaceId).includes(member))
         return {
           ok: false,
           code: "not-present",
@@ -1171,8 +1193,8 @@ export function createPrivateGameWorld(
         } as const;
       return {
         ok: true,
-        member: members[index]!,
-        person: personOf(members, index),
+        member,
+        person: personOf(member),
       } as const;
     }
     function publicId(id: string) {
@@ -1335,7 +1357,8 @@ export function createPrivateGameWorld(
         ),
         light: placeLight(policy, spaceId, { state, senses }),
         inventory: carried(),
-        people: others(spaceId).map(({ index }) => personOf(members, index)),
+        // A visitor who left sees the others as they stood then, never later arrivals.
+        people: departed?.people ?? others(spaceId).map(personOf),
         ...(hasSounds
           ? {
               sounds: audibleStandingSounds(
@@ -1740,7 +1763,7 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
-          const present = others(spaceId).map(({ member }) => member.personaId);
+          const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
             policy,
             before,
@@ -1774,7 +1797,8 @@ export function createPrivateGameWorld(
           break;
         }
         case "say":
-          if (!together())
+          // Who is in the game now, not whether anyone ever joined: the last one left speaks to no one.
+          if (turns[viewing ?? turns.length - 1]!.places.size <= 1)
             return {
               ok: false,
               code: "policy-denied",
@@ -2170,19 +2194,18 @@ export function createPrivateGameWorld(
             return false;
         }
       }
-      const index = members.findIndex((member) => member.guestId === guestId);
       const witnessed = {
-        person: personOf(members, index),
+        person: self,
         from: before.spaceId,
         to: spaceId,
         deed,
       };
-      members.forEach((member, index) => {
+      members.forEach((member) => {
         if (member.guestId === guestId) return;
         const observer = {
           personaId: member.personaId,
           spaceId: top.places.get(member.guestId)!,
-          id: personOf(members, index).id,
+          id: personOf(member).id,
         };
         const after = { state, senses };
         for (const perception of witness(policy, observer, {
@@ -2480,6 +2503,7 @@ export function createPrivateGameWorld(
       guestId,
       ...(name !== undefined && { name }),
       personaId,
+      ordinal,
       session: game,
       forget: () => {
         route = undefined;
@@ -2491,7 +2515,11 @@ export function createPrivateGameWorld(
       },
       views: () => show(read(), new Set(shown)),
       depart: (turn, spaceId) => {
-        departed = { turn, spaceId };
+        // Called once the visitor is out of `members`, so those listed are the ones who stay.
+        const people = members
+          .filter((other) => turn.places.get(other.guestId) === spaceId)
+          .map(personOf);
+        departed = { turn, spaceId, people };
         route = undefined;
       },
     };
@@ -2656,6 +2684,17 @@ export function createPrivateGameWorld(
           const table = seat(position);
           if (member(table, guestId).session.act(action).refusal) return undefined;
           return { turn: table.turns.at(-1)!, guests: position.guests };
+        },
+        /** Each gift `guestId` could offer: every thing they carry to every visitor beside them. */
+        gifts(position: Position, guestId: string): GameAction[] {
+          const { inventory, people } = member(seat(position), guestId).session.read();
+          return people.flatMap(({ id: characterId }) =>
+            inventory.map(({ id: objectId }) => ({
+              kind: "give" as const,
+              objectId,
+              characterId,
+            })),
+          );
         },
         /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
         rulings(position: Position, guestId: string): GameAction[] {

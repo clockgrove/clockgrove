@@ -43,11 +43,13 @@ async function writePack(path: string, { manifest, resources }: FixtureSource) {
  * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there.
  * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark, or by
  * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
- * names a persona a binding forbids to pick anything up.
+ * names a persona a binding forbids to pick anything up. "gift": reaching the mouth wins, the
+ * lantern cannot leave the hut and guest-2 can neither take, drop nor stow a thing, so the lantern
+ * handed to them holds them in the hut.
  */
 export async function writeSharedCave(
   path: string,
-  variant: "cave" | "trap" | "carry",
+  variant: "cave" | "trap" | "carry" | "gift",
   maximum = 2,
   { found = ["touch"], deny }: { found?: string[]; deny?: string } = {},
 ) {
@@ -65,14 +67,15 @@ export async function writeSharedCave(
   source.manifest.archetypes.find((a: Json) => a.path === archetypePath).sha256 = await sha256Hex(
     source.resources[archetypePath],
   );
-  const trap = variant !== "cave";
+  const gift = variant === "gift";
+  const trap = variant !== "cave" && !gift;
   const hidden = variant === "trap";
   const edited = await editVisitorPolicy(
     source,
     ({ game: _expedition, ...policy }) => ({
       ...policy,
       mobility: {
-        archetypes: [{ id: "cave.portable", mobility: "world" }],
+        archetypes: [{ id: "cave.portable", mobility: gift ? "space" : "world" }],
         acceptsGifts: [],
         bindings: [
           {
@@ -90,6 +93,17 @@ export async function writeSharedCave(
               removeFromContainer: "allow",
             },
           },
+          ...(gift
+            ? [
+                {
+                  policyId: "cave-full-hands",
+                  policyVersion: "1",
+                  scopeType: "persona",
+                  scopeId: "guest-2",
+                  rules: { pickup: "deny", drop: "deny", placeInContainer: "deny" },
+                },
+              ]
+            : []),
           ...(deny
             ? [
                 {
@@ -103,7 +117,16 @@ export async function writeSharedCave(
             : []),
         ],
       },
-      ...(trap
+      ...(gift
+        ? {
+            entities: policy.entities.filter((item) => item.id === "cave.lantern"),
+            game: {
+              visitors: { maximum },
+              points: [{ id: "out", when: { kind: "moved", spaceId: "cave.mouth" } }],
+              win: { points: ["out"] },
+            },
+          }
+        : trap
         ? {
             // Without the lantern the visitors cannot light the gallery, and the search stays small.
             entities: policy.entities.flatMap((item) =>

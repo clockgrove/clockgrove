@@ -3,7 +3,7 @@ import { writeSharedCave } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 async function check(
-  variant: "cave" | "trap" | "carry",
+  variant: Parameters<typeof writeSharedCave>[1],
   maximum?: number,
   options?: Parameters<typeof writeSharedCave>[3],
 ) {
@@ -82,6 +82,17 @@ it("finds the stone by whatever its found condition allows, the referee too", as
       `guest-1 moves gallery, guest-1 ${deed}, guest-1 takes stone`,
     );
   }
+});
+
+it("finds the visitor trapped by a gift they can neither carry away nor put down", async () => {
+  const { exitCode, refusal } = await check("gift");
+  expect(exitCode).toBe(1);
+  expect(refusal?.code).toBe("TRAPPED");
+  expect(refusal?.message).toBe(
+    "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2. " +
+      "Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to visitor-person-2, " +
+      "guest-1 leaves.",
+  );
 });
 
 it("keeps apart a visitor whom a binding forbids to pick things up", async () => {

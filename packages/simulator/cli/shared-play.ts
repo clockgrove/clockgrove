@@ -129,7 +129,11 @@ export function checkSharedPlay(
       const snapshots = play.snapshots(position);
       for (const [seat, visitor] of guests.entries()) {
         const snapshot = snapshots[seat]!;
-        const candidates = [...actions(policy, snapshot), ...play.rulings(position, visitor)];
+        const candidates = [
+          ...actions(policy, snapshot),
+          ...play.rulings(position, visitor),
+          ...play.gifts(position, visitor),
+        ];
         if (snapshot.spaceId === play.entry)
           for (const { objectId, holder } of turn.possessions)
             if (holder.kind === "persona" && holder.personaId !== visitor)
@@ -268,6 +272,8 @@ function told(policy: PrivateGameDefinition["policy"], step: Step) {
           : `asks the referee to ${action.action}`;
       case "recall":
         return `recalls ${name(action.objectId)}`;
+      case "give":
+        return `gives ${name(action.objectId)} to ${action.characterId}`;
       case "put":
         return `puts ${name(action.objectId)} in ${name(action.containerId)}`;
       case "use":
