@@ -111,3 +111,11 @@ the visitor's anchor. The look lists the made objects in its space as
 Visitors also farm open plots: they claim one, water and harvest it, and let a neighbour help.
 `decideVisitorPlot` decides those actions against the world state, not the commons state; see
 [open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
+
+On a live world the plot actions (`plot-claim`, `plot-allow`, `plot-water`, `plot-harvest`, each
+with exactly its declared fields) ride the same `visitor.commons` command and event. The
+application decides them with `decideVisitorPlot` under the world's behavior policy; no commons
+policy and no builder or resident role is needed, only a joined visitor. A refusal is journaled as
+a commons refusal is. Success commits `{ revision, simulationTime, fact }` with the
+`VisitorPlotFact`, and every reader replays it with `applyVisitorPlotFact` on the whole world
+state rather than `applyCommonsFact`.

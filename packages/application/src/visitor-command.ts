@@ -12,6 +12,7 @@ import {
   type CommonsFact,
   createWorldState,
   DomainValidationError,
+  type VisitorPlotFact,
   type WorldState,
 } from "@clockgrove/domain";
 import type {
@@ -19,9 +20,11 @@ import type {
   decideVisitorSense,
   decideVisitorUse,
   VisitorMediaFact,
+  VisitorPlotAction,
   VisitorSenses,
 } from "@clockgrove/kernel";
 import {
+  applyVisitorPlotFact,
   commonsVisitorMap,
   decideVisitorAction,
   replayVisitorTransition,
@@ -139,7 +142,51 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function decodeCommons(value: unknown): CommonsAction {
+const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "personaId", "uses"],
+  "plot-water": ["plotId", "quantity"],
+  "plot-harvest": ["plotId", "quantity"],
+};
+
+function plotField(field: string, value: unknown): boolean {
+  if (field === "uses") return isStringArray(value);
+  if (field === "quantity") return Number.isSafeInteger(value);
+  return typeof value === "string";
+}
+
+function decodePlotAction(record: Record<string, unknown>): VisitorPlotAction | undefined {
+  const kind = record.kind;
+  const fields =
+    typeof kind === "string" && Object.hasOwn(PLOT_ACTION_FIELDS, kind)
+      ? PLOT_ACTION_FIELDS[kind as VisitorPlotAction["kind"]]
+      : undefined;
+  if (
+    !fields ||
+    Object.keys(record).length !== fields.length + 1 ||
+    !fields.every((field) => plotField(field, record[field]))
+  )
+    return undefined;
+  return Object.fromEntries(
+    ["kind", ...fields].map((field) => [
+      field,
+      field === "uses" ? [...(record.uses as string[])] : record[field],
+    ]),
+  ) as VisitorPlotAction;
+}
+
+/** Plot actions share `visitor.commons` with the commons actions; their kinds start `plot-`. */
+export function isVisitorPlotAction(
+  action: CommonsAction | VisitorPlotAction,
+): action is VisitorPlotAction {
+  return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
+}
+
+function decodeCommons(value: unknown): CommonsAction | VisitorPlotAction {
+  if (value && typeof value === "object" && !Array.isArray(value) && "kind" in value) {
+    const plot = decodePlotAction(value as Record<string, unknown>);
+    if (plot) return plot;
+  }
   if (value && typeof value === "object" && !Array.isArray(value) && "kind" in value) {
     const record = value as Record<string, unknown>;
     const kind = record.kind;
@@ -181,9 +228,43 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
 const COMMONS_CHOICES: readonly unknown[] = ["yes", "no"];
 const COMMONS_OUTCOMES: readonly unknown[] = ["open", "passed", "failed"];
 
-function commonsFact(value: unknown): CommonsFact {
+const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "helperPersonaId", "uses"],
+  "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
+  "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+};
+
+function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined {
+  const action = record.action;
+  const fields =
+    typeof action === "string" && Object.hasOwn(PLOT_FACT_FIELDS, action)
+      ? PLOT_FACT_FIELDS[action as VisitorPlotFact["action"]]
+      : undefined;
+  if (
+    fields &&
+    typeof record.personaId === "string" &&
+    Object.keys(record).length === fields.length + 2 &&
+    fields.every((field) =>
+      field === "growth"
+        ? record.growth === null ||
+          (typeof record.growth === "object" &&
+            !Array.isArray(record.growth) &&
+            Object.getPrototypeOf(record.growth) === Object.prototype)
+        : field === "wetness"
+          ? Number.isSafeInteger(record.wetness)
+          : plotField(field, record[field]),
+    )
+  )
+    return record as VisitorPlotFact;
+  return undefined;
+}
+
+function commonsFact(value: unknown): CommonsFact | VisitorPlotFact {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
+    const plot = plotFact(record);
+    if (plot) return plot;
     const action = record.action;
     const fields =
       typeof action === "string" && Object.hasOwn(COMMONS_FACT_FIELDS, action)
@@ -216,7 +297,10 @@ function commonsFact(value: unknown): CommonsFact {
   throw new PartitionStateIntegrityError("malformed-document");
 }
 
-/** Apply one recorded `visitor.commons` fact: the commons change and the revision it took. */
+/**
+ * Apply one recorded `visitor.commons` fact: the commons change, or for a plot fact the world
+ * change, and the revision it took.
+ */
 export function replayCommons(state: WorldState, payload: unknown): WorldState {
   const event = (payload ?? {}) as { revision?: unknown; simulationTime?: unknown; fact?: unknown };
   if (
@@ -229,9 +313,11 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
     throw new PartitionStateIntegrityError("revision-mismatch");
   const fact = commonsFact(event.fact);
   try {
+    const applied = Object.hasOwn(PLOT_FACT_FIELDS, fact.action)
+      ? applyVisitorPlotFact(state, fact as VisitorPlotFact)
+      : { ...state, commons: applyCommonsFact(state.commons, fact as CommonsFact) };
     return createWorldState({
-      ...state,
-      commons: applyCommonsFact(state.commons, fact),
+      ...applied,
       revision: state.revision + 1n,
       simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
     });
@@ -260,7 +346,7 @@ export function visitorAction(
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
-  readonly commons?: CommonsAction;
+  readonly commons?: CommonsAction | VisitorPlotAction;
   readonly play?: { readonly target: string };
 } {
   const {
