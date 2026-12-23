@@ -1007,7 +1007,7 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 | Case | During the outage | After |
 | --- | --- | --- |
 | Command before commit | 503 `database_unavailable`, also on retry; nothing written | the exact retry commits once |
-| Command after commit, before response | 503 `database_unavailable` | the exact retry returns the stored receipt |
+| Command after commit | answered from the commit; no further read | the exact retry returns the stored receipt |
 | Recovery alarm | fails | completes and reconciles |
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
