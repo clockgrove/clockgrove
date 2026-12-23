@@ -49,6 +49,11 @@
     "seconds": 1,
     "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early"
   },
+  "test/cli/made-towers.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A generator pack makes 100 small towers from seeds without a model: each offered tower passes the authored checks and is won, the same seed makes the same bytes, skipped seeds are recorded and the record alone replays it"
+  },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

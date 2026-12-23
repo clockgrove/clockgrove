@@ -25,6 +25,7 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  checkFacts,
   FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_LIGHTS,
@@ -35,6 +36,7 @@ export {
   FACT_STATUSES,
   FACT_STRENGTHS,
   type FactProposalPort,
+  type FactSubject,
   factKind,
   factValue,
   MATERIAL_KINDS,
@@ -128,3 +130,15 @@ export {
   VISITOR_POLICY_TYPE,
   type VisitorPolicy,
 } from "./visitor-policy.js";
+export {
+  GENERATOR_ATTEMPT_LIMIT,
+  GENERATOR_PLACE_LIMIT,
+  GENERATOR_THING_LIMIT,
+  type GeneratedFacts,
+  type GeneratorJoin,
+  parseWorldGenerator,
+  type RoomPart,
+  type ThingPart,
+  WORLD_GENERATOR_TYPE,
+  type WorldGenerator,
+} from "./world-generator.js";
