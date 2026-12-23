@@ -97,7 +97,8 @@ export interface HostedTalkOptions {
   readonly admit: (call: string) => Promise<SpendAdmission>;
   /** Releases an admitted call's hold and adds what it used to the world's tallies. */
   readonly settle: (call: string, usage: TalkUsage) => void;
-  readonly accounting?: ModelAccountingSink;
+  /** Where each call's record goes (the world's model-call accounting). */
+  readonly accounting: ModelAccountingSink;
   /** Replaces the gateway's provider adapter (tests). */
   readonly adapter?: RouteAdapter;
 }
@@ -118,7 +119,7 @@ export function hostedCharacterTalk(options: HostedTalkOptions): TalkPort | unde
     adapters: { [route.provider]: options.adapter ?? new AiSdkRouteAdapter(credentials) },
     // The world's spend limit is its usage budgets, asked before each call; the alias bounds a call.
     budget: { reserve: (scope, microusd) => ({ scope, microusd }), settle: () => undefined },
-    accounting: options.accounting ?? { record: () => undefined },
+    accounting: options.accounting,
   });
   return async (request: CharacterTalkRequest): Promise<CharacterAnswer> => {
     const fitted = characterTalkMessages(request);

@@ -184,7 +184,7 @@ it("a hosted character answers within the world's usage admission, and the pack'
         { kind: "http", status: 500 },
       ],
     });
-    const on = await host(game, { ...env, VERCEL_AI_GATEWAY_API_KEY: "test-key" }, scripted)();
+    const on = await host(game, { ...env, VERCEL_AI_GATEWAY_API_KEY: "v" }, scripted)();
     await on.act({ kind: "pickup", objectId: "beacon.axe-01" });
     await on.act({ kind: "pickup", objectId: "beacon.hammer" });
     await on.act({ kind: "move", exit: "north" });
