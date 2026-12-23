@@ -406,8 +406,11 @@ shown when the next step requires something the guest has yet to perceive.
 
 ### Characters
 
-An ordinary game can list `characters` that visitors talk to. A `cave` or
-`expedition` game takes none.
+An ordinary game or a `cave` can list `characters` that visitors talk to. An
+`expedition` takes none. Beside `cave`, a character cannot be one of the
+cave's items, its hermit, its tinker or a guard's target, which the cave plays
+by its own rules; validation refuses such a pack with
+`expected an entity the cave does not play`.
 
 ```json
 [
@@ -442,7 +445,7 @@ character says `unavailable`.
 
 ## Cave policy
 
-For a cave, supply only `cave` inside `game`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

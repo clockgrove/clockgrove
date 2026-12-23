@@ -523,6 +523,8 @@ export interface PrivateGameSession {
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
    */
   contested?(action: GameAction): boolean;
+  /** A cave's talk request for one of the pack's characters, as `PlayableGameSession` says. */
+  characterTalk?: PlayableGameSession["characterTalk"];
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -642,10 +644,14 @@ function caveSession(
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
-    characterTalk: () => ({
-      ok: false,
-      refusal: { code: "policy-denied", reason: "This game's characters answer by its own rules." },
-    }),
+    characterTalk: (input) =>
+      cave.characterTalk?.(input) ?? {
+        ok: false,
+        refusal: {
+          code: "policy-denied",
+          reason: "This game's characters answer by its own rules.",
+        },
+      },
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),

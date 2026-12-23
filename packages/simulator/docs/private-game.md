@@ -716,7 +716,14 @@ unknown or misplaced target is refused with `unknown-target`, any other tool or
 use with `target-unsupported`. Each accepted action adds the cave's own sentence
 for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit the
 …"); talk and give answer in `speech`. A solo game takes each action as a typed move
-by its ids, never by matching a name. Talking to the hermit asks her for help;
+by its ids, never by matching a name. A character the pack lists in `game.characters` beside the
+cave stands in its seeded room and answers `talk` as in an ordinary game, with
+`characterTalk` and the same reply, journal and replay; the turn leaves the cave unchanged and
+asks for no cave choice. It remembers each of the player's active turns that began or ended in its
+room, seen where the room is daylit or the player's lantern burns there, else heard, and a talk to
+the hermit or tinker there with their answer. A topic over 1000 characters is refused
+`invalid-action`. `characterTalk` refuses the hermit and the tinker with `policy-denied`, as
+they answer by the cave's own rules. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
 fork, which earns her clue. `put` and `touch` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an

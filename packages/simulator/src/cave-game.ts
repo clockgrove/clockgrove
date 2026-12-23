@@ -7,6 +7,7 @@ import {
   replayLiveDecision,
   resolveLiveDecision,
 } from "@clockgrove/kernel";
+import type { PrivateGameCharacter } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave, type CaveState, type CaveTurn } from "./cave.js";
 import { called, capitalized, normalize } from "./cave-commands.js";
@@ -31,6 +32,14 @@ import type {
   PrivateGameSession,
   Refusal,
 } from "./private-game.js";
+import {
+  CHARACTER_MEMORY_LINES,
+  CHARACTER_TEXT_LIMIT,
+  type CharacterTalkRequest,
+  characterReply,
+  journaledReply,
+  witnessed,
+} from "./private-game-characters.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -51,6 +60,8 @@ interface Plan {
   readonly key: string;
   readonly refused?: (reason: string) => Refusal;
   readonly said?: string;
+  /** A talk to one of the pack's own characters, answered outside the cave's rules. */
+  readonly character?: PrivateGameCharacter;
 }
 
 const deny = (code: string, reason: string): Refusal => ({ code, reason });
@@ -116,8 +127,10 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   };
   const The = (id: string) => capitalized(the(id));
   const collector = The(tinker.actorId);
+  // The pack's own characters stand where it seeded them and answer talk from what they perceived.
+  const speakers = new Map((policy.game?.characters ?? []).map((c) => [c.id, c]));
   const characters = policy.entities
-    .filter(({ id }) => id === hermit.actorId || id === tinker.actorId)
+    .filter(({ id }) => id === hermit.actorId || id === tinker.actorId || speakers.has(id))
     .map(
       (entity): PrivateGamePerson => ({
         id: entity.id,
@@ -322,6 +335,21 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           return deny("unknown-character", "No one here answers to that name.");
         if (roomOf(s, characterId) !== where)
           return deny("not-present", `${The(characterId)} is not here.`);
+        const character = speakers.get(characterId);
+        if (character) {
+          if (
+            topic !== undefined &&
+            (typeof topic !== "string" || topic.length > CHARACTER_TEXT_LIMIT)
+          )
+            return deny("invalid-action", `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`);
+          return {
+            action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
+            event: { kind: "talked", characterId },
+            command: "wait",
+            key: "wait",
+            character,
+          };
+        }
         return {
           action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
           event: { kind: "talked", characterId },
@@ -537,6 +565,10 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       if (stop) return read(stop);
       const planned = plan(input, before.state, actor);
       if ("code" in planned) return read(planned);
+      if (planned.character) {
+        if (live?.length) throw new Error("Unused live decision");
+        return talkTo(planned, planned.character, input, before);
+      }
       const { result, decisions } = run(
         cave.typedSteps(before.state, planned.key, actor),
         (point, i) => {
@@ -590,11 +622,119 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         }),
       );
     }
+    /**
+     * A talk to one of the pack's characters: the cave stands still, and the reply is the
+     * caller's answer resolved as an ordinary game resolves it, or the journaled one on replay.
+     */
+    function talkTo(
+      planned: Plan,
+      character: PrivateGameCharacter,
+      input: GameAction,
+      before: Turn,
+    ) {
+      const asked = input as Extract<GameAction, { kind: "talk" }>;
+      const reply =
+        asked.reply === undefined
+          ? characterReply(character, asked.answer)
+          : journaledReply(asked.reply);
+      if (!reply) return read(deny("invalid-action", "That reply is not a character's answer."));
+      const cause = journal.push({
+        kind: "action",
+        action: { ...(planned.action as typeof asked), reply },
+        event: planned.event,
+      });
+      const speaker = person(character.id);
+      journal.push({
+        kind: "perception",
+        cause,
+        perception: { kind: "speech", speaker, text: reply.text },
+      });
+      turns.push({ state: before.state, action: cause, earned: before.earned });
+      reasons.set(cause, { player: [], operator: [] });
+      return remember(cause, read(undefined, { speech: [{ speaker, text: reply.text }] }));
+    }
+    /**
+     * What `character` perceived of the player's active turns, oldest first: each that began or
+     * ended in its room, seen where the room is daylit or the player's lantern burned there, else
+     * heard. Things are named only as the cave reads them.
+     */
+    function memories(character: PrivateGameCharacter) {
+      const where = character.placeId;
+      const dark = rooms.get(where)!.dark;
+      const lines = turns.slice(1).flatMap((turn, index) => {
+        const entry = journal[turn.action - 1];
+        if (entry?.kind !== "action") return [];
+        const before = turns[index]!.state;
+        const from = place(before, actor);
+        if (from !== where && place(turn.state, actor) !== where) return [];
+        const then = from === where ? before : turn.state;
+        const sight = !dark || (holds(then, actor, lightId) && then.lit);
+        const { action } = entry;
+        const answered =
+          action.kind === "talk" && !action.reply
+            ? journal
+                .flatMap((line) =>
+                  line.kind === "perception" &&
+                  line.cause === turn.action &&
+                  line.perception.kind === "speech" &&
+                  line.perception.speaker.id === action.characterId
+                    ? [line.perception.text]
+                    : [],
+                )
+                .join(" ") || undefined
+            : undefined;
+        const recipient =
+          action.kind === "give"
+            ? action.characterId === character.id
+              ? "me"
+              : the(action.characterId)
+            : undefined;
+        // Only the lantern lights in a cave, so a light or a put-out names it.
+        return witnessed(
+          entry,
+          character,
+          sight,
+          (id) => the(id ?? lightId),
+          action.kind === "use" ? action.toolId : undefined,
+          undefined,
+          recipient,
+          answered,
+        );
+      });
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
+      const { characterId, topic } = input;
+      const { state: s } = current();
+      const talk = { kind: "talk", characterId, ...(topic !== undefined && { topic }) } as const;
+      const planned = blocked(s) ?? plan(talk, s, actor);
+      if ("code" in planned)
+        return { ok: false, refusal: { code: planned.code, reason: planned.reason } } as const;
+      const { character } = planned;
+      if (!character)
+        return {
+          ok: false,
+          refusal: {
+            code: "policy-denied",
+            reason: "This game's characters answer by its own rules.",
+          },
+        } as const;
+      const request: CharacterTalkRequest = {
+        characterId,
+        name: name(characterId),
+        persona: character.persona,
+        speech: character.speech,
+        knew: [...(character.knew ?? [])],
+        memories: memories(character),
+        question: topic ?? "",
+      };
+      return clonePlain({ ok: true, request } as const);
+    }
     async function decide(input: GameAction, choose: CaveChooser) {
       const { state: s } = current();
       if (blocked(s)) return [];
       const planned = plan(input, s, actor);
-      if ("code" in planned) return [];
+      if ("code" in planned || planned.character) return [];
       return choices(cave.typedSteps(s, planned.key, actor), choose);
     }
     function undo() {
@@ -613,6 +753,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       if (blocked(s)) return false;
       const planned = plan(input, s, actor);
       if ("code" in planned) return false;
+      if (planned.character) return true;
       return run(cave.typedSteps(s, planned.key, actor), (point) =>
         resolveLiveDecision(point, undefined),
       ).result.ok;
@@ -622,6 +763,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       act,
       accepts,
       decide,
+      characterTalk,
       explanations: (position: number, view: ReasonView = "player") => {
         const lines = reasons.get(position)?.[view];
         return lines?.length ? lines : undefined;
@@ -770,6 +912,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         if (before.won) return deny("won", "All treasures are home.");
         if (input.kind === "say")
           return policyDenied("Speech is not shared on this board. Talk to someone instead.");
+        if (input.kind === "talk" && speakers.has(input.characterId))
+          return policyDenied(`${The(input.characterId)} talks only in a private game.`);
         const planned = plan(input, before, subject);
         return "code" in planned ? planned : { planned, before };
       }

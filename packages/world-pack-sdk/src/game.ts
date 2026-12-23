@@ -250,9 +250,32 @@ export function parseGame(
   sounds: ReadonlySet<string>,
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
+  const characters = (raw: unknown) =>
+    parseCharacters(
+      raw,
+      `${path}.characters`,
+      spaces,
+      entities,
+      new Set(visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : []))),
+      visitor.entities,
+    );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], [], path, code);
-    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+    exact(value, ["cave"], ["characters"], path, code);
+    const cave = parseCave(value.cave, `${path}.cave`, visitor);
+    if (!Object.hasOwn(value, "characters")) return { cave };
+    const parsed = characters(value.characters);
+    // The cave plays its items, its hermit, its tinker and its guards' targets by its own rules.
+    const played = new Set([
+      ...cave.items.map(({ id }) => id),
+      cave.decisions.hermit.actorId,
+      cave.decisions.tinker.actorId,
+      ...cave.guards.flatMap((guard) => ("targetId" in guard ? [guard.targetId] : [])),
+    ]);
+    parsed.forEach(({ id }, i) => {
+      if (played.has(id))
+        fail(code, `${path}.characters[${i}].id`, "expected an entity the cave does not play");
+    });
+    return { cave, characters: parsed };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
     exact(value, ["expedition"], [], path, code);
@@ -402,17 +425,6 @@ export function parseGame(
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
-    ...(Object.hasOwn(game, "characters") && {
-      characters: parseCharacters(
-        game.characters,
-        `${path}.characters`,
-        spaces,
-        entities,
-        new Set(
-          visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
-        ),
-        visitor.entities,
-      ),
-    }),
+    ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
   };
 }

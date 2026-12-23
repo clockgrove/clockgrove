@@ -80,7 +80,7 @@ undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
 
-Any private game can have characters, not only a cave. A pack's
+Any private game can have characters, a cave's beside its own hermit and tinker. A pack's
 [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
 character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
 and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
@@ -104,6 +104,10 @@ answered from its record without a call. When the game changed what the characte
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
 `game-changed` and nothing is stored. A local world without a key replies with that line
 (`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
+In a private cave, a pack character's talk follows the same path and leaves the cave as it was:
+the tinker does not walk. A character there sees an act in its room when the room is daylit or
+the player's lantern burns, and otherwise hears it. On the shared cave board a pack character is
+listed in `people`, but `talk` to it is refused `policy-denied`; it talks only in a private game.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An

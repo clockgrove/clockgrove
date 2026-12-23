@@ -93,7 +93,8 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
  * operand may be a public handle or a name. `who` names the visitor as the other visitors know
  * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor a
- * `give` handed its thing to, as `who` names a visitor.
+ * `give` handed its thing to, as `who` names a visitor. `answered` is what a talk's character
+ * said when the talk journals no `reply`: a cave's hermit or tinker, who answer by its rules.
  */
 export function witnessed(
   entry: ActionEntry,
@@ -103,6 +104,7 @@ export function witnessed(
   tool?: string,
   who = "the visitor",
   recipient?: string,
+  answered?: string,
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
@@ -116,6 +118,8 @@ export function witnessed(
       return perceived(
         `${action.kind === "pickup" ? "take" : "put down"} ${called("objectId" in event ? event.objectId : undefined)}`,
       );
+    case "deposit":
+      return event.kind === "drop" ? perceived(`deposit ${called(event.objectId)}`) : [];
     case "put":
       return event.kind === "put"
         ? perceived(`put ${called(event.objectId)} in ${called(event.containerId)}`)
@@ -147,14 +151,17 @@ export function witnessed(
     case "whisper":
       return perceived("whisper to someone");
     case "talk": {
-      const reply = action.reply?.text ?? "";
       const mine = action.characterId === me.id;
       const whom = mine ? "me" : called(action.characterId);
+      // A cave's own characters answer by its rules, in speech the turn's perceptions keep.
+      const reply = action.reply?.text ?? answered;
       return [
         action.topic === undefined
           ? `${capitalized(who)} spoke to ${whom}.`
           : `${capitalized(who)} asked ${whom}: ${quoted(action.topic)}`,
-        `${mine ? "I" : capitalized(called(action.characterId))} answered: «${reply}»`,
+        ...(reply === undefined
+          ? []
+          : [`${mine ? "I" : capitalized(called(action.characterId))} answered: «${reply}»`]),
       ];
     }
     default:
