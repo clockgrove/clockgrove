@@ -14,6 +14,7 @@ import { openaiTranscriber, type TranscriptionBilling } from "./adapters/openai.
 import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { createDesk, type Desk } from "./desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, storesOverlap } from "./keep.js";
+import { loadPictures } from "./picture/index.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
 import { MEDIA_WORDS_POLICY } from "./words.js";
@@ -37,6 +38,8 @@ export interface DeskConfig {
   readonly deskKey: Record<string, unknown>;
   readonly ownerToken: string;
   readonly budgetMicrousd: number;
+  /** The world's `picture/` directory with its look file; absent, pictures are the plain map. */
+  readonly lookDir?: string;
   readonly aws: {
     readonly region: string;
     readonly accessKeyId: string;
@@ -184,6 +187,7 @@ export function readConfig(env: Env): DeskConfig {
     "MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK",
   );
   const sessionToken = env.AWS_SESSION_TOKEN;
+  const lookDir = env.MEDIA_DESK_LOOK_DIR;
   return {
     port,
     holdUri: names.holdUri,
@@ -194,6 +198,7 @@ export function readConfig(env: Env): DeskConfig {
     deskKey: jwk(names.deskKey, "MEDIA_DESK_PRIVATE_JWK", true),
     ownerToken: names.ownerToken,
     budgetMicrousd: Number(names.budget),
+    ...(lookDir === undefined || lookDir.trim() === "" ? {} : { lookDir }),
     aws: {
       region: names.region,
       accessKeyId: names.accessKeyId,
@@ -284,6 +289,8 @@ export async function startDesk(
   config: DeskConfig,
   stores: { readonly hold: BlobStore; readonly kept: BlobStore },
 ): Promise<RunningDesk> {
+  // A named look directory that can't be read stops the start before anything else runs.
+  const pictures = await loadPictures(config.lookDir);
   const usedTokens = groveUsedTokens(stores.kept);
   const tickets = createTicketBook({
     worldKey: config.worldKey,
@@ -346,7 +353,7 @@ export async function startDesk(
     ledger: groveLedger(stores.kept),
     budgetMicrousd: config.budgetMicrousd,
   });
-  const server = createDeskServer(desk, { ownerToken: config.ownerToken });
+  const server = createDeskServer(desk, { ownerToken: config.ownerToken, pictures });
   const tidy = setInterval(() => void usedTokens.sweep(Date.now()).catch(() => undefined), 60_000);
   tidy.unref();
   await new Promise<void>((resolve, reject) => {

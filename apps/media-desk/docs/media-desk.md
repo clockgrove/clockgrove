@@ -154,6 +154,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /links` | `Bearer <link request>` | none | `200 { url, expiresInS }`, or `401 { error: "invalid-request" }` |
 | `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }`, or `401 { error: "invalid-request" }` |
+| `POST /pictures` | none | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; see [Pictures](#pictures) |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd }` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
@@ -267,5 +268,48 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `AI_GATEWAY_API_KEY`, `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
+| `MEDIA_DESK_LOOK_DIR`, optional | The world's `picture/` directory, holding its look file. Unset, every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
+
+## Pictures
+
+After a move, a player can ask the desk for a picture of what they perceive. The desk draws it by code from the world's painted pieces; the engine and the world pack know nothing about pictures and never read the look file.
+
+### One record
+
+`POST /pictures` takes `{ answer, before? }`: the `PrivateGameAnswer` the game gave this visitor now, and the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`. `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: the place they came from, the light before, lights now burning or out, things no longer in view and people who left. A thing or person missing from `before` is marked new. Answers of two visitors are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
+
+The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with whether it burns and whether it is new, each person, and the change since the last look. The answer carries the record as `view`.
+
+### The look file
+
+A world's author writes `picture/look.json` in the world's own repository, with the pieces as files beside it. It is not the scaffolder's art-direction `look.json`. Every field is required unless noted; any other field refuses the file.
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `board`, `map` or `card`. A map places places in pixels, a board in cells of `cell` pixels, a card draws the current place alone in the middle. |
+| `style` | The style in words, up to 2,000 characters. |
+| `size` | The picture's width and height, 64 to 2,048 pixels. |
+| `cell` | A board's cell in pixels; only for a board. |
+| `tile`, `token`, `sign` | The drawn size of a place, of a thing, person or the visitor, and of a sign. |
+| `places` | By the place's name as the answer gives it: `at` (not on a card), `short`, the short name drawn under it (up to 24 characters), and `sign`, the key of its sign piece. |
+| `slots` | Where things sit: `you`, `things` and `people` relative to the current place's centre, `carried` in the picture. |
+| `pieces` | Which piece shows which state: a key to a PNG or SVG file inside the directory, at most 256 KiB. |
+
+The keys every look file gives are `place.daylight`, `place.lantern` and `place.dark` (the current place by its light), `place.near` (a place one way out leads to), `you`, `person.visitor`, `person.inhabitant`, `thing`, `thing.lit` (a burning light) and `new` (drawn on the corner of anything new since the last look). `thing:<id>` gives one thing its own piece. A map or board draws the current place and the places its ways out lead to, joined by lines, each with its sign and short name, and never another place of the look file. More things than slots: the rest are counted as `+N`, and the alt text names them all.
+
+Swapping the style changes the look file's `style` and its pieces, and nothing else: the same record gives the same pieces at the same places in either style.
+
+### The plain map
+
+A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words.
+
+### Same bytes
+
+The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
+
+### Words first
+
+The client SDK's `MediaDeskPictures` (`turn(answer, before)`) hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address: no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
+

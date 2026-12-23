@@ -22,6 +22,7 @@
     "@aws-sdk/lib-storage": "3.1195.0",
     "@aws-sdk/s3-request-presigner": "3.1195.0",
     "@clockgrove/application": "workspace:*",
+    "@clockgrove/client": "workspace:*",
     "@clockgrove/grovestore": "1.2.0",
     "@clockgrove/model-gateway": "workspace:*",
     "@clockgrove/runtime": "workspace:*",
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "exifr": "7.1.3",
+    "fast-xml-parser": "5.12.1",
     "music-metadata": "13.3.0",
     "vitest": "5.1.2"
   }
