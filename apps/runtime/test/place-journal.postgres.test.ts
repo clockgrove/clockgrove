@@ -117,6 +117,15 @@ function recording(client: PostgreSqlClient) {
   };
 }
 
+/** The owner's reading of a client act's time and clock policy from the place's memory. */
+type MemoryClock = {
+  earnedInMemory(
+    journal: PostgreSqlPlaceJournal,
+    scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0],
+    wallTime: bigint,
+  ): Readonly<{ earned?: bigint; policyVersion: bigint }> | null | undefined;
+};
+
 const LOAD = "AS aggregate";
 const BATCH = "clockgrove.commit_place_batch";
 
@@ -442,6 +451,50 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const revision = await truth("SELECT revision FROM clockgrove.partition_states");
         expect(BigInt(revision)).toBeGreaterThan(born);
         expect(answer.value).toMatchObject({ status: "committed", revision });
+
+        // A pause whose write then fails: an act decided on the paused memory is fenced by the
+        // paused policy, so run alone after the failure it meets a clock-policy conflict on the
+        // committed rows, where the clock still runs, and is decided again with a fresh catch-up.
+        const scope = {
+          ...provisioned.partition.target,
+          spaceId: provisioned.partition.route.spaceId,
+        };
+        await submit(
+          provisioned,
+          journal,
+          act(world, "running", "ResumeWorld", { schemaVersion: 1 }),
+        );
+        const running = journal.clockFacts(scope)!.policy;
+        expect(running.running).toBe(true);
+        fail = true;
+        held = new Promise((resolve) => {
+          release = resolve;
+        });
+        const pause = act(world, "pause-fails", "PauseWorld", { schemaVersion: 1 });
+        const pausing = submit(provisioned, journal, pause).catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const owner = new PostgreSqlCommandOwner(client) as unknown as MemoryClock;
+        const decided = owner.earnedInMemory(journal, scope, 1_700_000_060_000n);
+        expect(decided).toEqual({ policyVersion: running.version + 1n });
+        release();
+        expect(await pausing).toBeInstanceOf(Error);
+        fail = false;
+        const [after] = weather(world, "after-failed-pause", 1);
+        const lone = await submit(
+          provisioned,
+          new PostgreSqlWorldCommandJournal(
+            client,
+            undefined,
+            {},
+            undefined,
+            undefined,
+            decided!.policyVersion,
+          ),
+          after!,
+        ).catch((error: unknown) => error);
+        expect(lone).toBeInstanceOf(JournalRevisionConflictError);
+        expect(lone).toMatchObject({ kind: "clock-policy" });
+        expect(await commandCounts(truth, after!.commandId)).toBe("0|0|0");
       });
     });
   });
