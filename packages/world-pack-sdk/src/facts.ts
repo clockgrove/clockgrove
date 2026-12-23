@@ -12,7 +12,7 @@ export const THING_FACTS = [
   "moves",
 ] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
-export const PLACE_FACTS = ["light", "weather", "ground", "passages", "footing"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
@@ -22,6 +22,8 @@ export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+/** How well the ground holds a thing set on it against a push. */
+export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
 /** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
 export const FACT_MOVES = ["carried", "rolled"] as const;
 export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
@@ -96,6 +98,8 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "grip":
+      return has(FACT_GRIPS, value) ? value : undefined;
     case "moves":
       return has(FACT_MOVES, value) ? value : undefined;
     case "footing":
