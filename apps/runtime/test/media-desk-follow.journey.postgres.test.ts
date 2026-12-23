@@ -19,7 +19,6 @@ import { decodeJwt, exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } f
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { REFUSAL_REASONS } from "../../media-desk/src/refusals.js";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { eventClient } from "./guest-shared-world.js";
 
@@ -30,6 +29,12 @@ const LIGHTHOUSE = path.resolve(
 const VISITORS = "policies/visitors.json";
 // What the player sends the desk; it must never show up anywhere in the world.
 const MARKER = "file-bytes-1929-never-in-the-world";
+// The desk's fixed sentences (apps/media-desk/docs/media-desk.md, Refusals), as literals.
+const REFUSAL_REASONS = {
+  ticket: "This upload had no valid ticket from the world, so nothing was kept.",
+  "personal-text":
+    "This photo shows readable personal details, so it was deleted and nothing was kept.",
+} as const;
 const NOT_CHECKED =
   "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.";
 
