@@ -101,6 +101,13 @@ function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
   const urls = [];
   const request = async (url) => {
     urls.push(url);
+    if (url.includes("/durable_objects/namespaces"))
+      return response(200, {
+        result: [
+          { id: "ours", script: "runtime" },
+          { id: "theirs", script: "other" },
+        ],
+      });
     if (url.endsWith("/graphql"))
       return response(200, {
         data: {
@@ -232,8 +239,9 @@ describe("the providers' meters (issue 1967)", () => {
     expect(zero.leftOut).toEqual([]);
 
     const empty = await cloudflareAnalytics({
-      request: async () =>
+      request: async (url) =>
         response(200, {
+          ...(url.includes("/namespaces") && { result: [{ id: "ours", script: "runtime" }] }),
           data: {
             viewer: {
               accounts: [
@@ -255,6 +263,43 @@ describe("the providers' meters (issue 1967)", () => {
       "objectRequests",
       "awakeMs",
       "objectRowsWritten",
+    ]);
+  });
+});
+
+describe("Cloudflare's awake time (issue 2022)", () => {
+  it("asks by the Worker's own namespaces, and a refused dataset leaves the others in", async () => {
+    const asked = [];
+    const request = async (url, init) => {
+      if (url.includes("/durable_objects/namespaces"))
+        return response(200, {
+          result: [
+            { id: "ours", script: "runtime" },
+            { id: "theirs", script: "other" },
+          ],
+        });
+      const { query, variables } = JSON.parse(init.body);
+      asked.push(variables);
+      if (query.includes("durableObjectsPeriodicGroups"))
+        return response(200, { errors: [{ message: "unknown arg" }] });
+      const rows = [{ sum: { requests: 3 } }];
+      const account = {
+        workersInvocationsAdaptive: rows,
+        durableObjectsInvocationsAdaptiveGroups: rows,
+      };
+      return response(200, { data: { viewer: { accounts: [account] } } });
+    };
+    const read = await cloudflareAnalytics({
+      request,
+      token: "t",
+      account: "a",
+      script: "runtime",
+    }).read({ from: "2026-12-23T00:00:00.000Z", to: "2026-12-23T01:00:00.000Z" });
+    expect(asked.find((variables) => variables.namespaces)?.namespaces).toEqual(["ours"]);
+    expect(read.figures).toEqual({ workerRequests: 3, objectRequests: 3 });
+    expect(read.leftOut).toEqual([
+      { figure: "awakeMs", reason: "unknown arg" },
+      { figure: "objectRowsWritten", reason: "unknown arg" },
     ]);
   });
 });
@@ -470,7 +515,7 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
 
   it("records acts a slow world leaves unanswered, adds no more clients and goes on", async () => {
     const clock = virtualClock();
-    const { port } = memoryWorld(clock, { serviceMs: 1_000, answersWithinMs: 30_000 });
+    const { port } = memoryWorld(clock, { serviceMs: 700, answersWithinMs: 30_000 });
     const record = await measureBusyPlace({
       world: port,
       meters: providers().meters,
@@ -478,9 +523,25 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
       limits: LIMITS,
     });
     expect(record.status).toBe("passed");
-    expect(record.curve.map((point) => point.clients)).toEqual([1, 2, 4, 8, 16, 32]);
+    expect(record.curve.map((point) => point.clients)).toEqual([1, 2, 4, 8, 16, 32, 48]);
     expect(record.curve.at(-1).answers.unanswered).toBeGreaterThan(0);
     expect(record.windows.thousandActs.committed).toBe(1000);
+  });
+
+  it("stops a slow world's metered acts while the hour asleep still fits, and measures that hour", async () => {
+    const clock = virtualClock();
+    const { port } = memoryWorld(clock, { serviceMs: 2_500, answersWithinMs: 30_000 });
+    const record = await measureBusyPlace({
+      world: port,
+      meters: providers().meters,
+      clock,
+      limits: LIMITS,
+    });
+    expect(record).toMatchObject({ status: "incomplete", cleanedUp: true });
+    expect(record.windows.thousandActs.committed).toBeGreaterThan(100);
+    expect(record.windows.thousandActs.committed).toBeLessThan(1000);
+    expect(record.windows.asleep.measured).not.toBe(false);
+    expect(record.reason).not.toMatch(/asleep/u);
   });
 
   it("counts only committed acts toward the 1,000 and marks a short window incomplete", async () => {

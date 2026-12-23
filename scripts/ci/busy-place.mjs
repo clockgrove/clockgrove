@@ -32,6 +32,8 @@ export const LIMITS = {
   meteredClients: 8,
   /** The metered quiet window. */
   asleepMs: 60 * 60_000,
+  /** Kept before the hour asleep for the last acts' answers and the reading that opens it. */
+  marginMs: 90_000,
   /** Left after the last window before the meters are read, for the providers to ingest it. */
   settleMs: 5 * 60_000,
   /** Kept free at the end for reading the meters, then for the clean-up. */
@@ -226,6 +228,13 @@ export async function measureBusyPlace({
         throw error;
       });
     const opened = await markWithin(readsBy);
+    // The hour asleep ends early enough for the providers' ingestion before the reads; it is
+    // measured whole or not at all, never shortened. The time left is worked out after each
+    // reading, right before each wait.
+    const quietBy = readsFrom - limits.settleMs;
+    // A slow world's metered acts stop while the hour asleep still fits; the figures are for the
+    // acts it did send.
+    const meteredBy = quietBy - limits.asleepMs - limits.marginMs;
     // Until `meteredActs` commit: an act refused or throttled is sent again, up to the attempts.
     const metered = await within(
       readsBy,
@@ -233,15 +242,13 @@ export async function measureBusyPlace({
         drive(
           limits.meteredClients,
           ({ started, committed, inFlight }) =>
-            committed + inFlight < limits.meteredActs && started < limits.meteredAttempts,
+            committed + inFlight < limits.meteredActs &&
+            started < limits.meteredAttempts &&
+            clock.now() < meteredBy,
         ),
       "the 1,000-act window",
     );
     const meteredCommitted = metered.answers.committed ?? 0;
-    // The hour asleep ends early enough for the providers' ingestion before the reads; it is
-    // measured whole or not at all, never shortened. The time left is worked out after each
-    // reading, right before each wait.
-    const quietBy = readsFrom - limits.settleMs;
     const asleepOpened = await markWithin(quietBy);
     let asleep;
     let closed;

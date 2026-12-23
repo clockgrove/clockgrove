@@ -28,5 +28,15 @@
     "tier": 0,
     "seconds": 1.5,
     "claim": "Photo descriptions and transcripts pass the engine card-number check before any model call and the personal-details judge after, with naming forbidden and evidence withheld; any hit or unjudged answer refuses the words."
+  },
+  "test/keeping.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A passed item is kept in the owner's GroveStore under its random id, linked only finished and on the world's word, and erased with every copy as a scan of the store's folders shows; a late or partial write is found by the next sweep, a restarted desk erases what was left unfinished, used tokens and the ledger survive a restart and a second desk."
+  },
+  "test/main.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline."
   }
 }

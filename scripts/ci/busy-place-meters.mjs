@@ -2,7 +2,7 @@
 // each. Every adapter takes its transport (`request`, a fetch, or `query`, a SQL query function),
 // so tests/ci/busy-place.test.mjs feeds it recorded answers. A figure a provider refuses, or does
 // not report, is left out with the reason and the permission it would need; it is never estimated.
-// Each read is one bounded request; the providers' HTTP APIs are queried directly, as
+// Each read is a few bounded requests; the providers' HTTP APIs are queried directly, as
 // qualify-wave3-platform.mjs does, since the meters need four reads and no SDK covers them all.
 
 const CLOUDFLARE = "https://api.cloudflare.com/client/v4";
@@ -10,6 +10,7 @@ const NEON = "https://console.neon.tech/api/v2";
 const TIMEOUT_MS = 30_000;
 export const PERMISSIONS = {
   cloudflare: "Account Analytics: Read on CLOUDFLARE_API_TOKEN",
+  cloudflareNamespaces: "Workers Scripts: Read on CLOUDFLARE_API_TOKEN",
   neonConsumption:
     "Neon's consumption API on NEON_API_KEY: an organization API key on a plan that offers it (Scale or above)",
   neonProject: "Project read on NEON_API_KEY",
@@ -53,7 +54,7 @@ async function guarded(figures, read) {
   }
 }
 
-const graphql = `query BusyPlace($account: string!, $script: string!, $from: Time!, $to: Time!) {
+const requestsQuery = `query BusyPlace($account: string!, $script: string!, $from: Time!, $to: Time!) {
   viewer {
     accounts(filter: { accountTag: $account }) {
       workersInvocationsAdaptive(limit: 1000, filter: {
@@ -62,8 +63,15 @@ const graphql = `query BusyPlace($account: string!, $script: string!, $from: Tim
       durableObjectsInvocationsAdaptiveGroups(limit: 1000, filter: {
         scriptName: $script, datetime_geq: $from, datetime_lt: $to
       }) { sum { requests } }
+    }
+  }
+}`;
+// The periodic dataset has no scriptName filter; a Worker's objects are found by their namespaces.
+const awakeQuery = `query BusyPlaceAwake($account: string!, $namespaces: [string!], $from: Time!, $to: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
       durableObjectsPeriodicGroups(limit: 1000, filter: {
-        scriptName: $script, datetimeMinute_geq: $from, datetimeMinute_lt: $to
+        namespaceId_in: $namespaces, datetimeMinute_geq: $from, datetimeMinute_lt: $to
       }) { sum { activeTime rowsWritten } }
     }
   }
@@ -71,49 +79,75 @@ const graphql = `query BusyPlace($account: string!, $script: string!, $from: Tim
 
 /**
  * Cloudflare's GraphQL Analytics for the world's Worker `script`: Worker and Durable Object
- * requests, Durable Object awake time (activeTime, in microseconds) and SQLite rows written. They
- * cover the whole Worker, so its own cron triggers and any other world it serves count too.
+ * requests, then, in a query of its own so that neither hides the other, Durable Object awake time
+ * (activeTime, in microseconds) and SQLite rows written. They cover the whole Worker, so its own
+ * cron triggers and any other world it serves count too.
  */
 export function cloudflareAnalytics({ request = fetch, token, account, script }) {
-  const figures = ["workerRequests", "objectRequests", "awakeMs", "objectRowsWritten"];
+  const authorization = `Bearer ${token}`;
+  const query = async (text, variables) => {
+    const body = await json(
+      request,
+      `${CLOUDFLARE}/graphql`,
+      {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ query: text, variables: { account, ...variables } }),
+      },
+      PERMISSIONS.cloudflare,
+    );
+    const found = body.data?.viewer?.accounts?.[0];
+    if (!body.errors?.length && found) return found;
+    const message = body.errors?.map((error) => error.message).join("; ") || "no account";
+    const denied = /not authori[sz]ed|permission|access/iu.test(message);
+    throw Object.assign(new Error(message), denied && { permission: PERMISSIONS.cloudflare });
+  };
+  // No group in the window: nothing counted, or not yet ingested; Cloudflare cannot say which.
+  const none = "no group reported in the window";
+  const requests = (window) =>
+    guarded(["workerRequests", "objectRequests"], async () => {
+      const found = await query(requestsQuery, { script, ...window });
+      const total = (rows) => sum(rows ?? [], (row) => row.sum?.requests);
+      return reported(
+        {
+          workerRequests: total(found.workersInvocationsAdaptive),
+          objectRequests: total(found.durableObjectsInvocationsAdaptiveGroups),
+        },
+        none,
+      );
+    });
+  const awake = (window) =>
+    guarded(["awakeMs", "objectRowsWritten"], async () => {
+      const listed = await json(
+        request,
+        `${CLOUDFLARE}/accounts/${account}/workers/durable_objects/namespaces?per_page=1000`,
+        { headers: { authorization } },
+        PERMISSIONS.cloudflareNamespaces,
+      );
+      const namespaces = (listed.result ?? [])
+        .filter((namespace) => namespace.script === script)
+        .map(({ id }) => id);
+      if (namespaces.length === 0) throw new Error("the Worker has no Durable Object namespace");
+      const found = await query(awakeQuery, { namespaces, ...window });
+      const rows = found.durableObjectsPeriodicGroups ?? [];
+      const activeTime = sum(rows, (row) => row.sum?.activeTime);
+      return reported(
+        {
+          awakeMs: activeTime === undefined ? undefined : activeTime / 1000,
+          objectRowsWritten: sum(rows, (row) => row.sum?.rowsWritten),
+        },
+        none,
+      );
+    });
   return {
     name: "cloudflare",
-    read: ({ from, to }) =>
-      guarded(figures, async () => {
-        const body = await json(
-          request,
-          `${CLOUDFLARE}/graphql`,
-          {
-            method: "POST",
-            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-            body: JSON.stringify({ query: graphql, variables: { account, script, from, to } }),
-          },
-          PERMISSIONS.cloudflare,
-        );
-        const account_ = body.data?.viewer?.accounts?.[0];
-        if (body.errors?.length || !account_) {
-          const message = body.errors?.map((error) => error.message).join("; ") || "no account";
-          const denied = /not authori[sz]ed|permission|access/iu.test(message);
-          return {
-            figures: {},
-            leftOut: leftOut(figures, message, denied ? PERMISSIONS.cloudflare : undefined),
-          };
-        }
-        const worker = account_.workersInvocationsAdaptive ?? [];
-        const objects = account_.durableObjectsInvocationsAdaptiveGroups ?? [];
-        const periodic = account_.durableObjectsPeriodicGroups ?? [];
-        const activeTime = sum(periodic, (row) => row.sum?.activeTime);
-        // No group in the window: nothing counted, or not yet ingested; Cloudflare cannot say which.
-        return reported(
-          {
-            workerRequests: sum(worker, (row) => row.sum?.requests),
-            objectRequests: sum(objects, (row) => row.sum?.requests),
-            awakeMs: activeTime === undefined ? undefined : activeTime / 1000,
-            objectRowsWritten: sum(periodic, (row) => row.sum?.rowsWritten),
-          },
-          "no group reported in the window",
-        );
-      }),
+    read: async ({ from, to }) => {
+      const parts = await Promise.all([requests({ from, to }), awake({ from, to })]);
+      return {
+        figures: Object.assign({}, ...parts.map((part) => part.figures)),
+        leftOut: parts.flatMap((part) => part.leftOut),
+      };
+    },
   };
 }
 
