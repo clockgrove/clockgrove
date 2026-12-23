@@ -1562,7 +1562,7 @@ export class PostgreSqlCommandOwner {
               ownerGeneration,
               this.metrics,
             ),
-        ...this.behaviorPorts(authorization, input.scope),
+        ...this.behaviorPorts(authorization, input.scope, place?.journal),
         ...(command.type === "visitor.referee" &&
         this.model &&
         context.worldMembershipId &&
@@ -1976,8 +1976,9 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
     place?: PostgreSqlPlaceJournal,
   ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
-    // A place's memory holds what the clock row would say, its stepped acts applied.
-    const facts = place?.clockFacts(scope);
+    // A place's memory holds what the clock row would say once written, and the earliest deadline
+    // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
+    const facts = place?.alarmFacts(scope);
     if (facts !== undefined) return alarmPlanOf(facts, wallTime);
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
@@ -2110,8 +2111,17 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
-  /** The behavior pack and perception declaration, both from one installed-resources read. */
-  behaviorPorts(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
+  /**
+   * The behavior pack and perception declaration, both from one installed-resources read. A place's
+   * owner remembers that read with the place, per caller (it is read under the caller's row
+   * security): the place's every write is fenced on its pack, so an act stepped on a pack replaced
+   * meanwhile never commits, and the memory and this read are thrown away and read afresh.
+   */
+  behaviorPorts(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    place?: Pick<PostgreSqlPlaceJournal, "remember">,
+  ) {
     let installed:
       | Promise<{
           pack: WorldBehaviorPack;
@@ -2122,7 +2132,10 @@ export class PostgreSqlCommandOwner {
         }>
       | undefined;
     const read = () => {
-      installed ??= this.readInstalled(authorization, scope);
+      const fresh = () => this.readInstalled(authorization, scope);
+      installed ??=
+        place?.remember(`installed:${scope.worldId}:${authorization.principalId}`, fresh) ??
+        fresh();
       return installed;
     };
     return {

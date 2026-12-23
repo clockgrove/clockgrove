@@ -16,8 +16,11 @@ import {
 } from "./world-fixture.js";
 import {
   canonicalResponse,
+  HELD_PLACE_WRITES,
+  holdNextPlaceWrite,
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
+  waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
@@ -28,8 +31,9 @@ needsOwnDatabaseServer(
 const FILE = "apps/runtime/test/place-owner-outage.postgres.test.ts";
 /**
  * The outage: PostgreSQL refuses every new canonical-role connection (role connection limit 0) and
- * terminates every open one. Authentication and authorization use their own roles, so requests
- * still reach the place's owner.
+ * terminates every open one. The gateway reads the caller's standing on that role before it reaches
+ * the owner, so a request that arrives during the outage is refused there; the owner's own failure
+ * is shown by an act it admitted and stepped whose write PostgreSQL holds when the outage starts.
  */
 const OUTAGE =
   "ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename='clockgrove_runtime'";
@@ -109,12 +113,19 @@ describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
         });
         const unchanged = await owner.durable();
 
-        const acts = ["outage-a", "outage-b", "outage-c"].map(act);
+        // The first act is admitted, stepped into the owner's memory and its batch written; the
+        // write is held in PostgreSQL as the outage starts and ends it.
+        const acts = ["outage-held", "outage-a", "outage-b", "outage-c"].map(act);
         const wanted = [];
         for (const command of acts) wanted.push(await expected(command));
+        const refused = { status: 503, retryAfter: "1", body: { error: "database_unavailable" } };
+        await sql(holdNextPlaceWrite("outage_write_held", 60));
+        const held = post(acts[0]!);
+        await waitForOwnerSql(sql, HELD_PLACE_WRITES, "1");
         await sql(OUTAGE);
         const away = Date.now();
-        const refused = { status: 503, retryAfter: "1", body: { error: "database_unavailable" } };
+        // The owner answers its own failed write with the refusal, and nobody sees the act.
+        expect(await held).toEqual(refused);
         let rounds = 0;
         while (Date.now() - away < OUTAGE_MS) {
           // Acts that arrive together, as one batch would hold them, and each alone.

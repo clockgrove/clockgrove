@@ -26,7 +26,6 @@ import {
   VISITOR_HEARING,
   VISITOR_SENSE,
 } from "@clockgrove/application";
-import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -87,7 +86,15 @@ interface WrittenPlace {
   readonly headSequence: bigint;
   /** An eventless chunk changes the continuation without a new revision or head, so it is fenced too. */
   readonly continuation: { readonly hash: string; readonly commandId: string } | null;
+  /** The clock facts the place has once written here, which an alarm must cover whatever follows. */
+  readonly clock: PlaceClockState;
 }
+
+/** The clock facts that change with an act; policy and admitted horizon change only alone. */
+type PlaceClockState = Pick<
+  PlaceClockFacts,
+  "simulationTime" | "revision" | "continuation" | "nextDueAt"
+>;
 
 interface QueuedAct {
   readonly request: JournalExecuteRequest;
@@ -182,6 +189,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
   #memory: PlaceMemory | undefined;
+  /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
+  #seeds = new Map<string, Promise<unknown>>();
   #loading: Promise<PlaceMemory> | undefined;
   #incarnation = 0;
   #queue: QueuedAct[] = [];
@@ -302,10 +311,20 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       return alone();
     for (let attempt = 0; ; attempt += 1) {
       // An exact retry of an act still waiting for its batch gets that act's answer.
-      const waiting = this.#pending.get(request.command.commandId);
-      if (waiting) {
-        if (waiting.bytes !== hex(request.commandBytes))
-          throw new CommandIdempotencyInvariantError(request.command.commandId);
+      // Its lane goes free as the stepped act's did; it keeps its slot and deadline until the answer.
+      const bytes = hex(request.commandBytes);
+      let waiting = this.#pending.get(request.command.commandId);
+      if (waiting !== undefined && waiting.bytes !== bytes) {
+        // Other bytes under a pending act's ID: whether the ID is taken is for the committed rows to
+        // say once that act settles, since its write may yet fail and leave the ID unused.
+        while (waiting !== undefined && waiting.bytes !== bytes) {
+          await waiting.answer.catch(() => undefined);
+          waiting = this.#pending.get(request.command.commandId);
+        }
+        if (waiting === undefined) return alone();
+      }
+      if (waiting !== undefined) {
+        act.stepped?.();
         return waiting.answer;
       }
       while (this.#alone) await this.#alone.catch(() => undefined);
@@ -350,16 +369,18 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       }
       if (!batchableAppend(request, append)) return alone();
       applyAppend(memory, append);
+      const after: WrittenPlace = {
+        revision: memory.locked.revision,
+        headSequence: memory.headSequence,
+        continuation: memory.continuation,
+        clock: clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
+      };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
           request,
           append,
           basisRevision: locked.revision,
-          after: {
-            revision: memory.locked.revision,
-            headSequence: memory.headSequence,
-            continuation: memory.continuation,
-          },
+          after,
           incarnation: memory.incarnation,
           traceId: currentTrace()?.traceId,
           eventlessContinuation:
@@ -383,7 +404,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           reject,
         });
       });
-      const bytes = hex(request.commandBytes);
       this.#pending.set(request.command.commandId, { bytes, answer: queued });
       this.#pump();
       act.stepped?.();
@@ -421,6 +441,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /** Drops the memory; the next act reloads it. */
   forget(): void {
     this.#memory = undefined;
+    this.#seeds = new Map();
     this.#incarnation += 1;
   }
 
@@ -456,40 +477,46 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       memory.scope.spaceId !== scope.spaceId
     )
       return undefined;
-    const { locked } = memory;
-    const deadlines = [
-      processDeadline(memory.encodedDocument),
-      ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
-    ].filter((due): due is bigint => due !== null);
+    return factsOf(
+      memory,
+      clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
+    );
+  }
+
+  /**
+   * The clock facts an alarm plan covers: the committed place's, with the earliest deadline and any
+   * open continuation of the acts still waiting for their write. Whether those writes commit or fail,
+   * the alarm wakes no later than the place it leaves behind needs. `undefined` as for `clockFacts`.
+   */
+  alarmFacts(
+    scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
+  ): PlaceClockFacts | undefined {
+    const stepped = this.clockFacts(scope);
+    const memory = this.#memory;
+    if (stepped === undefined || memory === undefined) return undefined;
+    const committed = factsOf(memory, memory.written.clock);
     return {
-      policy: memory.clockPolicy,
-      simulationTime: memory.simulationTime,
-      revision: locked.revision,
-      horizon:
-        memory.admittedHorizon > memory.simulationTime
-          ? memory.admittedHorizon
-          : memory.simulationTime,
-      continuation: locked.continuation !== undefined,
-      nextDueAt: deadlines.reduce<bigint | null>(
-        (least, due) => (least === null || due < least ? due : least),
-        null,
-      ),
+      ...committed,
+      continuation: committed.continuation || stepped.continuation,
+      nextDueAt: leastDue([committed.nextDueAt, stepped.nextDueAt]),
     };
   }
 
   /**
    * A read the owner looks up beside the place (a route, say), remembered under `key` until the
-   * memory is thrown away; `undefined` when no memory is loaded, so the caller reads it itself.
+   * memory is thrown away. A read made while no memory is loaded (the act that loads it) is kept by
+   * the memory loaded next. `undefined` while an act runs alone or every act does, so the caller
+   * reads it itself.
    */
   remember<T>(key: string, read: () => Promise<T>): Promise<T> | undefined {
-    const memory = this.#memory;
-    if (memory === undefined || this.#alone !== undefined) return undefined;
-    let remembered = memory.remembered.get(key) as Promise<T> | undefined;
+    if (this.#alone !== undefined || this.#unbatched) return undefined;
+    const held = this.#memory?.remembered ?? this.#seeds;
+    let remembered = held.get(key) as Promise<T> | undefined;
     if (remembered === undefined) {
       remembered = read();
-      memory.remembered.set(key, remembered);
+      held.set(key, remembered);
       remembered.catch(() => {
-        if (memory.remembered.get(key) === remembered) memory.remembered.delete(key);
+        if (held.get(key) === remembered) held.delete(key);
       });
     }
     return remembered;
@@ -598,25 +625,33 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             cognition,
           );
           const headSequence = BigInt(row.head_sequence as string);
+          const simulationTime = BigInt(
+            (row.aggregate as { simulationTime: string }).simulationTime,
+          );
+          const encodedDocument = (row.aggregate as { document: unknown }).document;
+          // The reads remembered while this loaded are this memory's from the start.
+          const remembered = this.#seeds;
+          this.#seeds = new Map();
           return {
             incarnation: this.#incarnation,
             scope,
             locked,
-            simulationTime: BigInt((row.aggregate as { simulationTime: string }).simulationTime),
+            simulationTime,
             headSequence,
             streamSequence: BigInt(row.stream_sequence as string),
             routingEpoch,
             clockPolicy,
             clockPolicyText: (row.clock_policy as string | null) ?? null,
             cognition,
-            encodedDocument: (row.aggregate as { document: unknown }).document,
+            encodedDocument,
             admittedHorizon: BigInt(row.horizon as string),
-            remembered: new Map(),
+            remembered,
             continuation: continuationOf(continuation),
             written: {
               revision: locked.revision,
               headSequence,
               continuation: continuationOf(continuation),
+              clock: clockStateOf(locked, encodedDocument, simulationTime),
             },
           } satisfies PlaceMemory;
         },
@@ -828,6 +863,40 @@ function hex(bytes: Uint8Array): string {
 }
 
 /** The memory after an act: the state, schedules and continuation `append_command` writes. */
+/** The clock facts of a place state that an act can change. */
+function clockStateOf(
+  locked: LockedPartitionState,
+  encodedDocument: unknown,
+  simulationTime: bigint,
+): PlaceClockState {
+  return {
+    simulationTime,
+    revision: locked.revision,
+    continuation: locked.continuation !== undefined,
+    nextDueAt: leastDue([
+      processDeadline(encodedDocument),
+      ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
+    ]),
+  };
+}
+
+function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
+  return deadlines.reduce<bigint | null>(
+    (least, due) => (due !== null && (least === null || due < least) ? due : least),
+    null,
+  );
+}
+
+/** The place's clock facts, with the clock policy and admitted horizon of its memory. */
+function factsOf(memory: PlaceMemory, clock: PlaceClockState): PlaceClockFacts {
+  return {
+    ...clock,
+    policy: memory.clockPolicy,
+    horizon:
+      memory.admittedHorizon > clock.simulationTime ? memory.admittedHorizon : clock.simulationTime,
+  };
+}
+
 function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
   const state = append.state;
   if (append.outcome !== "committed" || state === undefined) return;

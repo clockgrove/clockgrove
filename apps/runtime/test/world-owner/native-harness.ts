@@ -1362,6 +1362,20 @@ export async function waitForOwnerSql(
   expect(await sql(query)).toBe(expected);
 }
 
+/** SQL that holds the runtime's next place write (a revision change) open for `seconds`, once. */
+export const holdNextPlaceWrite = (name: string, seconds: number) =>
+  `CREATE SEQUENCE public.${name}; GRANT USAGE ON SEQUENCE public.${name} TO clockgrove_runtime;
+   CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+     IF NEW.revision <> OLD.revision THEN
+       IF nextval('public.${name}') = 1 THEN PERFORM pg_sleep(${seconds}); END IF;
+     END IF;
+     RETURN NEW;
+   END $$;
+   CREATE TRIGGER ${name} BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION public.${name}()`;
+/** How many runtime sessions sleep in a held write. */
+export const HELD_PLACE_WRITES =
+  "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'";
+
 /** Observe real provider completion; the backstop only stops a workflow that never gets there. */
 export async function waitForNativeWorkflow(
   owner: NativeWorldOwner,

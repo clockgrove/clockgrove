@@ -10,26 +10,16 @@ import {
 } from "./world-fixture.js";
 import {
   canonicalResponse,
+  holdNextPlaceWrite as hold,
   isNativeWorldOwnerChild,
   type NativeResponse,
   runNativeWorldOwnerProcess,
+  HELD_PLACE_WRITES as SLEEPING,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/place-owner-crash.postgres.test.ts";
-/** Holds the runtime's next place write (a revision change) open for `seconds`, once. */
-const hold = (name: string, seconds: number) =>
-  `CREATE SEQUENCE public.${name}; GRANT USAGE ON SEQUENCE public.${name} TO clockgrove_runtime;
-   CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-     IF NEW.revision <> OLD.revision THEN
-       IF nextval('public.${name}') = 1 THEN PERFORM pg_sleep(${seconds}); END IF;
-     END IF;
-     RETURN NEW;
-   END $$;
-   CREATE TRIGGER ${name} BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION public.${name}()`;
-const SLEEPING =
-  "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'";
 
 describe("a place's owner killed around its batch write (issue 1968)", () => {
   it.skipIf(isNativeWorldOwnerChild())(
