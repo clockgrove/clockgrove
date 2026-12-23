@@ -482,6 +482,39 @@ the question (when there is one) and the reply; visitors elsewhere hear neither.
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
 
+## Holdings
+
+When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#holdings), pass
+the seeded bundle's `randomState` as the definition's `randomState`, or creating the world throws.
+Each `start` shuffles the pieces with draws from the pack's stream, from where the previous game
+of this world left it, and deals the starter `deal` pieces. Each joiner is dealt the next ones;
+a visitor who leaves puts their pieces back under the pile, unseen.
+
+Every answer carries `holding`: `pieces`, the visitor's own as `{ id, name, description? }`, and,
+when the pack's `outside` is `"count"`, `others`, each other visitor at their place as
+`{ id, name, count }`. No answer, feed, scene, history or character's memory names a piece the
+visitor was never shown, passed or played.
+
+- `{ kind: "show", pieceId, personId }` shows a held piece to another visitor at the same place.
+  They hear "Ada showed you the Moth."; the others there "Ada showed Bo something hidden.".
+- `{ kind: "pass", pieceId, personId }` hands it to them, with "Ada passed you the Moth." and
+  "Ada passed Bo something hidden.".
+- `{ kind: "play", pieceId }` puts it out of the game, and everyone at the place, lit or dark,
+  hears "Ada played the Moth.".
+
+Each takes a turn. A piece the visitor does not hold, another visitor's included, is refused
+`not-held` ("You hold no such piece."); a handle is refused as for `whisper`. A character there
+remembers "I saw Ada show someone something hidden." or "... play the Moth.". An act a `needs`
+rule matches is refused `needs-piece`, with the pack's words, to a visitor without the piece; the
+refusal is the actor's alone, like any other, and names nobody.
+
+The `started` entry records `deal: { draw }`, the stream's draw index where the shuffle began.
+`resume` and `replay` shuffle again from the recorded state at that draw, so every hand comes
+back as it was, and refuse a journal whose deal differs. A visitor's `history()` leaves `deal`
+out, as it would let them work out every hand. Undo and start over restore hands with the turn.
+The winnability check and walkthrough hints do not model holdings or their `needs`.
+The host's journal and state name every piece: the world's owner sees every holding.
+
 ## Play the humming stone cave
 
 Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private

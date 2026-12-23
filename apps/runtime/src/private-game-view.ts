@@ -30,7 +30,15 @@ export function refereeWord(code: unknown) {
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling" | "facts" | "load"
+    | "look"
+    | "speech"
+    | "credit"
+    | "burningLanterns"
+    | "lightLeft"
+    | "ruling"
+    | "facts"
+    | "load"
+    | "holding"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
@@ -38,6 +46,8 @@ type PlayerAnswer = {
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
   load?: NonNullable<GameAnswer["load"]>;
+  /** The player's own pieces, and what the pack lets them tell of the others'. */
+  holding?: NonNullable<GameAnswer["holding"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
@@ -115,6 +125,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
+    ...(answer.holding === undefined ? {} : { holding: answer.holding }),
     look: look.ok
       ? {
           ok: true,

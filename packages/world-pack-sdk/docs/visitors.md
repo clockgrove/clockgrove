@@ -462,6 +462,49 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+### Holdings
+
+An ordinary game can deal each visitor `holdings`: pieces only they and the rules know, such as a
+hand of cards, a secret role or a sealed bid.
+
+```json
+{
+  "stream": "cards",
+  "pieces": [
+    { "id": "key", "name": "Tower key", "description": "A brass key card." },
+    { "id": "moth", "name": "Moth" },
+    { "id": "gull", "name": "Gull" }
+  ],
+  "deal": 1,
+  "outside": "count",
+  "needs": [
+    {
+      "when": { "kind": "moved", "spaceId": "beacon.tower" },
+      "piece": "key",
+      "refusal": "The tower door wants a key."
+    }
+  ]
+}
+```
+
+- `stream` names one of the manifest's `randomStreams`; validation refuses any other. Each game
+  shuffles the pieces from it.
+- `pieces` lists 1 to 64 pieces, each with a distinct `id`, a `name` of at most 64 characters
+  and an optional `description`. Two alike cards are two ids with one name.
+- `deal` is how many pieces each visitor gets on starting or joining, at most the number of pieces.
+- `outside` says what the other visitors can tell from outside: `"count"`, how many pieces each
+  visitor beside them holds, or `"nothing"`.
+- Optional `needs` refuses an act to a visitor who does not hold `piece`, with the `refusal`
+  words. `when` is an event as a point's, but never a sound's.
+
+A cave or an expedition takes no `holdings`. [Private games](../../simulator/docs/private-game.md#holdings)
+describes play.
+
+**Holdings are hidden from other visitors, not from the world's owner.** The host keeps every
+game's whole journal and state, which name every visitor's pieces, and anyone with the pack's
+recorded random streams can work out a deal. Use holdings for play, never for stakes: no money,
+prizes or anything that must stay secret from the owner.
+
 ## Cave policy
 
 For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
