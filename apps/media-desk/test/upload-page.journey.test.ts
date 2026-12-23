@@ -180,6 +180,39 @@ describe("the upload page works once for one player, says what happens and holds
     await desk.close();
   });
 
+  it("keeps an author's filter refusal of a page upload for the world, with that filter's category", async () => {
+    const desk = await startDesk("clear", {
+      transcriber: {
+        maxCostMicrousd: () => 800,
+        transcribe: async () => ({ text: "Drat, the bell rang late again.", costMicrousd: 800 }),
+      },
+    });
+    const ticket = await desk.worldTicket({
+      kind: "sound",
+      mode: "invited",
+      filters: { violence: false, hate: false, words: ["drat"] },
+    });
+    const response = await fetch(`${desk.url}/upload/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ticket}` },
+      body: sound.slice(),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ category: "bad-language" });
+    const read = await fetch(`${desk.url}/upload/answer`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await desk.answerRequest(decodeJwt(ticket).jti as string)}`,
+      },
+    });
+    expect(await read.json()).toEqual({
+      status: "refused",
+      category: "bad-language",
+      reason: REFUSAL_REASONS["bad-language"],
+    });
+    await desk.close();
+  });
+
   it("erases a page upload whose pass it could not keep for the world, and says so", async () => {
     const kept = memoryPageAnswers();
     const desk = await startDesk("clear", {

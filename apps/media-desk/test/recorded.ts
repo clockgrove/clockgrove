@@ -7,7 +7,14 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { memoryLedger } from "../src/ledger.js";
-import type { ImageFindings, Keeper, MediaKeep, MediaKind, WorldMode } from "../src/ports.js";
+import type {
+  ImageFindings,
+  Keeper,
+  MediaFilters,
+  MediaKeep,
+  MediaKind,
+  WorldMode,
+} from "../src/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 
@@ -143,6 +150,8 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     mode: WorldMode;
     /** `null`: a ticket that says nothing of what may be kept. */
     keep?: MediaKeep | null;
+    /** The author's filters; all off by default. */
+    filters?: MediaFilters;
     forged?: boolean;
   }) =>
     sign(
@@ -150,6 +159,7 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
         kind: ticket.kind,
         mode: ticket.mode,
         ...(ticket.keep === null ? {} : { keep: ticket.keep ?? "file" }),
+        filters: ticket.filters ?? { violence: false, hate: false, words: null },
       },
       "media-ticket+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
@@ -159,6 +169,8 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
   const answerRequest = (ticket: string, sender?: string, forged = false) =>
     sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
+  /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
+  const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
   return {
     deps,
     calls,
@@ -168,7 +180,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     worldTicket,
     worldRequest,
     answerRequest,
+    worldPass,
     worldKey,
+    worldSigningKey: await exportJWK(world.privateKey),
     deskKey: deskPrivateKey,
   };
 }

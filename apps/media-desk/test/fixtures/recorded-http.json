@@ -15,7 +15,13 @@
           "ParentName": "Explicit",
           "TaxonomyLevel": 2
         },
-        { "Confidence": 91.2, "Name": "Explicit", "ParentName": "", "TaxonomyLevel": 1 }
+        { "Confidence": 91.2, "Name": "Explicit", "ParentName": "", "TaxonomyLevel": 1 },
+        {
+          "Confidence": 77.4,
+          "Name": "Weapon Violence",
+          "ParentName": "Violence",
+          "TaxonomyLevel": 2
+        }
       ],
       "ModerationModelVersion": "7.0"
     },

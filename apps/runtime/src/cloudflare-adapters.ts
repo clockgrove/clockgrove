@@ -1341,6 +1341,8 @@ export class SpaceDO extends OwnerAdapter {
     capturedGeneration?: bigint,
     planned?: AlarmPlan,
     catchUpActive = false,
+    /** Whether another act's recovery alarm may still be needed: the alarm then goes no later than it. */
+    othersInFlight: () => boolean = () => false,
   ): Promise<void> {
     const generation = capturedGeneration ?? (await this.claimAlarmGeneration(scope));
     const plan =
@@ -1350,7 +1352,19 @@ export class SpaceDO extends OwnerAdapter {
       const current = await transaction.get<bigint>("clock-alarm-generation");
       if (current !== generation)
         throw new JournalRevisionConflictError("owner-generation", generation, current ?? 0n);
-      if (catchUpActive || plan.nextAlarmAt === null) await transaction.deleteAlarm();
+      const recovery = clockNow() + 1_000;
+      if (
+        !catchUpActive &&
+        othersInFlight() &&
+        (plan.nextAlarmAt === null || plan.nextAlarmAt > recovery)
+      ) {
+        // As `retainAlarm` sets it: the act still in flight reconciles over it once it has settled.
+        await transaction.setAlarm(toPlatform(recovery));
+        await transaction.put("clock-alarm-at", {
+          at: recovery,
+          label: "recovery",
+        } satisfies AlarmMark);
+      } else if (catchUpActive || plan.nextAlarmAt === null) await transaction.deleteAlarm();
       else {
         await transaction.setAlarm(toPlatform(plan.nextAlarmAt));
         const mark = { at: plan.nextAlarmAt, label: "planned" } satisfies AlarmMark;
@@ -1686,6 +1700,8 @@ export class SpaceDO extends OwnerAdapter {
         readonly journal: PostgreSqlPlaceJournal;
       }
     | undefined;
+  /** The place's client acts that have set their recovery alarm and not yet reconciled it. */
+  private placeActsInFlight = 0;
   private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
     const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
     const place = this.place;
@@ -2120,23 +2136,36 @@ export class SpaceDO extends OwnerAdapter {
             entry,
             input.scope,
             async (_activation, _entry, release) => {
-              const generation = await this.claimAlarmGeneration(input.scope);
-              await this.retainAlarm(input.scope, generation);
-              const journal = this.placeJournal(input.scope, generation);
-              const result = await this.withOwner(
-                (owner) =>
-                  owner.submit(input, context, () => this.now(), generation, {
-                    journal,
-                    stepped: release,
-                  }),
-                input,
-              );
-              const plan = await this.withOwner((owner) =>
-                owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
-              );
-              this.hydrated([result]);
-              await this.reconcile(input.scope, generation, plan);
-              return result;
+              this.placeActsInFlight += 1;
+              try {
+                const generation = await this.claimAlarmGeneration(input.scope);
+                await this.retainAlarm(input.scope, generation);
+                const journal = this.placeJournal(input.scope, generation);
+                const result = await this.withOwner(
+                  (owner) =>
+                    owner.submit(input, context, () => this.now(), generation, {
+                      journal,
+                      stepped: release,
+                    }),
+                  input,
+                );
+                const plan = await this.withOwner((owner) =>
+                  owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+                );
+                this.hydrated([result]);
+                // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
+                // the memory this plan read: while one is in flight, this act keeps a recovery wake.
+                await this.reconcile(
+                  input.scope,
+                  generation,
+                  plan,
+                  false,
+                  () => this.placeActsInFlight > 1,
+                );
+                return result;
+              } finally {
+                this.placeActsInFlight -= 1;
+              }
             },
             true,
           );

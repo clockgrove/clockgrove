@@ -10,6 +10,7 @@ import {
   type SniffedType,
   sniffType,
 } from "./clean.js";
+import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
@@ -156,6 +157,14 @@ export interface Desk {
   erase(worldRequestToken: string): Promise<boolean>;
   /** The answer to a page upload, for the world and sender of its ticket only. */
   pageAnswer(answerRequestToken: string): Promise<PageAnswerView | undefined>;
+  /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
+  budget(worldRequestToken: string): Promise<{ readonly spent: boolean } | undefined>;
+  /**
+   * Whether the desk may make a kind for the holder of a world's media pass, checked before it
+   * makes anything: `not-allowed` without a valid pass naming the kind, `budget-spent` once the
+   * owner's budget is spent.
+   */
+  mayMake(passToken: string, kind: "picture"): Promise<"allowed" | "not-allowed" | "budget-spent">;
 }
 
 /** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
@@ -166,6 +175,12 @@ class Refused extends Error {
 }
 
 /** Refusals no person can overturn: spending stopped by the owner's budget. */
+/** A filter's finding refuses with its own category; an unanswered question can't be checked. */
+function filtered(status: FilterStatus): void {
+  if (status === "unjudged") throw new Refused("check-failed");
+  if (status !== "clear") throw new Refused(status);
+}
+
 const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
 const MAX_ERASE_RETRY_MS = 30_000;
 const noop = () => undefined;
@@ -662,6 +677,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    // The author's filters run only once every fixed check has passed.
+    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, jpeg, words.text, signal);
   }
 
@@ -682,6 +700,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    filtered(
+      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
+    );
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, clean.m4a, words.text, signal);
   }
 
@@ -784,12 +806,17 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return admitted;
   }
 
+  /** Spent plus reserved has reached a budget the owner set. */
+  function budgetSpent(): boolean {
+    return budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd;
+  }
+
   function admissionStop(ticket: UploadTicket | undefined): RefusalCategory | undefined {
     if (ticket === undefined) return "ticket";
     // A closing desk starts nothing more; the sender tries again with the desk that follows it.
     if (closing || slots >= maxHeld) return "busy";
     if (ticket.kind === "photo" && !matcher.ready) return "photos-off";
-    if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd) return "budget";
+    if (budgetSpent()) return "budget";
     return undefined;
   }
 
@@ -1072,6 +1099,20 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (request === undefined) return false;
       await keeper.erase(request.item);
       return true;
+    },
+
+    async budget(worldRequestToken) {
+      const asked = await verified(async () => {
+        await tickets.verifyBudgetRequest(worldRequestToken);
+        return true;
+      });
+      return asked === undefined ? undefined : { spent: budgetSpent() };
+    },
+
+    async mayMake(passToken, kind) {
+      const media = await verified(() => tickets.verifyPass(passToken));
+      if (media === undefined || !media.includes(kind)) return "not-allowed";
+      return budgetSpent() ? "budget-spent" : "allowed";
     },
   };
 }
