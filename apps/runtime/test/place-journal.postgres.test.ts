@@ -597,4 +597,96 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       });
     });
   });
+  it("keeps the loading act's lookups, frees an exact retry's lane, leaves a reused ID to committed rows, and plans alarms from what is committed", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const revision = async () =>
+        BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const scope = {
+        ...provisioned.partition.target,
+        spaceId: provisioned.partition.route.spaceId,
+      };
+      let gate = Promise.withResolvers<void>();
+      gate.resolve();
+      let fail = false;
+      await withClient(fixture.environment, async (client) => {
+        const journal = new PostgreSqlPlaceJournal(client, {
+          ownerGeneration: generation,
+          testHooks: { beforeWrite: () => gate.promise, failBeforeCommit: () => fail },
+        });
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+        const steppedSubmit = (command: Act, stepped?: () => void) =>
+          executeWorldCommand(commandRequest(provisioned, command), {
+            journal: journal.forAct(stepped === undefined ? {} : { stepped }),
+            behavior: provisioned.behavior,
+          });
+        const [loading, written, queued, failing, last] = weather(world, "lookups", 5);
+
+        // A lookup the loading act makes before the memory exists is kept by the memory it loads.
+        let reads = 0;
+        const lookup = () => {
+          reads += 1;
+          return Promise.resolve("route");
+        };
+        expect(await journal.remember("route", lookup)).toBe("route");
+        await submit(provisioned, journal, loading!);
+        expect(await journal.remember("route", lookup)).toBe("route");
+        expect(reads).toBe(1);
+
+        // An exact retry of an act waiting for its batch frees its lane as that act did.
+        gate = Promise.withResolvers<void>();
+        const front = submit(provisioned, journal, written!);
+        await pause();
+        let queuedSteps = 0;
+        const waiting = steppedSubmit(queued!, () => {
+          queuedSteps += 1;
+        });
+        await pause();
+        let retrySteps = 0;
+        const retry = steppedSubmit(queued!, () => {
+          retrySteps += 1;
+        });
+        await pause();
+        expect({ queuedSteps, retrySteps }).toEqual({ queuedSteps: 1, retrySteps: 1 });
+
+        // While acts wait for their write, the alarm covers what is committed: memory is ahead.
+        const stepped = journal.clockFacts(scope)!;
+        const alarm = journal.alarmFacts(scope)!;
+        expect(alarm.revision).toBe(await revision());
+        expect(stepped.revision).toBeGreaterThan(alarm.revision);
+        for (const due of [stepped.nextDueAt, alarm.nextDueAt])
+          if (due !== null) expect(alarm.nextDueAt).toBeLessThanOrEqual(due);
+        gate.resolve();
+        await front;
+        expect(untimed(await retry)).toBe(untimed(await waiting));
+
+        // Other bytes under the ID of an act whose write then fails: no refusal before that write
+        // settles, and then the committed rows, which never took the ID, commit it.
+        gate = Promise.withResolvers<void>();
+        const doomed = submit(provisioned, journal, failing!).catch((error: unknown) => error);
+        await pause();
+        let settled = false;
+        const reused = submit(provisioned, journal, {
+          ...failing!,
+          payload: { schemaVersion: 2, rainIntensity: 7 },
+        }).finally(() => {
+          settled = true;
+        });
+        await pause();
+        expect(settled).toBe(false);
+        fail = true;
+        gate.resolve();
+        expect(await doomed).toBeInstanceOf(Error);
+        fail = false;
+        expect((await reused).value).toMatchObject({ status: "committed" });
+        expect((await submit(provisioned, journal, last!)).value).toMatchObject({
+          status: "committed",
+        });
+      });
+    });
+  });
 });
