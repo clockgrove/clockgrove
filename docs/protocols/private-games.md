@@ -173,8 +173,8 @@ positions, with their own refusals and assists. Once someone joined, the percept
 holds `{kind: "heard" | "won", text}`; undo, start-over and restart answer the current answer
 with refusal `shared-game`, recording nothing; and the owner's copy answers 409 `shared-game`.
 A referee ruling still applies when the game moved meanwhile if the caller's menu is unchanged.
-`POST /{gameId}/act?contested=1` acts only when every id it names was in one of the caller's own
-answers or is in view, and another member's turn since the caller's last made the action
+`POST /{gameId}/act?contested=1` acts only when every id it names was in the caller's own view
+after any turn since they joined, whoever took it, and another member's turn since the caller's last made the action
 impossible, so its refusal names that change; otherwise it answers 422
 `unknown-id` and records nothing. Event cursors count the caller's own journal.
 
