@@ -45,13 +45,18 @@ async function writePack(path: string, { manifest, resources }: FixtureSource) {
  * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
  * names a persona a binding forbids to pick anything up. "gift": reaching the mouth wins, the
  * lantern cannot leave the hut and guest-2 can neither take, drop nor stow a thing, so the lantern
- * handed to them holds them in the hut.
+ * handed to them holds them in the hut. `group`, there, lays the stone in the hut too, seen in the
+ * light only as that group.
  */
 export async function writeSharedCave(
   path: string,
   variant: "cave" | "trap" | "carry" | "gift",
   maximum = 2,
-  { found = ["touch"], deny }: { found?: string[]; deny?: string } = {},
+  {
+    found = ["touch"],
+    deny,
+    group,
+  }: { found?: string[]; deny?: string; group?: string } = {},
 ) {
   const source = (await loadPack(join(import.meta.dirname, "expedition")))
     .source as unknown as FixtureSource;
@@ -67,6 +72,16 @@ export async function writeSharedCave(
   source.manifest.archetypes.find((a: Json) => a.path === archetypePath).sha256 = await sha256Hex(
     source.resources[archetypePath],
   );
+  if (group) {
+    // The stone lies in the hut too, seen in the light only as `group`.
+    const stonePath = "actors/stone.json";
+    const stone = decodeResource(source.resources[stonePath]!, stonePath) as Json;
+    stone.placement.space.id = "cave.hut";
+    source.resources[stonePath] = encodeResource(stone);
+    source.manifest.actors.find((a: Json) => a.path === stonePath).sha256 = await sha256Hex(
+      source.resources[stonePath],
+    );
+  }
   const gift = variant === "gift";
   const trap = variant !== "cave" && !gift;
   const hidden = variant === "trap";
@@ -119,7 +134,9 @@ export async function writeSharedCave(
       },
       ...(gift
         ? {
-            entities: policy.entities.filter((item) => item.id === "cave.lantern"),
+            entities: policy.entities.flatMap((item) =>
+              item.id === "cave.lantern" ? [item] : group ? [{ ...item, group }] : [],
+            ),
             game: {
               visitors: { maximum },
               points: [{ id: "out", when: { kind: "moved", spaceId: "cave.mouth" } }],
