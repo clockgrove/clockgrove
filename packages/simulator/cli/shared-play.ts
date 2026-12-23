@@ -263,31 +263,33 @@ function trapHow(
     const parsed = JSON.parse(fact) as string[];
     if (parsed[0] === "visitor") {
       const [, kind, room] = parsed as [string, string, string];
-      visitors.set(kind, [...(visitors.get(kind) ?? []), placeName(policy, room)]);
+      visitors.set(kind, [...(visitors.get(kind) ?? []), room]);
       continue;
     }
     const [, id, kind, at] = parsed as [string, string, string, string];
     const thing = things.get(id) ?? { rooms: [], places: [], holders: [] };
     things.set(id, thing);
     if (kind === "held") thing.holders.push(at);
-    else if (kind === "in") thing.rooms.push(placeName(policy, at));
-    else thing.places.push(placeName(policy, at));
+    else if (kind === "in") thing.rooms.push(at);
+    else thing.places.push(at);
   }
+  // Rooms are compared by id and named only here, so two rooms sharing a name stay apart.
+  const rooms = (ids: string[]) => or(ids.map((id) => roomName(policy, id)));
   const or = (names: string[]) =>
     names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]!;
-  const lasting = [...things].map(([id, { rooms, places, holders }]) => {
-    const loose = places.filter((place) => !rooms.includes(place));
+  const lasting = [...things].map(([id, { rooms: inRooms, places, holders }]) => {
+    const loose = places.filter((place) => !inRooms.includes(place));
     const never = [
-      ...(rooms.length ? [`be in ${or(rooms)}`] : []),
+      ...(inRooms.length ? [`be in ${rooms(inRooms)}`] : []),
       // A room it can never be in is a room it can never lie in either.
-      ...(loose.length ? [`lie in ${or(loose)}`] : []),
+      ...(loose.length ? [`lie in ${rooms(loose)}`] : []),
       ...(holders.length ? [`be held by ${or(holders)}`] : []),
     ];
     return `The ${thingName(policy, id)} can never again ${never.join(", nor ")}.`;
   });
   for (const guest of [...after.position.guests].sort()) {
-    const rooms = visitors.get(identity(guest) ?? "");
-    if (rooms) lasting.push(`${guest} can never reach ${or(rooms)}.`);
+    const unreached = visitors.get(identity(guest) ?? "");
+    if (unreached) lasting.push(`${guest} can never reach ${rooms(unreached)}.`);
   }
   return {
     lost: [{ goal: "win", kind: "win" }],
@@ -305,6 +307,13 @@ function thingName(policy: PrivateGameDefinition["policy"], id: string) {
 
 function placeName(policy: PrivateGameDefinition["policy"], id: string | undefined) {
   return policy.spaces.find((space) => space.id === id)?.name ?? String(id);
+}
+
+/** A room's name, with its id beside it when another room shares that name. */
+function roomName(policy: PrivateGameDefinition["policy"], id: string) {
+  const name = placeName(policy, id);
+  const shared = policy.spaces.filter((space) => space.name === name).length > 1;
+  return shared ? `${name} (${id})` : name;
 }
 
 function describe(policy: PrivateGameDefinition["policy"], { position, turns }: Node) {

@@ -115,6 +115,15 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
   );
 });
 
+it("keeps apart two rooms of one name in what the gift trap loses", async () => {
+  const { exitCode, result } = await check("gift", 2, { alike: true });
+  expect(exitCode).toBe(1);
+  expect((result as { how: { lasting: unknown } }).how.lasting).toEqual([
+    "The lantern can never again be in hut (cave.mouth), nor lie in hut (cave.hut), nor be held by guest-1.",
+    "guest-2 can never reach hut (cave.mouth).",
+  ]);
+});
+
 it("finds the gift trap when a group named as the lantern's id makes visitors name it", async () => {
   const { exitCode, refusal } = await check("gift", 2, { group: "cave.lantern" });
   expect(exitCode).toBe(1);
