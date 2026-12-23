@@ -283,7 +283,7 @@
   "test/left-behind.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "In a shared game a thing a departed visitor carried last is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone and hidden again at home or in the dark, a recall tells nothing of an unfound thing, and resume and replay agree"
+    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included"
   },
   "test/loopback.journey.test.ts": {
     "tier": 0,

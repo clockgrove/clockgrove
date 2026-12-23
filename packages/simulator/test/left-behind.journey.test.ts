@@ -10,10 +10,14 @@ import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from ".
 import type { GameAction, GameAnswer, PlayableGameSession } from "../src/private-game.js";
 import { hummingCaveSource } from "./fixtures/humming-cave.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { editVisitorPolicy } from "./fixtures/winnability.js";
+
+type Policy = ReturnType<typeof parseVisitorPolicy>;
 
 /** The humming cave for three visitors: a lantern in the daylit hut, the stone hidden in the dark seep. */
-async function humming() {
+async function humming(edit?: (policy: Policy) => Policy) {
   const source = await hummingCaveSource();
+  if (edit) await editVisitorPolicy(source, edit);
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
@@ -124,4 +128,114 @@ it("shows a found thing carried out to everyone in the light, and hides it again
   const resumed = world.resume(issuer, journal);
   expect(resumed.read()).toEqual(ada.read());
   expect(resumed.visitor(guests.get("Cal")!)?.read()).toEqual(cal.read());
+});
+
+it("keeps a thing in a carried container with whoever carried the container last", async () => {
+  // Here the lantern may be packed and put down, and the stone holds it.
+  const { ada, bo, cal } = await humming((policy) => ({
+    ...policy,
+    mobility: {
+      ...policy.mobility!,
+      archetypes: policy.mobility!.archetypes.map((kind) =>
+        kind.id === "cave.portable" ? { ...kind, container: { open: true } } : kind,
+      ),
+      bindings: policy.mobility!.bindings.filter(({ policyId }) => policyId !== "cave-lantern"),
+    },
+  }));
+  play(ada, take("lantern"), move("mouth"), { kind: "light", ...lantern }, move("seep"));
+  play(ada, { kind: "extinguish", ...lantern }, { kind: "touch" }, take("stone"));
+  play(ada, { kind: "put", objectId: id("lantern"), containerId: id("stone") });
+  play(ada, move("mouth"), move("hut"));
+  ada.leave();
+  // Bo carries the stone, the lantern in it, and puts it down: he carried the lantern last.
+  play(bo, take("stone"), { kind: "drop", objectId: id("stone") });
+  expect(cal.act(recall("lantern")).refusal?.code).toBe("not-held");
+  bo.leave();
+  expect(cal.act(recall("lantern")).refusal).toBeUndefined();
+});
+
+it("shows a found thing carried out by its name even when it belongs to a group", async () => {
+  const { ada, bo } = await humming((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "cave.stone" ? { ...item, group: "rocks" } : item,
+    ),
+  }));
+  play(bo, take("lantern"), move("mouth"), { kind: "light", ...lantern }, move("seep"));
+  play(bo, { kind: "extinguish", ...lantern }, { kind: "touch" }, take("stone"), move("mouth"));
+  play(bo, move("hut"), { kind: "drop", objectId: id("stone") });
+  bo.leave();
+  expect(names(ada.read())).toContain("stone");
+  expect(names(ada.read())).not.toContain("rocks");
+  play(ada, take("stone"));
+});
+
+it("finds nothing for a visitor handed a hidden thing in the dark", async () => {
+  const { ada, cal } = await humming();
+  play(ada, take("lantern"), move("mouth"), { kind: "light", ...lantern });
+  play(cal, move("mouth"));
+  play(ada, move("seep"), { kind: "extinguish", ...lantern }, { kind: "touch" }, take("stone"));
+  // Out of its seep, the stone is shown, but the mouth is dark.
+  play(ada, move("mouth"));
+  expect(cal.read().light).toBe("dark");
+  play(ada, { kind: "give", objectId: id("stone"), characterId: "visitor-person-3" });
+  expect(cal.read().inventory).toEqual([]);
+  expect(cal.act({ kind: "drop", objectId: id("stone") }).refusal?.code).toBe("unknown-target");
+});
+
+it("tells a visitor who never found a thing nothing of its recall", async () => {
+  const { ada, bo, cal } = await humming();
+  play(bo, take("lantern"), move("mouth"), { kind: "light", ...lantern }, move("seep"));
+  play(bo, { kind: "extinguish", ...lantern }, { kind: "touch" }, take("stone"), move("mouth"));
+  play(bo, move("hut"), { kind: "drop", objectId: id("stone") });
+  // Ada takes the stone in the light, so has found it, and hands it back before Bo leaves.
+  play(ada, take("stone"), {
+    kind: "give",
+    objectId: id("stone"),
+    characterId: "visitor-person-2",
+  });
+  bo.leave();
+  const handle = cal.read().look;
+  const stone = handle.ok ? handle.entities.find(({ name }) => name === "stone")?.id : undefined;
+  expect(stone).toBeDefined();
+  play(cal, take("lantern"));
+  play(ada, recall("stone"));
+  const refused = cal.act({ kind: "pickup", objectId: stone! }).refusal;
+  expect(refused).toBeDefined();
+  expect(refused?.reason).not.toContain("Since you last looked");
+});
+
+it("still resumes a game saved when a recall did not ask whether the caller found the thing", async () => {
+  const { world, ada, bo } = await humming();
+  play(bo, take("lantern"), move("mouth"), { kind: "light", ...lantern }, move("seep"));
+  play(bo, { kind: "extinguish", ...lantern }, { kind: "touch" }, take("stone"));
+  play(bo, move("mouth"), move("hut"));
+  // Ada never found the stone, so today she cannot call it back.
+  expect(ada.act(recall("stone")).refusal).toEqual(notHeld);
+  const { journal } = ada.snapshot();
+  // An earlier version accepted it, journaled as a recall of the lantern is.
+  expect(ada.act(recall("lantern")).refusal).toBeUndefined();
+  const recalledLantern = ada.snapshot().journal.slice(journal.length);
+  const old = [
+    ...journal,
+    ...JSON.parse(
+      JSON.stringify(recalledLantern)
+        .replaceAll("cave.lantern", "cave.stone")
+        .replaceAll("lantern", "stone"),
+    ),
+  ];
+  const resumed = world.replay(old);
+  expect(resumed.journal).toEqual(old);
+});
+
+it("keeps a leaver's things a leaver's in the shared search, whatever name a visitor has", async () => {
+  const { issuer, world } = await humming();
+  const play = world.sharedPlay(issuer);
+  // A persona a binding names may be called anything, `guest-1-left` too.
+  let at = play.join(play.initial("guest-1"), "guest-1-left");
+  const next = play.act(at, "guest-1", take("lantern"));
+  expect(next).toBeDefined();
+  at = play.join(play.leave(next!, "guest-1"), "guest-1");
+  // The lantern guest-1 left behind is called back by the one who stayed.
+  expect(play.act(at, "guest-1-left", recall("lantern"))).toBeDefined();
 });

@@ -33,7 +33,7 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
 it("lets the visitor who stays win with the stone a departing finder carried off, seen or called back", async () => {
   const { exitCode, result } = await check("trap");
   expect(exitCode).toBe(0);
-  expect(result).toMatchObject({ visitors: 2, positions: 2132 });
+  expect(result).toMatchObject({ visitors: 2, positions: 2204 });
 });
 
 it("passes the same trap for one visitor, who can always drop the stone they found", async () => {

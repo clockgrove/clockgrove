@@ -281,10 +281,12 @@ The visitors share the world, its things where they lie, burning lights, the sco
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
 discoveries, remembered passages, seen names, hints and assists. Seen names include what each
 other visitor's turn leaves in view at the visitor's place, so replay rebuilds them. Another
-visitor's holdings are neither shown nor offered. A visitor who takes or is given a hidden thing
-has found it. A hidden thing someone carried out of the room it was hidden in is seen in the
-light by everyone, by its name, as an ordinary thing is. Back in that room it is hidden again
-from those who have not found it, and in the dark nothing changes. Resume and replay rebuild who
+visitor's holdings are neither shown nor offered. A hidden thing someone carried out of the room
+it was hidden in is seen in the light by everyone, by its name, as an ordinary thing is, even a
+member of a `group`. A visitor who takes it or is given it there in the light has found it. Back
+in that room it is hidden again from those who have not found it, and in the dark nothing
+changes: taking or being given it there finds nothing. A thing inside a carried container is
+carried by whoever carries the container. Resume and replay rebuild who
 last carried each thing and what is shown from the journal. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
 Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
@@ -356,7 +358,9 @@ inside anything a visitor holds), so a leaver never takes the win with them. Bef
 `policy-denied`. Elsewhere it is refused `not-at-entry`. A thing nobody else holds, one lying
 loose that a present visitor carried last, or one never carried is refused `not-held`, and a return that cannot be made `unavailable`.
 A hidden thing the caller has not found is never called back: its name, its pack id and its
-handle are refused `not-held` with the same words, so a recall tells them nothing of it. The thing goes back
+handle are refused `not-held` with the same words, so a recall tells them nothing of it. Nor does
+a later refusal name such a recall as what changed. A game saved before this rule replays its
+recalls as they were accepted then. The thing goes back
 to its seed place, into its seed container when that container, and every one around it, still
 lies there unheld with room (in a carrying world, room it fits by size and mass); otherwise
 it lies loose. Its contents go with it. A return that would carry anything
