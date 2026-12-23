@@ -9,11 +9,12 @@ export interface RowAccessReport {
   readonly writes: readonly RowAddress[];
 }
 
-/** Work counted where it happens: each row read, each row write and each row hashed. */
+/** Work counted where it happens: each row read, written, hashed and restored by a rollback. */
 export interface RowSteps {
   readonly reads: number;
   readonly writes: number;
   readonly hashed: number;
+  readonly restored: number;
 }
 
 interface Row {
@@ -42,6 +43,28 @@ function name(value: unknown, what: string): string {
   return value;
 }
 
+/** Addresses kept table by table, so a table and a key are never joined into one string. */
+class AddressMap<T> {
+  readonly #tables = new Map<string, Map<string, T>>();
+
+  get(table: string, key: string): T | undefined {
+    return this.#tables.get(table)?.get(key);
+  }
+
+  set(table: string, key: string, value: T): void {
+    let keys = this.#tables.get(table);
+    if (keys === undefined) {
+      keys = new Map();
+      this.#tables.set(table, keys);
+    }
+    keys.set(key, value);
+  }
+
+  *addresses(): Generator<RowAddress> {
+    for (const [table, keys] of this.#tables) for (const key of keys.keys()) yield [table, key];
+  }
+}
+
 function sortAddresses(addresses: Iterable<RowAddress>): readonly RowAddress[] {
   return Object.freeze(
     [...addresses]
@@ -62,6 +85,7 @@ export class RowStore {
   #reads = 0;
   #writes = 0;
   #hashed = 0;
+  #restored = 0;
 
   /** A store holding `rows`; hashes each one. A repeated address is refused. */
   static from(rows: Iterable<readonly [table: string, key: string, value: unknown]>): RowStore {
@@ -91,7 +115,12 @@ export class RowStore {
 
   /** Steps counted since the store was built. */
   steps(): RowSteps {
-    return Object.freeze({ reads: this.#reads, writes: this.#writes, hashed: this.#hashed });
+    return Object.freeze({
+      reads: this.#reads,
+      writes: this.#writes,
+      hashed: this.#hashed,
+      restored: this.#restored,
+    });
   }
 
   /** Every row, sorted by table then key. Whole-state: for snapshots and full checks only. */
@@ -120,6 +149,7 @@ export class RowStore {
         return before;
       },
       restore: (table, key, before) => {
+        this.#restored += 1;
         this.#place(table, key, this.#tables.get(table)?.get(key), before);
       },
       digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
@@ -171,8 +201,9 @@ interface StoreAccess {
  */
 export class RowTransaction {
   readonly #store: StoreAccess;
-  readonly #reads = new Map<string, RowAddress>();
-  readonly #undo = new Map<string, Undo>();
+  readonly #reads = new AddressMap<true>();
+  readonly #written = new AddressMap<true>();
+  readonly #undo: Undo[] = [];
   #closed = false;
 
   constructor(store: StoreAccess) {
@@ -182,16 +213,20 @@ export class RowTransaction {
   /** The row's value, or `undefined` when there is none. */
   read(table: string, key: string): unknown {
     this.#live();
-    this.#reads.set(`${name(table, "table")}\u0000${name(key, "key")}`, [table, key]);
+    this.#reads.set(name(table, "table"), name(key, "key"), true);
     return this.#store.read(table, key);
   }
 
   /** Puts `value` at the row; `undefined` deletes it. */
   write(table: string, key: string, value: unknown): void {
     this.#live();
-    const address = `${name(table, "table")}\u0000${name(key, "key")}`;
+    name(table, "table");
+    name(key, "key");
     const before = this.#store.write(table, key, value);
-    if (!this.#undo.has(address)) this.#undo.set(address, { table, key, before });
+    if (this.#written.get(table, key) === undefined) {
+      this.#written.set(table, key, true);
+      this.#undo.push({ table, key, before });
+    }
   }
 
   /** Keeps every write and reports the access. */
@@ -204,7 +239,7 @@ export class RowTransaction {
   /** Restores every written row, newest first, and reports the access. */
   rollback(): RowAccessReport {
     const report = this.#report();
-    for (const undo of [...this.#undo.values()].reverse())
+    for (const undo of [...this.#undo].reverse())
       this.#store.restore(undo.table, undo.key, undo.before);
     this.#close();
     return report;
@@ -212,11 +247,11 @@ export class RowTransaction {
 
   #report(): RowAccessReport {
     this.#live();
-    const changed = [...this.#undo.values()]
+    const changed = this.#undo
       .filter((undo) => undo.before?.digest !== this.#store.digest(undo.table, undo.key))
       .map((undo) => [undo.table, undo.key] as const);
     return Object.freeze({
-      reads: sortAddresses(this.#reads.values()),
+      reads: sortAddresses(this.#reads.addresses()),
       writes: sortAddresses(changed),
     });
   }

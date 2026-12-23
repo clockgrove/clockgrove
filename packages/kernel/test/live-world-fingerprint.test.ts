@@ -141,11 +141,42 @@ describe("the row store's running fingerprint", () => {
         reads: end.reads - start.reads,
         writes: end.writes - start.writes,
         hashed: end.hashed - start.hashed,
+        restored: end.restored - start.restored,
       };
     });
     expect(steps).toEqual([
-      { reads: 2, writes: 3, hashed: 3 },
-      { reads: 2, writes: 3, hashed: 3 },
+      { reads: 2, writes: 3, hashed: 3, restored: 3 },
+      { reads: 2, writes: 3, hashed: 3, restored: 3 },
     ]);
+  });
+
+  it("keeps a table and a key apart even when either holds a NUL", () => {
+    const first = ["surface", "lamp\u0000heat"] as const;
+    const second = ["surface\u0000lamp", "heat"] as const;
+    const store = RowStore.from([
+      [...first, 1],
+      [...second, 2],
+    ]);
+    const before = store.fingerprint;
+    const act = store.begin();
+    act.read(...first);
+    act.read(...second);
+    act.write(...first, 10);
+    act.write(...second, 20);
+    expect(act.commit()).toEqual({ reads: [first, second], writes: [first, second] });
+
+    const undo = store.begin();
+    undo.write(...first, 1);
+    undo.write(...second, 2);
+    undo.rollback();
+    expect([...store.rows()]).toEqual([
+      [...first, 10],
+      [...second, 20],
+    ]);
+    const back = store.begin();
+    back.write(...first, 1);
+    back.write(...second, 2);
+    back.commit();
+    expect(store.fingerprint).toBe(before);
   });
 });
