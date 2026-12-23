@@ -31,6 +31,20 @@ const allowedLicenses = new Set([
 // name@version and backed by the upstream licence file. Another version of the same package is
 // unlicensed again until someone re-verifies it. The expression still goes through the allowlist.
 const verifiedLicenses = new Map();
+// Registry licences a person corrected from the upstream sources, keyed by exact name@version. The
+// correction applies only while the registry still declares exactly `declared`; any other value, or
+// another version, is read as declared again. The corrected expression still goes through the allowlist.
+export const correctedLicenses = new Map([
+  [
+    "libheif-js@1.23.7",
+    {
+      declared: "LGPL-3.0",
+      license: "LGPL-3.0-or-later",
+      evidence:
+        "The package's LICENSE is the LGPL-3.0 text; libheif's source headers grant \"either version 3 of the License, or (at your option) any later version\" (https://github.com/strukturag/libheif/blob/master/libheif/heif.h).",
+    },
+  ],
+]);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Advisories a person reviewed and accepted until a date, keyed by exact `name@version` and the
 // advisory's GHSA id, each with why it does not apply here and the evidence. Another locked version,
@@ -104,12 +118,31 @@ export async function checkDependencyPolicy(directory) {
   }
 }
 // The SBOM licence entries of the locked component `key` (name@version), from its registry
-// metadata: the SPDX `license` string; else npm's legacy `licenses` array, whose types all apply
+// metadata: the SPDX `license` string, or its exact correction in `correctedLicenses`; else npm's legacy `licenses` array, whose types all apply
 // (one AND expression), so the allowlist fails closed: the list says which licences the package is
 // under, not that a user may choose one; else the verified record for exactly that key. A malformed
 // array (empty, or an entry whose type is not one SPDX identifier) declares nothing.
-export function componentLicenses(key, metadata, verified = verifiedLicenses) {
-  if (metadata.license) return [{ expression: metadata.license }];
+export function componentLicenses(
+  key,
+  metadata,
+  verified = verifiedLicenses,
+  corrected = correctedLicenses,
+) {
+  // A correction is a review of one exact version's declaration: another version of that package,
+  // or the same version declaring something else, fails until someone reviews it again, whatever
+  // licence the registry now names.
+  const name = key.slice(0, key.lastIndexOf("@"));
+  const correction = corrected.get(key);
+  const reviewed = [...corrected.keys()].filter(
+    (corrected) => corrected.slice(0, corrected.lastIndexOf("@")) === name,
+  );
+  // The version is compared first and decides alone: an unreviewed version fails whatever its
+  // `license` or `licenses` fields say, or when both are missing.
+  if (reviewed.length > 0 && (correction === undefined || correction.declared !== metadata.license))
+    throw new Error(
+      `${key}: license correction reviewed only for ${reviewed.join(", ")} declaring ${reviewed.map((reviewedKey) => corrected.get(reviewedKey).declared).join(", ")}; review this version`,
+    );
+  if (metadata.license) return [{ expression: correction ? correction.license : metadata.license }];
   const legacy = metadata.licenses;
   if (
     Array.isArray(legacy) &&

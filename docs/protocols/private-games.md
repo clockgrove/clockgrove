@@ -91,14 +91,19 @@ takes one turn; one elsewhere is refused `not-present`. The answer's `speech` ho
 `{speaker, text}`. The reply draws only on what that character perceived in this game and what the
 pack says they knew. A character perceives each accepted act of a visitor in its own place: by
 sight where the place is lit, by hearing in the dark. It perceives nothing elsewhere, and never a
-thing's description or what the player found. Visitors are named "the visitor"; no name or guest
-id reaches a model. The turn's journal entry stores the reply's words and their source: `model`,
+thing's description or what the player found. The prompt calls a visitor "the visitor", or
+"visitor 1", "visitor 2" and so on in a shared game, where the character remembers each by name;
+no name or guest id reaches a model. The turn's journal entry stores the reply's words and their source: `model`,
 or `fallback` with why (`off`, `budget` or `failed`), as the talk action's `reply` in
 `GET /journal`; a submitted action carrying `reply` is refused. Resume, undo, copies and replay give the
 same words and never call a model. With no model, a spent budget or a failed call, the character
-answers the pack's `unavailable` line and play goes on. Until a world is set up to ask a model for
-characters, every reply is that line (`off`). A reply changes nothing: no thing moves and no point
-is earned.
+answers the pack's `unavailable` line and play goes on. A local world given a gateway key and
+`--spend-cap` asks its model gateway for the reply before the turn is stored, never inside the
+game's transaction, as one world-attributed call within the cap; a keyed act already stored is
+answered from its record without a call. When the game changed what the character would be
+asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
+`game-changed` and nothing is stored. A local world without a key, and a hosted world for now,
+replies with that line (`off`). A reply changes nothing: no thing moves and no point is earned.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
