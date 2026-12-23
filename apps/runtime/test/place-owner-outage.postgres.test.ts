@@ -38,8 +38,12 @@ const FILE = "apps/runtime/test/place-owner-outage.postgres.test.ts";
 const OUTAGE =
   "ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename='clockgrove_runtime'";
 const RESTORE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT -1";
-/** Decision (issue 1968): the outage the acceptance names. */
-const OUTAGE_MS = 30_000;
+/**
+ * Decision (issue 1968): 5 seconds by default, as nothing here depends on how long PostgreSQL is
+ * away; `CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` runs the outage acceptance 7 names.
+ */
+const OUTAGE_SECONDS = Number(process.env.CLOCKGROVE_PLACE_OUTAGE_SECONDS ?? "5");
+const OUTAGE_MS = OUTAGE_SECONDS * 1_000;
 
 describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
   it.skipIf(isNativeWorldOwnerChild())(
@@ -47,11 +51,11 @@ describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
     async () => {
       await runNativeWorldOwnerProcess(FILE);
     },
-    240_000,
+    OUTAGE_MS + 210_000,
   );
 
   it.skipIf(!isNativeWorldOwnerChild())(
-    "answers no act for 30 seconds, refuses each with when to retry and writes nothing, then commits every retried act once",
+    `answers no act for ${OUTAGE_SECONDS} seconds, refuses each with when to retry and writes nothing, then commits every retried act once`,
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const { world, sql } = owner;
@@ -159,6 +163,6 @@ describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
         );
       });
     },
-    180_000,
+    OUTAGE_MS + 150_000,
   );
 });

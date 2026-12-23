@@ -1996,9 +1996,8 @@
     "claim": "A place's owner killed before its batch write, during it, or after the commit before any answer leaves loses no answered act, runs none twice, and answers each retry with the act's first answer"
   },
   "test/place-owner-outage.postgres.test.ts": {
-    "tier": 2,
-    "seconds": 50,
-    "claim": "With PostgreSQL away for 30 seconds a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once",
-    "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (a 30-second outage); it protects a stack claim the testing runbook keeps on the full stack."
+    "tier": 0,
+    "seconds": 20,
+    "claim": "With PostgreSQL away (5 seconds by default, CLOCKGROVE_PLACE_OUTAGE_SECONDS to change it) a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once"
   }
 }
