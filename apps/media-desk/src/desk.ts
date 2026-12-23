@@ -125,8 +125,13 @@ export interface Desk {
    * or not it ever answered, is found by the next sweep.
    */
   sweep(): Promise<void>;
-  /** Stops the sweep timer. */
-  close(): void;
+  /**
+   * Hands the ledger over: stops the sweep timer and the save loop's retries, waits for the save
+   * under way and every paid call to settle, then saves once more what is unsaved. Once it resolves
+   * this desk writes the ledger no more, so a desk started after it can own it. A save or paid call
+   * that never answers keeps it pending, and the ledger isn't to be handed over until it resolves.
+   */
+  close(): Promise<void>;
   link(
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
@@ -238,6 +243,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   let savedUpTo = 0;
   let saving = false;
   let wake: (() => void) | undefined;
+  // Once closed, the loop saves no more and nothing starts it again; `close` drains it.
+  let closed = false;
+  let loopDone: Promise<void> = Promise.resolve();
+  // Paid calls not yet settled: `close` waits for their cost before its last save.
+  const settling = new Set<Promise<void>>();
   const waiters = new Set<{
     readonly upTo: number;
     readonly resolve: () => void;
@@ -254,7 +264,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
   async function saveLoop(): Promise<void> {
     let wait = eraseRetryMs;
-    while (savedUpTo < changed) {
+    while (!closed && savedUpTo < changed) {
       const upTo = changed;
       try {
         await ledger.save(snapshot());
@@ -271,7 +281,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
             waiters.delete(waiter);
             waiter.reject(error);
           }
-        if (changed === upTo) {
+        if (changed === upTo && !closed) {
           // A new change ends the wait at once.
           await new Promise<void>((resolve) => {
             wake = resolve;
@@ -288,14 +298,14 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   function markChanged(): number {
     changed += 1;
     wake?.();
-    if (!saving) {
+    if (!saving && !closed) {
       saving = true;
       // The loop's one error handler, attached when it starts.
-      saveLoop()
+      loopDone = saveLoop()
         .catch(noop)
         .finally(() => {
           saving = false;
-          if (savedUpTo < changed) markChanged();
+          if (savedUpTo < changed && !closed) markChanged();
         });
     }
     return changed;
@@ -359,14 +369,16 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const held = known ? (stated ?? 0) : 0;
     reservedMicrousd += held;
     const call = Promise.resolve().then(work);
-    call
+    const settled = call
       .then(cost, () => null)
       .catch(() => null)
       .then((actual) => {
         reservedMicrousd -= held;
         spentMicrousd += actual === null || !Number.isFinite(actual) ? held : Math.max(0, actual);
         markChanged();
-      });
+      })
+      .finally(() => settling.delete(settled));
+    settling.add(settled);
     return call;
   }
 
@@ -857,8 +869,29 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
     sweep,
 
-    close() {
+    async close() {
       if (sweeper !== undefined) clearInterval(sweeper);
+      closed = true;
+      wake?.();
+      await loopDone;
+      while (settling.size > 0) await Promise.all([...settling]);
+      if (savedUpTo < changed) {
+        const upTo = changed;
+        let failure: unknown;
+        try {
+          await ledger.save(snapshot());
+          savedUpTo = upTo;
+        } catch (error) {
+          // Unsaved counts are lost with this desk; nothing it holds is written later.
+          failure = error ?? new Error("The ledger save failed");
+        }
+        for (const waiter of waiters)
+          if (waiter.upTo <= upTo) {
+            waiters.delete(waiter);
+            if (failure === undefined) waiter.resolve();
+            else waiter.reject(failure);
+          }
+      }
     },
 
     async link(worldRequestToken) {

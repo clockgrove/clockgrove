@@ -269,6 +269,89 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
       await expect(cleanSound(malformed)).rejects.toBeInstanceOf(EditedError);
   });
 
+  it("refuses or copies exactly what plays when the Voice Memos sample's header boxes are damaged", async () => {
+    // The sample with one edit that ends at 0.25 s, so a parser that loses the edit copies more.
+    const base = withEdits(fixture("voice-memo.m4a"), [[12_000, 0]]);
+    const view = new DataView(base.buffer, base.byteOffset, base.byteLength);
+    const moovAt = Buffer.from(base).indexOf("moov", 0, "latin1") - 4;
+    // The header boxes: `ftyp` and the `mdat` header before the sound, `moov` after it.
+    const header = [
+      [0, 44],
+      [moovAt, moovAt + view.getUint32(moovAt)],
+    ] as const;
+    const headerBytes = header.reduce((sum, [start, end]) => sum + end - start, 0);
+    let seed = 0x1926;
+    const random = (below: number) => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+      return seed % below;
+    };
+    const packets = async (bytes: Uint8Array) => {
+      const [track] = await new Input({
+        source: new BufferSource(bytes),
+        formats: ALL_FORMATS,
+      }).getAudioTracks();
+      if (track === undefined) throw new Error("no audio track");
+      const all = [];
+      for await (const packet of new EncodedPacketSink(track).packets()) all.push(packet);
+      return all;
+    };
+    /** What plays in the damaged file, read by the test alone: its one movie header and edit. */
+    const plays = async (bytes: Uint8Array) => {
+      const latin = Buffer.from(bytes).toString("latin1");
+      const one = (tag: string) => {
+        const at = latin.indexOf(tag);
+        expect(at, `one ${tag}`).toBeGreaterThan(0);
+        expect(latin.indexOf(tag, at + 1), `one ${tag}`).toBe(-1);
+        return at + 4;
+      };
+      const damaged = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const timescale = damaged.getUint32(one("mvhd") + 12);
+      const segment = damaged.getUint32(one("elst") + 8);
+      const endS = segment === 0 ? Number.POSITIVE_INFINITY : segment / timescale;
+      return (await packets(bytes)).filter(
+        (packet) => packet.timestamp + packet.duration > 0 && packet.timestamp < endS - 1e-9,
+      );
+    };
+    let copied = 0;
+    for (let round = 0; round < 300; round += 1) {
+      let offset = random(headerBytes);
+      let at = 0;
+      for (const [from, to] of header) {
+        if (offset < to - from) {
+          at = from + offset;
+          break;
+        }
+        offset -= to - from;
+      }
+      const kind = random(3);
+      const damaged =
+        kind === 0
+          ? Buffer.concat([base.subarray(0, at), Buffer.of(random(256)), base.subarray(at)])
+          : kind === 1
+            ? Buffer.concat([base.subarray(0, at), base.subarray(at + 1)])
+            : Buffer.from(base);
+      if (kind === 2) damaged[at] = (damaged[at] ?? 0) ^ (1 + random(255));
+      const bytes = new Uint8Array(damaged);
+      let out: Uint8Array;
+      try {
+        out = (await cleanSound(bytes.slice())).m4a;
+      } catch (error) {
+        expect(error).toBeInstanceOf(CleanError);
+        continue;
+      }
+      copied += 1;
+      const expected = await plays(bytes);
+      const kept = await packets(out);
+      expect(kept.map((packet) => Buffer.from(packet.data).toString("hex"))).toEqual(
+        expected.map((packet) => Buffer.from(packet.data).toString("hex")),
+      );
+    }
+    // Damage the parser never reads (a flipped byte in a sample table, a volume) still copies.
+    expect(copied).toBeGreaterThan(0);
+    // Appended at the very end, one byte is a trailing byte: refused.
+    await expect(cleanSound(new Uint8Array([...base, 0]))).rejects.toBeInstanceOf(CleanError);
+  });
+
   it("refuses a recording with more than one audio track, as it can't know which was meant", async () => {
     const input = new Input({
       source: new BufferSource(fixture("voice-memo.m4a")),

@@ -208,6 +208,23 @@ describe("production adapters, offline against recorded answers", () => {
     ).toThrow("must be stated");
   });
 
+  it("states no maximum once an answer's usage doesn't fit, so a budgeted desk reserves nothing more", async () => {
+    const seen: { url?: string; init?: RequestInit }[] = [];
+    const { usage: _omitted, ...noUsage } = recorded.openai as { usage?: unknown };
+    const transcriber = openaiTranscriber({
+      apiKey: "k",
+      model: "gpt-4o-transcribe",
+      billing: { kind: "duration", microusdPerMinute: 10_000 },
+      fetch: recordedFetch(noUsage, seen) as typeof fetch,
+    });
+    expect(transcriber.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(500);
+    await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow(
+      "doesn't fit the declared billing",
+    );
+    expect(transcriber.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBeUndefined();
+    expect(seen).toHaveLength(1);
+  });
+
   it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {
     const { client, targets, images } = rekognition();
     const result = await rekognitionClassifier(client).classify(jpeg, live());

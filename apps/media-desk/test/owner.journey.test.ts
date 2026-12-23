@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDesk } from "../src/desk.js";
+import type { LedgerState } from "../src/ports.js";
 import { REFUSAL_REASONS } from "../src/refusals.js";
 import { createDeskServer } from "../src/server.js";
 import { fixture, OWNER_TOKEN, recordedDeps, smallPhoto, startDesk } from "./recorded.js";
@@ -154,6 +155,39 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     expect((await desk.send("sound", "invited", sound)).status).toBe(402);
     expect(desk.desk.counts().spentMicrousd).toBe(1_600);
     await desk.close();
+  });
+
+  it("hands the ledger over on close: a closed desk's retries never overwrite its successor's spending", async () => {
+    let failing = true;
+    let stored: LedgerState | undefined;
+    const afterClose: LedgerState[] = [];
+    let handedOver = false;
+    const ledger = {
+      load: async () => (stored === undefined ? undefined : structuredClone(stored)),
+      save: async (state: LedgerState) => {
+        if (handedOver) afterClose.push(structuredClone(state));
+        if (failing) throw new Error("the store is out");
+        stored = structuredClone(state);
+      },
+    };
+    const set = await recordedDeps("clear", { ledger, eraseRetryMs: 20, budgetMicrousd: 830 });
+    const first = await createDesk(set.deps);
+    // The refused ticket's save fails, and the first desk keeps retrying until it is closed.
+    expect(await first.intake("not a ticket", new Uint8Array(4))).toMatchObject({
+      category: "ticket",
+    });
+    await first.close();
+    handedOver = true;
+    failing = false;
+    const second = await createDesk(set.deps);
+    const ticket = await set.worldTicket({ kind: "sound", mode: "invited" });
+    expect(await second.intake(ticket, sound.slice())).not.toHaveProperty("error");
+    expect(second.counts().spentMicrousd).toBe(830);
+    // Long past the first desk's retry wait: nothing it held was written after it closed.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(afterClose.every((state) => (state.counts.refused.ticket ?? 0) === 0)).toBe(true);
+    expect(stored).toMatchObject({ spentMicrousd: 830, counts: { passed: 1 } });
+    await second.close();
   });
 
   it("refuses to start with an empty or short owner token, and never takes a missing bearer", async () => {

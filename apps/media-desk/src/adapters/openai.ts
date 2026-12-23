@@ -32,7 +32,8 @@ export interface OpenAITranscriberOptions {
  *
  * Cost comes from the `usage` the answer reports. A usage that doesn't fit the declared billing,
  * or none, throws, so the call keeps its whole reservation, and the adapter refuses every later
- * call until its configuration is fixed.
+ * call until its configuration is fixed. From then on it states no maximum, so a desk with a budget
+ * never reserves for a call the adapter would refuse unsent.
  */
 export function openaiTranscriber(options: OpenAITranscriberOptions): Transcriber {
   const { billing } = options;
@@ -45,8 +46,12 @@ export function openaiTranscriber(options: OpenAITranscriberOptions): Transcribe
   });
   let misbilled = false;
   return {
+    // Once misbilled it states no maximum, so a desk with a budget refuses before reserving.
     maxCostMicrousd: ({ durationS }) =>
-      billing.kind !== "duration" || durationS === undefined || !Number.isFinite(durationS)
+      misbilled ||
+      billing.kind !== "duration" ||
+      durationS === undefined ||
+      !Number.isFinite(durationS)
         ? undefined
         : Math.ceil(((Math.ceil(durationS) + 1) * billing.microusdPerMinute) / 60),
     async transcribe(m4a, { signal }) {

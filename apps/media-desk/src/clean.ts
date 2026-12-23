@@ -10,7 +10,6 @@ import {
   Mp4OutputFormat,
   Output,
 } from "mediabunny";
-import { createFile, type Entry as EditEntry, MP4BoxBuffer } from "mp4box";
 import sharp, { type OverlayOptions } from "sharp";
 import type { Box } from "./ports.js";
 
@@ -164,127 +163,172 @@ function clamp(value: number, min: number, max: number): number {
 /** A recording edited in a way the cleaner can't fully apply; the sender is told to save it anew. */
 export class EditedError extends CleanError {}
 
-/** Each box in `[start, end)`: its type and where its body starts and ends; undefined past bounds. */
-function* boxesIn(
+interface BoxAt {
+  readonly type: string;
+  readonly body: number;
+  readonly end: number;
+}
+
+/**
+ * Every box in `[start, end)`, which they must fill exactly, each of a type in `known`: a trailing
+ * byte, a box that runs past its parent, a size of zero (to the end of the file) or smaller than its
+ * own header, or a type the desk doesn't know there is a failure, thrown as `fail()`. There is no
+ * partial answer.
+ */
+function scanBoxes(
   view: DataView,
   start: number,
   end: number,
-): Generator<{ type: string; body: number; end: number } | undefined> {
+  known: ReadonlySet<string>,
+  fail: () => Error,
+): BoxAt[] {
+  const found: BoxAt[] = [];
   let at = start;
-  while (at + 8 <= end) {
+  while (at < end) {
+    if (end - at < 8) throw fail();
     let size = view.getUint32(at);
     let body = at + 8;
     if (size === 1) {
-      if (at + 16 > end) return yield undefined;
-      size = Number(view.getBigUint64(at + 8));
+      if (end - at < 16) throw fail();
+      const large = view.getBigUint64(at + 8);
+      if (large > BigInt(end - at)) throw fail();
+      size = Number(large);
       body = at + 16;
-    } else if (size === 0) size = end - at;
+    }
     const type = String.fromCharCode(
       view.getUint8(at + 4),
       view.getUint8(at + 5),
       view.getUint8(at + 6),
       view.getUint8(at + 7),
     );
-    if (size < body - at || at + size > end) return yield undefined;
-    yield { type, body, end: at + size };
+    if (!known.has(type) || size < body - at || size > end - at) throw fail();
+    found.push({ type, body, end: at + size });
     at += size;
   }
-  if (at !== end) yield undefined;
+  return found;
 }
 
-/**
- * Reads every edit box's bounds from the bytes before any parser trusts its entries: an edit box
- * must hold only edit lists, and an edit list must be version 0 or 1 with exactly the bytes its
- * entry count declares (12 per entry in version 0, 20 in version 1). Anything else is an edit
- * list the desk can't read, refused as `EditedError`. Boxes outside the edit boxes are left to the
- * parser.
- */
-function checkEditListBounds(bytes: Uint8Array): void {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const unreadable = () => new EditedError("An edit list the desk can't read");
-  const children = (start: number, end: number, types: ReadonlySet<string>) => {
-    const found: { type: string; body: number; end: number }[] = [];
-    for (const box of boxesIn(view, start, end)) {
-      if (box === undefined) return undefined;
-      if (types.has(box.type)) found.push(box);
-    }
-    return found;
-  };
-  for (const moov of children(0, bytes.byteLength, new Set(["moov"])) ?? [])
-    for (const trak of children(moov.body, moov.end, new Set(["trak"])) ?? [])
-      for (const edts of children(trak.body, trak.end, new Set(["edts"])) ?? []) {
-        const inside = children(edts.body, edts.end, new Set(["elst"]));
-        let total = 0;
-        for (const _ of boxesIn(view, edts.body, edts.end)) total += 1;
-        if (inside === undefined || inside.length !== total) throw unreadable();
-        for (const elst of inside) {
-          if (elst.end - elst.body < 8) throw unreadable();
-          const version = view.getUint8(elst.body);
-          const count = view.getUint32(elst.body + 4);
-          if (version > 1) throw unreadable();
-          if (elst.end - elst.body !== 8 + count * (version === 1 ? 20 : 12)) throw unreadable();
-        }
-      }
+/** The one box of `type` among `boxes`; none or more than one is a failure. */
+function only(boxes: readonly BoxAt[], type: string, fail: () => Error): BoxAt {
+  const [box, ...more] = boxes.filter((candidate) => candidate.type === type);
+  if (box === undefined || more.length > 0) throw fail();
+  return box;
 }
 
+/** The box types accepted on the way to the edit list; any other refuses the recording. */
+const PADDING = ["free", "skip"];
+const FILE_BOXES = new Set(["ftyp", "mdat", "moov", "wide", ...PADDING]);
+const MOVIE_BOXES = new Set(["mvhd", "trak", "udta", "meta", ...PADDING]);
+const TRACK_BOXES = new Set(["tkhd", "edts", "mdia", "udta", "meta", ...PADDING]);
+const MEDIA_BOXES = new Set(["mdhd", "hdlr", "minf", "udta", ...PADDING]);
+const EDIT_BOXES = new Set(["elst"]);
+
+const MADE_BY_PARSER = Symbol("edit range");
+
 /**
- * Where the recording's playback ends, in the demuxer's timeline (seconds), from its audio track's
- * edit list, read with mp4box. Mediabunny applies an edit's start (trimmed packets get negative
- * timestamps) but not its end, so the desk copies only what plays and accepts only what it fully
- * understands: no edit list, or exactly one edit of the media at normal speed. Every other edit
- * list (an empty edit anywhere, a second edit, another speed, an empty list, one it can't read)
- * is refused as `EditedError`.
+ * The part of a recording that plays, in the demuxer's timeline: up to `endS` seconds, or to the end
+ * of the media when undefined. Only `readEditRange` makes one, after reading every byte on the way
+ * to the sound track's edit list.
  */
-export function playbackEndS(bytes: Uint8Array): number | undefined {
-  checkEditListBounds(bytes);
-  const file = createFile();
-  let failed = false;
-  file.onError = () => {
-    failed = true;
-  };
-  const copy = bytes.slice().buffer;
-  try {
-    file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(copy, 0), true);
-    file.flush();
-  } catch (error) {
-    throw new CleanError("The recording could not be read", { cause: error });
+export class EditRange {
+  readonly endS: number | undefined;
+  constructor(made: typeof MADE_BY_PARSER, endS: number | undefined) {
+    if (made !== MADE_BY_PARSER) throw new TypeError("Only the parser makes an edit range");
+    this.endS = endS;
   }
-  const moov = file.moov;
-  if (failed || moov === undefined || moov.mvhd === undefined)
-    throw new CleanError("No movie header");
-  const audio = (moov.traks ?? []).filter((trak) => trak.mdia?.hdlr?.handler === "soun");
-  if (audio.length !== 1) throw new CleanError("A recording must hold exactly one audio track");
-  const [trak] = audio as [(typeof audio)[number]];
-  // mp4box names a box's children in `boxes`; a single named field would hide a second edit box.
-  const editBoxes = (trak.boxes ?? []).filter((box) => box.box_name === "EditBox");
-  if (editBoxes.length === 0) return undefined;
-  const lists = editBoxes.flatMap((edts) =>
-    (edts.boxes ?? [])
-      .filter((box) => box.box_name === "EditListBox")
-      .map((box) => box as unknown as { readonly entries?: readonly EditEntry[] }),
+}
+
+/**
+ * Reads the recording's boxes on the way to its sound track's edit list, accounting for every byte
+ * of each list it scans: the file's top level, the movie, the track, its media and its edit box,
+ * each holding only box types the desk knows there (an unknown type could hide an edit box).
+ * The movie must hold one movie header and one track, whose media handler is sound. Any failure on
+ * the way refuses the recording (`EditedError` inside the edit box, `CleanError` before it); nothing
+ * after it runs.
+ *
+ * Mediabunny applies an edit's start (trimmed packets get negative timestamps) but not its end, so
+ * the copy keeps only what plays, and the parser accepts only what it fully understands: no edit
+ * box, or one edit box holding one version 0 or 1 edit list of exactly one edit of the media at
+ * normal speed. Every other edit list (an empty edit, a second edit, another speed, an empty list,
+ * bytes that don't match what it declares, another version) is `EditedError`.
+ */
+export function readEditRange(bytes: Uint8Array): EditRange {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const unreadable = () => new CleanError("The recording's boxes don't account for every byte");
+  const edited = () => new EditedError("An edit list the desk can't clean");
+  const moov = only(
+    scanBoxes(view, 0, bytes.byteLength, FILE_BOXES, unreadable),
+    "moov",
+    unreadable,
   );
-  const [entry, ...rest] =
-    editBoxes.length === 1 && lists.length === 1 ? (lists[0]?.entries ?? []) : [];
+  const inMovie = scanBoxes(view, moov.body, moov.end, MOVIE_BOXES, unreadable);
+  const mvhd = only(inMovie, "mvhd", unreadable);
+  const trak = only(inMovie, "trak", unreadable);
+  // A movie header is 100 bytes in version 0 and 112 in version 1; the timescale follows the times.
+  const mvhdVersion = mvhd.end - mvhd.body >= 4 ? view.getUint8(mvhd.body) : -1;
+  if (mvhdVersion !== 0 && mvhdVersion !== 1) throw unreadable();
+  if (mvhd.end - mvhd.body !== (mvhdVersion === 0 ? 100 : 112)) throw unreadable();
+  const timescale = view.getUint32(mvhd.body + (mvhdVersion === 0 ? 12 : 20));
+  if (timescale === 0) throw unreadable();
+  const inTrack = scanBoxes(view, trak.body, trak.end, TRACK_BOXES, unreadable);
+  const mdia = only(inTrack, "mdia", unreadable);
+  const hdlr = only(
+    scanBoxes(view, mdia.body, mdia.end, MEDIA_BOXES, unreadable),
+    "hdlr",
+    unreadable,
+  );
+  // Version and flags, a reserved word, the handler type, three reserved words, then a name.
+  if (hdlr.end - hdlr.body < 24 || view.getUint8(hdlr.body) !== 0) throw unreadable();
+  const handler = String.fromCharCode(...bytes.subarray(hdlr.body + 8, hdlr.body + 12));
+  if (handler !== "soun") throw new CleanError("A recording must hold exactly one audio track");
+  const editBoxes = inTrack.filter((box) => box.type === "edts");
+  if (editBoxes.length === 0) return new EditRange(MADE_BY_PARSER, undefined);
+  const [edts, ...moreEditBoxes] = editBoxes as [BoxAt, ...BoxAt[]];
+  if (moreEditBoxes.length > 0) throw edited();
+  const [elst, ...moreInEdits] = scanBoxes(view, edts.body, edts.end, EDIT_BOXES, edited);
+  if (elst === undefined || moreInEdits.length > 0) throw edited();
+  if (elst.end - elst.body < 8) throw edited();
+  const version = view.getUint8(elst.body);
+  if (version !== 0 && version !== 1) throw edited();
+  const count = view.getUint32(elst.body + 4);
+  const entrySize = version === 1 ? 20 : 12;
+  if (elst.end - elst.body !== 8 + count * entrySize || count !== 1) throw edited();
+  const entry = elst.body + 8;
+  const segmentDuration = version === 1 ? Number(view.getBigUint64(entry)) : view.getUint32(entry);
+  const mediaTime = version === 1 ? Number(view.getBigInt64(entry + 8)) : view.getInt32(entry + 4);
+  const rateAt = entry + (version === 1 ? 16 : 8);
+  const rateInteger = view.getInt16(rateAt);
+  const rateFraction = view.getInt16(rateAt + 2);
   if (
-    entry === undefined ||
-    rest.length > 0 ||
-    !Number.isFinite(entry.segment_duration) ||
-    !Number.isFinite(entry.media_time) ||
-    entry.media_time < 0 ||
-    entry.media_rate_integer !== 1 ||
-    entry.media_rate_fraction !== 0
+    !Number.isSafeInteger(segmentDuration) ||
+    !Number.isSafeInteger(mediaTime) ||
+    mediaTime < 0 ||
+    rateInteger !== 1 ||
+    rateFraction !== 0
   )
-    throw new EditedError("An edit list the desk can't clean");
+    throw edited();
   // A zero-length edit runs to the end of the media.
-  return entry.segment_duration === 0 ? undefined : entry.segment_duration / moov.mvhd.timescale;
+  return new EditRange(
+    MADE_BY_PARSER,
+    segmentDuration === 0 ? undefined : segmentDuration / timescale,
+  );
 }
 
 export async function cleanSound(
   bytes: Uint8Array,
 ): Promise<{ readonly m4a: Uint8Array; readonly durationS: number }> {
+  return copySound(bytes, readEditRange(bytes));
+}
+
+/** Copies the packets that play: it takes the range only the parser makes, so it can't skip it. */
+async function copySound(
+  bytes: Uint8Array,
+  range: EditRange,
+): Promise<{ readonly m4a: Uint8Array; readonly durationS: number }> {
+  if (!(range instanceof EditRange)) throw new TypeError("Only the parser makes an edit range");
+  const { endS } = range;
   let m4a: ArrayBuffer | null;
   try {
-    const endS = playbackEndS(bytes);
     const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
     const tracks = await input.getTracks();
     const [track] = await input.getAudioTracks();
