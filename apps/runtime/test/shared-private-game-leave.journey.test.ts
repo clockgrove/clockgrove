@@ -118,7 +118,13 @@ it("lets a visitor leave: what they held lies where they stood, the game goes on
 
   // Bo joined first, so Bo now invites and removes; Cal does neither.
   expect(await call(`${id}/invitations`, cal.token, {})).toEqual(notLeading);
-  const dee = await enter("Dee", bo.token);
+  // Ada's guest id never joins again; the invitation she was refused still seats Dee.
+  const { invitation } = (await call(`${id}/invitations`, bo.token, {})).body;
+  expect(await call("/join", ada.token, { invitation })).toMatchObject({
+    status: 403,
+    body: { error: "invitation-refused" },
+  });
+  const dee = (await call("/join", undefined, { invitation, name: "Dee" })).body;
   expect(dee.answer.gameId).toBe(id.slice(1));
   expect(await call(`${id}/invitations`, bo.token, {})).toMatchObject({
     status: 409,

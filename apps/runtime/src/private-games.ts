@@ -404,6 +404,12 @@ function visitorAt(journal: readonly GameEvent[], personId: string) {
   return entry && "guestId" in entry ? entry.guestId : undefined;
 }
 
+/** Whether the guest `guestId` started or joined the game the journal records. */
+const visited = (journal: readonly GameEvent[], guestId: string) =>
+  journal.some(
+    (entry) => (entry.kind === "started" || entry.kind === "joined") && entry.guestId === guestId,
+  );
+
 /** The status of each refusal to leave or remove. */
 const departureStatus: Partial<Record<string, number>> = {
   "not-starter": 403,
@@ -982,7 +988,8 @@ export function openPrivateGames(options: {
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
     // A visitor leaves a shared game, or the leading visitor removes another.
-    const departure = request.method === "POST" && (operation === "leave" || operation === "remove");
+    const departure =
+      request.method === "POST" && (operation === "leave" || operation === "remove");
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
@@ -1368,6 +1375,12 @@ export function openPrivateGames(options: {
       const goal = statedGoal(options.definition.policy.game);
       const joinNote = note;
       const result = await store.join(invitation!, owner, (saved) => {
+        // A visitor who left or was removed never joins the game again; their invitation stays.
+        if (visited(saved.journal, owner))
+          return {
+            response: refusedInvitation(),
+            call: callRecord(joinNote, "invitation-refused"),
+          };
         const game = world.resume(issuer, saved.journal);
         const joined = world.join(issuer, game, name === undefined ? undefined : { name });
         if (!joined.ok) {
