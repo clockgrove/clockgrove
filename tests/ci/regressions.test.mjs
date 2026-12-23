@@ -1072,10 +1072,23 @@ it("license correction applies to the reviewed version only, whatever another ve
     verdict("fixed@1.0.0", { license: "LGPL-3.0" }),
     verdict("fixed@1.0.1", { license: "LGPL-3.0-or-later" }),
     verdict("fixed@1.0.1", { license: "LGPL-3.0" }),
+    verdict("fixed@1.0.1", { licenses: [{ type: "LGPL-3.0-or-later" }] }),
+    verdict("fixed@1.0.1", { licenses: [{ type: "MIT" }] }),
+    verdict("fixed@1.0.1", {}),
     verdict("fixed@1.0.0", { license: "MIT" }),
     verdict("fixed@1.0.0", {}),
     verdict("other@1.0.0", { license: "LGPL-3.0" }),
-  ]).toEqual(["allowed", "unreviewed", "unreviewed", "unreviewed", "unreviewed", "refused"]);
+  ]).toEqual([
+    "allowed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "refused",
+  ]);
 });
 
 // #367: a fixture password or synthetic token in a failing run's output once withheld the whole log.

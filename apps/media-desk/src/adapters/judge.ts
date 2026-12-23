@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DecisionRequest, ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
-import type { ShadowDecider } from "../ports.js";
+import type { Judge } from "../ports.js";
 
 // The gateway takes call ids up to 1024 bytes; a longer one is replaced by its hash, as the
 // runtime's `featureCallId` does.
@@ -19,8 +19,17 @@ function callId(id: string): string {
 export function gatewayJudge(
   gateway: Pick<ModelGateway, "decide">,
   attribution: Extract<ModelAttribution, { readonly actorId: string }>,
-): ShadowDecider {
+  options: {
+    /**
+     * The most the gateway's route for the judge's alias reserves for one call; with none the judge
+     * states no maximum, and a desk with a budget never calls it.
+     */
+    readonly maxCostMicrousd?: number;
+  } = {},
+): Judge {
+  const { maxCostMicrousd } = options;
   return {
+    ...(maxCostMicrousd === undefined ? {} : { maxCostMicrousd: () => maxCostMicrousd }),
     async pick(request) {
       const decision: DecisionRequest = {
         alias: request.alias,

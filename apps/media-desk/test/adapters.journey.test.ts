@@ -84,10 +84,36 @@ describe("production adapters, offline against recorded answers", () => {
     labels.Instances = [];
     try {
       const { findings } = await rekognitionClassifier(rekognition().client).classify(jpeg, live());
-      expect(findings.plates).toEqual([{ left: 0, top: 0, width: 0, height: 0 }]);
+      const unlocated = {
+        left: Number.NaN,
+        top: Number.NaN,
+        width: Number.NaN,
+        height: Number.NaN,
+      };
+      expect(findings.plates).toEqual([unlocated]);
+      // A missing coordinate stays missing, never zero.
+      labels.Instances = [{ BoundingBox: { Left: 0.2, Width: 0.1, Height: 0.1 } }];
+      const partial = await rekognitionClassifier(rekognition().client).classify(jpeg, live());
+      expect(partial.findings.plates).toEqual([
+        { left: 0.2, top: Number.NaN, width: 0.1, height: 0.1 },
+      ]);
     } finally {
       labels.Instances = instances;
     }
+  });
+
+  it("each paid adapter states the most one call can cost", () => {
+    expect(rekognitionClassifier(rekognition().client).maxCostMicrousd?.({ bytes: 1 })).toBe(4000);
+    const anthropic = anthropicDescriber({} as never, {
+      model: "m",
+      maxTokens: 100,
+      inputMicrousdPerToken: 3,
+      outputMicrousdPerToken: 15,
+    });
+    expect(anthropic.maxCostMicrousd?.({ bytes: 1 })).toBe((5000 + 2048 + 64) * 3 + 100 * 15);
+    const openai = openaiTranscriber({} as never, { model: "m", microusdPerMinute: 6000 });
+    expect(openai.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(300);
+    expect(openai.maxCostMicrousd?.({ bytes: 1 })).toBeUndefined();
   });
 
   it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {

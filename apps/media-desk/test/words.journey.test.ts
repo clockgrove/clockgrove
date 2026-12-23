@@ -1,7 +1,7 @@
 import type { ShadowDecider, ShadowModelOutcome } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
 import type { Describer, Transcriber } from "../src/ports.js";
-import { DESCRIBE_INSTRUCTIONS, photoWords, soundWords } from "../src/words.js";
+import { DESCRIBE_INSTRUCTIONS, hasClearWords, photoWords, soundWords } from "../src/words.js";
 
 type PickRequest = Parameters<ShadowDecider["pick"]>[0];
 const call = { model: "recorded", latencyMs: 4, costMicrousd: 30 };
@@ -140,14 +140,18 @@ describe("media words pass the engine's card-number and personal-details checks"
     });
   });
 
-  it("passes a silent recording as empty words without a judge call", async () => {
-    const { decider, requests } = recordedDecider(judged({}));
-    const transcriber = recordedTranscriber("");
-    expect(await soundWords(new Uint8Array([1]), { transcriber, decider }, options())).toEqual({
-      status: "clear",
-      text: "",
-      costMicrousd: 800,
-    });
-    expect(requests).toHaveLength(0);
+  it("refuses a recording with no clear words, without a judge call", async () => {
+    for (const text of ["", "   \n", "[music]", "(inaudible) ... [silence]", "♪ ♪"]) {
+      const { decider, requests } = recordedDecider(judged({}));
+      const transcriber = recordedTranscriber(text);
+      expect(await soundWords(new Uint8Array([1]), { transcriber, decider }, options())).toEqual({
+        status: "refused",
+        category: "no-words",
+        costMicrousd: 800,
+      });
+      expect(requests).toHaveLength(0);
+    }
+    expect(hasClearWords("[music] Meet me by the mill")).toBe(true);
+    expect(hasClearWords("42")).toBe(true);
   });
 });

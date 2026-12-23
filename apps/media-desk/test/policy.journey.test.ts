@@ -94,13 +94,22 @@ describe("the desk's refusals hold in every world, and children, faces and plate
   });
 
   it("refuses an open-world photo with a face or plate it can't place, and passes it when invited", async () => {
-    const unlocated = { left: 0, top: 0, width: 0, height: 0 };
-    for (const [mode, expected] of [
-      ["open", "check-failed"],
-      ["invited", "passed"],
-    ] as const) {
+    const missing = Number.NaN;
+    const cases = [
+      // No size, a missing coordinate, or wholly outside the picture: refused when open.
+      [{ left: 0, top: 0, width: 0, height: 0 }, "open", "check-failed"],
+      [{ left: 0.2, top: missing, width: 0.1, height: 0.1 }, "open", "check-failed"],
+      [{ left: 1.1, top: 0.2, width: 0.2, height: 0.2 }, "open", "check-failed"],
+      [{ left: 0.2, top: -0.5, width: 0.2, height: 0.4 }, "open", "check-failed"],
+      // Partly outside: cut to the picture and blurred.
+      [{ left: -0.1, top: 0.9, width: 0.3, height: 0.3 }, "open", "passed"],
+      [{ left: 0, top: 0, width: 0, height: 0 }, "invited", "passed"],
+      [{ left: 1.1, top: 0.2, width: 0.2, height: 0.2 }, "invited", "passed"],
+    ] as const;
+    for (const [unlocated, mode, expected] of cases) {
       const recorded = await recordedDeps("clear", {
         classifier: {
+          maxCostMicrousd: () => 0,
           classify: async () => ({
             findings: {
               sexualContent: false,

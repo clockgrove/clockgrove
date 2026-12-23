@@ -38,16 +38,25 @@ const ID_DOCUMENT_LABELS = new Set(["Id Cards", "Passport", "Driving License"]);
 
 const ADULT_AGE = 18;
 
-/** A region with no usable box comes back zero-sized; the desk refuses it in an open world. */
-const UNLOCATED: Box = { left: 0, top: 0, width: 0, height: 0 };
+/**
+ * A missing coordinate is never read as zero: it comes back NaN, and an open world refuses a face
+ * or plate it can't place.
+ */
+const UNLOCATED: Box = { left: Number.NaN, top: Number.NaN, width: Number.NaN, height: Number.NaN };
 
 function box(b: BoundingBox | undefined): Box {
-  return { left: b?.Left ?? 0, top: b?.Top ?? 0, width: b?.Width ?? 0, height: b?.Height ?? 0 };
+  return {
+    left: b?.Left ?? Number.NaN,
+    top: b?.Top ?? Number.NaN,
+    width: b?.Width ?? Number.NaN,
+    height: b?.Height ?? Number.NaN,
+  };
 }
 
 export function rekognitionClassifier(client: RekognitionClient): ImageClassifier {
   const minConfidence = MIN_CONFIDENCE;
   return {
+    maxCostMicrousd: () => 4 * REKOGNITION_GROUP_2_MICROUSD_PER_IMAGE,
     async classify(jpeg, { signal }) {
       signal.throwIfAborted();
       const send = { abortSignal: signal };

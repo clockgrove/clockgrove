@@ -41,8 +41,8 @@ Every upload goes through `Desk.admit` and then `Desk.check`. `admit`, before an
 1. Ticket: verify the upload ticket. Failure: `ticket`.
 2. Busy: at most 8 admissions waiting for their file or being checked at once. Failure: `busy`.
 3. Photos off: a photo while the known-image matcher is not ready. Failure: `photos-off`.
-4. Budget: spent plus reserved plus this item's reserve would pass the budget. Failure: `budget`.
-5. Admission: one slot and the item's budget reserve are taken, and the 60 s deadline starts. `admit` returns an opaque `Admission` (`kind`, `signal`) that only this desk can use, once.
+4. Budget: spent plus reserved has reached the budget. Failure: `budget`.
+5. Admission: one slot is taken, and the 60 s deadline starts. `admit` returns an opaque `Admission` (`kind`, `signal`) that only this desk can use, once.
 
 `check(admission, body)`:
 
@@ -51,7 +51,7 @@ Every upload goes through `Desk.admit` and then `Desk.check`. `admit`, before an
 8. Hold: the bytes are placed in an in-memory map under a random id and `held` is counted.
 9. Type: magic bytes only. A photo must be HEIC, JPEG, PNG or WebP; a sound must be M4A. Failure: `unsupported-type`.
 
-The server reads the body only after `admit`, so the slot bounds the bytes buffered too. A sender who disconnects gives the slot back through `Desk.release`; a body still arriving at the deadline is answered `timeout`. Every path out of `check`, a refusal before any check included, overwrites the sent bytes with zeros.
+The server reads the body only after `admit`, so the slot bounds the bytes buffered too. A sender who disconnects gives the slot back through `Desk.release`; a body still arriving at the deadline is answered `timeout`. Every path out of `check`, a refusal before any check included, overwrites the sent bytes with zeros; `intake` calls `admit` inside the same `try … finally`, so an `admit` that throws can't skip it.
 
 A photo then goes through:
 
@@ -60,15 +60,15 @@ A photo then goes through:
 12. Classify the fresh JPEG. In this order: `sexual-content`, `bank-card`, `id-document`.
 13. Readable text found by the classifier goes through the words checks. A hit or an unjudged answer: `personal-text`.
 14. A child in `open` mode: `child`.
-15. In `open` mode, a face or plate with no usable region (zero width or height) is `check-failed`, because it can't be blurred; the others are blurred.
+15. In `open` mode, every face and plate must have a place in the picture: four finite numbers (a missing coordinate is never read as zero), a width and height above zero, and some part inside the picture. Otherwise: `check-failed`, because it can't be blurred. A box partly outside is cut to the picture and blurred.
 16. Describe the photo and check the words. Sexual content in the words: `sexual-content`; any other hit: `words`.
 17. Keep the copy and sign a receipt.
 
-A sound skips the match, classification and blur: fresh copy, transcribe, check the words (sexual content: `sexual-content`; personal details: `words`), keep, receipt.
+A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), keep, receipt.
 
 When the item ends, passed or refused, the held bytes are overwritten with zeros and dropped. Any other error is `check-failed`, and an error after the deadline is `timeout`. Every adapter call gets the deadline as an `AbortSignal`, and the desk stops waiting at the deadline even if a call never returns.
 
-Keeping is undone whenever the sender is not told it passed: a `Keeper.keep` that finishes after the deadline is erased as soon as it returns, and a kept item is erased when its receipt can't be signed or the ledger can't be saved.
+The desk chooses the item's random id before the write and passes it to `Keeper.keep(id, kind, bytes)`, so it can always erase by that id. Keeping is undone whenever the sender is not told it passed: on a deadline, an error, a receipt that can't be signed, or a pass the ledger can't save within the deadline, the desk erases that id, and again once the write settles if it ever does. Erasing runs in the background, so the sender's answer never waits for it: each try is bounded by the deadline, and a failed or silent try is retried, the wait doubling from 250 ms to 30 s, until the store confirms the id is gone. `Desk.settled()` resolves once every such erasure is confirmed. A pass is counted only when its save succeeds; a pass rolled back is uncounted and refused (`timeout` or `check-failed`), and the corrected counts are saved. Part 2's durable ledger records the id before the write, and a restarted desk erases every id with no finished receipt.
 
 ## The match path
 
@@ -91,12 +91,13 @@ A refusal body is `{ "error": "media-refused", "category", "reason", "appealToke
 | `personal-text` | 422 | This photo shows readable personal details, so it was deleted and nothing was kept. | yes |
 | `child` | 422 | This photo shows a child, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
 | `words` | 422 | This file's words included personal details, so it was deleted and nothing was kept. | yes |
+| `no-words` | 422 | We couldn't make out any words in this recording, so it can't be checked. It was deleted and nothing was kept. | yes |
 | `check-failed` | 503 | This file couldn't be checked, so it was deleted and nothing was kept. | yes |
 | `timeout` | 504 | Checking this file took too long, so it was deleted and nothing was kept. | yes |
 | `budget` | 402 | This world has used up its budget for files, so nothing was kept. | no |
 | `busy` | 429 | Too many files are being checked right now. Please try again in a little while. | no |
 
-An appeal token is given for every refusal reached after the hold, except the match.
+An appeal token is given for every refusal reached after the hold, except the match, a `budget` stop, and any refusal of a photo whose matcher had not answered `clear`: until it does, the photo may be a match, which is never appealed, even when the matcher answers after the deadline.
 
 ## Policy by mode
 
@@ -121,14 +122,14 @@ The mode comes from the ticket. No option or environment variable turns off hold
 | Largest photo | 25 MiB | Decision: an iPhone 48 MP HEIC is under 25 MB. |
 | Largest recording | 10 MiB | Decision: a 5-minute voice memo is under 10 MB. |
 | Files admitted at once (waiting for their body or being checked) | 8 | Decision: one small service. |
-| Budget reserve per item | 50,000 µUSD (`ITEM_RESERVE_MICROUSD`, `itemReserveMicrousd`) | Decision: a photo's four Rekognition calls, a description and two judge calls, or a 10 MB recording's transcription and a judge call, each cost well under 5 US cents at list prices. |
+| First wait between erase tries | 250 ms, doubling to 30 s (`eraseRetryMs`) | Decision: a store that is briefly busy is tried again soon, one that is down is not hammered. |
 | Deadline per item | 60 s | Decision: no platform limit applies to a Node service, and 60 s covers one model call with time to spare. |
 | Largest JSON body | 16 KiB | Decision (`JSON_LIMIT`): an appeal token is at most 4,096 characters. |
 | Appeals kept | 1,000 | Decision: an owner reviews by hand, so a longer list is never read. The oldest decided appeal goes first, then the oldest open one. |
 
 The hold lives only in process memory. It is never written to disk or to the store.
 
-The owner sets `budgetMicrousd` in `DeskDeps`. `admit` reserves the item's reserve from it, and refuses with `budget` before any paid call when spent plus reserved plus the reserve would pass it, so items checked at once can't spend past it together. Each paid call's `costMicrousd` is added to `spentMicrousd` as soon as that call returns, even after the deadline or when a later check fails. A judge call whose cost is unknown (a gateway timeout) counts its gateway reservation. A paid call that throws may still have been charged, so its item is charged at least its whole reserve. The reserve is given back only when the item is done and none of its paid calls is still running, so a call that never returns keeps its reserve held. An item whose calls cost more than its reserve can still pass the budget by the difference.
+The owner sets `budgetMicrousd` in `DeskDeps`; `Infinity` sets none. Each paid adapter states the most one call can cost (`maxCostMicrousd(size)`, from the input's bytes or a recording's seconds and the output limit it sends). Before each paid call the desk reserves that maximum, atomically in its one thread, and refuses with `budget` when spent plus reserved plus that maximum would pass the budget, so calls running at once can't spend past it together. While a budget is set, the desk never calls an adapter that states no maximum: the item is `check-failed`. Each call settles to its actual cost when it returns, even after the deadline; a call that throws, or whose cost is unknown, keeps its whole reservation as spent. A call that never returns keeps its reservation held. A `budget` stop has no appeal.
 
 The counts are `held` (items that entered the hold), `passed`, `matched` and `refused` per category, with no content. They, the spend and the appeals are saved through the `Ledger` port after each upload, appeal and decision.
 
@@ -160,18 +161,18 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | Port | Shipped adapter | Notes |
 | --- | --- | --- |
 | `KnownImageMatcher` | `noKnownImageMatcher` (`adapters/none.ts`) | `ready` is false, so a desk using it accepts no photos. Matching against a hash list needs a partner's approval. |
-| `ImageClassifier` | `rekognitionClassifier` (`adapters/rekognition.ts`, `@aws-sdk/client-rekognition`) | Four calls in parallel: moderation labels, faces with age range, labels and text. Minimum confidence fixed at 50, Rekognition's own default; no option raises it. Cost: 4 × 1,000 µUSD. |
-| `Describer` | `anthropicDescriber` (`adapters/anthropic.ts`, `@anthropic-ai/sdk`) | Sends the JPEG with `DESCRIBE_INSTRUCTIONS` as the system prompt; `max_tokens` 512 by default. Only a finished answer (`stop_reason` `end_turn` or `stop_sequence`) with text counts; a refusal, a cut-off or an empty answer throws. Cost from the reported tokens at the prices the owner passes. |
-| `Transcriber` | `openaiTranscriber` (`adapters/openai.ts`, `openai`) | Sends the file as `sound.m4a`, never the sender's name. Cost from the reported seconds or tokens; a response with no priceable usage throws. |
-| `ShadowDecider` (the engine's own) | `gatewayJudge` (`adapters/judge.ts`, over `@clockgrove/model-gateway`) | Call ids over 1,024 bytes are replaced by their SHA-256. A call the provider took whose cost is unknown reports its gateway reservation, which the gateway charges. |
-| `Keeper` | none in part 1 | `keep`, `link`, `erase`. Part 2 adds GroveStore. |
+| `ImageClassifier` | `rekognitionClassifier` (`adapters/rekognition.ts`, `@aws-sdk/client-rekognition`) | Four calls in parallel: moderation labels, faces with age range, labels and text. Minimum confidence fixed at 50, Rekognition's own default; no option raises it. Cost and stated maximum: 4 × 1,000 µUSD. |
+| `Describer` | `anthropicDescriber` (`adapters/anthropic.ts`, `@anthropic-ai/sdk`) | Sends the JPEG with `DESCRIBE_INSTRUCTIONS` as the system prompt; `max_tokens` 512 by default. Only a finished answer (`stop_reason` `end_turn` or `stop_sequence`) with text counts; a refusal, a cut-off or an empty answer throws. Cost from the reported tokens at the prices the owner passes. Stated maximum: 5,000 image tokens, 2,048 for the system prompt (longer instructions throw) and 64 for framing at the input price, plus `max_tokens` at the output price. |
+| `Transcriber` | `openaiTranscriber` (`adapters/openai.ts`, `openai`) | Sends the file as `sound.m4a`, never the sender's name. Cost from the reported seconds or tokens; a response with no priceable usage throws. Stated maximum: the recording's seconds, rounded up plus one, at `microusdPerMinute`, which for a token-billed model is the most a minute can cost. |
+| `Judge` (the engine's `ShadowDecider`) | `gatewayJudge` (`adapters/judge.ts`, over `@clockgrove/model-gateway`) | Call ids over 1,024 bytes are replaced by their SHA-256. A call the provider took whose cost is unknown reports its gateway reservation, which the gateway charges. Stated maximum: the `maxCostMicrousd` the owner passes, the gateway route's reservation; with none it states no maximum. |
+| `Keeper` | none in part 1 | `keep(id, kind, bytes)` under the desk's id, `link`, `erase` (resolves only when the store confirms the id is gone). Part 2 adds GroveStore. |
 | `Ledger` | `memoryLedger()` (`src/ledger.ts`) | Part 2 adds the GroveStore ledger. |
 
 The Rekognition adapter reads findings this way:
 
 - Sexual content: a moderation label, or its parent, named `Explicit`, `Explicit Nudity`, `Explicit Sexual Activity`, `Sex Toys`, `Non-Explicit Nudity` or `Obstructed Intimate Parts`.
 - Bank card: the label `Credit Card`. ID document: `Id Cards`, `Passport` or `Driving License`.
-- Plates: the instances of the label `License Plate`. A `License Plate` label with no instances, or a face or plate with no bounding box, comes back as a zero-sized box, which an `open` world refuses.
+- Plates: the instances of the label `License Plate`. A `License Plate` label with no instances comes back as a box of four `NaN`s, and a missing coordinate of any box as `NaN`, never zero; an `open` world refuses either.
 - Child: a face whose `AgeRange.Low` is under 18. A face with no age range also counts.
 - Text: the `LINE` detections.
 
@@ -187,7 +188,7 @@ HEIC is decoded by `heic-decode` 2.1.0 (`libheif-js`, WebAssembly), because shar
 
 `blurBoxes` blurs each box with a Gaussian sigma of the shorter side ÷ 20 (at least 1) and builds a fresh JPEG again.
 
-A recording is repackaged by `mediabunny` 1.66.8 into a new MP4 container. The AAC frames are copied, not re-encoded, because a re-encode only loses quality. The packets go into a new audio track built from the codec alone, so the input track's name, language and disposition are not carried over. Video tracks are dropped, no tags are written (no title, device, memo id or file name) and the creation time is zero.
+A recording is repackaged by `mediabunny` 1.66.8 into a new MP4 container. The AAC frames are copied, not re-encoded, because a re-encode only loses quality. The packets go into a new audio track built from the codec alone, so the input track's name, language and disposition are not carried over. A recording must hold exactly one track, an audio one: with two the desk can't know which the sender meant, so it refuses (`unsupported-type`). The desk reads the track's edit list itself, because mediabunny applies an edit's start but not its end: only packets that play are copied, so sound an edit removed is gone (a packet the start cuts through stays whole, at most one AAC frame). An edit list it can't apply (two edits of the media, or a rate other than 1) is refused. No tags are written (no title, device, memo id or file name) and the creation time is zero.
 
 The cleaner recognises HEIC by the brands `heic`, `heix`, `mif1`, `msf1` and `hevc`, and M4A by `M4A `, `isom` and `mp42`. Tests use a real iPhone 7 HEIC and a real Voice Memos recording.
 
@@ -199,7 +200,7 @@ The cleaner recognises HEIC by the brands `heic`, `heix`, `mif1`, `msf1` and `he
 2. The engine's `judgePersonalDetails` (`@clockgrove/application`) over all `PERSONAL_DETAIL_KINDS`, with no world names or places. Any kind found refuses, including `full_name`, because no sender can confirm a detail is theirs. An unjudged answer refuses too.
 3. The desk's own questions (`WORDS_QUESTIONS`), asked in the same judge call: `sexual_content` for descriptions and transcripts, and `names_person` for descriptions, which catches a single first name or a name read from a badge that the engine's `full_name` question lets through. Each must be answered no; a missing answer refuses. The engine's own `sexual_minors` answer refuses too.
 
-A description must be non-empty.
+A description must be non-empty. A transcript must hold clear words, a letter or digit once bracketed notes such as `[music]` are taken out; one that doesn't is refused `no-words`, with an appeal, and no setting lets it through.
 
 The describer is told: "Describe what the photo shows in one to three plain sentences. Never identify, name or guess who anyone is, their age, or anything personal about them. Do not copy any readable text that looks personal, such as names, addresses, phone numbers or account numbers."
 

@@ -40,7 +40,7 @@ export type WordsResult =
   | { readonly status: "clear"; readonly text: string; readonly costMicrousd: number }
   | {
       readonly status: "refused";
-      readonly category: "words" | "sexual-content";
+      readonly category: "words" | "sexual-content" | "no-words";
       readonly costMicrousd: number;
     };
 export type ScreenStatus = "clear" | "personal" | "sexual" | "named" | "unjudged";
@@ -148,6 +148,15 @@ export async function photoWords(
   return screened(words, deps.decider, options, ["sexual_content", "names_person"]);
 }
 
+/**
+ * Whether a transcript holds any word that can be checked: a letter or digit left once the
+ * transcriber's bracketed notes ("[music]", "(inaudible)") are taken out.
+ */
+export function hasClearWords(text: string): boolean {
+  const spoken = text.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|<[^>]*>|\*[^*]*\*/gu, " ");
+  return /[\p{L}\p{N}]/u.test(spoken);
+}
+
 export async function soundWords(
   m4a: Uint8Array,
   deps: { readonly transcriber: Transcriber; readonly decider: ShadowDecider },
@@ -156,5 +165,8 @@ export async function soundWords(
   const words = await accounted(options, () =>
     deps.transcriber.transcribe(m4a, { signal: options.signal }),
   );
+  // A recording nothing could check never passes: no clear words is its own appealable refusal.
+  if (!hasClearWords(words.text))
+    return { status: "refused", category: "no-words", costMicrousd: words.costMicrousd };
   return screened(words, deps.decider, options, ["sexual_content"]);
 }

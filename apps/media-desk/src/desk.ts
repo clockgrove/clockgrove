@@ -12,11 +12,13 @@ import {
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
+  CallSize,
+  CostCeiling,
   Describer,
   DeskCounts,
   ImageClassifier,
+  Judge,
   Keeper,
-  KeptItem,
   KnownImageMatcher,
   Ledger,
   MediaKind,
@@ -26,6 +28,20 @@ import type {
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
 import { type TicketBook, TicketError, type UploadTicket } from "./tickets.js";
 import { photoWords, screenText, soundWords } from "./words.js";
+
+/** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
+export function placeable(box: { left: number; top: number; width: number; height: number }) {
+  const { left, top, width, height } = box;
+  return (
+    [left, top, width, height].every(Number.isFinite) &&
+    width > 0 &&
+    height > 0 &&
+    left < 1 &&
+    top < 1 &&
+    left + width > 0 &&
+    top + height > 0
+  );
+}
 
 /** Decision: an iPhone 48 MP HEIC is under 25 MB, a 5-minute voice memo under 10 MB. */
 export const MAX_BYTES: Readonly<Record<MediaKind, number>> = {
@@ -45,25 +61,20 @@ export interface DeskDeps {
   readonly classifier: ImageClassifier;
   readonly describer: Describer;
   readonly transcriber: Transcriber;
-  readonly decider: ShadowDecider;
+  readonly decider: Judge;
   readonly keeper: Keeper;
   readonly ledger: Ledger;
-  readonly budgetMicrousd: number;
   /**
-   * Reserved from the budget when an item is admitted and settled against what its calls cost, so
-   * items checked at once cannot spend past the budget together.
+   * The owner's budget. While it is finite, each paid call first reserves the most its adapter
+   * says it can cost, and an adapter that states no maximum is never called.
    */
-  readonly itemReserveMicrousd?: number;
+  readonly budgetMicrousd: number;
   readonly now?: () => number;
   readonly deadlineMs?: number;
   readonly maxHeld?: number;
+  /** The first wait between tries at erasing a copy the desk must not keep; it doubles to 30 s. */
+  readonly eraseRetryMs?: number;
 }
-
-/**
- * Decision: a photo's four Rekognition calls, a description and two judge calls, or a 10 MB
- * recording's transcription and a judge call, each cost well under 5 US cents at list prices.
- */
-export const ITEM_RESERVE_MICROUSD = 50_000;
 
 export interface Passed {
   readonly status: "passed";
@@ -81,8 +92,7 @@ export type OwnerCounts = DeskCounts & {
 
 /**
  * A verified ticket's place at the desk: opaque, single-use, and holding one of the desk's slots
- * and a budget reservation from `admit` until `check` or `release`. Its signal aborts when the
- * deadline passes before the file arrives.
+ * from `admit` until `check` or `release`. Its signal aborts when the deadline passes.
  */
 export interface Admission {
   readonly kind: MediaKind;
@@ -104,18 +114,25 @@ export interface Desk {
   counts(): OwnerCounts;
   /** Files held in memory right now. */
   heldCount(): number;
+  /** Resolves once the store has confirmed every erasure the desk started. */
+  settled(): Promise<void>;
   link(
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
 }
 
-/** A check said no; the desk answers with this category and an appeal token. */
+/** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
 class Refused extends Error {
   constructor(readonly category: RefusalCategory) {
     super(category);
   }
 }
+
+/** Refusals no person can overturn: spending stopped by the owner's budget. */
+const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
+const MAX_ERASE_RETRY_MS = 30_000;
+const noop = () => undefined;
 
 /** Rejects when the signal aborts, even if the work never settles. */
 function within<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
@@ -138,6 +155,21 @@ function within<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
+}
+
+/** Rejects after `ms` if the work has not settled; the work itself is not stopped. */
+function bounded<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  const timer = new AbortController();
+  const timeout = setTimeout(
+    () => timer.abort(new DOMException("No answer in time", "TimeoutError")),
+    ms,
+  );
+  timeout.unref?.();
+  return within(timer.signal, work).finally(() => clearTimeout(timeout));
+}
+
 async function verified<T>(work: () => Promise<T>): Promise<T | undefined> {
   try {
     return await work();
@@ -147,20 +179,16 @@ async function verified<T>(work: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-/** One admitted item's budget: its reservation, what its calls cost, and calls still running. */
-interface Spending {
-  readonly reserve: number;
-  spent: number;
-  /** A call failed after it may have been charged: the item is charged at least its reserve. */
-  unknown: boolean;
-  pending: number;
-  finished: boolean;
-  settled: boolean;
+/** One item's check: whether its known-image match is settled, and a budget stop it met. */
+interface ItemCheck {
+  readonly signal: AbortSignal;
+  match: "none" | "pending" | "clear" | "match" | "failed";
+  /** A budget stop or an adapter with no stated maximum, met inside a check that hides throws. */
+  stopped?: Refused;
 }
 
 interface AdmissionState {
   readonly ticket: UploadTicket;
-  readonly spending: Spending;
   readonly expiry: AbortController;
   readonly timer: ReturnType<typeof setTimeout>;
   status: "waiting" | "used" | "released" | "expired";
@@ -171,7 +199,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const now = deps.now ?? Date.now;
   const deadlineMs = deps.deadlineMs ?? 60_000;
   const maxHeld = deps.maxHeld ?? 8;
-  const itemReserve = deps.itemReserveMicrousd ?? ITEM_RESERVE_MICROUSD;
+  const eraseRetryMs = deps.eraseRetryMs ?? 250;
+  const budgetSet = Number.isFinite(deps.budgetMicrousd);
   const loaded = (await ledger.load()) ?? emptyLedgerState();
   const counts = {
     held: loaded.counts.held,
@@ -187,6 +216,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   let slots = 0;
   const admissions = new WeakMap<Admission, AdmissionState>();
   let saving: Promise<void> = Promise.resolve();
+  const erasing = new Map<string, Promise<void>>();
 
   function persist(): Promise<void> {
     const state = {
@@ -195,62 +225,92 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       appeals: [...appeals],
     };
     const next = saving.then(() => ledger.save(state));
-    saving = next.catch(() => undefined);
+    saving = next.catch(noop);
     return next;
   }
 
-  function charge(spending: Spending, cost: number | null): void {
-    if (cost === null) spending.unknown = true;
-    else if (cost > 0) {
-      spending.spent += cost;
-      spentMicrousd += cost;
-    }
-  }
-
-  /** Gives the reservation back once the item is done and no paid call of it is still running. */
-  function settle(spending: Spending): void {
-    if (spending.settled || !spending.finished || spending.pending > 0) return;
-    spending.settled = true;
-    reservedMicrousd -= spending.reserve;
-    if (spending.unknown) spentMicrousd += Math.max(0, spending.reserve - spending.spent);
-    void persist().catch(() => undefined);
-  }
-
   /**
-   * Starts one paid call. Its cost is counted when it settles, even after the deadline; a failure
-   * counts as unknown. Resolves with the call's own promise, not bounded by the deadline.
+   * Starts one paid call after reserving the most its adapter says it can cost. Refuses `budget`
+   * when spent plus reserved plus that maximum would pass the budget, and `check-failed` when a
+   * budget is set and the adapter states no maximum. The call settles to its actual cost, even
+   * after the deadline; a failed call or an unknown cost keeps its whole reservation. Resolves
+   * with the call's own promise, not bounded by the deadline.
    */
-  function track<T>(
-    spending: Spending,
+  function startPaid<T>(
+    item: ItemCheck,
+    adapter: CostCeiling,
+    size: CallSize,
     work: () => Promise<T>,
-    cost?: (result: T) => number,
+    cost: (result: T) => number | null,
   ): Promise<T> {
-    spending.pending += 1;
+    item.signal.throwIfAborted();
+    const stated = adapter.maxCostMicrousd?.(size);
+    const known = stated !== undefined && Number.isFinite(stated) && stated >= 0;
+    let stop: Refused | undefined;
+    if (budgetSet && !known) stop = new Refused("check-failed");
+    else if (budgetSet && spentMicrousd + reservedMicrousd + (stated ?? 0) > deps.budgetMicrousd)
+      stop = new Refused("budget");
+    if (stop !== undefined) {
+      item.stopped ??= stop;
+      throw stop;
+    }
+    const held = known ? (stated ?? 0) : 0;
+    reservedMicrousd += held;
     const call = Promise.resolve().then(work);
     call
-      .then(
-        (result) => {
-          if (cost) charge(spending, cost(result));
-        },
-        () => {
-          if (cost) charge(spending, null);
-        },
-      )
-      .finally(() => {
-        spending.pending -= 1;
-        settle(spending);
+      .then(cost, () => null)
+      .catch(() => null)
+      .then((actual) => {
+        reservedMicrousd -= held;
+        spentMicrousd += actual === null || !Number.isFinite(actual) ? held : Math.max(0, actual);
+        void persist().catch(noop);
       });
     return call;
   }
 
   function paid<T>(
-    spending: Spending,
-    signal: AbortSignal,
+    item: ItemCheck,
+    adapter: CostCeiling,
+    size: CallSize,
     work: () => Promise<T>,
-    cost?: (result: T) => number,
+    cost: (result: T) => number | null,
   ): Promise<T> {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    return within(signal, () => track(spending, work, cost));
+    return within(item.signal, () => startPaid(item, adapter, size, work, cost));
+  }
+
+  /** The item's own adapters: every call reserves from the budget and stops at the deadline. */
+  function budgeted(item: ItemCheck) {
+    const judge: ShadowDecider = {
+      pick: (request) =>
+        paid(
+          item,
+          decider,
+          { bytes: new TextEncoder().encode(request.state).byteLength },
+          () => decider.pick(request),
+          (outcome) => outcome.costMicrousd ?? outcome.reservedMicrousd ?? null,
+        ),
+    };
+    const describe: Describer = {
+      describe: (jpeg, options) =>
+        paid(
+          item,
+          describer,
+          { bytes: jpeg.byteLength },
+          () => describer.describe(jpeg, options),
+          (result) => result.costMicrousd,
+        ),
+    };
+    const transcribe = (durationS: number): Transcriber => ({
+      transcribe: (m4a, options) =>
+        paid(
+          item,
+          transcriber,
+          { bytes: m4a.byteLength, durationS },
+          () => transcriber.transcribe(m4a, options),
+          (result) => result.costMicrousd,
+        ),
+    });
+    return { judge, describe, transcribe };
   }
 
   function refuse(category: RefusalCategory, appealToken?: string): Refusal {
@@ -269,12 +329,42 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return refuse(category, token);
   }
 
-  async function eraseQuietly(id: string): Promise<void> {
-    try {
-      await keeper.erase(id);
-    } catch {
-      await keeper.erase(id).catch(() => undefined);
+  async function eraseLoop(id: string): Promise<void> {
+    let wait = eraseRetryMs;
+    for (;;) {
+      try {
+        // An erase that never answers is a failed try, so the loop goes on.
+        await bounded(deadlineMs, () => keeper.erase(id));
+        return;
+      } catch {
+        await sleep(wait);
+        wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS);
+      }
     }
+  }
+
+  /**
+   * Erases `id` in the background and keeps trying until the store confirms it is gone; nobody
+   * waits for it. A second call runs again after any erasure already under way.
+   */
+  function eraseUntilGone(id: string): void {
+    const next = (erasing.get(id) ?? Promise.resolve()).then(() => eraseLoop(id));
+    erasing.set(id, next);
+    void next.finally(() => {
+      if (erasing.get(id) === next) erasing.delete(id);
+    });
+  }
+
+  /**
+   * Undoes a keep the sender is not told about: erases the id now, and again once the write
+   * settles, should it ever, so a write that lands after the first erasure is erased too.
+   */
+  function discard(id: string, writing?: Promise<unknown>): void {
+    eraseUntilGone(id);
+    writing?.then(
+      () => eraseUntilGone(id),
+      () => eraseUntilGone(id),
+    );
   }
 
   async function keepAndReceipt(
@@ -284,31 +374,27 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     signal: AbortSignal,
   ): Promise<Passed> {
     signal.throwIfAborted();
-    const keeping = Promise.resolve().then(() => keeper.keep(ticket.kind, bytes));
-    let kept: KeptItem;
+    // The id is chosen before the write, so the desk can always erase by it.
+    const id = randomUUID();
+    const keeping = Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes));
     try {
-      kept = await within(signal, () => keeping);
-    } catch (error) {
-      // The sender is told nothing was kept, so a write that lands after the deadline is erased.
-      keeping.then(
-        (late) => eraseQuietly(late.id),
-        () => undefined,
-      );
-      throw error;
-    }
-    try {
+      const kept = await within(signal, () => keeping);
+      if (kept.id !== id) {
+        eraseUntilGone(kept.id);
+        throw new Error("The store kept the file under another id");
+      }
       const receipt = await within(signal, () =>
         tickets.signReceipt({
           world: ticket.world,
           sender: ticket.sender,
-          item: kept.id,
+          item: id,
           kind: ticket.kind,
           words,
         }),
       );
-      return { status: "passed", item: kept.id, kind: ticket.kind, words, receipt };
+      return { status: "passed", item: id, kind: ticket.kind, words, receipt };
     } catch (error) {
-      await eraseQuietly(kept.id);
+      discard(id, keeping);
       throw error;
     }
   }
@@ -318,48 +404,58 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     counts.matched += 1;
     return Promise.resolve()
       .then(() => matcher.report({ world: ticket.world, at: new Date(now()).toISOString() }))
-      .catch(() => undefined);
+      .catch(noop);
   }
 
   async function photo(
     ticket: UploadTicket,
     held: Uint8Array,
     drop: () => void,
-    spending: Spending,
-    signal: AbortSignal,
+    item: ItemCheck,
   ): Promise<IntakeResult> {
+    const { signal } = item;
     const options = { signal };
+    const { judge, describe } = budgeted(item);
     // The original bytes go to the matcher before cleaning or any other adapter sees them.
-    const matching = track(
-      spending,
+    const matching = startPaid(
+      item,
+      matcher,
+      { bytes: held.byteLength },
       () => matcher.match(held, options),
       (result) => result.costMicrousd,
+    );
+    // Until the matcher answers, the file may be a match, so a refusal carries no appeal.
+    item.match = "pending";
+    matching.then(
+      (result) => {
+        item.match = result.status === "match" ? "match" : "clear";
+      },
+      () => {
+        item.match = "failed";
+      },
     );
     let match: Awaited<typeof matching>;
     try {
       match = await within(signal, () => matching);
     } catch (error) {
       // A match that answers after the deadline is still counted and reported.
-      matching.then(
-        (late) => {
-          if (late.status === "match")
-            void recordMatch(ticket).then(() => persist().catch(() => undefined));
-        },
-        () => undefined,
-      );
+      matching.then((late) => {
+        if (late.status === "match") void recordMatch(ticket).then(() => persist().catch(noop));
+      }, noop);
       throw error;
     }
     if (match.status === "match") {
       drop();
       // Reporting waits at most for the deadline; the sender's answer is the same either way.
       const reporting = recordMatch(ticket);
-      await within(signal, () => reporting).catch(() => undefined);
+      await within(signal, () => reporting).catch(noop);
       return refusal("not-accepted");
     }
     const clean = await within(signal, () => cleanPhoto(held));
     const classified = await paid(
-      spending,
-      signal,
+      item,
+      classifier,
+      { bytes: clean.jpeg.byteLength },
       () => classifier.classify(clean.jpeg, options),
       (result) => result.costMicrousd,
     );
@@ -367,26 +463,25 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (findings.sexualContent) throw new Refused("sexual-content");
     if (findings.bankCard) throw new Refused("bank-card");
     if (findings.idDocument) throw new Refused("id-document");
-    const account = (cost: number | null) => charge(spending, cost);
     if (findings.text.length > 0) {
-      const screen = await paid(spending, signal, () =>
-        screenText(findings.text, decider, { signal, account }),
-      );
+      const screen = await within(signal, () => screenText(findings.text, judge, { signal }));
+      if (item.stopped) throw item.stopped;
       if (screen.status !== "clear") throw new Refused("personal-text");
     }
     const open = ticket.mode === "open";
     if (findings.child && open) throw new Refused("child");
     const boxes = [...findings.faces, ...findings.plates];
-    // A face or plate found with no usable region can't be blurred, so an open world refuses it.
-    if (open && boxes.some((box) => !(box.width > 0 && box.height > 0)))
-      throw new Refused("check-failed");
+    // An open world blurs every face and plate, so each must have a place in the picture: four
+    // finite numbers, a real size, and some part inside. A box partly outside is cut to the picture.
+    if (open && !boxes.every(placeable)) throw new Refused("check-failed");
     const jpeg =
       open && boxes.length > 0
         ? await within(signal, () => blurBoxes(clean.jpeg, boxes))
         : clean.jpeg;
-    const words = await paid(spending, signal, () =>
-      photoWords(jpeg, { describer, decider }, { signal, account }),
+    const words = await within(signal, () =>
+      photoWords(jpeg, { describer: describe, decider: judge }, { signal }),
     );
+    if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
     return keepAndReceipt(ticket, jpeg, words.text, signal);
   }
@@ -394,20 +489,25 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   async function sound(
     ticket: UploadTicket,
     held: Uint8Array,
-    spending: Spending,
-    signal: AbortSignal,
+    item: ItemCheck,
   ): Promise<IntakeResult> {
+    const { signal } = item;
+    const { judge, transcribe } = budgeted(item);
     const clean = await within(signal, () => cleanSound(held));
-    const account = (cost: number | null) => charge(spending, cost);
-    const words = await paid(spending, signal, () =>
-      soundWords(clean.m4a, { transcriber, decider }, { signal, account }),
+    const words = await within(signal, () =>
+      soundWords(
+        clean.m4a,
+        { transcriber: transcribe(clean.durationS), decider: judge },
+        { signal },
+      ),
     );
+    if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
     return keepAndReceipt(ticket, clean.m4a, words.text, signal);
   }
 
   async function run(state: AdmissionState, body: Uint8Array | "too-large"): Promise<IntakeResult> {
-    const { ticket, spending } = state;
+    const { ticket } = state;
     if (body === "too-large" || body.length > MAX_BYTES[ticket.kind]) return refuse("too-large");
     const holdId = randomUUID();
     hold.set(holdId, body);
@@ -418,17 +518,17 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     };
     const deadline = state.expiry.signal;
     const finished = new AbortController();
-    const signal = AbortSignal.any([deadline, finished.signal]);
+    const item: ItemCheck = {
+      signal: AbortSignal.any([deadline, finished.signal]),
+      match: "none",
+    };
     try {
       const type = sniffType(body);
       if (type === undefined || !ACCEPTED_TYPES[ticket.kind].includes(type))
         throw new Refused("unsupported-type");
-      const result =
-        ticket.kind === "photo"
-          ? await photo(ticket, body, drop, spending, signal)
-          : await sound(ticket, body, spending, signal);
-      if (!("error" in result)) counts.passed += 1;
-      return result;
+      return ticket.kind === "photo"
+        ? await photo(ticket, body, drop, item)
+        : await sound(ticket, body, item);
     } catch (error) {
       const category: RefusalCategory =
         error instanceof Refused
@@ -438,6 +538,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
             : error instanceof CleanError
               ? "unsupported-type"
               : "check-failed";
+      // A photo the matcher has not cleared may yet be a match, and a match is never appealed.
+      if (UNAPPEALABLE.has(category) || item.match === "pending" || item.match === "match")
+        return refuse(category);
       return refuseWithAppeal(ticket, category);
     } finally {
       finished.abort();
@@ -445,44 +548,55 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     }
   }
 
-  function close(state: AdmissionState, status: "used" | "released" | "expired"): void {
+  /**
+   * Counts the pass and saves it within the deadline. If the save fails or the deadline passes,
+   * the receipt never reaches the sender: the item is erased, the pass uncounted, and the sender
+   * refused.
+   */
+  async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
+    const deadline = state.expiry.signal;
+    counts.passed += 1;
+    try {
+      await within(deadline, () => persist());
+      return passed;
+    } catch {
+      counts.passed -= 1;
+      discard(passed.item);
+      const refused = await refuseWithAppeal(
+        state.ticket,
+        deadline.aborted ? "timeout" : "check-failed",
+      );
+      void persist().catch(noop);
+      return refused;
+    }
+  }
+
+  function close(state: AdmissionState, status: "released" | "expired"): void {
     if (state.status !== "waiting") return;
     state.status = status;
-    if (status !== "used") {
-      clearTimeout(state.timer);
-      slots -= 1;
-      state.spending.finished = true;
-      settle(state.spending);
-    }
+    clearTimeout(state.timer);
+    slots -= 1;
   }
 
   async function admit(ticketToken: string): Promise<Admission | Refusal> {
     const ticket = await verified(() => tickets.verifyUpload(ticketToken));
-    let refused: Refusal | undefined;
-    if (ticket === undefined) refused = refuse("ticket");
-    else if (slots >= maxHeld) refused = refuse("busy");
-    else if (ticket.kind === "photo" && !matcher.ready) refused = refuse("photos-off");
-    else if (spentMicrousd + reservedMicrousd + itemReserve > deps.budgetMicrousd)
-      refused = refuse("budget");
-    if (refused !== undefined || ticket === undefined) {
-      await persist();
-      return refused ?? refuse("ticket");
+    let category: RefusalCategory | undefined;
+    if (ticket === undefined) category = "ticket";
+    else if (slots >= maxHeld) category = "busy";
+    else if (ticket.kind === "photo" && !matcher.ready) category = "photos-off";
+    else if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd)
+      category = "budget";
+    if (category !== undefined || ticket === undefined) {
+      const refused = refuse(category ?? "ticket");
+      void persist().catch(noop);
+      return refused;
     }
     slots += 1;
-    reservedMicrousd += itemReserve;
     // The deadline runs from admission, so a file that never finishes arriving frees its slot.
     const expiry = new AbortController();
     const admission: Admission = Object.freeze({ kind: ticket.kind, signal: expiry.signal });
     const state: AdmissionState = {
       ticket,
-      spending: {
-        reserve: itemReserve,
-        spent: 0,
-        unknown: false,
-        pending: 0,
-        finished: false,
-        settled: false,
-      },
       expiry,
       timer: setTimeout(() => {
         expiry.abort(new DOMException("The deadline passed", "TimeoutError"));
@@ -500,33 +614,28 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     body: Uint8Array | "too-large",
   ): Promise<IntakeResult> {
     const state = admissions.get(admission);
-    let result: IntakeResult;
     try {
       if (state === undefined || state.status !== "waiting") {
-        result = refuse(state?.status === "expired" ? "timeout" : "ticket");
-      } else {
-        state.status = "used";
-        try {
-          result = await run(state, body);
-        } finally {
-          clearTimeout(state.timer);
-          slots -= 1;
-          state.spending.finished = true;
-          settle(state.spending);
+        const refused = refuse(state?.status === "expired" ? "timeout" : "ticket");
+        void persist().catch(noop);
+        return refused;
+      }
+      state.status = "used";
+      try {
+        const result = await run(state, body);
+        if ("error" in result) {
+          void persist().catch(noop);
+          return result;
         }
+        return await finalize(state, result);
+      } finally {
+        clearTimeout(state.timer);
+        slots -= 1;
       }
     } finally {
       // Every path, a refusal before any check included, leaves the sent bytes zeroed.
       if (body !== "too-large") body.fill(0);
     }
-    try {
-      await persist();
-    } catch (error) {
-      // The receipt never reaches the sender, so nothing stays kept.
-      if (!("error" in result)) await eraseQuietly(result.item);
-      throw error;
-    }
-    return result;
   }
 
   function trimAppeals(): void {
@@ -544,12 +653,14 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (state !== undefined) close(state, "released");
     },
     async intake(ticketToken, bytes) {
-      const admitted = await admit(ticketToken);
-      if ("error" in admitted) {
+      // `admit` itself is inside the `finally`, so nothing that throws can skip clearing the bytes.
+      try {
+        const admitted = await admit(ticketToken);
+        if ("error" in admitted) return admitted;
+        return await check(admitted, bytes);
+      } finally {
         bytes.fill(0);
-        return admitted;
       }
-      return check(admitted, bytes);
     },
 
     async appeal(appealToken) {
@@ -607,6 +718,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
     heldCount() {
       return hold.size;
+    },
+
+    async settled() {
+      while (erasing.size > 0) await Promise.all([...erasing.values()]);
     },
 
     async link(worldRequestToken) {

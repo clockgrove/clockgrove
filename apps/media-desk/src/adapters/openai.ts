@@ -2,6 +2,10 @@ import { type OpenAI, toFile } from "openai";
 import type { Transcriber } from "../ports.js";
 
 /**
+ * `microusdPerMinute` is the price per minute of audio, and for a token-billed model the most a
+ * minute of audio can cost: the desk reserves it for the recording's length, rounded up to the
+ * next second plus one, before each call.
+ *
  * Cost comes from the `usage` the response reports: seconds of audio for duration-billed models
  * (priced per minute), tokens for token-billed ones (priced per token when those prices are
  * given). A response without a usage that can be priced throws, so no call is counted as free.
@@ -16,6 +20,10 @@ export function openaiTranscriber(
   },
 ): Transcriber {
   return {
+    maxCostMicrousd: ({ durationS }) =>
+      durationS === undefined || !Number.isFinite(durationS)
+        ? undefined
+        : Math.ceil(((Math.ceil(durationS) + 1) * options.microusdPerMinute) / 60),
     async transcribe(m4a, { signal }) {
       const transcription = await client.audio.transcriptions.create(
         {

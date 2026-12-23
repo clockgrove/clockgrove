@@ -1,4 +1,6 @@
-export type { ShadowDecider } from "@clockgrove/application";
+import type { ShadowDecider } from "@clockgrove/application";
+
+export type { ShadowDecider };
 
 import type { RefusalCategory } from "./refusals.js";
 
@@ -11,6 +13,19 @@ export interface CallOptions {
 export interface Costed {
   readonly costMicrousd: number;
 }
+/** The size of one call's input: its bytes, and for a recording its length in seconds. */
+export interface CallSize {
+  readonly bytes: number;
+  readonly durationS?: number;
+}
+/**
+ * A paid adapter states the most one call can cost, from the size of its input and the output
+ * limit it sends. While a budget is set the desk reserves that much before each call and never
+ * calls an adapter that states no maximum.
+ */
+export interface CostCeiling {
+  maxCostMicrousd?(size: CallSize): number | undefined;
+}
 /** A region as fractions of the image's width and height, 0..1, origin top-left. */
 export interface Box {
   readonly left: number;
@@ -20,7 +35,7 @@ export interface Box {
 }
 export type MatchResult = { readonly status: "clear" } | { readonly status: "match" };
 /** The known-illegal-image adapter. `ready` false: the desk accepts no photos. A failure throws. */
-export interface KnownImageMatcher {
+export interface KnownImageMatcher extends CostCeiling {
   readonly ready: boolean;
   match(bytes: Uint8Array, options: CallOptions): Promise<MatchResult & Costed>;
   /** The partner's reporting path for a match; the desk passes no content. */
@@ -40,21 +55,26 @@ export interface ImageFindings {
   readonly text: readonly string[];
 }
 /** Sees only the cleaned JPEG. A failure throws. */
-export interface ImageClassifier {
+export interface ImageClassifier extends CostCeiling {
   classify(
     jpeg: Uint8Array,
     options: CallOptions,
   ): Promise<{ readonly findings: ImageFindings } & Costed>;
 }
-export interface Describer {
+/** `maxCostMicrousd` covers any `instructions` up to `MAX_INSTRUCTION_BYTES`. */
+export interface Describer extends CostCeiling {
   describe(
     jpeg: Uint8Array,
     options: CallOptions & { readonly instructions: string },
   ): Promise<{ readonly text: string } & Costed>;
 }
-export interface Transcriber {
+export interface Transcriber extends CostCeiling {
   transcribe(m4a: Uint8Array, options: CallOptions): Promise<{ readonly text: string } & Costed>;
 }
+
+/** The engine's judge, with the most one of its calls can cost (the gateway's reservation). */
+export interface Judge extends ShadowDecider, CostCeiling {}
+export const MAX_INSTRUCTION_BYTES = 2048;
 
 export interface KeptItem {
   readonly id: string;
@@ -62,8 +82,13 @@ export interface KeptItem {
   readonly contentType: "image/jpeg" | "audio/mp4";
 }
 export interface Keeper {
-  keep(kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
+  /**
+   * Writes under `id`, a random id the desk chose before the write, so whatever happens to the
+   * answer the desk can always erase by it.
+   */
+  keep(id: string, kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
   link(id: string): Promise<{ readonly url: string; readonly expiresInS: number }>;
+  /** Resolves only once the store confirms nothing is left under `id`, absent ids included. */
   erase(id: string): Promise<void>;
 }
 export interface DeskCounts {

@@ -36,11 +36,13 @@ export async function smallPhoto(): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(data), { raw }).resize(320).jpeg().toBuffer());
 }
 
+/** The recorded judge's stated maximum, equal to its recorded cost. */
+export const JUDGE_MAX_MICROUSD = 30;
+
 export function memoryKeeper() {
   const items = new Map<string, { kind: MediaKind; bytes: Uint8Array }>();
   const keeper: Keeper = {
-    keep: async (kind, bytes) => {
-      const id = crypto.randomUUID();
+    keep: async (id, kind, bytes) => {
       items.set(id, { kind, bytes });
       return { id, kind, contentType: kind === "photo" ? "image/jpeg" : "audio/mp4" };
     },
@@ -70,23 +72,35 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   const { keeper, items } = memoryKeeper();
   const deps: DeskDeps = {
     tickets,
+    // Each recorded adapter states its recorded cost as its maximum.
     matcher: {
       ready: true,
+      maxCostMicrousd: () => answers.match.costMicrousd,
       match: async () => (calls.push("matcher"), answers.match),
       report: async (match) => void reports.push(match),
     },
     classifier: {
+      maxCostMicrousd: () => answers.classifyCostMicrousd,
       classify: async () => (
         calls.push("classifier"),
         { findings: answers.findings, costMicrousd: answers.classifyCostMicrousd }
       ),
     },
-    describer: { describe: async () => (calls.push("describer"), answers.describe) },
-    transcriber: { transcribe: async () => (calls.push("transcriber"), answers.transcribe) },
-    decider: { pick: async () => (calls.push("decider"), answers.judge) },
+    describer: {
+      maxCostMicrousd: () => answers.describe.costMicrousd,
+      describe: async () => (calls.push("describer"), answers.describe),
+    },
+    transcriber: {
+      maxCostMicrousd: () => answers.transcribe.costMicrousd,
+      transcribe: async () => (calls.push("transcriber"), answers.transcribe),
+    },
+    decider: {
+      maxCostMicrousd: () => JUDGE_MAX_MICROUSD,
+      pick: async () => (calls.push("decider"), answers.judge),
+    },
     keeper: {
       ...keeper,
-      keep: async (kind, bytes) => (calls.push("keeper"), keeper.keep(kind, bytes)),
+      keep: async (id, kind, bytes) => (calls.push("keeper"), keeper.keep(id, kind, bytes)),
     },
     ledger: memoryLedger(),
     budgetMicrousd: 1_000_000,

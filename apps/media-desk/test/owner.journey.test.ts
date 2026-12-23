@@ -94,7 +94,7 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
   });
 
   it("refuses the item that would start once spending reaches the budget, before any paid call", async () => {
-    const desk = await startDesk("clear", { budgetMicrousd: 8_000, itemReserveMicrousd: 3_530 });
+    const desk = await startDesk("clear", { budgetMicrousd: 2 * (1000 + 1000 + 1500 + 30) });
     for (let sent = 0; sent < 2; sent += 1)
       expect((await desk.send("photo", "invited", photo)).status).toBe(200);
     const paid = desk.calls.length;
@@ -108,26 +108,51 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     await desk.close();
   });
 
-  it("reserves each item's spending before paid work, so items checked at once stay in budget", async () => {
-    const desk = await startDesk("clear", { budgetMicrousd: 2_000, itemReserveMicrousd: 830 });
+  it("reserves each call's stated maximum first: three recordings at once never spend past 800 µUSD", async () => {
+    const desk = await startDesk("clear", { budgetMicrousd: 800 });
     const answers = await Promise.all([1, 2, 3].map(() => desk.send("sound", "invited", sound)));
-    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 200, 402]);
-    expect(desk.desk.counts().spentMicrousd).toBe(2 * 830);
+    // One transcription fits; the judge's 30 µUSD after it would pass the budget, so nothing passes.
+    expect(answers.map((answer) => answer.status)).toEqual([402, 402, 402]);
+    expect(answers.every((answer) => answer.body.appealToken === undefined)).toBe(true);
+    expect(desk.calls.filter((call) => call === "transcriber")).toHaveLength(1);
+    expect(desk.calls).not.toContain("decider");
+    expect(desk.items.size).toBe(0);
+    expect(desk.desk.counts().spentMicrousd).toBe(800);
     await desk.close();
+  });
+
+  it("never calls an adapter that states no maximum while a budget is set", async () => {
+    const set = await recordedDeps("clear");
+    const transcriber = { transcribe: set.deps.transcriber.transcribe };
+    const budgeted = await createDesk({ ...set.deps, transcriber });
+    const ticket = () => set.worldTicket({ kind: "sound", mode: "invited" });
+    expect(await budgeted.intake(await ticket(), sound.slice())).toMatchObject({
+      category: "check-failed",
+    });
+    expect(set.calls).toEqual([]);
+    const unbudgeted = await createDesk({
+      ...set.deps,
+      transcriber,
+      budgetMicrousd: Number.POSITIVE_INFINITY,
+    });
+    expect(await unbudgeted.intake(await ticket(), sound.slice())).toMatchObject({
+      status: "passed",
+    });
   });
 
   it("counts a finished transcription and holds the reservation of a judge call still running", async () => {
     const desk = await startDesk("clear", {
-      budgetMicrousd: 3_000,
-      itemReserveMicrousd: 1_000,
-      decider: { pick: () => new Promise(() => undefined) },
+      budgetMicrousd: 1_700,
+      decider: { maxCostMicrousd: () => 30, pick: () => new Promise(() => undefined) },
       deadlineMs: 200,
     });
     for (const spent of [800, 1_600]) {
       expect((await desk.send("sound", "invited", sound)).status).toBe(504);
       expect(desk.desk.counts().spentMicrousd).toBe(spent);
     }
+    // 1,600 spent and 60 held by the two judge calls: another 800 would pass 1,700.
     expect((await desk.send("sound", "invited", sound)).status).toBe(402);
+    expect(desk.desk.counts().spentMicrousd).toBe(1_600);
     await desk.close();
   });
 

@@ -82,10 +82,13 @@ describe("the desk takes a file only with a world ticket and drops it when a che
 
   it("deletes the file and names only the category when a check fails or runs out of time", async () => {
     const failing = await startDesk("clear", {
-      classifier: { classify: async () => Promise.reject(new Error("provider down")) },
+      classifier: {
+        maxCostMicrousd: () => 0,
+        classify: async () => Promise.reject(new Error("provider down")),
+      },
     });
     const silent = await startDesk("clear", {
-      classifier: { classify: () => new Promise(() => undefined) },
+      classifier: { maxCostMicrousd: () => 0, classify: () => new Promise(() => undefined) },
       deadlineMs: 300,
     });
     for (const [desk, status, category] of [
@@ -117,6 +120,7 @@ describe("the desk takes a file only with a world ticket and drops it when a che
   it("accepts no photo without a working matcher while recordings still pass", async () => {
     const desk = await startDesk("clear", {
       matcher: {
+        maxCostMicrousd: () => 0,
         ready: false,
         match: () => Promise.reject(new Error("unavailable")),
         report: async () => undefined,
@@ -182,6 +186,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
   it("zeroes the sent bytes when it refuses before any check", async () => {
     const set = await recordedDeps("clear", {
       matcher: {
+        maxCostMicrousd: () => 0,
         ready: false,
         match: async () => ({ status: "clear", costMicrousd: 0 }),
         report: async () => undefined,
@@ -201,7 +206,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       deadlineMs: 300,
       keeper: {
         ...keeper,
-        keep: async (kind, bytes) => (await later(500), keeper.keep(kind, bytes)),
+        keep: async (id, kind, bytes) => (await later(500), keeper.keep(id, kind, bytes)),
       },
     });
     const lateDesk = await createDesk(late.deps);
@@ -231,6 +236,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     const set = await recordedDeps("match", {
       deadlineMs: 200,
       matcher: {
+        maxCostMicrousd: () => 0,
         ready: true,
         match: async () => ({ status: "match", costMicrousd: 0 }),
         report: () => new Promise(() => undefined),
@@ -243,6 +249,129 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     ).toEqual(refused("not-accepted", false));
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(desk.counts()).toMatchObject({ matched: 1, refused: {} });
+  });
+
+  it("erases by the id it chose when a store commits and never answers", async () => {
+    const { keeper, items } = memoryKeeper();
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      keeper: {
+        ...keeper,
+        keep: (id, kind, bytes) => (items.set(id, { kind, bytes }), new Promise(() => undefined)),
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const answer = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(answer).toEqual(refused("timeout"));
+    await desk.settled();
+    expect(items.size).toBe(0);
+  });
+
+  it("answers at once and keeps erasing until the store confirms, when the rollback stalls or fails", async () => {
+    const { keeper, items } = memoryKeeper();
+    let tries = 0;
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      eraseRetryMs: 10,
+      keeper: {
+        ...keeper,
+        // The first try never answers, the second fails, the third erases.
+        erase: (id) =>
+          (tries += 1) === 1
+            ? new Promise(() => undefined)
+            : tries === 2
+              ? Promise.reject(new Error("store busy"))
+              : keeper.erase(id),
+      },
+    });
+    const desk = await createDesk({
+      ...set.deps,
+      tickets: { ...set.tickets, signReceipt: () => Promise.reject(new Error("no key")) },
+    });
+    const started = Date.now();
+    const answer = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(answer).toEqual(refused("check-failed"));
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(items.size).toBe(1);
+    await desk.settled();
+    expect(tries).toBeGreaterThanOrEqual(3);
+    expect(items.size).toBe(0);
+  });
+
+  it("clears the bytes of a budget refusal whose ledger save fails", async () => {
+    const set = await recordedDeps("clear", {
+      budgetMicrousd: 0,
+      ledger: { load: async () => undefined, save: () => Promise.reject(new Error("disk full")) },
+    });
+    const desk = await createDesk(set.deps);
+    const bytes = sound.slice();
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), bytes),
+    ).toEqual(refused("budget", false));
+    expect(bytes.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("answers within the deadline and keeps nothing when the ledger never saves the pass", async () => {
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      ledger: { load: async () => undefined, save: () => new Promise(() => undefined) },
+    });
+    const desk = await createDesk(set.deps);
+    const started = Date.now();
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice()),
+    ).toEqual(refused("timeout"));
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await desk.settled();
+    expect(set.items.size).toBe(0);
+    expect(desk.counts()).toMatchObject({ passed: 0, refused: { timeout: 1 } });
+  });
+
+  it("uncounts a pass whose save fails, so the saved counts never show it", async () => {
+    const saved: unknown[] = [];
+    const set = await recordedDeps("clear", {
+      ledger: {
+        load: async () => undefined,
+        save: async (state) => {
+          if (state.counts.passed > 0) throw new Error("disk full");
+          saved.push(state.counts);
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice()),
+    ).toEqual(refused("check-failed"));
+    await desk.settled();
+    await later(50);
+    expect(set.items.size).toBe(0);
+    expect(desk.counts()).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
+    expect(saved.at(-1)).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
+  });
+
+  it("gives no appeal to a photo refused before the matcher answered, even when it later matches", async () => {
+    const set = await recordedDeps("clear", {
+      deadlineMs: 200,
+      matcher: {
+        maxCostMicrousd: () => 0,
+        ready: true,
+        match: async () => (await later(400), { status: "match", costMicrousd: 0 }),
+        report: async () => undefined,
+      },
+    });
+    const desk = await createDesk(set.deps);
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "photo", mode: "open" }), photo.slice()),
+    ).toEqual(refused("timeout", false));
+    await later(400);
+    expect(desk.counts()).toMatchObject({ matched: 1 });
+    expect(desk.listAppeals()).toEqual([]);
   });
 
   it("refuses a world-signed token replayed to a second desk that shares the used-token store", async () => {

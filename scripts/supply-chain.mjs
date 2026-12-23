@@ -136,7 +136,9 @@ export function componentLicenses(
   const reviewed = [...corrected.keys()].filter(
     (corrected) => corrected.slice(0, corrected.lastIndexOf("@")) === name,
   );
-  if (reviewed.length > 0 && correction?.declared !== metadata.license)
+  // The version is compared first and decides alone: an unreviewed version fails whatever its
+  // `license` or `licenses` fields say, or when both are missing.
+  if (reviewed.length > 0 && (correction === undefined || correction.declared !== metadata.license))
     throw new Error(
       `${key}: license correction reviewed only for ${reviewed.join(", ")} declaring ${reviewed.map((reviewedKey) => corrected.get(reviewedKey).declared).join(", ")}; review this version`,
     );
