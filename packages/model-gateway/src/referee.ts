@@ -146,7 +146,10 @@ export function visitorRefereeDecision(menu: {
           ? `${senses[offer.sense]} ${offer.objectId === undefined ? "this place" : named(offer.objectId)}.`
           : `${acts[offer.act.kind] ?? offer.act.kind}${Object.entries(offer.act)
               .filter(([field]) => field !== "kind")
-              .map(([field, value]) => ` ${field} ${typeof value === "string" ? named(value) : JSON.stringify(value)}`)
+              .map(
+                ([field, value]) =>
+                  ` ${field} ${typeof value === "string" ? named(value) : JSON.stringify(value)}`,
+              )
               .join(",")}.`;
       return;
     }

@@ -62,10 +62,22 @@ export function refereeDecisions(
       },
     },
   });
+  return gatewayReferee(gateway, alias.alias, scope);
+}
+
+/**
+ * Asks `gateway` for one label of the menu's closed choice and maps it back to the offer it names;
+ * a label the menu never offered, or a failed call, is `referee-unavailable`.
+ */
+export function gatewayReferee(
+  gateway: Pick<ReturnType<typeof createModelGateway>, "decide">,
+  alias: string,
+  scope: { tenantId: string; worldId: string },
+): (menu: RefereeMenu) => Promise<RefereeRuling> {
   return async (menu) => {
     const decision = visitorRefereeDecision(menu);
     const result = await gateway.decide({
-      alias: alias.alias,
+      alias,
       callId: randomUUID(),
       // No guest id or token reaches the model.
       attribution: {

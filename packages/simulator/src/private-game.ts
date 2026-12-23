@@ -706,7 +706,11 @@ function actOffers(scene: RefereeScene, acts: readonly GameAction[]): ActOffer[]
     seen.add(key);
     offers.push({ kind: "act", act });
   }
-  for (const objectId of [undefined, ...scene.things.map(({ id }) => id), ...scene.people.map(({ id }) => id)])
+  for (const objectId of [
+    undefined,
+    ...scene.things.map(({ id }) => id),
+    ...scene.people.map(({ id }) => id),
+  ])
     for (const sense of REFEREE_SENSES)
       offers.push({ kind: "examine", sense, ...(objectId !== undefined && { objectId }) });
   return offers;
@@ -783,7 +787,9 @@ function caveSession(
       } as const;
     const scene = playedScene(cave, placeId);
     const view: RefereeScene = {
-      ...(scene.place && { place: { name: scene.place.name, description: scene.place.description } }),
+      ...(scene.place && {
+        place: { name: scene.place.name, description: scene.place.description },
+      }),
       things: scene.things.map(({ id, name, description, carried }) => ({
         id,
         name,
