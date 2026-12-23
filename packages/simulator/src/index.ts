@@ -97,6 +97,19 @@ export {
   type WitnessedDeed,
   witness,
 } from "./private-game-feed.js";
+export {
+  createRoundTable,
+  type OrderOutcome,
+  type RoundNotice,
+  type RoundOrder,
+  type RoundRecord,
+  type RoundResult,
+  type RoundTable,
+  type RoundView,
+  resumeRoundTable,
+  type SettledPlayer,
+  type Settlement,
+} from "./private-game-rounds.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,
