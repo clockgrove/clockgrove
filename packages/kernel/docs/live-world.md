@@ -130,7 +130,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   then runs on the whole state, with the same result.
 - After an act on a place, the whole state is not put together. `live.state` puts it together from
   the last whole state and the rows changed since, the first time someone reads it, and counts each
-  item in `steps().materialized`.
+  item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
+  do the same, so serialise a spread copy of such a result, never the result itself.
 - The world kernel runs on a place the acts that read only the things they name and those things'
   place: `object.move_within_space`, unless the pack declares processes. Every check and the
   decision-queue check run on the place: decisions of actors elsewhere are left to the acts that
