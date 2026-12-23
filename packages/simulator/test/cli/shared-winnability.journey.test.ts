@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished } from "vitest";
 import { writeSharedCave } from "../fixtures/winnability.js";
-import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
 
 async function check(
   variant: Parameters<typeof writeSharedCave>[1],
@@ -27,6 +27,7 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
     walkthrough: [{ kind: "light", target: "cave.lantern" }],
     visitors: 2,
     positions: 3876,
+    routes: unguarded("quiet", "win"),
   });
 });
 
@@ -68,6 +69,7 @@ it("passes the same trap for one visitor, who can always drop the stone they fou
       { kind: "pickup", objectId: "visitor-object-0" },
       { kind: "drop", objectId: "visitor-object-0" },
     ],
+    routes: unguarded("home", "win"),
   });
 });
 

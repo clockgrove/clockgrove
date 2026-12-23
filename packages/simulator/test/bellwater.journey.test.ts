@@ -167,6 +167,40 @@ it("finds a win from every reachable Bellwater position including tinker turns",
     positions: 46667,
     shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 27048 },
   });
+  // One route home, through all three guards, each the way the pack wrote it.
+  const ways = [
+    {
+      past: "bellwater.gallery/span",
+      by: "load",
+      written: true,
+      words: "The way span from Casting gallery lets you past carrying no more than 2.",
+    },
+    {
+      past: "bellwater.mouth/stairs",
+      by: "key",
+      with: "bellwater.key",
+      written: true,
+      words: "The way stairs from Copper mouth lets you past with its key, the key.",
+    },
+    {
+      past: "bellwater.well/vault",
+      by: "tool",
+      with: "bellwater.lantern",
+      written: true,
+      words: "The way vault from Well of seals opens with the lantern.",
+    },
+  ];
+  expect((envelope.result as { routes: unknown }).routes).toEqual({
+    goals: [
+      {
+        goal: "win",
+        routes: [{ written: true, ways, words: ways.map(({ words }) => words).join(" ") }],
+      },
+    ],
+    complete: true,
+    checked: 46667,
+    words: "These are all the routes to each goal.",
+  });
 });
 
 it("carries a pack's declared name readings, and only those, in the answer's JSON", async () => {

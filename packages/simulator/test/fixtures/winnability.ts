@@ -29,7 +29,7 @@ export async function editVisitorPolicy(
   return source;
 }
 
-async function writePack(path: string, { manifest, resources }: FixtureSource) {
+export async function writePack(path: string, { manifest, resources }: FixtureSource) {
   for (const [name, bytes] of Object.entries(resources)) {
     const file = join(path, "resources", name);
     await mkdir(dirname(file), { recursive: true });

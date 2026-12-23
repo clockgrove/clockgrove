@@ -12,7 +12,21 @@ import {
 } from "../src/index.js";
 import { explore, type Position } from "../src/walkthrough.js";
 import { caveStrategy } from "./cave-strategy.js";
-import { failed, succeed } from "./envelope.js";
+import { failed, type Outcome, succeed } from "./envelope.js";
+import {
+  caveFacts,
+  caveFactWords,
+  caveWay,
+  findRoutes,
+  type Graph,
+  ordinaryFactWords,
+  ordinaryGoals,
+  ordinaryGraph,
+  report,
+  sealedRoutes,
+  trapHow,
+  trapsOf,
+} from "./routes.js";
 import { exploreShared } from "./shared-cave.js";
 import { checkSharedPlay } from "./shared-play.js";
 
@@ -69,7 +83,7 @@ export function checkWinnability(
     const hermit = definition.state.entities.find(
       (e) => e.objectId === cave.decisions.hermit.actorId,
     )!;
-    return checkCave(game, cave, definition.policy.entrySpaceId, hermit.spaceId, limit);
+    return checkCave(game, definition.policy, hermit.spaceId, limit);
   }
   if (decisions === "worst-case")
     return failed({
@@ -122,26 +136,87 @@ export function checkWinnability(
   }
 
   assignDistances(winning);
+  const { policy } = definition;
+  const order = ordinaryGoals(policy);
+  const graph = { ...ordinaryGraph(policy, start), facts: (p: Position) => p.facts };
+  const routes = ordinaryRoutes(definition, graph, order, limit);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
+  const trapped = (position: Position) =>
+    position.route.length + position.remaining > SCENARIO_LIMITS.steps;
   const seen = new Set<Position>([start]);
-  for (const position of seen) {
-    if (position.route.length + position.remaining > SCENARIO_LIMITS.steps) {
-      const step = position.route.at(-1);
-      return failed(
-        {
-          code: "TRAPPED",
-          path: "game",
-          message: "No winning continuation from this position.",
-        },
-        { spaceId: position.spaceId, route: position.route, step: step ?? "start", goals: [] },
-      );
-    }
-    for (const { target } of position.moves) seen.add(target);
+  for (const position of seen) for (const { target } of position.moves) seen.add(target);
+  const position = [...seen].find(trapped);
+  if (position) {
+    const step = position.route.at(-1);
+    const how = (before: Position, after: Position) =>
+      trapHow(graph, order, before, after, ordinaryFactWords(policy));
+    const traps = trapsOf(seen, graph, trapped, how, (before, action) => ({
+      key: JSON.stringify([before.spaceId, action]),
+      report: { spaceId: before.spaceId, step: action, route: [...before.route, action] },
+    }));
+    return failed(
+      {
+        code: "TRAPPED",
+        path: "game",
+        message: "No winning continuation from this position.",
+      },
+      {
+        spaceId: position.spaceId,
+        route: position.route,
+        step: step ?? "start",
+        goals: [],
+        ...(step && { how: how(position.previous[0]!, position) }),
+        traps,
+        routes,
+      },
+    );
   }
-  if ((definition.policy.game?.visitors?.maximum ?? 1) === 1)
-    return succeed({ walkthrough: first.route });
-  return checkSharedPlay(world, issuer, definition.policy, first.route, limit) ?? tooLarge(limit);
+  if ((policy.game?.visitors?.maximum ?? 1) === 1)
+    return succeed({ walkthrough: first.route, routes });
+  return withRoutes(
+    checkSharedPlay(world, issuer, policy, first.route, limit) ?? tooLarge(limit),
+    routes,
+  );
+}
+
+/** Adds the route report to a successful outcome. */
+function withRoutes(outcome: Outcome, routes: ReturnType<typeof report>) {
+  return outcome.status === "ok" ? succeed({ ...(outcome.result as object), routes }) : outcome;
+}
+
+/**
+ * The routes to each goal and, when fastenings are sealed, those the seals close: the same world
+ * searched again with every seal lifted, under the same limit.
+ */
+function ordinaryRoutes(
+  definition: PrivateGameDefinition,
+  graph: Graph<Position>,
+  order: readonly string[],
+  limit: number,
+) {
+  const found = findRoutes(graph, order, limit);
+  const fastenings = definition.policy.game?.fastenings ?? [];
+  const seals = new Set(fastenings.flatMap(({ id, sealed }) => (sealed ? [id] : [])));
+  if (!seals.size) return report([found]);
+  // What a seal closes is known only against every route with it: an incomplete search lists none.
+  if (!found.complete) return report([found], []);
+  const lifted: PrivateGameDefinition = {
+    ...definition,
+    policy: {
+      ...definition.policy,
+      game: {
+        ...definition.policy.game,
+        fastenings: fastenings.map(({ sealed: _sealed, ...fastening }) => fastening),
+      },
+    },
+  };
+  const world = createPrivateGameWorld(lifted, issuer);
+  const search = explore(lifted.policy, () => world.start(issuer), "complete", limit);
+  if (!search.complete)
+    return report([found, { goals: [], complete: false, checked: search.positions }], []);
+  const open = findRoutes(ordinaryGraph(lifted.policy, search.start), order, limit);
+  return report([found, open], sealedRoutes(found, open, seals));
 }
 
 interface SearchPosition {
@@ -163,6 +238,7 @@ function assignDistances(winning: SearchPosition[]) {
 interface ExpeditionPosition extends SearchPosition {
   state: ExpeditionState;
   route: ExpeditionAction[];
+  next: { action: ExpeditionAction; target: ExpeditionPosition }[];
 }
 
 /** Check all physical turns, including accepting every fatal confirmation. */
@@ -184,6 +260,7 @@ function checkExpedition(
       state,
       route,
       previous: [],
+      next: [],
       remaining: state.won ? 0 : Infinity,
     };
     positions.set(key, position);
@@ -191,13 +268,14 @@ function checkExpedition(
     return position;
   }
 
-  visit(game.initial(), []);
+  const start = visit(game.initial(), [])!;
   for (const position of positions.values()) {
     for (const action of game.actions(position.state)) {
       const turn = game.turn(position.state, action)!;
       const target = visit(turn.state, [...position.route, action]);
       if (!target) return tooLarge(positions.size);
       target.previous.push(position);
+      position.next.push({ action, target });
       if (turn.events.some((event) => event.kind === "death")) {
         deaths[action] = (deaths[action] ?? 0) + 1;
         recoveries.add(target);
@@ -224,17 +302,29 @@ function checkExpedition(
         { state, route },
       );
   }
+  // An expedition has no ways past: its one route needs nothing opened.
+  const routes = findRoutes(
+    {
+      start,
+      goals: ({ state }) => (state.won ? ["win"] : []),
+      edges: ({ next }) => next.map(({ action, target }) => ({ to: target, act: action })),
+    },
+    ["win"],
+    limit,
+  );
   return succeed({
     walkthrough: first.route,
     positions: positions.size,
     deaths,
     recoveries: recoveries.size,
+    routes: report([routes]),
   });
 }
 
 interface CavePosition extends SearchPosition {
   state: CaveState;
   previous: CavePosition[];
+  next: { action: string; target: CavePosition }[];
   action: string | undefined;
 }
 
@@ -250,7 +340,14 @@ function caveRoute(position: CavePosition) {
 
 type Cave = ReturnType<typeof bindCave>;
 
-function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, limit: number) {
+function checkCave(
+  game: Cave,
+  policy: PrivateGameDefinition["policy"],
+  hermitRoom: string,
+  limit: number,
+) {
+  const rules: Rules = policy.game!.cave!;
+  const home = policy.entrySpaceId;
   const positions = new Map<string, CavePosition>();
   const winning: CavePosition[] = [];
   function visit(state: CaveState, action?: string) {
@@ -262,6 +359,7 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
       state,
       action,
       previous: [],
+      next: [],
       remaining: state.won ? 0 : Infinity,
     };
     positions.set(key, position);
@@ -269,14 +367,27 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
     return position;
   }
 
-  visit(game.initial());
+  const start = visit(game.initial())!;
   for (const position of positions.values()) {
     for (const { state, action } of game.transitions(position.state)) {
       const target = visit(state, action);
       if (!target) return tooLarge(positions.size);
       if (target.previous.at(-1) !== position) target.previous.push(position);
+      position.next.push({ action, target });
     }
   }
+  const graph = {
+    start,
+    goals: ({ state }: CavePosition) => (state.won ? ["win"] : []),
+    edges: ({ state, next }: CavePosition) =>
+      next.map(({ action, target }) => ({
+        to: target,
+        act: action,
+        way: caveWay(policy, state, action, target.state),
+      })),
+    facts: ({ state }: CavePosition) => caveFacts(policy, state),
+  };
+  const routes = report([findRoutes(graph, ["win"], limit)]);
 
   const first = winning[0];
   if (!first)
@@ -286,16 +397,32 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
       message: "The treasures cannot all be brought home.",
     });
   assignDistances(winning);
-  for (const position of positions.values()) {
-    if (position.remaining === Infinity)
-      return failed(
-        {
-          code: "TRAPPED",
-          path: "game.cave",
-          message: "No winning continuation from this position.",
-        },
-        { state: position.state, route: caveRoute(position) },
-      );
+  const trapped = (position: CavePosition) => position.remaining === Infinity;
+  const position = [...positions.values()].find(trapped);
+  if (position) {
+    const how = (before: CavePosition, after: CavePosition) =>
+      trapHow(graph, ["win"], before, after, caveFactWords(policy));
+    const traps = trapsOf(positions.values(), graph, trapped, how, (before, action) => ({
+      key: JSON.stringify([graph.facts(before)[0], action]),
+      report: { step: action, route: [...caveRoute(before), action] },
+    }));
+    return failed(
+      {
+        code: "TRAPPED",
+        path: "game.cave",
+        message: "No winning continuation from this position.",
+      },
+      {
+        state: position.state,
+        route: caveRoute(position),
+        ...(position.action !== undefined && {
+          step: position.action,
+          how: how(position.previous[0]!, position),
+        }),
+        traps,
+        routes,
+      },
+    );
   }
   const walkthrough = caveRoute(first);
   if (rules.renewal === "per-visitor") {
@@ -335,7 +462,7 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
         },
         { shared },
       );
-    return succeed({ walkthrough, positions: positions.size, shared });
+    return succeed({ walkthrough, positions: positions.size, shared, routes });
   }
   const { shared, recoveries, complete } = exploreShared(game, rules, home, hermitRoom, limit);
   if (!complete) return tooLarge(shared.boards);
@@ -355,7 +482,7 @@ function checkCave(game: Cave, rules: Rules, home: string, hermitRoom: string, l
         { state },
       );
   }
-  return succeed({ walkthrough, positions: positions.size, shared });
+  return succeed({ walkthrough, positions: positions.size, shared, routes });
 }
 
 /** Whether some route from `start` wins, or undefined past `limit` positions. */

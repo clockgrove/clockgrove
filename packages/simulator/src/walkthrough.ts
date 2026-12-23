@@ -177,6 +177,14 @@ export function sensesKey(policy: PrivateGameDefinition["policy"]) {
 
 export interface Position {
   spaceId: string;
+  /** The points earned here. */
+  earned: readonly string[];
+  /**
+   * What a report can tell of this position, one line each: `here` and the place, each declared
+   * thing and where it is (`held`, `in` a container or `at` a place), each fastening's condition
+   * and each brace.
+   */
+  facts: readonly string[];
   route: GameAction[];
   previous: Position[];
   moves: { action: GameAction; target: Position }[];
@@ -218,6 +226,24 @@ export function explore(
   let complete = true;
 
   const normal = sensesKey(policy).all;
+  const declared = new Set(policy.entities.map(({ id }) => id));
+  const fastenings = policy.game?.fastenings ?? [];
+  function facts({ spaceId, state, possessions, latches = {}, braces = [] }: Snapshot) {
+    const held = new Set(possessions.map(({ objectId }) => objectId as string));
+    return [
+      `here\n${spaceId}`,
+      ...state.entities.flatMap(({ objectId, spaceId: at, containment }) => {
+        if (!declared.has(objectId)) return [];
+        if (held.has(objectId)) return [`thing\n${objectId}\nheld`];
+        const container = containment?.containerId;
+        return [`thing\n${objectId}\n${container ? `in\n${container}` : `at\n${at}`}`];
+      }),
+      ...fastenings.map(
+        (f) => `fastening\n${f.id}\n${latches[f.id] ?? (f.fastened ? "fastened" : "open")}`,
+      ),
+      ...braces.map((b) => `brace\n${b.objectId}\n${b.spaceId}\n${b.exit}`),
+    ];
+  }
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
     const { spaceId, state, inventory, earned, outcome } = snapshot;
@@ -241,6 +267,9 @@ export function explore(
     for (const point of earned) reached.add(point.id);
     const position: Position = {
       spaceId,
+      earned: earned.map(({ id }) => id),
+      // Only a complete search reports; the shortest walkthrough tells nothing of a position.
+      facts: mode === "complete" ? facts(snapshot) : [],
       route,
       previous: [],
       moves: [],
