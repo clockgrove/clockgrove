@@ -385,7 +385,8 @@ export interface PrivateGameSession {
   accepts?(action: GameAction): boolean;
   /**
    * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
-   * refusal names that change; only a shared ordinary game answers, and it changes nothing.
+   * refusal names that change; only a shared ordinary game answers, and it changes nothing. Each
+   * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
    */
   contested?(action: GameAction): boolean;
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
@@ -991,7 +992,15 @@ export function createPrivateGameWorld(
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
+    // Every id this visitor's own recorded answers contained: the only ids a contested act may name.
+    const shown = new Set<string>();
+    function show({ look, found, inventory }: GameAnswer, into: Set<string>) {
+      if (look.ok) for (const { id } of look.entities) into.add(id);
+      for (const { id } of [...(found ?? []), ...inventory]) into.add(id);
+      return into;
+    }
     function remember(position: number, answer: GameAnswer) {
+      show(answer, shown);
       if (answer.look.ok) places.set(position, answer.look.name);
       return notice(answer);
     }
@@ -1716,6 +1725,11 @@ export function createPrivateGameWorld(
       standing: () => standing(table),
       act,
       contested(input) {
+        const now = show(read(), new Set(shown));
+        const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
+        const operands = Object.entries(input).filter(([field]) => fields.includes(field));
+        if (operands.some(([, value]) => typeof value !== "string" || !now.has(value)))
+          return false;
         const result = decide(input);
         return !result.ok && explained(input, result).reason !== result.reason;
       },

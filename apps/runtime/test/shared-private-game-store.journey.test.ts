@@ -279,3 +279,27 @@ it("tells a visitor who another visitor took a thing from, through a contested a
   expect(await observe(gameId, ada.token, `after=${outcome.position}`)).toEqual(outcome);
   expect((await observe(gameId, bo.token, "")).position).toBeLessThan(after);
 });
+
+it("lets a contested act name only an id the visitor's own answers contained", async ({
+  onTestFinished,
+}) => {
+  const { call, store } = await world(2, onTestFinished);
+  // Bo takes the hammer before Ada joins, so her answers never show it.
+  const bo = (await call("", undefined, { name: "Bo" })).body;
+  const id = `/${bo.answer.gameId}`;
+  const hammer = { objectId: "beacon.hammer" };
+  expect((await call(`${id}/act`, bo.token, { kind: "pickup", ...hammer })).status).toBe(200);
+  const { invitation } = (await call(`${id}/invitations`, bo.token, {})).body;
+  const ada = (await call("/join", undefined, { invitation, name: "Ada" })).body;
+  expect(JSON.stringify(ada)).not.toContain("beacon.hammer");
+  // He sets it down and takes it again while she waits: only Bo was ever shown its id.
+  expect((await call(`${id}/act`, bo.token, { kind: "drop", ...hammer })).status).toBe(200);
+  expect((await call(`${id}/act`, bo.token, { kind: "pickup", ...hammer })).status).toBe(200);
+  const recorded = store.inspectJournal(bo.answer.gameId)!.length;
+  // Neither that id nor the name "Hammer" reaches the world, and neither answer names Bo.
+  for (const objectId of ["beacon.hammer", "Hammer"]) {
+    const answer = await call(`${id}/act?contested=1`, ada.token, { kind: "pickup", objectId });
+    expect(answer).toEqual({ status: 422, body: { error: "unknown-id" } });
+  }
+  expect(store.inspectJournal(bo.answer.gameId)!.length).toBe(recorded);
+});

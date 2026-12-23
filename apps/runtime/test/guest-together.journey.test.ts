@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
+import {
+  editVisitorPolicy,
+  writeLighthouseGame,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
 import {
   localWorldSource,
@@ -25,14 +28,10 @@ const PACK = path.resolve(
 );
 const ORIGIN = "https://together.example";
 
-it("two guests part in the cave, one lights the lantern, the other hears the hum stop, both win, and replay agrees", async ({
-  onTestFinished,
-}) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "guest-together-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  // The expedition's map as an ordinary two-visitor game: a hum in the hut, heard three places
-  // down at the stairs, silenced by a light burning in the hut.
-  const source = await editVisitorPolicy(
+/** The expedition's map as an ordinary two-visitor game: a hum in the hut, heard three places
+ * down at the stairs, silenced by a light burning in the hut. */
+const cave = async () =>
+  await editVisitorPolicy(
     (await localWorldSource(PACK)) as never,
     ({ game: _expedition, ...policy }) => ({
       ...policy,
@@ -54,6 +53,15 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       },
     }),
   );
+
+/** A pack as a game on a local Worker; `open` starts one with an MCP client per guest. */
+async function together(
+  onTestFinished: (cleanup: () => Promise<void>) => void,
+  pack: (directory: string) => Promise<unknown>,
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "guest-together-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const source = await pack(directory);
   const [script, published] = await Promise.all([
     bundleLocalWorker(directory, ENTRY),
     privateGameDefinition(source as never),
@@ -74,7 +82,9 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
         compatibilityFlags: ["nodejs_compat"],
         resourcePersistencePath: path.join(directory, "state"),
         cf: false,
-        durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+        durableObjects: {
+          PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true },
+        },
         r2Buckets: ["ASSETS_BUCKET"],
         bindings: {
           RUNTIME_ORIGIN: ORIGIN,
@@ -115,7 +125,10 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       const self = {
         as: {} as Record<string, unknown>,
         call: async (name: string, args: Record<string, unknown> = {}) => {
-          const result = await client.callTool({ name, arguments: { ...self.as, ...args } });
+          const result = await client.callTool({
+            name,
+            arguments: { ...self.as, ...args },
+          });
           return JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, any>;
         },
       };
@@ -124,6 +137,13 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
     return { world, ada: await guest(), bo: await guest() };
   };
 
+  return open;
+}
+
+it("two guests part in the cave, one lights the lantern, the other hears the hum stop, both win, and replay agrees", async ({
+  onTestFinished,
+}) => {
+  const open = await together(onTestFinished, cave);
   let { world, ada, bo } = await open();
   const started = await ada.call("start_game", { name: "Ada" });
   ada.as = { gameId: started.gameId, token: started.token };
@@ -137,19 +157,45 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
   // They part: Ada walks three places down to the stairs; Bo stays in the hut.
   const act = (who: typeof ada, action: Record<string, unknown>) => who.call("act", { action });
   for (const exit of ["mouth", "seep", "stairs"]) await act(ada, { kind: "move", exit });
-  expect((await ada.call("look")).answer).toMatchObject({ turn: 3, look: { name: "stairs" } });
-  expect((await bo.call("look")).answer).toMatchObject({ turn: 0, look: { name: "hut" } });
+  expect((await ada.call("look")).answer).toMatchObject({
+    turn: 3,
+    look: { name: "stairs" },
+  });
+  expect((await bo.call("look")).answer).toMatchObject({
+    turn: 0,
+    look: { name: "hut" },
+  });
 
   // Bo lights the lantern in the hut: the hum stops and the game is won for both.
   const lit = await act(bo, { kind: "light", target: "cave.lantern" });
-  expect(lit).toMatchObject({ turn: 1, score: 1, maximumScore: 1, outcome: "won", sounds: [] });
+  expect(lit).toMatchObject({
+    turn: 1,
+    score: 1,
+    maximumScore: 1,
+    outcome: "won",
+    sounds: [],
+  });
   expect(lit.changes).toEqual([
-    { kind: "sound-stopped", text: "The hum stops.", cause: 2, act: "light", position: 3 },
+    {
+      kind: "sound-stopped",
+      text: "The hum stops.",
+      cause: 2,
+      act: "light",
+      position: 3,
+    },
   ]);
   const adaFeed = {
     perceptions: [
-      { position: 5, cause: 5, perception: { kind: "heard", text: "The hum stops." } },
-      { position: 6, cause: 6, perception: { kind: "won", text: "Bo won the game." } },
+      {
+        position: 5,
+        cause: 5,
+        perception: { kind: "heard", text: "The hum stops." },
+      },
+      {
+        position: 6,
+        cause: 6,
+        perception: { kind: "won", text: "Bo won the game." },
+      },
     ],
   };
   expect(await ada.call("wait_for_perceptions", { after: 0, waitMs: 1000 })).toEqual(adaFeed);
@@ -166,12 +212,22 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
   // Recaps differ as their perceptions did: Ada her walk and the hum stopping, Bo his light.
   const hum = "A low hum.";
   const moved = (position: number, exit: string, turn: number) => ({
-    ...{ position, kind: "action", action: { kind: "move", exit }, place: exit, turn },
+    ...{
+      position,
+      kind: "action",
+      action: { kind: "move", exit },
+      place: exit,
+      turn,
+    },
     ...{ outcome: "playing", score: 0, sounds: [hum] },
   });
   const [adaRecap, adaFeedRecorded] = before.ada;
   expect(adaFeedRecorded).toEqual(adaFeed);
-  expect(adaRecap).toMatchObject({ place: { name: "stairs" }, score: 1, maximumScore: 1 });
+  expect(adaRecap).toMatchObject({
+    place: { name: "stairs" },
+    score: 1,
+    maximumScore: 1,
+  });
   expect(adaRecap!.answers).toEqual([
     {
       ...{ position: 1, kind: "started", gameId: started.gameId },
@@ -180,27 +236,61 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
     moved(2, "mouth", 1),
     moved(3, "seep", 2),
     moved(4, "stairs", 3),
-    { position: 5, kind: "hearing", cause: 5, text: "The hum stops.", change: "sound-stopped" },
+    {
+      position: 5,
+      kind: "hearing",
+      cause: 5,
+      text: "The hum stops.",
+      change: "sound-stopped",
+    },
     { position: 6, kind: "won", cause: 6, text: "Bo won the game." },
   ]);
   expect(JSON.stringify(before.ada)).not.toContain("lantern");
   const [boRecap, boFeed] = before.bo;
-  expect(boRecap).toMatchObject({ place: { name: "hut" }, score: 1, maximumScore: 1 });
+  expect(boRecap).toMatchObject({
+    place: { name: "hut" },
+    score: 1,
+    maximumScore: 1,
+  });
   expect(boRecap!.answers).toEqual([
-    { position: 1, kind: "joined", guestId: joined.answer.guestId, name: "Bo", place: "hut" },
     {
-      ...{ position: 2, kind: "action", action: { kind: "light", target: "cave.lantern" } },
+      position: 1,
+      kind: "joined",
+      guestId: joined.answer.guestId,
+      name: "Bo",
+      place: "hut",
+    },
+    {
+      ...{
+        position: 2,
+        kind: "action",
+        action: { kind: "light", target: "cave.lantern" },
+      },
       ...{ place: "hut", turn: 1, outcome: "won", score: 1, sounds: [] },
     },
-    { position: 3, kind: "hearing", cause: 2, text: "The hum stops.", change: "sound-stopped" },
+    {
+      position: 3,
+      kind: "hearing",
+      cause: 2,
+      text: "The hum stops.",
+      change: "sound-stopped",
+    },
     // The point is Bo's: he stopped the hum, though Ada heard it too.
     { position: 4, kind: "point", cause: 3 },
     { position: 5, kind: "won", cause: 2, text: "You won the game." },
   ]);
   expect(boFeed).toEqual({
     perceptions: [
-      { position: 3, cause: 2, perception: { kind: "heard", text: "The hum stops." } },
-      { position: 5, cause: 2, perception: { kind: "won", text: "You won the game." } },
+      {
+        position: 3,
+        cause: 2,
+        perception: { kind: "heard", text: "The hum stops." },
+      },
+      {
+        position: 5,
+        cause: 2,
+        perception: { kind: "won", text: "You won the game." },
+      },
     ],
   });
 
@@ -213,4 +303,44 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
   ada.as = asAda;
   bo.as = asBo;
   expect(await record()).toEqual(before);
+}, 60_000);
+
+it("a guest's act on a thing another guest took is refused naming who took it, over /mcp", async ({
+  onTestFinished,
+}) => {
+  // The lighthouse, where a hammer lies in the hall both guests enter.
+  const lighthouse = async (directory: string) => {
+    const pack = path.join(directory, "pack");
+    const game = {
+      points: [],
+      win: { kind: "moved", spaceId: "beacon.tower" },
+      visitors: { maximum: 2 },
+    };
+    await writeLighthouseGame(pack, game, "cyclic");
+    return localWorldSource(pack);
+  };
+  const { world, ada, bo } = await (await together(onTestFinished, lighthouse))();
+  onTestFinished(() => world.dispose());
+  const started = await ada.call("start_game", { name: "Ada" });
+  ada.as = { gameId: started.gameId, token: started.token };
+  const { invitation } = await ada.call("invite");
+  const joined = await bo.call("join_game", { invitation, name: "Bo" });
+  bo.as = { gameId: joined.gameId, token: joined.token };
+  const act = (who: typeof ada, action: Record<string, unknown>) => who.call("act", { action });
+  // Both were shown the hammer in the hall; Bo takes it, sets it down and takes it again.
+  for (const kind of ["pickup", "drop", "pickup"])
+    expect((await act(bo, { kind, objectId: "beacon.hammer" })).refusal).toBeUndefined();
+  // Ada's fresh look no longer lists it, yet her strike is refused naming Bo's latest take.
+  const strike = {
+    kind: "use",
+    toolId: "beacon.hammer",
+    targetId: "beacon.desk",
+    use: "strike",
+  };
+  const taken = await act(ada, strike);
+  expect(taken.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  // Its name is not an id she was shown: unknown, naming nobody.
+  const named = await act(ada, { ...strike, toolId: "Hammer" });
+  expect(named).toMatchObject({ ok: false, error: "unknown-id" });
+  expect(JSON.stringify(named)).not.toContain("Bo");
 }, 60_000);
