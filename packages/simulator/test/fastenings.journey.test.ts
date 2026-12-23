@@ -70,11 +70,17 @@ function fact(subject: string, name: string, value: number | string): PlainFactR
   return { subject, fact: name, status: "confirmed", value } as PlainFactRecord;
 }
 
-async function lighthouse(fastenings: readonly object[], facts: readonly PlainFactRecord[] = []) {
+type Policy = ReturnType<typeof parseVisitorPolicy>;
+
+async function lighthouse(
+  fastenings: readonly object[],
+  facts: readonly PlainFactRecord[] = [],
+  edit: (policy: Policy) => Policy = (policy) => policy,
+) {
   const source = await lighthouseSource((policy) => ({
-    ...policy,
+    ...edit(policy),
     // The Axe pries.
-    entities: policy.entities.map((item) =>
+    entities: edit(policy).entities.map((item) =>
       item.id === "beacon.axe-01" ? { ...item, toolUses: ["pry"] } : item,
     ),
     game: { visitors: { maximum: 2 }, characters: [keeper], fastenings },
@@ -346,4 +352,152 @@ it("a sealed fastening opens only to its key", async () => {
   done(ada, { kind: "put", objectId: axe, containerId: chest });
   // Only its key: a sealed fastening with a word is refused.
   await expect(lighthouse([{ ...sealed, word }])).rejects.toThrow("fastenings[0].word");
+});
+
+/** The pack with the hall `dark`, or the gallery. */
+const darkened = (spaceId: string) => (policy: Policy) => ({
+  ...policy,
+  spaces: policy.spaces.map((space) => (space.id === spaceId ? { ...space, dark: true } : space)),
+});
+/** The pack with `archetype` a container standing `open` or shut. */
+const container = (archetype: string, open: boolean) => (policy: Policy) => ({
+  ...policy,
+  mobility: {
+    ...policy.mobility!,
+    archetypes: [
+      ...policy.mobility!.archetypes.filter(({ id }) => id !== archetype),
+      { id: archetype, mobility: "world" as const, container: { open } },
+    ],
+  },
+});
+const memories = (session: { characterTalk: GameAnswerSession["characterTalk"] }) => {
+  const talk = session.characterTalk({ characterId: "beacon.master" });
+  return talk.ok ? talk.request.memories : [];
+};
+type GameAnswerSession = Awaited<ReturnType<typeof lighthouse>>["ada"];
+
+it("declares a passage's fastening on the return its pack pairs with it, beside parallel ways", async () => {
+  // The hall's hatch climbs to the gallery and its ladder comes back, beside north and south.
+  const parallel = (policy: Policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) =>
+      space.id === "beacon.hall"
+        ? {
+            ...space,
+            exits: [...space.exits, { name: "hatch", to: "beacon.gallery", reverse: "ladder" }],
+          }
+        : space.id === "beacon.gallery"
+          ? {
+              ...space,
+              exits: [...space.exits, { name: "ladder", to: "beacon.hall", reverse: "hatch" }],
+            }
+          : space,
+    ),
+  });
+  const trapdoor = {
+    id: "beacon.trapdoor",
+    kind: "lock",
+    on: { spaceId: "beacon.hall", exit: "hatch" },
+    keyId: "beacon.hammer",
+    withstands: 60,
+    sealed: true,
+  };
+  const { ada } = await lighthouse([trapdoor], [], parallel);
+  expect(refusal(ada, { kind: "move", exit: "hatch" })?.code).toBe("fastened");
+  done(ada, { kind: "move", exit: "north" });
+  expect(refusal(ada, { kind: "move", exit: "ladder" })?.code).toBe("fastened");
+  done(ada, { kind: "move", exit: "south" });
+});
+
+it("declares a chain that holds a thing only where both lie, and holds it there", async () => {
+  const { ada } = await lighthouse([chairChain]);
+  done(ada, { kind: "pickup", objectId: hammer });
+  done(ada, { kind: "unfasten", target: "beacon.chair" });
+  done(ada, { kind: "pickup", objectId: chair });
+  // Carried, the Chair is not beside the Desk: the chain does not hold it.
+  expect(refusal(ada, { kind: "fasten", target: "beacon.chair" })?.code).toBe("apart");
+  done(ada, { kind: "drop", objectId: chair });
+  done(ada, { kind: "fasten", target: "beacon.chair" });
+  expect(refusal(ada, { kind: "pickup", objectId: chair })?.code).toBe("fastened");
+});
+
+it("opens with its key or word quietly in the dark, and a shut container opens to its word", async () => {
+  // In the dark hall the keeper hears nothing of a word that opens the chest.
+  const dark = await lighthouse([chestLock], [], darkened("beacon.hall"));
+  done(dark.ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
+  expect(memories(dark.ada).join(" ")).not.toContain("fastened");
+  // A chest that stands shut opens with its word, and takes things in.
+  const shut = await lighthouse([chestLock], [], container("beacon.chest-kind", false));
+  done(shut.ada, { kind: "pickup", objectId: hammer });
+  expect(refusal(shut.ada, { kind: "put", objectId: hammer, containerId: chest })?.code).toBe(
+    "fastened",
+  );
+  done(shut.ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
+  done(shut.ada, { kind: "put", objectId: hammer, containerId: chest });
+  done(shut.ada, { kind: "pickup", objectId: hammer });
+});
+
+it("forcing is loud only where the visitor stands: a thing out of reach is not forced", async () => {
+  const { ada } = await lighthouse([chestLock]);
+  done(ada, { kind: "pickup", objectId: axe });
+  done(ada, { kind: "move", exit: "north" });
+  expect(refusal(ada, { kind: "force", target: "beacon.chest", toolId: axe })?.code).toBe(
+    "unavailable",
+  );
+  expect(memories(ada).join(" ")).not.toContain("crash");
+});
+
+it("things set against a door hold together as their masses sum, not as each rounds", async () => {
+  const facts = [fact("beacon.chair", "mass", 24_900), fact("beacon.hammer", "mass", 25_100)];
+  const { ada, join } = await lighthouse([{ ...blueDoor, fastened: false }], facts);
+  const bo = join();
+  done(bo, { kind: "move", exit: "north" });
+  done(ada, { kind: "pickup", objectId: chair });
+  done(ada, { kind: "pickup", objectId: hammer });
+  done(ada, { kind: "brace", objectId: chair, exit: "north" });
+  done(ada, { kind: "brace", objectId: hammer, exit: "north" });
+  // 50 kg on firm ground holds 40 kgf: an ordinary push of 40 does not exceed it.
+  expect(refusal(bo, { kind: "force", target: "south" })?.code).toBe("fastened");
+});
+
+it("a refusal hints only by the senses the body has, and never at a way too dark to find", async () => {
+  const hearing = [{ ...fact("visitor", "senses", ""), value: ["hearing"] } as PlainFactRecord];
+  const deaf = await lighthouse([blueDoor], hearing);
+  expect(refusal(deaf.ada, { kind: "move", exit: "north" })?.reason).toBe(
+    "The way north will not give: a lock holds it.",
+  );
+  // In the dark gallery the way up is not found, so nothing of its bar is told or forced.
+  const { ada } = await lighthouse([hatch], [], darkened("beacon.gallery"));
+  done(ada, { kind: "move", exit: "north" });
+  expect(refusal(ada, { kind: "move", exit: "up" })?.code).toBe("too-dark");
+  expect(refusal(ada, { kind: "force", target: "up" })?.code).toBe("too-dark");
+  expect(refusal(ada, { kind: "unfasten", target: "up" })?.code).toBe("too-dark");
+});
+
+it("a sealed container keeps what is in a container inside it, and an inherited id seals too", async () => {
+  const { word: _word, ...lock } = chestLock;
+  const sealed = { ...lock, keyId: "beacon.axe-01", sealed: true };
+  const glass = id("beacon.glass");
+  const { ada, join } = await lighthouse([sealed], [], container("beacon.glass-kind", true));
+  const bo = join();
+  done(ada, { kind: "pickup", objectId: axe });
+  done(ada, { kind: "unfasten", target: "beacon.chest" });
+  done(ada, { kind: "pickup", objectId: hammer });
+  done(ada, { kind: "put", objectId: hammer, containerId: glass });
+  done(ada, { kind: "pickup", objectId: glass });
+  done(ada, { kind: "put", objectId: glass, containerId: chest });
+  done(ada, { kind: "fasten", target: "beacon.chest" });
+  expect(refusal(bo, { kind: "pickup", objectId: hammer })?.code).toBe("fastened");
+  expect(refusal(bo, { kind: "pickup", objectId: glass })?.code).toBe("fastened");
+
+  // A fastening named `constructor` reads only its own condition, after another one opens.
+  const own = await lighthouse([
+    { ...blueDoor, fastened: false },
+    { ...sealed, id: "constructor" },
+  ]);
+  done(own.ada, { kind: "pickup", objectId: hammer });
+  done(own.ada, { kind: "fasten", target: "north" });
+  expect(refusal(own.ada, { kind: "put", objectId: hammer, containerId: chest })?.code).toBe(
+    "fastened",
+  );
 });

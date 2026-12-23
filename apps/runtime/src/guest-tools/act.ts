@@ -46,6 +46,20 @@ const action = {
     object({ kind: kind("say"), text: { ...text, maxLength: 1000 } }),
     object({ kind: kind("whisper"), personId: text, text: { ...text, maxLength: 1000 } }),
     object({ kind: kind("give"), objectId: text, characterId: text }),
+    // An exit here by its name, or a thing by its id; a word is one short spoken line.
+    {
+      ...object({
+        kind: kind("unfasten", "fasten"),
+        target: text,
+        word: { ...text, maxLength: 64 },
+      }),
+      required: ["kind", "target"],
+    },
+    {
+      ...object({ kind: kind("force"), target: text, toolId: text }),
+      required: ["kind", "target"],
+    },
+    object({ kind: kind("brace"), objectId: text, exit: text }),
   ],
 };
 
@@ -86,7 +100,10 @@ function unlistedOperand(
       field === "use" ||
       field === "exit" ||
       field === "from" ||
-      field === "text"
+      field === "text" ||
+      field === "word" ||
+      // A fastening's target may be an exit's name; the engine decides it.
+      (field === "target" && ["unfasten", "fasten", "force"].includes(action.kind ?? ""))
     )
       continue;
     if (!things.has(value)) return value;

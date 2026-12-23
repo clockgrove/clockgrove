@@ -420,6 +420,12 @@ Use public handles for objects. All operands are strings.
 | wait | none |
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
+| unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
+| force | target, optional toolId (a carried tool; one that pries doubles the push) |
+| brace | objectId (a carried thing), exit (here) |
+
+In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
+answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422

@@ -120,15 +120,37 @@ export function parseFastenings(
   });
 }
 
-/** The exit of `exit`'s destination that leads back to `spaceId`: the door's other side. */
+/**
+ * The exit of `exit`'s destination that leads back to `spaceId`, the door's other side: the one
+ * `exit` names as its `reverse`, else the one that names `exit` as its own, else the only way back
+ * when no other way joins the two places. Undefined when no return is paired with it. These are
+ * the kernel's own pairing rules for a remembered passage (`reverseExit` in its visitors.ts).
+ */
 export function returnExit(
   spaces: readonly {
     readonly id: string;
-    readonly exits: readonly { readonly name: string; readonly to: string }[];
+    readonly exits: readonly {
+      readonly name: string;
+      readonly to: string;
+      readonly reverse?: string;
+    }[];
   }[],
   spaceId: string,
   exit: string,
 ): string | undefined {
-  const to = spaces.find((space) => space.id === spaceId)?.exits.find((e) => e.name === exit)?.to;
-  return spaces.find((space) => space.id === to)?.exits.find((e) => e.to === spaceId)?.name;
+  const room = spaces.find((space) => space.id === spaceId);
+  const way = room?.exits.find((e) => e.name === exit);
+  if (!room || !way) return undefined;
+  if (way.reverse !== undefined) return way.reverse;
+  const returns =
+    spaces.find((space) => space.id === way.to)?.exits.filter((e) => e.to === spaceId) ?? [];
+  const named = returns.filter((e) => e.reverse === exit);
+  if (named.length === 1) return named[0]!.name;
+  if (
+    returns.length === 1 &&
+    returns[0]!.reverse === undefined &&
+    room.exits.filter((e) => e.to === way.to).length === 1
+  )
+    return returns[0]!.name;
+  return undefined;
 }

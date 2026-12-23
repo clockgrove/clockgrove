@@ -222,9 +222,12 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 
 A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitors.md#fastenings) hold doors,
 passages, lids and things in an ordinary game. While one is fastened, or a thing is set against a
-door, a `move` through it, a `pickup` of a thing held to another or out of a fastened container,
-and a `put` into one are refused `fastened`. The refusal says what holds it and one way past the
-visitor could sense, by sight in the light, else by touch:
+door, a `move` through it, a `pickup` of a thing held to another (or of the thing it is held to,
+or of a container holding either) or out of any fastened container around it, and a `put` into
+one are refused `fastened`. A container's fastening also decides whether it stands open. An exit
+too dark to find is refused `too-dark` before anything of its fastening is told, as a `move` is.
+The refusal says what holds it and one way past the visitor could sense, by sight in the light,
+else by touch, each only when the body's `senses` fact has it:
 
 > The way north will not give: a lock holds it. You see a keyhole. It does not give at all when
 > you lean on it.
@@ -232,9 +235,11 @@ visitor could sense, by sight in the light, else by touch:
 It names a key the visitor carries ("Your Hammer might fit it."), letters for a word, the side a
 fastening with neither opens from, a thing set against it, and whether a push would break it.
 
-- `{ kind: "unfasten" | "fasten", target, word? }` names an exit here or a thing's handle. It
-  takes the carried key, the `word`, or a hand from the inside. It is quiet: only visitors who
-  see the place notice ("Ada opened what fastened the way north."). It works again and again;
+- `{ kind: "unfasten" | "fasten", target, word? }` names an exit here or a thing's handle, in
+  view here or carried (else `unavailable`). It takes the carried key, the `word`, or a hand from
+  the inside. It is quiet: only visitors and characters who see the place notice ("Ada opened
+  what fastened the way north."). A thing is fastened to another only where both lie here, else
+  `apart`. It works again and again;
   it is refused `fastening-unchanged` when nothing would change and `broken` once forced.
 - `{ kind: "force", target, toolId? }` pushes with the body's strength: `weak` 20, `ordinary`
   40 (the default), `strong` 80 kilogram-force, twice that with a carried tool whose
@@ -245,7 +250,8 @@ fastening with neither opens from, a thing set against it, and whether a push wo
 - `{ kind: "brace", objectId, exit }` sets a carried thing down against an exit here. It holds
   the door shut from both sides while it lies there: on its own side, take it away first; on the far
   side it holds `mass` in kilograms times the place's `grip` (`slick` 0.2, `loose` 0.5, `firm`
-  0.8, the default); a thing without `mass` holds nothing.
+  0.8, the default), summed over the things there before any rounding; a thing without `mass`
+  holds nothing.
 
 Forcing is loud. Another visitor where it happens sees it in the light ("Ada forced the way up
 open.") and hears "Something crashes open right here." in the dark. One passage away they hear

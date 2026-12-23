@@ -17,7 +17,11 @@ export interface Brace {
 
 type Spaces = readonly {
   readonly id: string;
-  readonly exits: readonly { readonly name: string; readonly to: string }[];
+  readonly exits: readonly {
+    readonly name: string;
+    readonly to: string;
+    readonly reverse?: string;
+  }[];
 }[];
 
 /** How a visitor gets a fastening open without breaking it. */
@@ -28,8 +32,8 @@ export type Opener = "key" | "word" | "hand";
  * one's, a strong one twice; an ordinary adult leans about 40 kg into a door).
  */
 export const STRENGTH_PUSH = { weak: 20, ordinary: 40, strong: 80 } as const;
-/** How much of a braced thing's weight the ground turns into hold, by the place's `grip` fact. */
-export const GRIP_HOLD = { slick: 0.2, loose: 0.5, firm: 0.8 } as const;
+/** How many tenths of a braced thing's weight the ground turns into hold, by the place's `grip`. */
+export const GRIP_HOLD = { slick: 2, loose: 5, firm: 8 } as const;
 /** How many passages away a forcing is still heard (decision: a room and the one beyond it). */
 export const FORCING_RANGE = 2;
 
@@ -100,17 +104,23 @@ export function push(facts: readonly PlainFactRecord[] | undefined, prying: bool
   return prying ? base * 2 : base;
 }
 
-/** What a thing set against a door holds: its mass in kilograms times the ground's grip. */
+/**
+ * What the things set against a door hold together, in kilogram-force: each one's mass in
+ * kilograms times its ground's grip, summed in whole gram-tenths before the one division, so
+ * shares that round down apart never fall short together.
+ */
 export function braceHold(
   facts: readonly PlainFactRecord[] | undefined,
-  objectId: string,
-  spaceId: string,
+  braces: readonly Pick<Brace, "objectId" | "spaceId">[],
 ) {
-  const mass = factOf(facts, objectId, "mass");
-  if (typeof mass !== "number") return 0;
-  const grip = factOf(facts, spaceId, "grip");
-  const share = grip === "slick" || grip === "loose" ? GRIP_HOLD[grip] : GRIP_HOLD.firm;
-  return Math.floor((mass / 1000) * share);
+  let tenths = 0;
+  for (const { objectId, spaceId } of braces) {
+    const mass = factOf(facts, objectId, "mass");
+    if (typeof mass !== "number") continue;
+    const grip = factOf(facts, spaceId, "grip");
+    tenths += mass * (grip === "slick" || grip === "loose" ? GRIP_HOLD[grip] : GRIP_HOLD.firm);
+  }
+  return tenths / 10_000;
 }
 
 const HOLDERS: Record<Fastening["kind"], string> = {
@@ -145,6 +155,17 @@ export function conditionWords(
 
 /** What the visitor senses of it: by sight in the light, else by touch, else nothing. */
 export type Sensing = "sight" | "touch" | undefined;
+
+/**
+ * How the visitor's body senses a fastening: by sight in the light, else by touch, each only when
+ * the body's `senses` fact (all senses when absent) has it; nothing when it has neither.
+ */
+export function sensing(facts: readonly PlainFactRecord[] | undefined, lit: boolean): Sensing {
+  const own = factOf(facts, "visitor", "senses");
+  const has = (sense: string) => !Array.isArray(own) || own.includes(sense);
+  if (lit && has("sight")) return "sight";
+  return has("touch") ? "touch" : undefined;
+}
 
 /**
  * Why `subject` will not give, in words, and one way past the visitor could sense: its keyhole,

@@ -142,10 +142,11 @@ export function witnessed(
         : [];
     case "recall":
       return event.kind === "recalled" ? perceived(`call back ${called(event.objectId)}`) : [];
+    // Opening or fastening with a key, a word or a hand is quiet: only a character who sees it knows.
     case "unfasten":
-      return perceived(`open what fastened ${fastened(action.target)}`);
+      return sight ? perceived(`open what fastened ${fastened(action.target)}`) : [];
     case "fasten":
-      return perceived(`fasten ${fastened(action.target)}`);
+      return sight ? perceived(`fasten ${fastened(action.target)}`) : [];
     case "force":
       return perceived(`force ${fastened(action.target)} open`);
     case "brace":

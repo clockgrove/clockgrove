@@ -43,6 +43,17 @@ export interface VisitorMobility {
     readonly container?: { readonly open: boolean };
   }[];
   readonly acceptsGifts: readonly string[];
+  /** Containers a fastening holds shut or has let open, by object id, whatever their archetype says. */
+  readonly lids?: readonly { readonly objectId: string; readonly open: boolean }[];
+}
+
+/** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
+export function containerOpen(mobility: VisitorMobility | undefined, entity: WorldEntity) {
+  const container = mobility?.archetypes.find(({ id }) => id === archetype(entity))?.container;
+  if (!container) return false;
+  return (
+    mobility?.lids?.find(({ objectId }) => objectId === entity.objectId)?.open ?? container.open
+  );
 }
 
 /** Physical state and its matching branch-local inventory projection. */
@@ -306,7 +317,7 @@ export function decideVisitorMobility(
         seen.has(id) ||
         moving.has(id) ||
         !local(ancestor) ||
-        !profile(ancestor)?.container?.open ||
+        !containerOpen(mobility, ancestor) ||
         (held.has(id) && !inventory.includes(id))
       )
         return refuse("inaccessible", "That container is inaccessible.");

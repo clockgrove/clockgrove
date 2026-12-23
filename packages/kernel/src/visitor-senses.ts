@@ -339,11 +339,29 @@ function inView(
     visit();
     if (archetype.container?.open) op(open.add(archetype.id));
   }
+  // A fastening's lid says whether its container stands open, whatever its archetype says.
+  const lids = policy.mobility?.lids?.length ? new Map<string, boolean>() : undefined;
+  const containers = new Set<string>();
+  if (lids) {
+    for (const archetype of policy.mobility?.archetypes ?? []) {
+      visit();
+      if (archetype.container) op(containers.add(archetype.id));
+    }
+    for (const { objectId, open } of policy.mobility?.lids ?? []) {
+      visit();
+      op(lids.set(objectId, open));
+    }
+  }
   const { byId } = indexed(policy);
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
-    if (!op(byId.has(entity.objectId)) || !op(open.has(entity.archetypeId.split("@")[0]!)))
+    const kind = entity.archetypeId.split("@")[0]!;
+    const lid = lids && op(lids.get(entity.objectId));
+    if (
+      !op(byId.has(entity.objectId)) ||
+      !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
+    )
       continue;
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();

@@ -461,10 +461,14 @@ container's lid, or a thing to another thing. The simulator's
 
 - `id` is distinct. `kind` is `lock`, `latch`, `bar`, `wedge`, `chain` or `nail`.
 - `on` is an exit, `{ spaceId, exit }`, or a listed entity, `{ entityId }`. An exit
-  fastens its door: the exit and the first exit of its destination leading back.
-  One door, or one thing, carries at most one fastening.
+  fastens its door: the exit and its return, paired as a remembered passage is: the
+  exit's `reverse`, else the exit back that names it as its `reverse`, else the only
+  way back when no other way joins the two places. One door, or one thing, carries at
+  most one fastening.
 - `to` names the entity a thing is held to, by a `chain`, `nail` or `lock`. A
-  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid.
+  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
+  container stands shut while it is fastened and open once it is opened or broken,
+  whatever its archetype's `container.open` says.
 - `keyId` names the entity whose carrying opens and fastens it, and `word`
   (one line, at most 64 characters, matched ignoring case and spacing) the word
   that does. Either works from both sides. A fastening with neither opens by hand
