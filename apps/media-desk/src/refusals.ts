@@ -11,6 +11,7 @@ export const REFUSAL_CATEGORIES = [
   "child",
   "words",
   "no-words",
+  "edited",
   "check-failed",
   "timeout",
   "budget",
@@ -37,6 +38,8 @@ export const REFUSAL_REASONS: Readonly<Record<RefusalCategory, string>> = {
   words: "This file's words included personal details, so it was deleted and nothing was kept.",
   "no-words":
     "We couldn't make out any words in this recording, so it can't be checked. It was deleted and nothing was kept.",
+  edited:
+    "This recording was edited in a way we can't clean, so save it as a new recording and send that. Nothing was kept.",
   "check-failed": "This file couldn't be checked, so it was deleted and nothing was kept.",
   timeout: "Checking this file took too long, so it was deleted and nothing was kept.",
   budget: "This world has used up its budget for files, so nothing was kept.",
@@ -70,6 +73,7 @@ export const REFUSAL_STATUS: Readonly<Record<RefusalCategory, number>> = {
   child: 422,
   words: 422,
   "no-words": 422,
+  edited: 422,
   "check-failed": 503,
   timeout: 504,
   budget: 402,

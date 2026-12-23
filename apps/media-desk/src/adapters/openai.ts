@@ -2,13 +2,17 @@ import { type OpenAI, toFile } from "openai";
 import type { Transcriber } from "../ports.js";
 
 /**
- * `microusdPerMinute` is the price per minute of audio, and for a token-billed model the most a
- * minute of audio can cost: the desk reserves it for the recording's length, rounded up to the
- * next second plus one, before each call.
+ * `microusdPerMinute` is the price per minute of audio for a duration-billed model: the desk
+ * reserves it for the recording's length, rounded up to the next second plus one, before each
+ * call. A token-billed model (token prices given) states no maximum: the request can't limit its
+ * output tokens, so nothing bounds a call's cost, and a desk with a budget never calls it.
  *
  * Cost comes from the `usage` the response reports: seconds of audio for duration-billed models
  * (priced per minute), tokens for token-billed ones (priced per token when those prices are
  * given). A response without a usage that can be priced throws, so no call is counted as free.
+ *
+ * Each call is one attempt: the SDK's own retries are off, since a lost answer can follow a
+ * request the service billed, and a retry would spend past the reservation.
  */
 export function openaiTranscriber(
   client: OpenAI,
@@ -21,7 +25,10 @@ export function openaiTranscriber(
 ): Transcriber {
   return {
     maxCostMicrousd: ({ durationS }) =>
-      durationS === undefined || !Number.isFinite(durationS)
+      durationS === undefined ||
+      !Number.isFinite(durationS) ||
+      options.inputMicrousdPerToken !== undefined ||
+      options.outputMicrousdPerToken !== undefined
         ? undefined
         : Math.ceil(((Math.ceil(durationS) + 1) * options.microusdPerMinute) / 60),
     async transcribe(m4a, { signal }) {
@@ -32,7 +39,7 @@ export function openaiTranscriber(
           file: await toFile(m4a, "sound.m4a", { type: "audio/mp4" }),
           response_format: "json",
         },
-        { signal },
+        { signal, maxRetries: 0 },
       );
       const { usage } = transcription;
       let costMicrousd: number;

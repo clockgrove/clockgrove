@@ -6,6 +6,7 @@ import {
   CleanError,
   cleanPhoto,
   cleanSound,
+  EditedError,
   type SniffedType,
   sniffType,
 } from "./clean.js";
@@ -74,6 +75,8 @@ export interface DeskDeps {
   readonly maxHeld?: number;
   /** The first wait between tries at erasing a copy the desk must not keep; it doubles to 30 s. */
   readonly eraseRetryMs?: number;
+  /** How often the holding place is swept; the deadline by default. 0: only at start and on call. */
+  readonly sweepEveryMs?: number;
 }
 
 export interface Passed {
@@ -116,6 +119,14 @@ export interface Desk {
   heldCount(): number;
   /** Resolves once the store has confirmed every erasure the desk started. */
   settled(): Promise<void>;
+  /**
+   * Lists the store's holding place and erases every item no check is working on that is older
+   * than the deadline. Runs when the desk starts and on a timer; a write that lands late, whether
+   * or not it ever answered, is found by the next sweep.
+   */
+  sweep(): Promise<void>;
+  /** Stops the sweep timer. */
+  close(): void;
   link(
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
@@ -215,18 +226,39 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   // Admissions waiting for their file plus items being checked: never more than `maxHeld`.
   let slots = 0;
   const admissions = new WeakMap<Admission, AdmissionState>();
-  let saving: Promise<void> = Promise.resolve();
   const erasing = new Map<string, Promise<void>>();
+  // Ids written to the store's holding place by a check still under way; the sweep leaves them.
+  const working = new Set<string>();
+  // At most one save runs and one waits behind it; the waiting one takes its snapshot when it
+  // starts, so every caller in between shares it and a stalled save holds no growing queue.
+  let saveRunning: Promise<void> | undefined;
+  let saveWaiting: Promise<void> | undefined;
 
+  function startSave(): Promise<void> {
+    const save = Promise.resolve().then(() =>
+      ledger.save({
+        counts: { ...counts, refused: { ...counts.refused } },
+        spentMicrousd,
+        appeals: [...appeals],
+      }),
+    );
+    saveRunning = save;
+    save.then(noop, noop).then(() => {
+      if (saveRunning === save) saveRunning = undefined;
+    });
+    return save;
+  }
+
+  /** Saves the ledger as it is now, or as it is when the save already waiting starts. */
   function persist(): Promise<void> {
-    const state = {
-      counts: { ...counts, refused: { ...counts.refused } },
-      spentMicrousd,
-      appeals: [...appeals],
-    };
-    const next = saving.then(() => ledger.save(state));
-    saving = next.catch(noop);
-    return next;
+    if (saveWaiting !== undefined) return saveWaiting;
+    if (saveRunning === undefined) return startSave();
+    const waiting = saveRunning.then(noop, noop).then(() => {
+      saveWaiting = undefined;
+      return startSave();
+    });
+    saveWaiting = waiting;
+    return waiting;
   }
 
   /**
@@ -374,8 +406,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     signal: AbortSignal,
   ): Promise<Passed> {
     signal.throwIfAborted();
-    // The id is chosen before the write, so the desk can always erase by it.
+    // The id is chosen before the write, so the desk can always erase by it. The write goes to the
+    // holding place; only `finalize` makes it a kept item.
     const id = randomUUID();
+    working.add(id);
     const keeping = Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes));
     try {
       const kept = await within(signal, () => keeping);
@@ -395,6 +429,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return { status: "passed", item: id, kind: ticket.kind, words, receipt };
     } catch (error) {
       discard(id, keeping);
+      working.delete(id);
       throw error;
     }
   }
@@ -535,9 +570,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
           ? error.category
           : deadline.aborted
             ? "timeout"
-            : error instanceof CleanError
-              ? "unsupported-type"
-              : "check-failed";
+            : error instanceof EditedError
+              ? "edited"
+              : error instanceof CleanError
+                ? "unsupported-type"
+                : "check-failed";
       // A photo the matcher has not cleared may yet be a match, and a match is never appealed.
       if (UNAPPEALABLE.has(category) || item.match === "pending" || item.match === "match")
         return refuse(category);
@@ -549,25 +586,31 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Counts the pass and saves it within the deadline. If the save fails or the deadline passes,
-   * the receipt never reaches the sender: the item is erased, the pass uncounted, and the sender
+   * Counts the pass, saves it, then finishes the item, all within the deadline: only then is it a
+   * kept item that can be linked. If the save or the finish fails or the deadline passes, the
+   * receipt never reaches the sender: the item is erased, the pass uncounted, and the sender
    * refused.
    */
   async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
     const deadline = state.expiry.signal;
     counts.passed += 1;
+    let finishing: Promise<void> | undefined;
     try {
       await within(deadline, () => persist());
+      finishing = Promise.resolve().then(() => keeper.finish(passed.item));
+      await within(deadline, () => finishing ?? Promise.resolve());
       return passed;
     } catch {
       counts.passed -= 1;
-      discard(passed.item);
+      discard(passed.item, finishing);
       const refused = await refuseWithAppeal(
         state.ticket,
         deadline.aborted ? "timeout" : "check-failed",
       );
       void persist().catch(noop);
       return refused;
+    } finally {
+      working.delete(passed.item);
     }
   }
 
@@ -637,6 +680,19 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (body !== "too-large") body.fill(0);
     }
   }
+
+  async function sweep(): Promise<void> {
+    const held = await bounded(deadlineMs, () => keeper.list());
+    const oldest = now() - deadlineMs;
+    for (const entry of held)
+      if (!working.has(entry.id) && entry.at < oldest) eraseUntilGone(entry.id);
+  }
+  const sweepEveryMs = deps.sweepEveryMs ?? deadlineMs;
+  const sweeper =
+    sweepEveryMs > 0 ? setInterval(() => void sweep().catch(noop), sweepEveryMs) : undefined;
+  sweeper?.unref?.();
+  // A desk that starts finds what an earlier one left in the holding place.
+  void sweep().catch(noop);
 
   function trimAppeals(): void {
     while (appeals.length > MAX_APPEALS) {
@@ -722,6 +778,12 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
     async settled() {
       while (erasing.size > 0) await Promise.all([...erasing.values()]);
+    },
+
+    sweep,
+
+    close() {
+      if (sweeper !== undefined) clearInterval(sweeper);
     },
 
     async link(worldRequestToken) {

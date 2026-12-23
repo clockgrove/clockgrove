@@ -81,14 +81,31 @@ export interface KeptItem {
   readonly kind: MediaKind;
   readonly contentType: "image/jpeg" | "audio/mp4";
 }
+/** An unfinished item in the store's holding place, with when the store wrote it (ms epoch). */
+export interface HeldItem {
+  readonly id: string;
+  readonly at: number;
+}
+/**
+ * The owner's store. A write lands in a holding place, apart from kept items, where nothing can be
+ * read or linked; only `finish` makes it a kept item.
+ */
 export interface Keeper {
   /**
-   * Writes under `id`, a random id the desk chose before the write, so whatever happens to the
-   * answer the desk can always erase by it.
+   * Writes under `id` into the holding place. `id` is a random id the desk chose before the write,
+   * so whatever happens to the answer the desk can always erase by it.
    */
   keep(id: string, kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
-  link(id: string): Promise<{ readonly url: string; readonly expiresInS: number }>;
-  /** Resolves only once the store confirms nothing is left under `id`, absent ids included. */
+  /** Makes a held item a kept item; the desk calls it after the receipt is signed and saved. */
+  finish(id: string): Promise<void>;
+  /** Every item in the holding place, finished items never included. */
+  list(): Promise<readonly HeldItem[]>;
+  /** A short-lived link to a finished item; undefined for an unfinished or missing id. */
+  link(id: string): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
+  /**
+   * Resolves only once the store confirms nothing is left under `id`, in either place, absent ids
+   * included.
+   */
   erase(id: string): Promise<void>;
 }
 export interface DeskCounts {

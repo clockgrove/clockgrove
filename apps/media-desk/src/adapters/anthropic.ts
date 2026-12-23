@@ -51,7 +51,8 @@ export function anthropicDescriber(
             },
           ],
         },
-        { signal },
+        // One attempt per call: a retry after a lost answer could be billed twice.
+        { signal, maxRetries: 0 },
       );
       const text = message.content
         .flatMap((block) => (block.type === "text" ? [block.text] : []))

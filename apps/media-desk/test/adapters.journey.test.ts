@@ -114,6 +114,57 @@ describe("production adapters, offline against recorded answers", () => {
     const openai = openaiTranscriber({} as never, { model: "m", microusdPerMinute: 6000 });
     expect(openai.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(300);
     expect(openai.maxCostMicrousd?.({ bytes: 1 })).toBeUndefined();
+    // A token-billed model sends no output limit, so nothing bounds its cost.
+    const tokens = openaiTranscriber({} as never, {
+      model: "m",
+      microusdPerMinute: 6000,
+      inputMicrousdPerToken: 1,
+      outputMicrousdPerToken: 1,
+    });
+    expect(tokens.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBeUndefined();
+  });
+
+  it("each paid SDK adapter makes one attempt per call, whatever its client's retry setting", async () => {
+    // The first request is lost after it was sent; a retry would be a second, billed call.
+    const lostThenAnswered =
+      (answer: unknown, seen: unknown[]) =>
+      async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).startsWith("data:")) return fetch(url, init);
+        seen.push(url);
+        if (seen.length === 1) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify(answer), {
+          status: 200,
+          headers: { "content-type": "application/json", "request-id": "req_recorded" },
+        });
+      };
+    const openaiSeen: unknown[] = [];
+    const transcriber = openaiTranscriber(
+      new OpenAI({ apiKey: "k", fetch: lostThenAnswered(recorded.openai, openaiSeen) }),
+      { model: "whisper-1", microusdPerMinute: 6000 },
+    );
+    await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow();
+    expect(openaiSeen).toHaveLength(1);
+    const anthropicSeen: unknown[] = [];
+    const describer = anthropicDescriber(
+      new Anthropic({ apiKey: "k", fetch: lostThenAnswered(recorded.anthropic, anthropicSeen) }),
+      { model: "m", inputMicrousdPerToken: 3, outputMicrousdPerToken: 15 },
+    );
+    await expect(
+      describer.describe(jpeg, { ...live(), instructions: "Describe." }),
+    ).rejects.toThrow();
+    expect(anthropicSeen).toHaveLength(1);
+    const retrying = new RekognitionClient({
+      region: "eu-west-1",
+      credentials: { accessKeyId: "AKIDRECORDED", secretAccessKey: "recorded" },
+      requestHandler: {
+        handle: async () => {
+          throw new Error("no request may be sent");
+        },
+      },
+    });
+    await expect(rekognitionClassifier(retrying).classify(jpeg, live())).rejects.toThrow(
+      "one attempt per request",
+    );
   });
 
   it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {

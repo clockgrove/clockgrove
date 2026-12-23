@@ -53,12 +53,20 @@ function box(b: BoundingBox | undefined): Box {
   };
 }
 
+/**
+ * The client must make one attempt per request (`maxAttempts: 1`): a retry after a lost answer can
+ * be billed twice, past the reservation. A client that retries is refused before any request.
+ */
 export function rekognitionClassifier(client: RekognitionClient): ImageClassifier {
   const minConfidence = MIN_CONFIDENCE;
   return {
     maxCostMicrousd: () => 4 * REKOGNITION_GROUP_2_MICROUSD_PER_IMAGE,
     async classify(jpeg, { signal }) {
       signal.throwIfAborted();
+      if ((await client.config.maxAttempts()) !== 1)
+        throw new Error(
+          "The Rekognition client must make one attempt per request (maxAttempts: 1)",
+        );
       const send = { abortSignal: signal };
       const Image = { Bytes: jpeg };
       const [moderation, faces, labels, text] = await Promise.all([

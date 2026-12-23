@@ -5,7 +5,14 @@ import { createDesk } from "../src/desk.js";
 import { REFUSAL_REASONS, type RefusalCategory } from "../src/refusals.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook, memoryUsedTokens } from "../src/tickets.js";
-import { fixture, memoryKeeper, recordedDeps, smallPhoto, startDesk } from "./recorded.js";
+import {
+  fixture,
+  memoryKeeper,
+  recordedDeps,
+  smallPhoto,
+  startDesk,
+  withEdits,
+} from "./recorded.js";
 
 const DESCRIBED = "A red bicycle leans against a stone wall beside a pot of yellow flowers.";
 const TRANSCRIBED = "Meet me by the old mill when the bell rings.";
@@ -257,7 +264,9 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       deadlineMs: 300,
       keeper: {
         ...keeper,
-        keep: (id, kind, bytes) => (items.set(id, { kind, bytes }), new Promise(() => undefined)),
+        keep: (id, kind, bytes) => (
+          void keeper.keep(id, kind, bytes), new Promise(() => undefined)
+        ),
       },
     });
     const desk = await createDesk(set.deps);
@@ -268,6 +277,115 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     expect(answer).toEqual(refused("timeout"));
     await desk.settled();
     expect(items.size).toBe(0);
+  });
+
+  it("sweeps a write that commits after its erase was confirmed and never answers; no link meanwhile", async () => {
+    let clock = Date.now();
+    const { keeper, items } = memoryKeeper(() => clock);
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      sweepEveryMs: 0,
+      now: () => clock,
+      keeper: {
+        ...keeper,
+        // The write lands at 500 ms, after the desk gave up and its erase found nothing.
+        keep: (id, kind, bytes) => {
+          const copy = bytes.slice();
+          setTimeout(() => void keeper.keep(id, kind, copy), 500);
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const answer = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(answer).toEqual(refused("timeout"));
+    await desk.settled();
+    expect(items.size).toBe(0);
+    await later(400);
+    const [late] = [...items.keys()];
+    expect(late).toBeDefined();
+    // Nothing unfinished can be linked, even on the world's word.
+    expect(await desk.link(await set.worldRequest("link", String(late)))).toBeUndefined();
+    // A sweep leaves what is younger than the deadline; the next one, later, erases it.
+    await desk.sweep();
+    await desk.settled();
+    expect(items.size).toBe(1);
+    clock += 1_000;
+    await desk.sweep();
+    await desk.settled();
+    expect(items.size).toBe(0);
+    desk.close();
+  });
+
+  it("gives no link while the pass is being saved, and erases it when the save never finishes", async () => {
+    let passed = false;
+    const set = await recordedDeps("clear", {
+      deadlineMs: 300,
+      ledger: {
+        load: async () => undefined,
+        save: (state) => {
+          if (state.counts.passed > 0) passed = true;
+          return passed ? new Promise(() => undefined) : Promise.resolve();
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const answering = desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    while (!passed) await later(10);
+    const [held] = [...set.items.keys()];
+    expect(set.items.get(String(held))?.finished).toBe(false);
+    expect(await desk.link(await set.worldRequest("link", String(held)))).toBeUndefined();
+    expect(await answering).toEqual(refused("timeout"));
+    await desk.settled();
+    expect(set.items.size).toBe(0);
+  });
+
+  it("refuses a recording edited in a way it can't clean with its own reason, and keeps nothing", async () => {
+    const set = await recordedDeps("clear");
+    const desk = await createDesk(set.deps);
+    const edited = withEdits(sound, [
+      [6_000, -1],
+      [12_000, 24_000],
+    ]);
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), edited),
+    ).toEqual(refused("edited"));
+    expect(set.calls).not.toContain("keeper");
+    expect(set.items.size).toBe(0);
+  });
+
+  it("holds one waiting ledger save however many requests arrive while a save stalls", async () => {
+    const saved: number[] = [];
+    let release: () => void = () => undefined;
+    const set = await recordedDeps("clear", {
+      ledger: {
+        load: async () => undefined,
+        save: (state) => {
+          saved.push(state.counts.refused.ticket ?? 0);
+          // The first save stalls until released; the rest answer at once.
+          return saved.length === 1
+            ? new Promise((resolve) => (release = resolve))
+            : Promise.resolve();
+        },
+      },
+    });
+    const desk = await createDesk(set.deps);
+    for (let index = 0; index < 50; index += 1)
+      expect(await desk.intake("not a ticket", new Uint8Array(4))).toEqual(
+        refused("ticket", false),
+      );
+    await later(20);
+    expect(saved).toEqual([1]);
+    release();
+    await later(20);
+    // The 49 requests behind the stalled save shared one save, made with all 50 counted.
+    expect(saved).toEqual([1, 50]);
   });
 
   it("answers at once and keeps erasing until the store confirms, when the rollback stalls or fails", async () => {

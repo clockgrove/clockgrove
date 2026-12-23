@@ -10,6 +10,7 @@ import {
   Mp4OutputFormat,
   Output,
 } from "mediabunny";
+import { createFile, type Entry as EditEntry, MP4BoxBuffer } from "mp4box";
 import sharp, { type OverlayOptions } from "sharp";
 import type { Box } from "./ports.js";
 
@@ -160,86 +161,58 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-interface Mp4Box {
-  readonly name: string;
-  readonly start: number;
-  readonly end: number;
-}
-
-function* mp4Boxes(view: DataView, start: number, end: number): Generator<Mp4Box> {
-  let at = start;
-  while (at + 8 <= end) {
-    let size = view.getUint32(at);
-    let header = 8;
-    if (size === 1) {
-      if (at + 16 > end) throw new CleanError("A truncated box");
-      size = Number(view.getBigUint64(at + 8));
-      header = 16;
-    } else if (size === 0) size = end - at;
-    if (size < header || at + size > end) throw new CleanError("A malformed box");
-    const name = String.fromCharCode(
-      view.getUint8(at + 4),
-      view.getUint8(at + 5),
-      view.getUint8(at + 6),
-      view.getUint8(at + 7),
-    );
-    yield { name, start: at + header, end: at + size };
-    at += size;
-  }
-}
-
-function child(view: DataView, parent: Mp4Box, name: string): Mp4Box | undefined {
-  for (const box of mp4Boxes(view, parent.start, parent.end)) if (box.name === name) return box;
-  return undefined;
-}
+/** A recording edited in a way the cleaner can't fully apply; the sender is told to save it anew. */
+export class EditedError extends CleanError {}
 
 /**
- * Where the recording's playback ends, in the demuxer's timeline (seconds), from its audio
- * track's edit list. Mediabunny applies an edit's start (trimmed packets get negative timestamps)
- * but not its end, and only the first edit. The desk copies only what plays, so it reads the edit
- * list itself and refuses one it can't apply: more than one audio track, more than one edit of the
- * media, or a rate other than 1.
+ * Where the recording's playback ends, in the demuxer's timeline (seconds), from its audio track's
+ * edit list, read with mp4box. Mediabunny applies an edit's start (trimmed packets get negative
+ * timestamps) but not its end, so the desk copies only what plays and accepts only what it fully
+ * understands: no edit list, or exactly one edit of the media at normal speed. Every other edit
+ * list (an empty edit anywhere, a second edit, another speed, an empty list, one it can't read)
+ * is refused as `EditedError`.
  */
 export function playbackEndS(bytes: Uint8Array): number | undefined {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const top = [...mp4Boxes(view, 0, bytes.byteLength)];
-  const moov = top.find((box) => box.name === "moov");
-  if (moov === undefined) throw new CleanError("No movie box");
-  const mvhd = child(view, moov, "mvhd");
-  if (mvhd === undefined) throw new CleanError("No movie header");
-  const movieTimescale = view.getUint32(mvhd.start + (view.getUint8(mvhd.start) === 1 ? 20 : 12));
-  const audio = [...mp4Boxes(view, moov.start, moov.end)].filter((trak) => {
-    if (trak.name !== "trak") return false;
-    const mdia = child(view, trak, "mdia");
-    const hdlr = mdia && child(view, mdia, "hdlr");
-    return hdlr !== undefined && view.getUint32(hdlr.start + 8) === 0x736f756e; // "soun"
-  });
-  if (audio.length !== 1) throw new CleanError("A recording must hold exactly one audio track");
-  const [trak] = audio as [Mp4Box];
-  const edts = child(view, trak, "edts");
-  const elst = edts && child(view, edts, "elst");
-  if (elst === undefined) return undefined;
-  const version = view.getUint8(elst.start);
-  const count = view.getUint32(elst.start + 4);
-  const entry = version === 1 ? 20 : 12;
-  if (elst.start + 8 + count * entry > elst.end) throw new CleanError("A truncated edit list");
-  let empty = 0;
-  let end: number | undefined;
-  for (let index = 0; index < count; index += 1) {
-    const at = elst.start + 8 + index * entry;
-    const segment = version === 1 ? Number(view.getBigUint64(at)) : view.getUint32(at);
-    const mediaTime = version === 1 ? Number(view.getBigInt64(at + 8)) : view.getInt32(at + 4);
-    const rate = view.getInt32(at + (version === 1 ? 16 : 8));
-    if (mediaTime === -1 && end === undefined) {
-      empty += segment;
-      continue;
-    }
-    if (end !== undefined || mediaTime < 0 || rate !== 0x10000)
-      throw new CleanError("An edit list the desk can't apply");
-    // A zero-length edit runs to the end of the media.
-    end = segment === 0 ? Number.POSITIVE_INFINITY : (empty + segment) / movieTimescale;
+  const file = createFile();
+  let failed = false;
+  file.onError = () => {
+    failed = true;
+  };
+  const copy = bytes.slice().buffer;
+  try {
+    file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(copy, 0), true);
+    file.flush();
+  } catch (error) {
+    throw new CleanError("The recording could not be read", { cause: error });
   }
-  return end === undefined || end === Number.POSITIVE_INFINITY ? undefined : end;
+  const moov = file.moov;
+  if (failed || moov === undefined || moov.mvhd === undefined)
+    throw new CleanError("No movie header");
+  const audio = (moov.traks ?? []).filter((trak) => trak.mdia?.hdlr?.handler === "soun");
+  if (audio.length !== 1) throw new CleanError("A recording must hold exactly one audio track");
+  const [trak] = audio as [(typeof audio)[number]];
+  // mp4box names a box's children in `boxes`; a single named field would hide a second edit box.
+  const editBoxes = (trak.boxes ?? []).filter((box) => box.box_name === "EditBox");
+  if (editBoxes.length === 0) return undefined;
+  const lists = editBoxes.flatMap((edts) =>
+    (edts.boxes ?? [])
+      .filter((box) => box.box_name === "EditListBox")
+      .map((box) => box as unknown as { readonly entries?: readonly EditEntry[] }),
+  );
+  const [entry, ...rest] =
+    editBoxes.length === 1 && lists.length === 1 ? (lists[0]?.entries ?? []) : [];
+  if (
+    entry === undefined ||
+    rest.length > 0 ||
+    !Number.isFinite(entry.segment_duration) ||
+    !Number.isFinite(entry.media_time) ||
+    entry.media_time < 0 ||
+    entry.media_rate_integer !== 1 ||
+    entry.media_rate_fraction !== 0
+  )
+    throw new EditedError("An edit list the desk can't clean");
+  // A zero-length edit runs to the end of the media.
+  return entry.segment_duration === 0 ? undefined : entry.segment_duration / moov.mvhd.timescale;
 }
 
 export async function cleanSound(

@@ -14,7 +14,15 @@ import {
 import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { blurBoxes, CleanError, cleanPhoto, cleanSound, sniffType } from "../src/clean.js";
+import {
+  blurBoxes,
+  CleanError,
+  cleanPhoto,
+  cleanSound,
+  EditedError,
+  sniffType,
+} from "../src/clean.js";
+import { withEdits } from "./recorded.js";
 
 const fixture = (name: string) =>
   new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -30,46 +38,6 @@ async function smallPhoto(): Promise<Buffer> {
     .toBuffer();
 }
 const text = (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1");
-/**
- * The recording with an edit list put in its one track: each edit is [segment duration in the
- * movie's clock, media time in the track's clock, rate as 16.16, 1 by default]. The sample's
- * `moov` follows its `mdat`, so no chunk offset moves.
- */
-function withEdits(m4a: Uint8Array, edits: readonly (readonly number[])[]): Uint8Array {
-  const view = new DataView(m4a.buffer, m4a.byteOffset, m4a.byteLength);
-  const name = (at: number) => text(m4a.subarray(at + 4, at + 8));
-  // A size of 1 means a 64-bit size follows, as the sample's `mdat` has.
-  const size = (at: number) =>
-    view.getUint32(at) === 1 ? Number(view.getBigUint64(at + 8)) : view.getUint32(at);
-  const find = (start: number, end: number, wanted: string) => {
-    for (let at = start; at < end; at += size(at)) if (name(at) === wanted) return at;
-    throw new Error(`no ${wanted}`);
-  };
-  const moov = find(0, m4a.length, "moov");
-  const trak = find(moov + 8, moov + view.getUint32(moov), "trak");
-  const tkhd = find(trak + 8, trak + view.getUint32(trak), "tkhd");
-  const insertAt = tkhd + view.getUint32(tkhd);
-  const elstSize = 16 + 12 * edits.length;
-  const edts = new Uint8Array(8 + elstSize);
-  const out = new DataView(edts.buffer);
-  out.setUint32(0, edts.length);
-  edts.set(new TextEncoder().encode("edts"), 4);
-  out.setUint32(8, elstSize);
-  edts.set(new TextEncoder().encode("elst"), 12);
-  out.setUint32(20, edits.length);
-  edits.forEach(([segment = 0, mediaTime = 0, rate = 0x10000], index) => {
-    out.setUint32(24 + index * 12, segment);
-    out.setInt32(28 + index * 12, mediaTime);
-    out.setInt32(32 + index * 12, rate);
-  });
-  const result = new Uint8Array(m4a.length + edts.length);
-  result.set(m4a.subarray(0, insertAt));
-  result.set(edts, insertAt);
-  result.set(m4a.subarray(insertAt), insertAt + edts.length);
-  const grown = new DataView(result.buffer);
-  for (const box of [moov, trak]) grown.setUint32(box, view.getUint32(box) + edts.length);
-  return result;
-}
 const pixel = async (jpeg: Uint8Array, x: number, y: number) => [
   ...(await sharp(jpeg).extract({ left: x, top: y, width: 1, height: 1 }).raw().toBuffer()),
 ];
@@ -241,7 +209,7 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     expect([await cleaned?.getName(), await cleaned?.getLanguageCode()]).toEqual([null, "und"]);
   });
 
-  it("copies only the sound a recording's edit list plays, and refuses edits it can't apply", async () => {
+  it("copies only the sound a recording's edit list plays, and refuses every edit list it can't fully clean", async () => {
     const m4a = fixture("voice-memo.m4a");
     const packets = async (bytes: Uint8Array) => {
       const [track] = await new Input({
@@ -268,17 +236,27 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     );
     const endTrim = await packets((await cleanSound(withEdits(m4a, [[12_000, 0]]))).m4a);
     expect(endTrim).toHaveLength(12);
-    await expect(
-      cleanSound(
-        withEdits(m4a, [
-          [12_000, 0],
-          [12_000, 24_000],
-        ]),
-      ),
-    ).rejects.toBeInstanceOf(CleanError);
-    await expect(cleanSound(withEdits(m4a, [[12_000, 0, 0x20000]]))).rejects.toBeInstanceOf(
-      CleanError,
-    );
+    // Only no edit list, or one edit of the media at normal speed, is accepted.
+    const refused = [
+      // An empty edit and then a trim.
+      [
+        [6_000, -1],
+        [12_000, 24_000],
+      ],
+      // One empty edit covering the whole recording.
+      [[49_152, -1]],
+      // A second edit of the media.
+      [
+        [12_000, 0],
+        [12_000, 24_000],
+      ],
+      // Another speed.
+      [[12_000, 0, 0x20000]],
+      // An edit list with no edits.
+      [],
+    ];
+    for (const edits of refused)
+      await expect(cleanSound(withEdits(m4a, edits))).rejects.toBeInstanceOf(EditedError);
   });
 
   it("refuses a recording with more than one audio track, as it can't know which was meant", async () => {

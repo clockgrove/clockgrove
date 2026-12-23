@@ -39,14 +39,29 @@ export async function smallPhoto(): Promise<Uint8Array> {
 /** The recorded judge's stated maximum, equal to its recorded cost. */
 export const JUDGE_MAX_MICROUSD = 30;
 
-export function memoryKeeper() {
-  const items = new Map<string, { kind: MediaKind; bytes: Uint8Array }>();
+/**
+ * The store in memory: `items` holds everything in it, held and kept, so a test that scans it sees
+ * what any place still holds. `clock` dates each write, as a store does when it commits.
+ */
+export function memoryKeeper(clock: () => number = Date.now) {
+  const items = new Map<
+    string,
+    { kind: MediaKind; bytes: Uint8Array; at: number; finished: boolean }
+  >();
   const keeper: Keeper = {
     keep: async (id, kind, bytes) => {
-      items.set(id, { kind, bytes });
+      items.set(id, { kind, bytes, at: clock(), finished: false });
       return { id, kind, contentType: kind === "photo" ? "image/jpeg" : "audio/mp4" };
     },
-    link: async (id) => ({ url: `https://files.example/${id}`, expiresInS: 300 }),
+    finish: async (id) => {
+      const item = items.get(id);
+      if (item === undefined) throw new Error(`nothing held under ${id}`);
+      item.finished = true;
+    },
+    list: async () =>
+      [...items].filter(([, item]) => !item.finished).map(([id, { at }]) => ({ id, at })),
+    link: async (id) =>
+      items.get(id)?.finished ? { url: `https://files.example/${id}`, expiresInS: 300 } : undefined,
     erase: async (id) => void items.delete(id),
   };
   return { keeper, items };
@@ -151,4 +166,45 @@ export async function startDesk(scenario: string, overrides: Partial<DeskDeps> =
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   return { ...recordedSet, desk, url, close, send };
+}
+
+/**
+ * The recording with an edit list put in its one track: each edit is [segment duration in the
+ * movie's clock, media time in the track's clock, rate as 16.16, 1 by default]. The sample's
+ * `moov` follows its `mdat`, so no chunk offset moves.
+ */
+export function withEdits(m4a: Uint8Array, edits: readonly (readonly number[])[]): Uint8Array {
+  const view = new DataView(m4a.buffer, m4a.byteOffset, m4a.byteLength);
+  const name = (at: number) => Buffer.from(m4a.subarray(at + 4, at + 8)).toString("latin1");
+  // A size of 1 means a 64-bit size follows, as the sample's `mdat` has.
+  const size = (at: number) =>
+    view.getUint32(at) === 1 ? Number(view.getBigUint64(at + 8)) : view.getUint32(at);
+  const find = (start: number, end: number, wanted: string) => {
+    for (let at = start; at < end; at += size(at)) if (name(at) === wanted) return at;
+    throw new Error(`no ${wanted}`);
+  };
+  const moov = find(0, m4a.length, "moov");
+  const trak = find(moov + 8, moov + view.getUint32(moov), "trak");
+  const tkhd = find(trak + 8, trak + view.getUint32(trak), "tkhd");
+  const insertAt = tkhd + view.getUint32(tkhd);
+  const elstSize = 16 + 12 * edits.length;
+  const edts = new Uint8Array(8 + elstSize);
+  const out = new DataView(edts.buffer);
+  out.setUint32(0, edts.length);
+  edts.set(new TextEncoder().encode("edts"), 4);
+  out.setUint32(8, elstSize);
+  edts.set(new TextEncoder().encode("elst"), 12);
+  out.setUint32(20, edits.length);
+  edits.forEach(([segment = 0, mediaTime = 0, rate = 0x10000], index) => {
+    out.setUint32(24 + index * 12, segment);
+    out.setInt32(28 + index * 12, mediaTime);
+    out.setInt32(32 + index * 12, rate);
+  });
+  const result = new Uint8Array(m4a.length + edts.length);
+  result.set(m4a.subarray(0, insertAt));
+  result.set(edts, insertAt);
+  result.set(m4a.subarray(insertAt), insertAt + edts.length);
+  const grown = new DataView(result.buffer);
+  for (const box of [moov, trak]) grown.setUint32(box, view.getUint32(box) + edts.length);
+  return result;
 }
