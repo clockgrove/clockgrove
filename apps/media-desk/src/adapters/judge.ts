@@ -1,0 +1,85 @@
+import { createHash } from "node:crypto";
+import type { DecisionRequest, ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
+import type { ShadowDecider } from "../ports.js";
+
+// The gateway takes call ids up to 1024 bytes; a longer one is replaced by its hash, as the
+// runtime's `featureCallId` does.
+function callId(id: string): string {
+  const bytes = new TextEncoder().encode(id);
+  return bytes.byteLength <= 1024
+    ? id
+    : `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/**
+ * The engine's shadow decider over the ModelGateway `decide` port, mirroring the runtime's
+ * `gatewayShadowDecider` without its evidence recorder and tracing. A gateway refusal is a
+ * `failed` outcome, never a throw.
+ */
+export function gatewayJudge(
+  gateway: Pick<ModelGateway, "decide">,
+  attribution: Extract<ModelAttribution, { readonly actorId: string }>,
+): ShadowDecider {
+  return {
+    async pick(request) {
+      const decision: DecisionRequest = {
+        alias: request.alias,
+        ...(request.promptVersion === undefined ? {} : { promptVersion: request.promptVersion }),
+        callId: callId(request.callId),
+        attribution,
+        state: request.state,
+        question: { type: "choice", options: request.options, instructions: request.instructions },
+        ...(request.questions === undefined
+          ? {}
+          : {
+              questions: Object.fromEntries(
+                Object.entries(request.questions).map(([name, instructions]) => [
+                  name,
+                  { type: "boolean" as const, instructions },
+                ]),
+              ),
+            }),
+        ...(request.maxOutputTokens === undefined
+          ? {}
+          : { maxOutputTokens: request.maxOutputTokens }),
+        ...(request.maxInputBytes === undefined ? {} : { maxInputBytes: request.maxInputBytes }),
+      };
+      const outcome = await gateway.decide(decision);
+      const { record } = outcome;
+      const accounting = {
+        model: record.model,
+        latencyMs: record.latencyMs,
+        costMicrousd: record.costMicrousd,
+        reservedMicrousd: record.reservedMicrousd,
+        usage: {
+          calls: record.providerCalled ? (1 as const) : (0 as const),
+          inputTokens: record.inputTokens,
+          outputTokens: record.outputTokens,
+        },
+      };
+      if (outcome.status === "failed")
+        return {
+          status: "failed",
+          code: outcome.code,
+          ...(outcome.invalidChoice ? { invalidChoice: true } : {}),
+          ...accounting,
+        };
+      return {
+        status: "completed",
+        label: outcome.value.label,
+        confidence: outcome.value.confidence,
+        ...(outcome.answers === undefined
+          ? {}
+          : {
+              answers: Object.fromEntries(
+                Object.entries(outcome.answers).map(([name, answer]) => [
+                  name,
+                  answer.label === "true",
+                ]),
+              ),
+            }),
+        ...accounting,
+      };
+    },
+  };
+}

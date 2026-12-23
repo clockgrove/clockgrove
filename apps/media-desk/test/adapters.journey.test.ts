@@ -1,0 +1,252 @@
+import { readFileSync } from "node:fs";
+import Anthropic from "@anthropic-ai/sdk";
+import { RekognitionClient } from "@aws-sdk/client-rekognition";
+import type { DecisionRequest } from "@clockgrove/model-gateway";
+import OpenAI from "openai";
+import { describe, expect, it, vi } from "vitest";
+import { anthropicDescriber } from "../src/adapters/anthropic.js";
+import { gatewayJudge } from "../src/adapters/judge.js";
+import { noKnownImageMatcher } from "../src/adapters/none.js";
+import { openaiTranscriber } from "../src/adapters/openai.js";
+import { rekognitionClassifier } from "../src/adapters/rekognition.js";
+import type { ImageClassifier, ImageFindings } from "../src/ports.js";
+
+const recorded = JSON.parse(
+  readFileSync(new URL("./fixtures/recorded-http.json", import.meta.url), "utf8"),
+);
+const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+const live = () => ({ signal: new AbortController().signal });
+// Every request a hanging fake has received; the abort test aborts once all have arrived.
+let hanging = 0;
+const hangUntilAbort = (signal: AbortSignal | null | undefined) => {
+  hanging += 1;
+  return new Promise<never>((_, reject) =>
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+  );
+};
+
+function rekognition(hang = false) {
+  const targets: string[] = [];
+  const images: string[] = [];
+  const client = new RekognitionClient({
+    region: "eu-west-1",
+    credentials: { accessKeyId: "AKIDRECORDED", secretAccessKey: "recorded" },
+    maxAttempts: 1,
+    requestHandler: {
+      handle: async (
+        request: { headers: Record<string, string>; body: string },
+        options?: { abortSignal?: AbortSignal },
+      ) => {
+        if (hang) return hangUntilAbort(options?.abortSignal);
+        const target = request.headers["x-amz-target"] as string;
+        targets.push(target);
+        images.push(JSON.parse(request.body).Image.Bytes);
+        return {
+          response: {
+            statusCode: 200,
+            headers: { "content-type": "application/x-amz-json-1.1" },
+            body: new TextEncoder().encode(JSON.stringify(recorded.rekognition[target])),
+          },
+        };
+      },
+    },
+  });
+  return { client, targets, images };
+}
+
+function recordedFetch(
+  answer: unknown,
+  seen: { url?: string; init?: RequestInit }[],
+  hang = false,
+) {
+  return async (url: string | URL | Request, init?: RequestInit) => {
+    // The OpenAI SDK reads a local `data:` URL to build its multipart body; nothing leaves the host.
+    if (String(url).startsWith("data:")) return fetch(url, init);
+    seen.push({ url: String(url), ...(init ? { init } : {}) });
+    if (hang) return hangUntilAbort(init?.signal);
+    return new Response(JSON.stringify(answer), {
+      status: 200,
+      headers: { "content-type": "application/json", "request-id": "req_recorded" },
+    });
+  };
+}
+
+// The same port consumer, whatever stands behind the port.
+async function photoNeedsBlur(classifier: ImageClassifier): Promise<number> {
+  const { findings } = await classifier.classify(jpeg, live());
+  return findings.faces.length + findings.plates.length;
+}
+
+describe("production adapters, offline against recorded answers", () => {
+  it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {
+    const { client, targets, images } = rekognition();
+    const result = await rekognitionClassifier(client).classify(jpeg, live());
+    expect(result).toEqual({
+      findings: {
+        sexualContent: true,
+        bankCard: false,
+        idDocument: false,
+        child: true,
+        faces: [
+          { left: 0.1, top: 0.15, width: 0.2, height: 0.3 },
+          { left: 0.6, top: 0.1, width: 0.18, height: 0.25 },
+        ],
+        plates: [{ left: 0.44, top: 0.81, width: 0.12, height: 0.05 }],
+        text: ["OLD MILL ROAD"],
+      },
+      costMicrousd: 4000,
+    });
+    expect(targets.sort()).toEqual([
+      "RekognitionService.DetectFaces",
+      "RekognitionService.DetectLabels",
+      "RekognitionService.DetectModerationLabels",
+      "RekognitionService.DetectText",
+    ]);
+    expect(images).toEqual(Array(4).fill("/9j/4AECA//Z"));
+  });
+
+  it("an aborted call rejects through every SDK", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const pending = [
+      rekognitionClassifier(rekognition(true).client).classify(jpeg, { signal }),
+      anthropicDescriber(
+        new Anthropic({ apiKey: "k", maxRetries: 0, fetch: recordedFetch({}, [], true) }),
+        {
+          model: "m",
+          inputMicrousdPerToken: 1,
+          outputMicrousdPerToken: 1,
+        },
+      ).describe(jpeg, { signal, instructions: "Describe." }),
+      openaiTranscriber(
+        new OpenAI({ apiKey: "k", maxRetries: 0, fetch: recordedFetch({}, [], true) }),
+        {
+          model: "m",
+          microusdPerMinute: 1,
+        },
+      ).transcribe(jpeg, { signal }),
+    ].map((call) =>
+      call.then(
+        () => "resolved",
+        () => "rejected",
+      ),
+    );
+    // Four Rekognition calls, one Anthropic and one OpenAI request are in flight.
+    await vi.waitUntil(() => hanging === 6);
+    controller.abort();
+    expect(await Promise.all(pending)).toEqual(["rejected", "rejected", "rejected"]);
+  });
+
+  it("the port can be replaced: one consumer works with Rekognition and with a plain object", async () => {
+    const plain: ImageFindings = {
+      sexualContent: false,
+      bankCard: false,
+      idDocument: false,
+      child: false,
+      faces: [],
+      plates: [{ left: 0, top: 0, width: 1, height: 1 }],
+      text: [],
+    };
+    expect(await photoNeedsBlur(rekognitionClassifier(rekognition().client))).toBe(3);
+    expect(
+      await photoNeedsBlur({ classify: async () => ({ findings: plain, costMicrousd: 0 }) }),
+    ).toBe(1);
+  });
+
+  it("Anthropic describes the JPEG under the given instructions and prices its usage", async () => {
+    const seen: { url?: string; init?: RequestInit }[] = [];
+    const client = new Anthropic({
+      apiKey: "k",
+      maxRetries: 0,
+      fetch: recordedFetch(recorded.anthropic, seen),
+    });
+    const describer = anthropicDescriber(client, {
+      model: "claude-sonnet-4-5",
+      inputMicrousdPerToken: 3,
+      outputMicrousdPerToken: 15,
+    });
+    expect(
+      await describer.describe(jpeg, { ...live(), instructions: "Never name anyone." }),
+    ).toEqual({
+      text: "A wooden table with a teapot and two cups by a window.",
+      costMicrousd: 5100,
+    });
+    const body = JSON.parse(String(seen[0]?.init?.body));
+    expect(seen[0]?.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(body.system).toBe("Never name anyone.");
+    expect(body.messages[0].content[0].source).toEqual({
+      type: "base64",
+      media_type: "image/jpeg",
+      data: "/9j/4AECA//Z",
+    });
+  });
+
+  it("OpenAI transcribes the M4A sent under a neutral name and prices the reported seconds", async () => {
+    const seen: { url?: string; init?: RequestInit }[] = [];
+    const client = new OpenAI({
+      apiKey: "k",
+      maxRetries: 0,
+      fetch: recordedFetch(recorded.openai, seen),
+    });
+    const transcriber = openaiTranscriber(client, { model: "whisper-1", microusdPerMinute: 6000 });
+    const m4a = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
+    expect(await transcriber.transcribe(m4a, live())).toEqual({
+      text: "Meet me by the old mill at noon.",
+      costMicrousd: 1200,
+    });
+    expect(seen[0]?.url).toBe("https://api.openai.com/v1/audio/transcriptions");
+    const form = await new Request("http://recorded/", {
+      method: "POST",
+      body: seen[0]?.init?.body ?? null,
+      headers: seen[0]?.init?.headers ?? {},
+      duplex: "half",
+    } as RequestInit).formData();
+    const file = form.get("file") as File;
+    expect(file.name).toBe("sound.m4a");
+    expect(file.type).toBe("audio/mp4");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(m4a);
+    expect(form.get("model")).toBe("whisper-1");
+  });
+
+  it("the judge maps a recorded completed decision to the engine's shadow outcome", async () => {
+    const asked: DecisionRequest[] = [];
+    const judge = gatewayJudge(
+      { decide: async (request) => (asked.push(request), recorded.gateway) },
+      { tenantId: "tenant-1", worldId: "world-1", actorId: "media-desk" },
+    );
+    const outcome = await judge.pick({
+      alias: "personal-details",
+      callId: "media-desk:words:1",
+      state: "A wooden table.",
+      options: { none: "No personal details" },
+      instructions: "Judge.",
+      questions: { full_name: "Is a full name present?" },
+    });
+    expect(outcome).toEqual({
+      status: "completed",
+      label: "none",
+      confidence: 0.93,
+      answers: { full_name: false },
+      model: "judge-model",
+      latencyMs: 412,
+      costMicrousd: 85,
+      reservedMicrousd: 400,
+      usage: { calls: 1, inputTokens: 310, outputTokens: 4 },
+    });
+    expect(asked[0]?.question).toEqual({
+      type: "choice",
+      options: { none: "No personal details" },
+      instructions: "Judge.",
+    });
+    expect(asked[0]?.questions).toEqual({
+      full_name: { type: "boolean", instructions: "Is a full name present?" },
+    });
+  });
+
+  it("the shipped known-image matcher is not ready, so a desk accepts no photos", async () => {
+    expect(noKnownImageMatcher.ready).toBe(false);
+    await expect(
+      noKnownImageMatcher.report({ world: "w", at: "2026-12-22T00:00:00Z" }),
+    ).resolves.toBeUndefined();
+  });
+});
