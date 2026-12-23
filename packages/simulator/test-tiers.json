@@ -29,15 +29,10 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
-  "test/cli/humming-cave-rules.journey.test.ts": {
-    "tier": 0,
-    "seconds": 16,
-    "claim": "Pack winnability finds the humming cave trapped for two visitors with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
-  },
   "test/cli/humming-cave.journey.test.ts": {
     "tier": 0,
-    "seconds": 8,
-    "claim": "Pack winnability proves a humming cave winnable for two visitors because a leaver's lantern can be called back and a found stone carried out is seen in the light"
+    "seconds": 25,
+    "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
   },
   "test/cli/shared-winnability.journey.test.ts": {
     "tier": 0,
