@@ -2299,16 +2299,20 @@ export function createPrivateGameWorld(
         ...(to && { to: called(to) }),
       };
     }
-    /** The force that keeps a hold shut against a push from this side. */
-    function holding(hold: Hold) {
+    /**
+     * The force that keeps a hold shut against a push from this side, by the things' masses as
+     * they are now: a board broken off a mended chair weighs what it does, not what the pack says.
+     */
+    function holding(hold: Hold, facts: readonly PlainFactRecord[]) {
       const fastened = hold.condition === "fastened" ? hold.fastening!.withstands : 0;
-      return fastened + braceHold(policy.facts, hold.far);
+      return fastened + braceHold(facts, hold.far);
     }
     function holds(hold: Hold) {
       return hold.condition === "fastened" || hold.own.length > 0 || hold.far.length > 0;
     }
     /** Why a hold will not give, in words, with a way past the visitor could sense. */
     function holdRefusal(before: Seat, hold: Hold, word?: string) {
+      const facts = liveFacts(before.book);
       const lit = !visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses);
       const keyId = hold.fastening?.keyId;
       const key = keyId !== undefined && carries(before, keyId) ? entityOf(keyId) : undefined;
@@ -2331,8 +2335,8 @@ export function createPrivateGameWorld(
           },
           ...(key && { keyName: yours(key) }),
           sensing: sensing(policy.facts, lit),
-          push: push(policy.facts, false),
-          holds: holding(hold),
+          push: push(facts, false),
+          holds: holding(hold, facts),
         }),
       } as const;
     }
@@ -2714,10 +2718,13 @@ export function createPrivateGameWorld(
           if (!object.ok) return object;
           const container = resolve(input.containerId);
           if (!container.ok) return container;
-          const bar = barOf(before, container.objectId);
-          if (bar) return barred(container.objectId, bar);
           // What holds a thing is told only of one here: elsewhere the move refuses as ever.
           const near = within(before, object.objectId) && within(before, container.objectId);
+          // A bar on the container, or on any container around it, keeps it shut.
+          const bar = near && barOf(before, container.objectId);
+          if (bar) return barred(container.objectId, bar);
+          const shutIn = near && enclosedBar(container.objectId);
+          if (shutIn) return shutIn;
           // A thing held to another goes into nothing carried, or the tie would walk off with it.
           const tied =
             !near || liesHere(before, container.objectId)
@@ -2769,10 +2776,11 @@ export function createPrivateGameWorld(
               ? state.entities.find((entity) => entity.objectId === objectId)?.containment
                   ?.containerId
               : undefined;
-          const bar = containerId && barOf(before, containerId);
-          if (containerId && bar) return barred(containerId, bar);
           // What holds a thing is told only of one here: elsewhere the move refuses as ever.
           if (kind === "pickup" && within(before, objectId)) {
+            // A bar on any container around it, at any depth, keeps it in.
+            const shut = enclosedBar(objectId);
+            if (shut) return shut;
             // A thing held to another, or holding one, stays; so does one shut in any fastened
             // container around it.
             const held =
@@ -2815,7 +2823,10 @@ export function createPrivateGameWorld(
           if (!target.ok && target.code === "group") return target;
           if (!tool.ok) return tool;
           if (!target.ok) return target;
-          const bar = action.use === "open" && barOf(before, target.objectId);
+          const bar =
+            action.use === "open" &&
+            within(before, target.objectId) &&
+            barOf(before, target.objectId);
           if (bar) return barred(target.objectId, bar);
           const result = decideVisitorUse(policy, before, visitor, {
             ...action,
@@ -2894,8 +2905,6 @@ export function createPrivateGameWorld(
               code: "no-harm",
               reason: `${capitalized(theThing(target.objectId))} is a person, not a thing to break.`,
             } as const;
-          const shut = enclosedBar(target.objectId);
-          if (shut) return shut;
           if (target.objectId === tool.objectId)
             return {
               ok: false,
@@ -2908,6 +2917,8 @@ export function createPrivateGameWorld(
               code: "target-unreachable",
               reason: "Choose a thing within reach.",
             } as const;
+          const shut = enclosedBar(target.objectId);
+          if (shut) return shut;
           const struck = matterOf(book, target.objectId);
           if (!struck)
             return {
@@ -2995,6 +3006,10 @@ export function createPrivateGameWorld(
               code: "not-empty",
               reason: `Empty ${theThing(stuff.objectId)} first.`,
             } as const;
+          // Material chained, nailed or locked to another thing is loosed first, or the tie
+          // would be left holding nothing.
+          const tied = tieAcross(before, stuff.objectId);
+          if (tied) return holdRefusal(before, tied);
           // What mends a thing becomes part of it: it leaves the world and its mass joins. The
           // mend repairs a pack's mark and its cause; whether it was opened or used up stays.
           state = {
@@ -3440,8 +3455,9 @@ export function createPrivateGameWorld(
             );
           if (!fastened && !hold.far.length)
             return unchanged("not-fastened", `Nothing holds ${hold.subject} shut.`);
-          const strength = push(policy.facts, prying);
-          if (strength <= holding(hold)) return holdRefusal(before, hold);
+          const live = liveFacts(before.book);
+          const strength = push(live, prying);
+          if (strength <= holding(hold, live)) return holdRefusal(before, hold);
           // A forced fastening stays broken; things set against the far side are pushed aside.
           if (fastened) latches = { ...latches, [hold.fastening!.id]: "broken" };
           if (hold.far.length)
@@ -3628,6 +3644,16 @@ export function createPrivateGameWorld(
         default:
           throw new Error("Unknown game action");
       }
+      // A tie with an end this act took from the world, broken into pieces or used up, holds
+      // nothing any more: it is broken, so what was at its other end is free.
+      const present = new Set(state.entities.map(({ objectId }) => objectId as string));
+      const had = new Set(before.state.entities.map(({ objectId }) => objectId as string));
+      for (const tie of ties)
+        if (
+          conditionOf(latches ? { latches } : {}, tie) === "fastened" &&
+          [tie.on.entityId, tie.to].some((id) => had.has(id) && !present.has(id))
+        )
+          latches = { ...latches, [tie.id]: "broken" };
       return {
         ok: true,
         before,

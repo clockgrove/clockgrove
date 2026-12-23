@@ -973,3 +973,135 @@ it("restores a broken thing loose when anything around what held it is carried",
   expect(restored).toBeDefined();
   expect(restored?.containment?.containerId).toBeUndefined();
 });
+
+it("braces a door with a piece by the mass it has now, not the pack's", async () => {
+  const door = {
+    id: "beacon.blue-door",
+    kind: "lock",
+    on: { spaceId: "beacon.hall", exit: "north" },
+    keyId: "beacon.hammer",
+    withstands: 60,
+    fastened: false,
+  };
+  const { world: game, issuer } = await world({ visitors: { maximum: 2 }, fastenings: [door] }, [
+    fact("beacon.chair", "condition", "cracked"),
+    fact("beacon.desk", "mass", 140000),
+  ]);
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  // The 140 kg desk mends the 6 kg chair; broken, each board weighs 58.4 kg, not 2.4 kg.
+  play(ada, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  let answer = ada.read();
+  for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
+    answer = play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  const board = id("beacon.chair.piece-1");
+  play(bo, { kind: "move", exit: "north" });
+  play(ada, { kind: "pickup", objectId: board });
+  play(ada, { kind: "brace", objectId: board, exit: "north" });
+  // 58.4 kg on firm ground holds 46.7 kgf: an ordinary push of 40 does not move it.
+  expect(bo.act({ kind: "force", target: "south" }).refusal?.code).toBe("fastened");
+});
+
+it("loosens a tie whose end breaks, and mends with nothing tied to another thing", async () => {
+  const chain = {
+    id: "beacon.chair-chain",
+    kind: "chain",
+    on: { entityId: "beacon.chair" },
+    to: "beacon.axe-01",
+    keyId: "beacon.glass",
+    withstands: 50,
+  };
+  const { world: game, issuer } = await world({ fastenings: [chain] });
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chair, desk, axe] = [
+    "beacon.hammer",
+    "beacon.chair",
+    "beacon.desk",
+    "beacon.axe-01",
+  ].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  // The chair chained to the axe is not used up in a mend: the chain would hold nothing.
+  expect(
+    ada.act({ kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! }).refusal?.code,
+  ).toBe("fastened");
+  expect(ada.act({ kind: "pickup", objectId: axe! }).refusal?.code).toBe("fastened");
+  // Broken into pieces, the chair holds the axe no more.
+  let answer = ada.read();
+  for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
+    answer = play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  expect(here(answer)).not.toContain("beacon.chair");
+  play(ada, { kind: "pickup", objectId: axe! });
+  expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
+it("tells of a bar only to a visitor beside it", async () => {
+  const { world: game, issuer } = await world({ visitors: { maximum: 2 } });
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const [hammer, chest, glass, chair] = [
+    "beacon.hammer",
+    "beacon.chest",
+    "beacon.glass",
+    "beacon.chair",
+  ].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  play(ada, { kind: "put", objectId: hammer!, containerId: chest! });
+  play(bo, { kind: "pickup", objectId: glass! });
+  play(bo, { kind: "move", exit: "north" });
+  play(ada, { kind: "bar", objectId: chair!, targetId: chest! });
+  // Away in the gallery, Bo learns nothing of the bar in the hall.
+  for (const action of [
+    { kind: "put", objectId: glass!, containerId: chest! },
+    { kind: "pickup", objectId: hammer! },
+  ] as const) {
+    const refusal = bo.act(action).refusal;
+    expect(refusal?.code, action.kind).not.toBe("barred");
+    expect(refusal?.reason, action.kind).not.toMatch(/barred/);
+  }
+});
+
+it("keeps what lies in an open box inside a barred chest", async () => {
+  const inside = (entity: WorldEntity, containerId?: string) => ({
+    ...entity,
+    containment: {
+      kind: "object" as const,
+      capacity: 2,
+      ...(containerId && { containerId: id(containerId) }),
+    },
+  });
+  // The hammer lies in the axe's open box, and the box in the chest.
+  const { world: game, issuer } = await world(
+    {},
+    [],
+    undefined,
+    false,
+    (entity) =>
+      entity.objectId === "beacon.hammer"
+        ? inside(entity, "beacon.axe-01")
+        : entity.objectId === "beacon.axe-01"
+          ? inside(entity, "beacon.chest")
+          : entity,
+    ["beacon.axe-01-kind"],
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chest, chair, axe, glass] = [
+    "beacon.hammer",
+    "beacon.chest",
+    "beacon.chair",
+    "beacon.axe-01",
+    "beacon.glass",
+  ].map(id);
+  play(ada, { kind: "bar", objectId: chair!, targetId: chest! });
+  expect(ada.act({ kind: "pickup", objectId: axe! }).refusal?.code).toBe("barred");
+  expect(ada.act({ kind: "pickup", objectId: hammer! }).refusal?.code).toBe("barred");
+  play(ada, { kind: "pickup", objectId: glass! });
+  expect(ada.act({ kind: "put", objectId: glass!, containerId: axe! }).refusal?.code).toBe(
+    "barred",
+  );
+});

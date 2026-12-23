@@ -41,7 +41,8 @@ A dropped glass breaks, a dropped clay cup cracks, and wood and metal survive a 
 ## Pieces
 
 A broken thing leaves the world. Its pieces lie where it was, and what it held spills loose
-there. Its bars go, and its claim passes to the pieces. By kind:
+there. Its bars go, any chain, nail or lock tying it to another thing is broken, so the other
+thing is free, and its claim passes to the pieces. By kind:
 
 | Kind | Pieces | Heap |
 | --- | --- | --- |
@@ -57,7 +58,7 @@ Masses are whole grams, and the remainder goes to the first piece, so the pieces
 to the whole (`piecesOf`). A thing whose mass changed in play, by a mend, breaks into pieces that
 share the mass it has then, in the same proportions (`shares`). In a world that
 [carries](../../kernel/docs/carrying.md), loads, fits and laden moves weigh each thing by this live
-mass, not the pack's. Each piece has the whole's
+mass, not the pack's. A thing set against a door holds it by its live mass too. Each piece has the whole's
 material and one size smaller (`fixed` and `two-person` give `armful`), and keeps any of the
 whole's facts the author made `secret`. Pieces are derived when the world is created, two levels
 deep, with ids `<thing>.piece-<n>` and `<thing>.heap`. Where the pack already uses one of those
@@ -83,7 +84,7 @@ other, under the archetype `clockgrove.piece`, which goes anywhere.
 | `restore` | `objectId` (pack id or name) | the starter puts a broken thing back |
 
 Mending takes three things:
-- **Material:** a thing of the same kind in reach, not loose matter, holding nothing (else `not-empty`). It is used up, and its mass joins the mended thing.
+- **Material:** a thing of the same kind in reach, not loose matter, holding nothing (else `not-empty`) and tied to nothing (else `fastened`). It is used up, and its mass joins the mended thing.
 - **Tool:** a carried tool that is not loose or cloth.
 - **Know-how:** the body fact `mends` must list the kind.
 
@@ -99,8 +100,9 @@ is refused, without naming what holds it. A `barred` refusal names an enclosing 
 visitor who has discovered it.
 
 While a barring thing lies loose where it was laid, the barred thing refuses `put`, taking things
-out and `use … open` with `barred`. What it holds, at any depth, refuses `hit`, `mend`, `bar` and
-`claim` with `barred` too. Taking the bar up frees it.
+out and `use … open` with `barred`. What it holds, at any depth, refuses taking it out, `put` into
+it, `hit`, `mend`, `bar` and `claim` with `barred` too. Taking the bar up frees it. A bar is told
+only to a visitor in its place: elsewhere the act refuses as it would without it.
 
 Refusals: `not-held` (the tool must be carried), `target-unreachable`, `same-object`,
 `no-matter` (no mass and material), `not-damaged`, `wrong-material`, `no-tool`, `no-know-how`,
