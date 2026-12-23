@@ -8,7 +8,7 @@ The desk is a Node service, not a Worker: sharp is a native module, and the HEIC
 
 - **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
 - **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
-- **Part 3:** the world side. The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on.
+- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`.
 
 `memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 
@@ -18,17 +18,21 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 
 | Token | Signed by | `typ` | `aud` | Claims, exactly | Lifetime |
 | --- | --- | --- | --- | --- | --- |
-| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `iat`, `exp`, `jti` | at most 600 s |
+| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `filters` (below), `iat`, `exp`, `jti` | at most 600 s |
 | Link request | world | `media-link+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
-| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `words`, `iat`, `exp` | 7 days |
+| Answer request | world | `media-answer+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (sender), `ticket` (an upload ticket's `jti`), `iat`, `exp`, `jti` | at most 300 s |
+| Media pass | world | `media-pass+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `media` (allowed kinds, space-separated), `iat`, `exp`, `jti` | at most 600 s |
+| Budget request | world | `media-budget+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
+| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
 | Appeal token | desk | `media-appeal+jwt` | `clockgrove-media-desk` | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `world`, `refusal`, `category`, `mode`, `iat`, `exp`, `jti` | 30 days |
 
 Rules for the tokens the world signs:
 
+- An upload ticket's `filters` is `{ "violence": boolean, "hate": boolean, "words": [string, …] | null }`, exactly those keys: the world author's [filters](#the-authors-filters), with `words` the author's bad-language list (each word 1 to 256 characters) or `null` when that filter is off.
 - The claim set must match exactly; an extra or missing claim refuses the token. A link or erase request must carry `sub`, though the desk does not read its value.
 - `exp - iat` must not exceed the lifetime, `iat` must not be in the future, and the clock tolerance is 0.
-- Each `jti` is accepted once. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
+- Each `jti` is accepted once, except a media pass's, used for every picture while it lives, and a budget request's, which makes and keeps nothing. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
 - A token is at most 4,096 characters and each string claim at most 256 (decision in `src/tickets.ts`: no claim the world signs needs more).
 - An upload ticket is spent when the desk reads it, even if the file is then refused.
 
@@ -62,9 +66,10 @@ A photo then goes through:
 14. A child in `open` mode: `child`.
 15. In `open` mode, every face and plate must have a place in the picture: four finite numbers (a missing coordinate is never read as zero), a width and height above zero, and some part inside the picture. Otherwise: `check-failed`, because it can't be blurred. A box partly outside is cut to the picture and blurred.
 16. Describe the photo and check the words. Sexual content in the words: `sexual-content`; any other hit: `words`.
-17. Keep the copy in the store's holding place, sign a receipt, save the pass and finish the item.
+17. The author's filters that the ticket turns on, and only those: violence (`violence`), a hate symbol (`hate`), the author's words in the readable text (`bad-language`), hate in the readable text (`hate`). See [The author's filters](#the-authors-filters).
+18. Under the ticket's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
 
-A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), keep, receipt.
+A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), the author's filters on the transcript (its words: `bad-language`; violence: `violence`; hate: `hate`), keep, receipt.
 
 When the item ends, passed or refused, the held bytes are overwritten with zeros and dropped. Any other error is `check-failed`, and an error after the deadline is `timeout`. Every adapter call gets the deadline as an `AbortSignal`, and the desk stops waiting at the deadline even if a call never returns.
 
@@ -96,6 +101,9 @@ A refusal body is `{ "error": "media-refused", "category", "reason", "appealToke
 | `child` | 422 | This photo shows a child, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
 | `words` | 422 | This file's words included personal details, so it was deleted and nothing was kept. | yes |
 | `no-words` | 422 | We couldn't make out any words in this recording, so it can't be checked. It was deleted and nothing was kept. | yes |
+| `violence` | 422 | This file shows or describes violence, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
+| `hate` | 422 | This file shows or says something hateful, which this world doesn't allow, so it was deleted and nothing was kept. | yes |
+| `bad-language` | 422 | This file's words include language this world doesn't allow, so it was deleted and nothing was kept. | yes |
 | `edited` | 422 | This recording was edited in a way we can't clean, so save it as a new recording and send that. Nothing was kept. | yes |
 | `check-failed` | 503 | This file couldn't be checked, so it was deleted and nothing was kept. | yes |
 | `timeout` | 504 | Checking this file took too long, so it was deleted and nothing was kept. | yes |
@@ -118,7 +126,7 @@ An appeal token is given for every refusal reached after the hold, except the ma
 | A clothed child | passed | refused |
 | Faces and plates | passed as they are | blurred |
 
-The mode comes from the ticket. No option or environment variable turns off holding, matching, these refusals or cleaning.
+The mode comes from the ticket. No option or environment variable turns off holding, matching, these refusals or cleaning. The author's filters add refusals on top, by the ticket, never in place of these.
 
 ## Hold, deadline, budget and counts
 
@@ -149,16 +157,39 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 
 | Route | Authorization | Body | Answer |
 | --- | --- | --- | --- |
-| `POST /intake` | `Bearer <upload ticket>` | the raw file bytes | `200 { status: "passed", item, kind, words, receipt }` or a refusal |
+| `POST /intake` | `Bearer <upload ticket>` | the raw file bytes | `200 { status: "passed", item, kind, keep, words, receipt }` or a refusal |
 | `POST /appeals` | none | `{ "appealToken" }` | `201 { id, status }`, or `401 { error: "invalid-appeal" }` |
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /links` | `Bearer <link request>` | none | `200 { url, expiresInS }`, or `401 { error: "invalid-request" }` |
 | `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }`, or `401 { error: "invalid-request" }` |
+| `GET /upload`, `/upload/page.css`, `/upload/page.js`, `/upload/say.js` | none | none | the [upload page](#the-upload-page) and its own files |
+| `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
+| `POST /upload/answer` | `Bearer <answer request>` | none | `200 { status: "waiting" }`, `200 { status: "passed", receipt }`, `200 { status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
+| `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
+| `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd }` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
 
 Any `/owner/` path without the owner token answers `401 { error: "unauthorized" }`. `createDeskServer` throws on an owner token shorter than 16 characters (`MIN_OWNER_TOKEN_LENGTH`). A missing bearer never matches; a present one is compared by SHA-256 digest in constant time. A request without a valid ticket, or with a body past the cap, is answered with `connection: close` and its body is not read further. An unknown route is `404 { error: "not-found" }`.
+
+## The upload page
+
+A player whose app can't send a file (a chat app, a plain browser) is given a link to the desk's one-time upload page, `<desk>/upload#<upload ticket>`. The ticket rides in the fragment, which a browser never sends, so it reaches no server log and no `Referer`. The link works once, because the ticket's `jti` is used once. It works only for that player, because the answer is kept under the ticket's `sub`. It runs out with the ticket, after at most 600 s.
+
+The page reads the ticket's `kind` and `keep` and says, in plain words (`src/upload/say.js`):
+
+- where the file goes: only to this desk, which the world's owner runs, and what the desk does with it under `keep`;
+- which services check it;
+- who will see it: the player and the world's owner, or, under `words`, who can read its words.
+
+It offers two native, labelled file inputs: one to choose a file, and one with `capture` that opens the phone's camera or recorder to make one on the spot. A live `role="status"` region says whether the file is being checked, has passed, was refused (with the desk's own sentence), or whether the link was already used or has run out. Once a file is sent, the form goes.
+
+The page holds nothing else. It loads only its own stylesheet and scripts, under `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`, with `referrer-policy: no-referrer`, no cookie and no outside address. A test checks this without launching a browser, which `pnpm check` refuses outside `scripts/browser-host/`.
+
+A file sent from the page goes to `POST /upload/intake`. That is `/intake` with one addition: once the ticket has been read, the desk keeps its answer for the world, a pass with its receipt or a refusal with its category and sentence, before it answers the page. Since the ticket is spent at that point, a `busy`, `photos-off` or `budget` refusal is kept too. Answers go through the `PageAnswers` port: `memoryPageAnswers()` for one process, or `grovePageAnswers(store)` in the kept store as `answers/<sha256 of jti>`, expiring with its GroveStore expiry. `main.ts` sweeps expired answers every minute, along with the used tokens. An answer is kept for 24 hours (`PAGE_ANSWER_MS`; decision: as long as the holding place keeps a file, a day for the player to bring it in from their app).
+
+The world reads an answer with an answer request signed by its own key, posted to `POST /upload/answer`. The desk gives the answer only when the request's `iss` and `sub` are the ticket's. Any other request, or a ticket not yet answered, reads `waiting`. The world then takes the receipt exactly as if the player had brought it ([world side](../../../docs/protocols/media-desk.md)).
 
 ## Ports and adapters
 
@@ -173,6 +204,7 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | `Judge` (the engine's `ShadowDecider`) | `gatewayJudge` (`adapters/judge.ts`, over `@clockgrove/model-gateway`) | Call ids over 1,024 bytes are replaced by their SHA-256. A call the provider took whose cost is unknown reports its gateway reservation, which the gateway charges. Stated maximum: the `maxCostMicrousd` the owner passes, the gateway route's reservation; with none it states no maximum. |
 | `Keeper` | `groveKeeper` (`src/keep.ts`, `@clockgrove/grovestore`) | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). `tidy(olderThanMs)`, optional: removes what no listed file accounts for, in the holding store and, at start and hourly, in the kept store. |
 | `Ledger` | `groveLedger` (`src/keep.ts`); `memoryLedger()` (`src/ledger.ts`) for tests | Epoch-fenced, below. |
+| `Maker` | `assetgroveMaker` (`adapters/assetgrove.ts`, `@clockgrove/assetgrove-make` 1.3.0) | Makes a picture or a sound and reads a picture; see [Making](#making). Loaded only when making is turned on. |
 
 The Rekognition adapter reads findings this way:
 
@@ -180,6 +212,8 @@ The Rekognition adapter reads findings this way:
 - Bank card: the label `Credit Card`. ID document: `Id Cards`, `Passport` or `Driving License`.
 - Plates: the instances of the label `License Plate`. A `License Plate` label with no instances comes back as a box of four `NaN`s, and a missing coordinate of any box as `NaN`, never zero; an `open` world refuses either.
 - Child: a face whose `AgeRange.Low` is under 18. A face with no age range also counts.
+- Violence (refused only under the violence filter): a moderation label, or its parent, named `Violence`, `Graphic Violence`, `Physical Violence`, `Weapon Violence`, `Blood & Gore` or `Explosions and Blasts`.
+- Hate symbol (refused only under the hate filter): `Hate Symbols`, `Nazi Party`, `White Supremacy` or `Extremist`, by name or parent.
 - Text: the `LINE` detections.
 
 Facts still to check: the Rekognition price ($0.001 per image, Group 2, first tier, US East) and the label names were written from the AWS documentation without reaching aws.amazon.com. Counting a face as a child when `AgeRange.Low` < 18 is a cautious reading of a range, and it refuses some adults in `open` mode.
@@ -219,6 +253,24 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 | `model` | `operator-routed` |
 | `confidenceThreshold` | 6500 basis points |
 | `maxCostMicrousd` | 1000 |
+
+## The author's filters
+
+A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings); the world signs them into each upload ticket's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
+
+They run only once every fixed check has passed (`src/filters.ts`), so a file a fixed check refuses is refused with the same category, after the same judge call, whichever filters are on.
+
+| Filter | Photo | Recording | Category |
+| --- | --- | --- | --- |
+| violence | the classifier's violence finding | the judge's `violence` question on the transcript | `violence` |
+| hate | the classifier's hate-symbol finding, then the judge's `hate` question on the readable text | the judge's `hate` question on the transcript | `hate` |
+| bad language | the author's words in the readable text | the author's words in the transcript | `bad-language` |
+
+- The word list is the author's own data: the desk ships none. A word or phrase matches as a whole word, ignoring case, after Unicode NFKC on both sides: no letter, mark or digit may touch it, and spaces in a phrase match any run of white space. It is checked before any judge call, and costs nothing.
+- The `violence` and `hate` questions (`FILTER_QUESTIONS`) go in their own judge call, with prompt version `media-filters@1` and the `media.words` alias, apart from the fixed checks' call. The call is made only when one of them is on and the file has words, and its cost is reserved from the budget like every paid call. A question left unanswered refuses `check-failed`.
+- The description the desk writes is not filtered: it is the desk's own words, not the sender's.
+
+`src/filter-examples.ts` holds a made-up example set: transcripts, photo text and made-up Rekognition moderation answers, each labelled with the filters that should refuse it. `filterReport(judge)` runs each example through the desk's filter step with one filter on at a time and reports, per filter, the examples it missed, those it refused wrongly and those the judge left unanswered. The word list is checked by the desk's own code; the violence and hate numbers are as good as the judge passed in.
 
 ## Keeping through GroveStore
 
@@ -267,5 +319,61 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `AI_GATEWAY_API_KEY`, `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
+| `MEDIA_DESK_MAKING`, optional | Turns making on: `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. See [Making](#making). |
+| `MEDIA_DESK_LOOK_DIR`, optional | The world's `picture/` directory, holding its look file. Unset, every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
+
+## Making
+
+The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, and has a second model read a picture into a form through the caller's `decode`. Speech comes with #1800. The production adapter calls `make` and `readPicture` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
+
+- **Off unless set.** Only `apps/media-desk` depends on the library. Only `startDesk` with `MEDIA_DESK_MAKING` set loads it, by a dynamic `import()`. Otherwise every call answers `off`, as it does once the desk is closing. The engine, the world and the game clients never load it.
+- **One budget.** Each call reserves its route's `maxMicrousd` through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
+- **Cancel.** The caller's `signal` bounds each call; the desk adds no deadline of its own, because painting can take longer than an upload's check. Once the signal aborts the answer is `cancelled`. A result that lands after that is zeroed and dropped, never returned or kept.
+- **No player media.** The desk keeps the SHA-256 of every file a player sent, its clean copy and its kept copy, for the life of the process. A reference or picture with one of them is refused `player-media` before any call. Callers take references from world art and from what the desk made.
+- **Nothing logged.** The desk and the adapter log nothing a call carries. The library's provenance holds the prompt, so it never leaves the adapter: an answer is bytes, media type and cost. The library's AI mark records only the source type.
+- **Two models.** The reader is never the painter. The reader is `google/gemini-3-flash` unless the owner sets another: in Assetgrove's test with real models it read lettering exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25. A reading that fails, whose answer isn't JSON or that the caller's `decode` rejects, is read once more before anyone pays to paint again. Comparing the answer with what was asked is the caller's job.
+- **Offline tests.** `test/making.journey.test.ts` runs the real adapter on recorded answers (`test/fixtures/making/answers.json`) through the library's own replaceable `provider`.
+
+## Pictures
+
+After a move, a player can ask the desk for a picture of what they perceive. The desk draws it by code from the world's painted pieces; the engine and the world pack know nothing about pictures and never read the look file.
+
+### One record
+
+`POST /pictures` takes `{ answer, before? }`: the `PrivateGameAnswer` the game gave this visitor now, and the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`. `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: the place they came from, the light before, lights now burning or out, things no longer in view and people who left. A thing or person missing from `before` is marked new. Answers of two visitors are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
+
+The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with whether it burns and whether it is new, each person, and the change since the last look. The answer carries the record as `view`.
+
+### The look file
+
+A world's author writes `picture/look.json` in the world's own repository, with the pieces as files beside it. It is not the scaffolder's art-direction `look.json`. Every field is required unless noted; any other field refuses the file.
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `board`, `map` or `card`. A map places places in pixels, a board in cells of `cell` pixels, a card draws the current place alone in the middle. |
+| `style` | The style in words, up to 2,000 characters. |
+| `size` | The picture's width and height, 64 to 2,048 pixels. |
+| `cell` | A board's cell in pixels; only for a board. |
+| `tile`, `token`, `sign` | The drawn size of a place, of a thing, person or the visitor, and of a sign. |
+| `places` | By the place's name as the answer gives it: `at` (not on a card), `short`, the short name drawn under it (up to 24 characters), and `sign`, the key of its sign piece. |
+| `slots` | Where things sit: `you`, `things` and `people` relative to the current place's centre, `carried` in the picture. |
+| `pieces` | Which piece shows which state: a key to a PNG or SVG file inside the directory, at most 256 KiB. |
+
+The keys every look file gives are `place.daylight`, `place.lantern` and `place.dark` (the current place by its light), `place.near` (a place one way out leads to), `you`, `person.visitor`, `person.inhabitant`, `thing`, `thing.lit` (a burning light) and `new` (drawn on the corner of anything new since the last look). `thing:<id>` gives one thing its own piece. A map or board draws the current place and the places its ways out lead to, joined by lines, each with its sign and short name, and never another place of the look file. More things than slots: the rest are counted as `+N`, and the alt text names them all.
+
+Swapping the style changes the look file's `style` and its pieces, and nothing else: the same record gives the same pieces at the same places in either style.
+
+### The plain map
+
+A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words.
+
+### Same bytes
+
+The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
+
+### Words first
+
+The desk draws only for the holder of the world's media pass naming `picture` while the owner's budget is unspent, and checks both before it reads the request, so a refused one makes and spends nothing ([what a visitor is shown](../../../docs/protocols/media-desk.md#what-a-visitor-is-shown)). The client SDK's `MediaDeskPictures` keeps the latest Settings read (`useSettings(view)`) and sends its pass. `turn(answer, before)` hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address) or the latest read does not allow pictures (in both, no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
+

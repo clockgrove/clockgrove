@@ -194,6 +194,11 @@ several visitors share one game. A start may send `{"name": "Ada"}`: how other v
 you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
 and a name in a cave or expedition 409 `single-visitor`.
 
+Where the pack declares `"harm": true`, a start (hosted too), join or copy must also send
+`"agree": ["harm"]`; without it the answer is 400 `harm-not-agreed`, before any game is read.
+`agree` holds nothing but `"harm"`. The journal's `started` and `joined` entries keep `agreed`.
+The client's `start`, `startHosted`, `join` and `copy` take `{agree}`.
+
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
   and anyone else 404 `unknown-game` with a reason. A full, won or one-visitor game answers 409 `game-full`,
@@ -226,10 +231,44 @@ An answer's `people` lists the other visitors in your place as `{id, name, kind:
 The id is a handle for this game, never their guest id. `say` is heard word for word by
 everyone in the place. `whisper` with `personId` and `text` reaches only that visitor in the
 same place. Their entry is marked `private: true`, and others there perceive that a whisper
-happened. `give` with `characterId` set to a visitor's handle hands them a carried thing where
-the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
+happened. `give` with `characterId` set to a visitor's handle offers them a carried thing, as an
+ask that waits for their yes ([together](#together)). The giver keeps it until they `accept`
+with `help: "give"` and its `objectId`. Then the pack's `give` rule and their body decide it again.
+A thing that cannot be given is refused when it is offered, and so is one borne with another or
+held for one (`busy`). A thing taken that they never found is theirs to know and set down. Not
+waiting for a yes: set it down and
+the other can pick it up. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
+
+### Together
+
+People in one place can do what one cannot ([together](../../packages/kernel/docs/together.md)).
+Each act names the other by their `personId` in `people`, a visitor's handle or a character's id:
+
+- `lift` with `objectId` asks them to lift a loose thing with you;
+- `hold` with `objectId` asks them to hold a thing you carry;
+- `leg-up` with `exit` asks them for a leg up through a `high` way;
+- `steady` with `exit` asks them to steady a `steady` way.
+
+Nothing touches another visitor's body or hands until they answer `accept` with your
+`personId`, the ask's `help`, and its `objectId` or `exit`. A thing they never found is listed
+in their `together` by the ask's own `objectId` (`ask-` and a number), so their yes is to that ask
+alone, and a refused yes never names it. A yes to an ask since changed is
+refused `not-asked`. `decline` says no. The ask reaches their feed as an `act`, and both answers
+list it in `together` as `{kind, person, help, objectId?, exit?, text}`, the thing by each one's
+handle: `asked` for an ask waiting on you, `asking` for
+yours, and `with` for help in force. A character answers at once. It helps when its kind's body
+can, and refuses `declined` in its own words otherwise.
+
+On a yes, a lift takes the thing up between you. Either one's `move` takes both through the way,
+and the partner's feed says so. A hold moves the thing into their hands. A leg up takes you
+through the way while they stay. A steadied way holds while they stay there.
+
+`let-go` ends all of it for you and withdraws your ask. A lifted thing is set down where you
+stand. A held thing goes back to its owner if they are there and can carry it, and is set down
+otherwise. An ask lapses when either of you moves away. A visitor leaving, or removed after they
+stop answering, sets down what they bore and what others held for them. The one left behind is told so in their feed.
 
 ### Leaving and removal
 
@@ -257,7 +296,8 @@ another present visitor holds, named by its pack id or its name. It takes a turn
 the thing to where the game first had it, with whatever it holds. The holder's feed gets
 `{kind: "recalled", text}` ("The Hammer left you: Ada called it back.") and the journal
 `{kind: "recalled", cause, text}`. Anywhere else the refusal is `not-at-entry`; a thing no other
-visitor holds is `not-held`, and one that cannot go back now `unavailable`. A game nobody joined
+visitor holds is `not-held`, and one that cannot go back now `unavailable`, as is one borne
+together or held for another ([together](#together)). A game nobody joined
 refuses recall `policy-denied`.
 
 ## List retained games
@@ -297,7 +337,7 @@ win, and renewed play preserves earlier idle crossings. Records expire with the 
 ## Copy a recorded game
 
 With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
-only `{"position":1}` in the JSON body, replacing `1` with the desired journal position.
+only `{"position":1}` in the JSON body (with `agree`, under [Play together](#play-together)), replacing `1` with the desired journal position.
 The response has the same `answer`, `identity` and `token` as a guest start, with a fresh
 game ID and guest identity. Use the returned token and `answer.gameId` to play the copy.
 `@clockgrove/client`'s `PrivateGameClient.copy(gameId, ownerToken, position)` sends it and
@@ -356,6 +396,7 @@ and a new value needs an owner decision.
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
+| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
@@ -460,6 +501,31 @@ Use public handles for objects. All operands are strings.
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
 | force | target, optional toolId (a carried tool; one that pries doubles the push) |
 | brace | objectId (a carried thing), exit (here) |
+| teach | knowHow (an id the player holds), to (a person id or character id here) |
+| learn | knowHow, from (a character id here) |
+| read | objectId (a thing in reach that holds know-how) |
+| rest | none (a game with tiredness only) |
+| lift, hold | objectId, personId ([together](#together)) |
+| leg-up, steady | exit, personId |
+| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
+| decline | personId (the visitor who asked) |
+| let-go | none |
+| hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
+| mend | targetId, materialId, toolId |
+| bar | objectId, targetId |
+| claim | objectId |
+| allow | objectId, personId (the visitor the claimer lets damage it) |
+| restore | objectId (a broken thing's pack id or name; the starter only) |
+
+The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
+simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
+`hurt`) once the player's body is harmed.
+
+In a game with [know-how](../../packages/simulator/docs/private-game.md#know-how-and-tiredness),
+an answer carries `knowHow`: `{id, name, cause}` for each thing the player knows, the cause
+`taught` (optional `by`, the teacher), `read` (optional `thing`) or `worked-out` (optional `by`,
+the deed; a sound by its kind only). In a game with tiredness, it carries `tiredness`:
+`{level, limit}`.
 
 In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.

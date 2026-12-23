@@ -37,6 +37,9 @@ export {
   type FactProposalPort,
   factKind,
   factValue,
+  MATERIAL_KINDS,
+  type MaterialKind,
+  materialKind,
   PLACE_FACTS,
   type PlainFactName,
   type PlainFactRecord,
@@ -48,7 +51,14 @@ export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
 export { FASTENING_KINDS, returnExit } from "./fastenings.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";
+export type {
+  GameFact,
+  KnowHowCause,
+  KnowHowRule,
+  PrivateGameCharacter,
+  PrivateGameRules,
+  TirednessRule,
+} from "./game.js";
 export {
   characterEntityMovable,
   movableCharacterMessage,
@@ -110,6 +120,14 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
+export {
+  parseRounds,
+  ROUND_ORDER_KINDS,
+  ROUND_ORDERS_CEILING,
+  ROUND_WAIT_CEILING_MINUTES,
+  type RoundOrderKind,
+  type RoundRules,
+} from "./rounds.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
