@@ -2,8 +2,14 @@ import type { CommandEnvelope } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
-import type { RowAccessReport } from "../live-world/rows.js";
-import type { LiveRows, StagedRows } from "../live-world/world-rows.js";
+import { type RowAccessReport, StagingFailed } from "../live-world/rows.js";
+import type {
+  LivePlace,
+  LiveRows,
+  PlaceSeeds,
+  StagedPlace,
+  StagedRows,
+} from "../live-world/world-rows.js";
 import {
   EventRegistry,
   ReducerRegistry,
@@ -44,9 +50,24 @@ export interface KernelDefinition<
   readonly invariants: CheckRegistry<InvariantContext<TState, TEvent> & { readonly state: TState }>;
   /**
    * Validates the full input and returns the immutable decoded partition state; throws signals.
-   * With a live state, the partition is that state and is not decoded again.
+   * With a live state, the partition must be one `live.holds` and is not decoded again; the act
+   * runs on `live.state`, which is the whole state or, when `live.place`, the place it reads.
    */
-  readonly decodeInput: (input: TInput, live: TState | undefined) => TState;
+  readonly decodeInput: (
+    input: TInput,
+    live:
+      | {
+          readonly holds: (state: TState) => boolean;
+          readonly state: TState;
+          readonly place: boolean;
+        }
+      | undefined,
+  ) => TState;
+  /**
+   * What an act reads, when it reads only some things and their place; `undefined` for an act that
+   * reads the whole state. On a live state with places, such an act runs on its place.
+   */
+  readonly scope?: (input: TInput) => PlaceSeeds | undefined;
   readonly revisionOf: (state: TState) => bigint;
   readonly deriveDelta: (initial: TState, final: TState) => ProjectionDelta<TState>;
 }
@@ -281,198 +302,294 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     }) as unknown as CommandEnvelope<string, unknown>;
   } else throw signal("unsupported-input", "input.kind");
 
-  const state = definition.decodeInput(input, live?.state);
-  const versions = deriveVersions(input, type, version);
-  const partitionRevision = definition.revisionOf(state);
-
-  // Expected-revision policy, checked before any handler code runs.
-  const policy = registration.expectedRevision;
-  const continuation = input.continuation;
-  let expected: unknown;
-  if (policy !== "none" && stimulus.kind === "command") {
-    const fromContinuation = policy === "continuation-or-optional" && continuation !== undefined;
-    expected = fromContinuation
-      ? continuation.expectedRevision
-      : (command.expected as { partitionRevision?: unknown } | undefined)?.partitionRevision;
-    if (expected === undefined) {
-      if (policy === "required")
-        throw signal("invalid-input", "command.expected.partitionRevision");
-    } else if (typeof expected !== "bigint") {
-      throw signal(
-        "invalid-input",
-        fromContinuation ? "continuation.expectedRevision" : "command.expected.partitionRevision",
-      );
-    } else if (expected !== partitionRevision) {
-      throw signal(
-        "revision-conflict",
-        fromContinuation ? "continuation.expectedRevision" : "command.expected.partitionRevision",
-      );
+  // An act the definition scopes runs on its place: the live rows it reads, not the whole state.
+  let place: LivePlace<TState> | undefined;
+  if (live !== undefined && typeof live.place === "function" && definition.scope !== undefined) {
+    let seeds: PlaceSeeds | undefined;
+    try {
+      seeds = definition.scope(input);
+    } catch {
+      seeds = undefined;
     }
+    if (seeds !== undefined)
+      try {
+        place = live.place(seeds);
+      } catch {
+        throw signal("invalid-input", "options.live");
+      }
   }
-
+  // Set once the place's transaction is handed to its staged rows, which then close it.
+  let handed = false;
   try {
-    registration.validatePayload(payload, { state, input });
+    return act();
   } catch (error) {
-    if (error instanceof RefusalSignal) throw error;
-    throw signal("invalid-input", "payload");
+    if (place !== undefined && !handed) {
+      const access = place.release();
+      if (error instanceof RefusalSignal && error.access === undefined) error.access = access;
+    }
+    throw error;
   }
 
-  const context: PreconditionContext<TState, TInput> = Object.freeze({
-    input,
-    command,
-    payload,
-    state,
-    versions,
-  });
-  for (const precondition of definition.preconditions.ordered(type)) {
-    const name = `${precondition.name}@${precondition.version}`;
-    let offending: string | undefined;
-    try {
-      offending = precondition.check(context);
-    } catch {
-      throw signal("check-error", "precondition", name);
+  function act(): KernelExecution<TState, TEvent, TExtra> {
+    // Whether the input names the live state is asked of the live rows, so an act on a place
+    // never puts the whole state together.
+    const state = definition.decodeInput(
+      input,
+      live === undefined
+        ? undefined
+        : {
+            holds: (candidate: TState) =>
+              typeof live.holds === "function" ? live.holds(candidate) : candidate === live.state,
+            state: place?.state ?? live.state,
+            place: place !== undefined && place.whole !== true,
+          },
+    );
+    const versions = deriveVersions(input, type, version);
+    const partitionRevision = definition.revisionOf(state);
+
+    // Expected-revision policy, checked before any handler code runs.
+    const policy = registration.expectedRevision;
+    const continuation = input.continuation;
+    let expected: unknown;
+    if (policy !== "none" && stimulus.kind === "command") {
+      const fromContinuation = policy === "continuation-or-optional" && continuation !== undefined;
+      expected = fromContinuation
+        ? continuation.expectedRevision
+        : (command.expected as { partitionRevision?: unknown } | undefined)?.partitionRevision;
+      if (expected === undefined) {
+        if (policy === "required")
+          throw signal("invalid-input", "command.expected.partitionRevision");
+      } else if (typeof expected !== "bigint") {
+        throw signal(
+          "invalid-input",
+          fromContinuation ? "continuation.expectedRevision" : "command.expected.partitionRevision",
+        );
+      } else if (expected !== partitionRevision) {
+        throw signal(
+          "revision-conflict",
+          fromContinuation ? "continuation.expectedRevision" : "command.expected.partitionRevision",
+        );
+      }
     }
-    if (offending !== undefined) throw signal("precondition-failed", offending, name);
-  }
 
-  // A live state is the owner's frozen state, never decoded again, so it is not serialised.
-  const snapshot = (): string =>
-    canonicalSerialize([
-      live === undefined ? input.partition.state : null,
-      payload,
-      input.randomState,
-      input.ids.seed,
-    ]);
-  const before = snapshot();
-
-  const events: EmittedEvent<TEvent>[] = [];
-  let working = state;
-  const emit = (event: TEvent): void => {
-    const index = events.length;
-    const fields = event as unknown as Record<string, unknown>;
-    if (
-      !isRecord(fields) ||
-      !validType(fields.type) ||
-      !validVersion(fields.schemaVersion) ||
-      !definition.events.has(fields.type, fields.schemaVersion)
-    )
-      throw signal("unknown-event-version", `events[${index}].type`);
-    const reducer = definition.reducers.lookup(fields.type, fields.schemaVersion);
-    if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
-    const revision = definition.revisionOf(working);
-    if (revision > BigInt(Number.MAX_SAFE_INTEGER))
-      throw signal("handler-failed", `events[${index}].eventIndex`);
-    // Provisional identity: the originating command identity plus the event index (the
-    // partition revision before the event), through the stateless deterministic id source.
-    const eventIndex = Number(revision);
-    const ids = createDeterministicIdSource({ ...input.ids.seed, eventIndex });
-    const draft = Object.freeze({
-      ...event,
-      payload: Object.freeze({ ...(event.payload as object) }),
-      ...(isRecord(fields.policyVersions)
-        ? { policyVersions: Object.freeze({ ...fields.policyVersions }) }
-        : {}),
-      eventIndex,
-      commandId: command.commandId,
-      eventId: ids.next("EventId"),
-    }) as unknown as EmittedEvent<TEvent>;
     try {
-      working = reducer(working, draft);
-    } catch {
-      throw signal("reducer-failed", `events[${index}]`);
+      registration.validatePayload(payload, { state, input });
+    } catch (error) {
+      if (error instanceof RefusalSignal) throw error;
+      throw signal("invalid-input", "payload");
     }
-    events.push(draft);
-  };
 
-  let output;
-  try {
-    output = registration.handler({
+    const context: PreconditionContext<TState, TInput> = Object.freeze({
       input,
       command,
       payload,
       state,
       versions,
-      workingState: () => working,
-      eventCount: () => events.length,
-      emit,
     });
-  } catch (error) {
-    if (error instanceof RefusalSignal) throw error;
-    throw signal("handler-failed", "handler");
-  }
-  if (!isRecord(output)) throw signal("handler-failed", "handler");
-
-  if (events.length === 0 && registration.idempotentNoOp !== true)
-    throw signal("empty-result", "events");
-
-  // Authoritative state: only the emitted events, applied in emitted order.
-  let final = state;
-  events.forEach((event, index) => {
-    const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
-    if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
-    try {
-      final = reducer(final, event);
-    } catch {
-      throw signal("reducer-failed", `events[${index}]`);
-    }
-  });
-
-  if (snapshot() !== before) throw signal("mutation-detected", "input");
-
-  let staged: StagedRows | undefined;
-  if (live !== undefined) {
-    try {
-      staged = live.stage(final);
-    } catch {
-      throw signal("invalid-input", "options.live");
-    }
-  }
-  let result: KernelExecution<TState, TEvent, TExtra>;
-  try {
-    const invariantContext = Object.freeze({ payload, initial: state, events, state: final });
-    for (const invariant of definition.invariants.ordered(type)) {
-      const name = `${invariant.name}@${invariant.version}`;
+    for (const precondition of definition.preconditions.ordered(type)) {
+      const name = `${precondition.name}@${precondition.version}`;
       let offending: string | undefined;
       try {
-        offending = invariant.check(invariantContext);
+        offending = precondition.check(context);
       } catch {
-        throw signal("check-error", "invariant", name);
+        throw signal("check-error", "precondition", name);
       }
-      if (offending !== undefined) throw signal("invariant-violated", offending, name);
+      if (offending !== undefined) throw signal("precondition-failed", offending, name);
     }
 
-    const derived = definition.deriveDelta(state, final);
-    if (mode !== "production") {
-      let declared: string;
+    // A live state is the owner's frozen state, never decoded again, so it is not serialised.
+    const snapshot = (): string =>
+      canonicalSerialize([
+        live === undefined ? input.partition.state : null,
+        payload,
+        input.randomState,
+        input.ids.seed,
+      ]);
+    const before = snapshot();
+
+    const events: EmittedEvent<TEvent>[] = [];
+    let working = state;
+    const emit = (event: TEvent): void => {
+      const index = events.length;
+      const fields = event as unknown as Record<string, unknown>;
+      if (
+        !isRecord(fields) ||
+        !validType(fields.type) ||
+        !validVersion(fields.schemaVersion) ||
+        !definition.events.has(fields.type, fields.schemaVersion)
+      )
+        throw signal("unknown-event-version", `events[${index}].type`);
+      const reducer = definition.reducers.lookup(fields.type, fields.schemaVersion);
+      if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
+      const revision = definition.revisionOf(working);
+      if (revision > BigInt(Number.MAX_SAFE_INTEGER))
+        throw signal("handler-failed", `events[${index}].eventIndex`);
+      // Provisional identity: the originating command identity plus the event index (the
+      // partition revision before the event), through the stateless deterministic id source.
+      const eventIndex = Number(revision);
+      const ids = createDeterministicIdSource({ ...input.ids.seed, eventIndex });
+      const draft = Object.freeze({
+        ...event,
+        payload: Object.freeze({ ...(event.payload as object) }),
+        ...(isRecord(fields.policyVersions)
+          ? { policyVersions: Object.freeze({ ...fields.policyVersions }) }
+          : {}),
+        eventIndex,
+        commandId: command.commandId,
+        eventId: ids.next("EventId"),
+      }) as unknown as EmittedEvent<TEvent>;
       try {
-        declared = canonicalSerialize(output.projectionDelta);
+        working = reducer(working, draft);
       } catch {
-        declared = "unencodable";
+        throw signal("reducer-failed", `events[${index}]`);
       }
-      const reducerDerived = canonicalSerialize(derived);
-      if (declared !== reducerDerived)
-        throw signal(
-          "delta-mismatch",
-          `projectionDelta#declared=${declared};derived=${reducerDerived}`,
-        );
-    }
+      events.push(draft);
+    };
 
-    // The whole result is built before the rows are kept, so nothing can refuse a kept act.
-    result = Object.freeze({
-      events: Object.freeze(events),
-      scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
-      projectionDelta: Object.freeze(derived),
-      decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
-      evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
-      updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
-      state: final,
-      extra: output.extra,
+    let output;
+    try {
+      output = registration.handler({
+        input,
+        command,
+        payload,
+        state,
+        versions,
+        workingState: () => working,
+        eventCount: () => events.length,
+        emit,
+      });
+    } catch (error) {
+      if (error instanceof RefusalSignal) throw error;
+      throw signal("handler-failed", "handler");
+    }
+    if (!isRecord(output)) throw signal("handler-failed", "handler");
+
+    if (events.length === 0 && registration.idempotentNoOp !== true)
+      throw signal("empty-result", "events");
+
+    // Authoritative state: only the emitted events, applied in emitted order.
+    let final = state;
+    events.forEach((event, index) => {
+      const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
+      if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
+      try {
+        final = reducer(final, event);
+      } catch {
+        throw signal("reducer-failed", `events[${index}]`);
+      }
     });
-  } catch (error) {
-    const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
-    if (staged !== undefined) refused.access = staged.rollback();
-    throw refused;
+
+    if (snapshot() !== before) throw signal("mutation-detected", "input");
+
+    let staged: StagedRows | undefined;
+    let whole: StagedPlace<TState>["state"] | undefined;
+    if (live !== undefined) {
+      try {
+        if (place === undefined) staged = live.stage(final);
+        else {
+          handed = true;
+          const onPlace = place.stage(final);
+          staged = onPlace;
+          whole = onPlace.state;
+        }
+      } catch (error) {
+        // Staging that was rolled back still reports what the act read and wrote.
+        const refused = signal("invalid-input", "options.live");
+        if (error instanceof StagingFailed) refused.access = error.access;
+        throw refused;
+      }
+    }
+    let result: KernelExecution<TState, TEvent, TExtra>;
+    try {
+      const invariantContext = Object.freeze({ payload, initial: state, events, state: final });
+      for (const invariant of definition.invariants.ordered(type)) {
+        const name = `${invariant.name}@${invariant.version}`;
+        let offending: string | undefined;
+        try {
+          offending = invariant.check(invariantContext);
+        } catch {
+          throw signal("check-error", "invariant", name);
+        }
+        if (offending !== undefined) throw signal("invariant-violated", offending, name);
+      }
+
+      const derived = definition.deriveDelta(state, final);
+      if (mode !== "production") {
+        let declared: string;
+        try {
+          declared = canonicalSerialize(output.projectionDelta);
+        } catch {
+          declared = "unencodable";
+        }
+        const reducerDerived = canonicalSerialize(derived);
+        if (declared !== reducerDerived)
+          throw signal(
+            "delta-mismatch",
+            `projectionDelta#declared=${declared};derived=${reducerDerived}`,
+          );
+      }
+
+      // The whole result is built before the rows are kept, so nothing can refuse a kept act. An
+      // act on a place leaves the whole state after it to be put together when someone reads it.
+      const fields = {
+        events: Object.freeze(events),
+        scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
+        projectionDelta: Object.freeze(derived),
+        decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
+        evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
+        updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
+        state: final,
+        extra: output.extra,
+        ...(staged === undefined ? {} : { access: staged.report() }),
+      };
+      const after = whole;
+      result =
+        after === undefined
+          ? Object.freeze(fields)
+          : lazily(fields, {
+              state: after,
+              ...(derived.delta === final
+                ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
+                : {}),
+            });
+    } catch (error) {
+      const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
+      if (staged !== undefined) refused.access = staged.rollback();
+      throw refused;
+    }
+    staged?.commit();
+    return result;
   }
-  const access = staged?.commit();
-  return access === undefined ? result : Object.freeze({ ...result, access });
+}
+
+/**
+ * `fields`, frozen, with each member named in `lazy` read through a getter that computes it once,
+ * when first read, in the place its placeholder holds. A spread reads it, so pass the object
+ * itself on; a canonical serialisation takes only data properties, so serialise a spread copy.
+ */
+export function lazily<T extends object>(
+  fields: T,
+  lazy: Readonly<Partial<Record<keyof T & string, () => unknown>>>,
+): T {
+  const target: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(fields)) {
+    const compute = (lazy as Readonly<Record<string, (() => unknown) | undefined>>)[name];
+    if (compute === undefined) {
+      target[name] = value;
+      continue;
+    }
+    let done = false;
+    let computed: unknown;
+    Object.defineProperty(target, name, {
+      enumerable: true,
+      get: () => {
+        if (!done) {
+          computed = compute();
+          done = true;
+        }
+        return computed;
+      },
+    });
+  }
+  return Object.freeze(target) as T;
 }

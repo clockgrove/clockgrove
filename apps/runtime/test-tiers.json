@@ -14,6 +14,16 @@
     "seconds": 20,
     "claim": "Wickerfold guests find, claim, water, share, harvest and plant again an open plot; its holder reads on return what happened, the same after a restart."
   },
+  "test/wickerfold-trades.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 26.7,
+    "claim": "Wickerfold guests trade their plots' food and water with each other and with a grower answering through its own Talk; an offer waits across a restart, a trade one side can no longer deliver moves nothing, and a restart rebuilds the same holdings."
+  },
+  "test/wickerfold-unlisted-names.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "Wickerfold guests who claim, trade with each other and with a grower, and read their plot, read no name or report line holding an id when the visitor policy leaves the plot's things, their own holder and the grower unlisted."
+  },
   "test/wickerfold-plot-reads.journey.test.ts": {
     "tier": 0,
     "seconds": 3,
@@ -1591,7 +1601,7 @@
   "test/branch-testimony-replay.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 24.7,
-    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener’s evidence audience"
+    "claim": "Exact listener replay uses testimony confidence at the fork and retains the listener\u2019s evidence audience"
   },
   "test/branch-cognition-reads.journey.postgres.test.ts": {
     "tier": 0,
@@ -1909,7 +1919,7 @@
   "test/showcase-access.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.18,
-    "claim": "Local showcase author and guide receive separate scoped grants, refuse each other’s operations and leave owner/player authority unchanged."
+    "claim": "Local showcase author and guide receive separate scoped grants, refuse each other\u2019s operations and leave owner/player authority unchanged."
   },
   "test/product-eval.journey.postgres.test.ts": {
     "tier": 2,

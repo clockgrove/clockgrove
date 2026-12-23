@@ -1,5 +1,6 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
+import { type Fastening, parseFastenings } from "./fastenings.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -75,6 +76,7 @@ export interface PrivateGameRules {
   readonly characters?: readonly PrivateGameCharacter[];
   /** Bodies may be harmed; each player must agree to it when they start or join. */
   readonly harm?: true;
+  readonly fastenings?: readonly Fastening[];
 }
 
 const code = "INVALID_POLICY";
@@ -366,7 +368,17 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "harm"],
+    [
+      "points",
+      "win",
+      "maximumScore",
+      "ranks",
+      "hints",
+      "visitors",
+      "characters",
+      "harm",
+      "fastenings",
+    ],
     path,
     code,
   );
@@ -467,5 +479,8 @@ export function parseGame(
     }),
     ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
     ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
+    ...(Object.hasOwn(game, "fastenings") && {
+      fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
+    }),
   };
 }

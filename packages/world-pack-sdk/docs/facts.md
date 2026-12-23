@@ -15,6 +15,7 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
 | | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
+| | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
 | | `footing` | `firm`, `soft`, `rough` |
 

@@ -1,6 +1,7 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { type VisitorMap, type VisitorSenses, visitorDark, visitorItem } from "@clockgrove/kernel";
+import { forcingHeard, forcingWords } from "./fastenings.js";
 import type {
   PrivateGameLight,
   PrivateGameLightChange,
@@ -41,7 +42,10 @@ export type WitnessedDeed =
     }
   | { readonly kind: "mend"; readonly targetId: string; readonly materialId: string }
   | { readonly kind: "bar"; readonly objectId: string; readonly targetId: string }
-  | { readonly kind: "claim" | "restore"; readonly objectId: string };
+  | { readonly kind: "claim" | "restore"; readonly objectId: string }
+  /** `subject` names the exit ("the way north") or the thing as the actor saw it. */
+  | { readonly kind: "unfasten" | "fasten" | "force"; readonly subject: string }
+  | { readonly kind: "brace"; readonly objectId: string; readonly exit: string };
 
 interface World {
   readonly state: WorldState;
@@ -127,7 +131,16 @@ export function witnessNamed(
   const who = person.name;
   const named = new Set<string>();
   const seen: NamedPerception[] = [];
-  if (deed.kind === "move") {
+  if (deed.kind === "force") {
+    // Forcing is loud: seen where it happens in the light, heard there in the dark and from
+    // nearby places, by the first way toward it.
+    const heard = forcingHeard(policy.spaces, from, here);
+    if (heard?.distance === 0 && lit)
+      seen.push({
+        perception: { kind: "act", person, text: `${who} forced ${deed.subject} open.` },
+      });
+    else if (heard) seen.push({ perception: { kind: "heard", text: forcingWords(heard) } });
+  } else if (deed.kind === "move") {
     if (to === here && now !== "dark") seen.push({ perception: { kind: "arrived", person } });
     if (from === here && was !== "dark") seen.push({ perception: { kind: "left", person } });
     // A heavy load is loud: heard where the mover is not seen, and through the ways next door.
@@ -210,6 +223,12 @@ export function witnessNamed(
         return `claimed ${thing(deed.objectId)}`;
       case "restore":
         return `put back ${thing(deed.objectId)}`;
+      case "unfasten":
+        return `opened what fastened ${deed.subject}`;
+      case "fasten":
+        return `fastened ${deed.subject}`;
+      case "brace":
+        return `set ${thing(deed.objectId)} against the way ${deed.exit}`;
       default:
         return undefined;
     }

@@ -26,6 +26,11 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
   value for undoing.
 - `commit()` keeps every write. `rollback()` puts back every row the transaction wrote. Both close
   the transaction and return the access report.
+- A rollback always finishes. It puts back every row and the fingerprint, telling the observer of
+  each, and closes the transaction; only then does it throw the first error the observer threw.
+  The rows and fingerprint are then exact but the observer's index may not be, so the store
+  refuses any further transaction, and a live world built on it refuses every later act. Its owner
+  rebuilds it from its rows (`LiveWorld.fromRows(live.rows())`).
 - The access report is `{ reads, writes }`. Each list holds `[table, key]` pairs sorted by table,
   then key. `writes` holds only the rows whose content differs from where the transaction began,
   so a row written back to its old value is left out. The report is a record for tests and
@@ -70,14 +75,18 @@ restarts only.
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
 
-- One header row, `world`/`header`, holds the rest of the state and the tables its collections went
-  to. A collection in an order a policy set, not ascending key order, keeps its keys in that order
-  in the header's `order`, and its items still get a row each. A collection whose items lack a
-  unique key stays whole in the header.
-- `worldStateFromRows` refuses a header naming a table no collection uses, a repeated table, an
-  `order` that does not list exactly its table's rows, and rows of a table the header does not name.
-- `writeWorldRows(transaction, before, after)` writes the header and each item that is not the very
-  value it was before. It reads each row before writing it, and refuses a store that does not hold
+- One header row, `world`/`header`, holds the rest of the state, the tables its collections went
+  to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in
+  ascending key order. Each item of such a collection gets a rank row of its own as well, in the
+  table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
+  The header never lists the items. A collection whose items lack a unique key stays whole in the
+  header.
+- `worldStateFromRows` refuses a header naming a table no collection uses or a repeated table, rows
+  of a table the header does not name, and, for an ordered collection, ranks that are not exactly
+  one per item numbered from 0, or that put its items in ascending key order. It sorts such a
+  collection by rank.
+- `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very
+  value it was before, and each rank that changed. It reads each row before writing it, and refuses a store that does not hold
   `before`. Finding the changed items still walks each collection; acts that write their own rows
   come in a later part of #1964.
 
@@ -106,3 +115,65 @@ private, so its rows always hold `live.state`; `live.steps()` and `live.rows()` 
 The simulator's scenario runner keeps one live world per run, and its rule look-ahead runs on it
 too. The advance then adopts or discards the look-ahead's states with `adopt`. It builds a new
 live world only when its state came from elsewhere, such as a restart.
+
+## Place indexes
+
+A live world keeps indexes beside its rows (`PlaceIndexes` in `src/live-world/indexes.ts`): things
+by space, by the shelter they stand in (`locationId`) and by the container holding them, asset
+bindings by the thing they bind, carried surface records by the thing carrying them, and every
+actor and every portal. The row store tells them of every row it places, by building, a write or a
+rollback, so they always agree with the rows. A write keeps its undo entry before the row is
+placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
+moved is counted.
+
+## Acts on a place
+
+A place is part of the live state: the header, every thing in some spaces (those named, and those
+of the things named), the things named without their spaces (`seeds.named`), every actor and every
+portal, whatever holds, shelters or is held or sheltered by one of those or is an actor's chosen
+target, and their per-thing records. Every actor is there because the decision queue, wellbeing
+and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
+depend on all of them. Actors have a cap of their own, and portals belong to the map. `live.place(seeds)` reads it through the indexes in a transaction and returns it
+as a `WorldState` of its own, so building it costs the place's size, not the world's.
+
+- `place.stage(next)` writes the rows that differ between the place and `next`, and the header with
+  the place's header fields. A place is staged once. An act that would change which collections
+  are rowed, or add, remove or reorder items of a collection a policy orders, is refused.
+  `place.release()` closes the transaction when nothing is written.
+- A collection a policy keeps in its own order (perishables, say) keeps that order in the place:
+  the place reads the ranks of the items it holds and sorts by them, and never reads or hashes the
+  others. Writing the header rehashes no order. An act that adds, removes or reorders items of such
+  a collection runs whole, and writes only the ranks that changed.
+- When the place is not a valid state on its own (a reference out of it that validation follows),
+  `live.place` gives the whole state, marked `whole`, in the same transaction, so the access report
+  keeps what the attempt read. The act then runs on the whole state, with the same result.
+- `live.current` names the live state without putting it together: the whole state once it is,
+  else a stand-in holding only the header's fields. An owner passes it as `partition.state` with
+  the world as `options.live`; `live.holds(state)` is how the kernel checks it.
+- After an act on a place, the whole state is not put together. `live.state` puts it together from
+  the last whole state and the rows changed since, the first time someone reads it, and counts each
+  item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
+  do the same, so serialise a spread copy of such a result, never the result itself.
+- The world kernel runs on a place the acts that read only the things they name and those things'
+  place: `object.move_within_space`, unless the pack declares processes or ecology (whose check
+  compares every declared plant, perishable and water holder with the state, until part 4 scopes
+  it). Every check runs on the place, and the decision queue is checked whole: the place holds
+  every actor and every thing a scheduled item names. Outside production, `executeWorldKernel` also runs each act on a place on
+  the whole state and refuses it at `options.live.place` if the two differ.
+- `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
+  `needs.changed` run on the place of the things they name; any other event, or one the place
+  cannot take, runs on the whole state.
+- `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
+  the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It
+  takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
+  keeps, changing only the entries an act changed; the look reads only the holders of the things
+  in view. It finds the pack's items for the things in view through the pack's own indexes, built
+  once per pack (`indexVisitorMap`, when a host loads the pack). The ordinary `lookAsVisitor` keeps
+  taking the possessions list and indexes it once per list.
+
+`test/act-steps.journey.test.ts` counts the steps of one act, its undo, one replayed event and one
+look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+
+Still whole-state, for later parts of #1964: acts not named above, the header row (which holds
+every collection not rowed, such as lifecycle households), the schedule queue an owner passes with
+each act (created and checked whole as input), and reading `live.state` after an act on a place.

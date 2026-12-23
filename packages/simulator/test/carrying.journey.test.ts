@@ -293,6 +293,23 @@ it("names only a way out that works, and holds containers and carts to the whole
   expect(refused(seen.take("Glass"))?.[1]).toBe(
     "The glass is too much for you to carry: it needs more hands than you have. You could put it in the chest.",
   );
+  // A chest a lock holds shut is never offered.
+  const lock = {
+    id: "beacon.chest-lock",
+    kind: "lock" as const,
+    on: { entityId: "beacon.chest" },
+    word: "mariner",
+    withstands: 30,
+    fastened: true,
+  };
+  const locked = (policy: Policy): Policy => ({
+    ...policy,
+    game: { ...policy.game!, fastenings: [lock] },
+  });
+  const shut = actor((await play(true, { facts: oneHand, policy: locked })).ada);
+  expect(refused(shut.take("Glass"))?.[1]).toBe(
+    "The glass is too much for you to carry: it needs more hands than you have. You could leave it where it is.",
+  );
   // A chest the visitor has not yet discovered is never offered.
   const unheard = actor((await play(true, { facts: oneHand, policy: hidden })).ada);
   expect(refused(unheard.take("Glass"))?.[1]).toBe(
@@ -336,4 +353,32 @@ it("leaves carrying out of a world that does not ask for it", async () => {
   expect(answer.load).toBeUndefined();
   expect(ada.go("north").refusal).toBeUndefined();
   expect(ada.go("up").refusal).toBeUndefined();
+});
+
+it("never offers a carried container to a thing a chain holds here", async () => {
+  const chain = {
+    id: "beacon.hammer-chain",
+    kind: "chain" as const,
+    on: { entityId: "beacon.hammer" },
+    to: "beacon.desk",
+    word: "anchor",
+    withstands: 50,
+    fastened: true,
+  };
+  const chained = (policy: Policy): Policy => ({
+    ...policy,
+    game: { ...policy.game!, fastenings: [chain] },
+  });
+  const small: Variant["facts"] = [
+    ["beacon.chest", "size", "hand"],
+    ["beacon.chest", "mass", 1000],
+  ];
+  const ada = actor((await play(true, { facts: small, policy: chained })).ada);
+  expect(ada.take("Glass").refusal).toBeUndefined();
+  // The Hammer does not fit the chest on the floor, and the glass in hand would carry its chain
+  // off: neither is offered.
+  const [code, reason] = refused(ada.put("Hammer", "Chest")) ?? [];
+  expect(code).toBe("does-not-fit");
+  expect(reason).toMatch(/You could leave it where it is\.$/);
+  expect(refused(ada.put("Hammer", "Glass"))?.[0]).toBe("fastened");
 });

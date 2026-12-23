@@ -839,6 +839,41 @@ it("names no grouped thing seen cracking in the light", () => {
   expect(seen.flatMap(({ named }) => named ?? [])).toEqual(["hammer"]);
 });
 
+it("tells fastening deeds through the named feed: a forced way names no thing, a brace its thing", () => {
+  const policy = {
+    spaces: [{ id: "hall", exits: [] }],
+    entities: [{ id: "chair", name: "Chair", description: "A chair." }],
+  } as unknown as Parameters<typeof witnessNamed>[0];
+  const world = {
+    state: { entities: [] } as unknown as WorldState,
+    senses: { discoveries: [] } as unknown as Parameters<typeof witnessNamed>[2]["after"]["senses"],
+  };
+  const space = decodeOpaqueId("hall", "SpaceId");
+  const seen = (deed: Parameters<typeof witnessNamed>[2]["deed"]) =>
+    witnessNamed(
+      policy,
+      { personaId: decodeOpaqueId("bo", "WorldPersonaId"), spaceId: space, id: "bo" },
+      {
+        person: { id: "ada", name: "Ada", kind: "visitor" },
+        from: space,
+        to: space,
+        deed,
+        before: world,
+        after: world,
+      },
+    );
+  const forced = seen({ kind: "force", subject: "the way north" });
+  expect(forced.map(({ perception }) => perception)).toEqual([
+    expect.objectContaining({ kind: "act", text: "Ada forced the way north open." }),
+  ]);
+  expect(forced.flatMap(({ named }) => named ?? [])).toEqual([]);
+  const braced = seen({ kind: "brace", objectId: "chair", exit: "north" });
+  expect(braced.map(({ perception }) => perception)).toEqual([
+    expect.objectContaining({ kind: "act", text: "Ada set the Chair against the way north." }),
+  ]);
+  expect(braced.flatMap(({ named }) => named ?? [])).toEqual(["chair"]);
+});
+
 it("repairs a pack's mark when mending, so the next strike marks it again", async () => {
   const { world: game, issuer } = await world({}, [fact("beacon.desk", "condition", "whole")]);
   const ada = game.start(issuer, { name: "Ada" });

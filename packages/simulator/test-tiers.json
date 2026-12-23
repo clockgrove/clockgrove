@@ -191,6 +191,11 @@
     "seconds": 5,
     "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
   },
+  "test/fastenings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why"
+  },
   "test/genesis.test.ts": {
     "tier": 0,
     "seconds": 1,
