@@ -61,6 +61,12 @@ export function privateAnswers(fail: (text: string) => void) {
         error,
         ...(category !== undefined && { category }),
         ...(reason !== undefined && { reason }),
+        ...(error === "personal-details" && {
+          outcome: value?.outcome,
+          kinds: value?.kinds,
+          ...(typeof value?.confirmation === "string" && { confirmation: value.confirmation }),
+          correction: value?.correction,
+        }),
       });
       fail(text);
       return { content: [{ type: "text" as const, text }], isError: true };
