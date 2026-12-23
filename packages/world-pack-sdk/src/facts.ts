@@ -1,0 +1,251 @@
+import { fail } from "./errors.js";
+import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
+
+export const THING_FACTS = ["mass", "size", "material", "condition", "heldBy", "restsOn"] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "passages"] as const;
+export type PlainFactName =
+  | (typeof THING_FACTS)[number]
+  | (typeof BODY_FACTS)[number]
+  | (typeof PLACE_FACTS)[number];
+export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
+export const FACT_REACHES = ["short", "ordinary", "long"] as const;
+export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
+export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
+export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
+export type PlainFactValue = number | string | readonly string[];
+
+export interface PlainFactRecord {
+  readonly subject: string;
+  readonly fact: PlainFactName;
+  readonly status: (typeof FACT_STATUSES)[number];
+  /** Absent only on a proposal the model gave no usable answer for: asked, never asked again, never told. */
+  readonly value?: PlainFactValue;
+  readonly secret?: true;
+}
+
+/** The one body subject: every visitor's body. */
+export const VISITOR_BODY = "visitor";
+
+/** Asks a model for the missing plain facts of one thing or place, from its description. */
+export interface FactProposalPort {
+  propose(request: {
+    readonly subject: string;
+    readonly kind: "thing" | "place";
+    readonly name: string;
+    readonly description: string;
+    /** The missing fact names, in vocabulary order. */
+    readonly facts: readonly PlainFactName[];
+  }): Promise<
+    | { readonly kind: "proposed"; readonly values: Readonly<Record<string, unknown>> }
+    | { readonly kind: "failed"; readonly code: string }
+  >;
+  /** How many calls one build may make: a nonnegative safe integer. */
+  readonly budget: number;
+}
+
+const has = <T extends string>(list: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && (list as readonly string[]).includes(value);
+
+const isFactName = (value: unknown): value is PlainFactName =>
+  has(THING_FACTS, value) || has(BODY_FACTS, value) || has(PLACE_FACTS, value);
+
+export function factKind(fact: PlainFactName): "thing" | "body" | "place" {
+  if (has(THING_FACTS, fact)) return "thing";
+  return has(BODY_FACTS, fact) ? "body" : "place";
+}
+
+function phrase(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 120 && !/[\r\n\u2028\u2029]/u.test(trimmed)
+    ? trimmed
+    : undefined;
+}
+
+/** The value checked for `fact`, or undefined when it is not a valid value. */
+export function factValue(fact: PlainFactName, value: unknown): PlainFactValue | undefined {
+  switch (fact) {
+    case "mass":
+      return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+        ? value
+        : undefined;
+    case "size":
+      return has(FACT_SIZES, value) ? value : undefined;
+    case "hands":
+      return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 16
+        ? value
+        : undefined;
+    case "reach":
+      return has(FACT_REACHES, value) ? value : undefined;
+    case "strength":
+      return has(FACT_STRENGTHS, value) ? value : undefined;
+    case "light":
+      return has(FACT_LIGHTS, value) ? value : undefined;
+    case "senses": {
+      if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
+        return undefined;
+      if (new Set(value).size !== value.length) return undefined;
+      return FACT_SENSES.filter((sense) => value.includes(sense));
+    }
+    default:
+      return phrase(value);
+  }
+}
+
+const byIdentity = (left: PlainFactRecord, right: PlainFactRecord) =>
+  compareText(left.subject, right.subject) || compareText(left.fact, right.fact);
+
+/** `manifest.facts`: one entry per subject and fact, sorted by subject then fact. */
+export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[] {
+  if (!Object.hasOwn(manifest, "facts")) return [];
+  const entries = array(manifest.facts, "manifest.facts").map((raw, index): PlainFactRecord => {
+    const loc = `manifest.facts[${index}]`;
+    const entry = exact(raw, ["subject", "fact", "status"], ["value", "secret"], loc);
+    const subject = text(entry.subject, `${loc}.subject`);
+    if (!isFactName(entry.fact)) return fail("MALFORMED_SOURCE", `${loc}.fact`, "expected a fact");
+    const fact = entry.fact;
+    if (!has(FACT_STATUSES, entry.status))
+      return fail("MALFORMED_SOURCE", `${loc}.status`, "expected proposed, confirmed or sealed");
+    const status = entry.status;
+    if (Object.hasOwn(entry, "secret") && entry.secret !== true)
+      fail("MALFORMED_SOURCE", `${loc}.secret`, "expected true; omit secret for a told fact");
+    let value: PlainFactValue | undefined;
+    if (Object.hasOwn(entry, "value")) {
+      value = factValue(fact, entry.value);
+      if (value === undefined)
+        fail("MALFORMED_SOURCE", `${loc}.value`, `expected a valid ${fact} value`);
+    } else if (status !== "proposed")
+      fail("MALFORMED_SOURCE", `${loc}.value`, `a ${status} fact needs a value`);
+    return {
+      subject,
+      fact,
+      status,
+      ...(value === undefined ? {} : { value }),
+      ...(entry.secret === true ? { secret: true as const } : {}),
+    };
+  });
+  entries.forEach((entry, index) => {
+    const order = index === 0 ? 1 : byIdentity(entry, entries[index - 1]!);
+    if (order === 0) fail("DUPLICATE_IDENTITY", `manifest.facts[${index}]`, "duplicate fact");
+    if (order < 0) fail("MALFORMED_SOURCE", `manifest.facts[${index}]`, "not sorted");
+  });
+  return entries;
+}
+
+interface Described {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+}
+
+/** A thing or place whose missing facts a build may ask for. */
+export interface FactSubject {
+  readonly subject: string;
+  readonly kind: "thing" | "place";
+  readonly name: string;
+  readonly description: string;
+  readonly facts: readonly PlainFactName[];
+}
+
+/**
+ * Refuses a fact whose subject is not of its kind in the visitor policy, and returns each entity
+ * then each space, in policy order, with the facts of its kind the record lacks.
+ */
+export function checkFacts(
+  record: readonly PlainFactRecord[],
+  policy:
+    | { readonly entities: readonly Described[]; readonly spaces: readonly Described[] }
+    | undefined,
+): FactSubject[] {
+  const things = new Set(policy?.entities.map((entity) => entity.id));
+  const places = new Set(policy?.spaces.map((space) => space.id));
+  record.forEach((entry, index) => {
+    const kind = factKind(entry.fact);
+    const known =
+      kind === "thing"
+        ? things.has(entry.subject)
+        : kind === "place"
+          ? places.has(entry.subject)
+          : entry.subject === VISITOR_BODY;
+    if (!policy || !known)
+      fail("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
+  });
+  if (!policy) return [];
+  const recorded = new Set(record.map((entry) => `${entry.subject}\n${entry.fact}`));
+  const subjects = (
+    list: readonly Described[],
+    kind: "thing" | "place",
+    vocabulary: readonly PlainFactName[],
+  ): FactSubject[] =>
+    list.map((item) => ({
+      subject: item.id,
+      kind,
+      name: item.name,
+      description: item.description,
+      facts: vocabulary.filter((fact) => !recorded.has(`${item.id}\n${fact}`)),
+    }));
+  return [
+    ...subjects(policy.entities, "thing", THING_FACTS),
+    ...subjects(policy.spaces, "place", PLACE_FACTS),
+  ].filter((subject) => subject.facts.length > 0);
+}
+
+type Proposal = Readonly<Record<string, unknown>> | undefined;
+
+/**
+ * Each subject's answer per proposal port, held as a promise from the moment it is first asked
+ * for, so the same port never asks about the same subject twice, even for builds running at once.
+ */
+const asked = new WeakMap<FactProposalPort, Map<string, Promise<Proposal>>>();
+
+async function proposeOne(port: FactProposalPort, subject: FactSubject): Promise<Proposal> {
+  try {
+    const answer = await port.propose({ ...subject, facts: [...subject.facts] });
+    if (answer.kind === "proposed" && isRecord(answer.values)) return answer.values;
+  } catch {
+    // A failed call records the facts as asked, without values.
+  }
+  return undefined;
+}
+
+/**
+ * One proposal call per subject with missing facts, while the budget lasts; each missing fact is
+ * recorded as proposed, with the answer's value when it is valid. Returns the merged, sorted record.
+ */
+export async function proposeFacts(
+  subjects: readonly FactSubject[],
+  record: readonly PlainFactRecord[],
+  port: FactProposalPort | undefined,
+): Promise<PlainFactRecord[]> {
+  if (port && !(Number.isSafeInteger(port.budget) && port.budget >= 0))
+    fail("MALFORMED_SOURCE", "ports.factProposal.budget", "expected a nonnegative integer");
+  const result = record.map((entry) => ({ ...entry }));
+  if (!port) return result;
+  let outcomes = asked.get(port);
+  if (!outcomes) asked.set(port, (outcomes = new Map()));
+  let calls = 0;
+  for (const subject of subjects) {
+    const key = JSON.stringify([subject.subject, subject.description, subject.facts]);
+    let outcome = outcomes.get(key);
+    if (!outcome) {
+      if (calls >= port.budget) continue;
+      calls += 1;
+      outcome = proposeOne(port, subject);
+      outcomes.set(key, outcome);
+    }
+    const values = await outcome;
+    for (const fact of subject.facts) {
+      const value =
+        values && Object.hasOwn(values, fact) ? factValue(fact, values[fact]) : undefined;
+      result.push({
+        subject: subject.subject,
+        fact,
+        status: "proposed",
+        ...(value === undefined ? {} : { value }),
+      });
+    }
+  }
+  return result.sort(byIdentity);
+}

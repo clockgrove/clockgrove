@@ -112,8 +112,8 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 - `pack build --pack <dir> --out <file>`: runs `buildWorldPack` and writes the pack artifact file
   exclusively. An existing `--out` exits 2 and is left unchanged. `result` is `{ artifact, bundleHash }`.
   An SDK refusal exits 1 and writes no file. Builds are byte-identical across paths. It writes the
-  recorded `materialClasses` of free-text physics materials into the pack's `manifest.json`, to
-  commit; rebuilding then makes no decision call and an identical file. It renames a staged
+  recorded `materialClasses` of free-text physics materials and `facts` into the pack's
+  `manifest.json`, to commit; rebuilding then makes no decision call and an identical file. It renames a staged
   manifest into place; an unwritable, linked or meanwhile-edited manifest stays and exits 2
   (`PACK_UNWRITABLE`).
 - `pack test --artifact <file>`: rebuilds the embedded source and runs the checks below. `result` is

@@ -34,14 +34,15 @@ const validate: CommandSpec = {
 };
 
 /**
- * The pack's files with `manifest.json` carrying the build's recorded `materialClasses`, and whether
- * that changed the manifest bytes. A pack without free-text physics materials is left as it is.
+ * The pack's files with `manifest.json` carrying the build's recorded `materialClasses` and `facts`,
+ * and whether that changed the manifest bytes. A pack with neither record is left as it is.
  */
 function recordedFiles(
   files: PackFiles,
   built: WorldPackBuild,
 ): { files: PackFiles; changed: boolean } {
-  if (built.materialClasses.length === 0) return { files, changed: false };
+  if (built.materialClasses.length === 0 && built.facts.length === 0)
+    return { files, changed: false };
   const manifest = encodeResource((built.source as { manifest: unknown }).manifest);
   const changed = Buffer.compare(manifest, files.manifest) !== 0;
   return { files: changed ? { ...files, manifest } : files, changed };

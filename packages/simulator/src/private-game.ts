@@ -39,6 +39,7 @@ import {
 import {
   type GameFact,
   PRIVATE_GAME_VISITORS_CEILING,
+  type PlainFactRecord,
   type PrivateGameRules,
 } from "@clockgrove/world-pack-sdk";
 import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";
@@ -58,6 +59,7 @@ import {
   observations,
   selectHint,
 } from "./hints.js";
+import { answerFacts, type KnownFact, triedFacts } from "./plain-facts.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
@@ -206,6 +208,8 @@ export interface PrivateGameDefinition {
   readonly policy: VisitorMap & {
     readonly opening?: string;
     readonly game?: PrivateGameRules;
+    /** The validated pack's plain facts, present only when it declares some. */
+    readonly facts?: readonly PlainFactRecord[];
     readonly spaceDefinitions: readonly (Space & {
       readonly frame: { readonly frameId: string };
     })[];
@@ -379,6 +383,8 @@ export interface GameAnswer extends Guest {
   /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
   readonly burningLanterns?: readonly string[];
   readonly ruling?: RefereeAnswer;
+  /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
+  readonly facts?: readonly KnownFact[];
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -1029,7 +1035,7 @@ export function createPrivateGameWorld(
       const { spaceId, state, possessions, outcome, earned, senses } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
-      return clonePlain({
+      const answer = {
         gameId,
         guestId,
         turn: turns.filter((turn) => turn.actor === guestId).length,
@@ -1061,7 +1067,9 @@ export function createPrivateGameWorld(
         ...(changes?.length ? { changes } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
-      });
+      };
+      const facts = answerFacts(policy, { personaId, senses, spaceId, state }, answer);
+      return clonePlain({ ...answer, ...(facts.length ? { facts } : {}) });
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
@@ -1880,7 +1888,18 @@ export function createPrivateGameWorld(
     const game: PlayableGameSession = {
       read: () => read(),
       standing: () => standing(table),
-      act,
+      act(action) {
+        const answer = act(action);
+        if (action.kind !== "pickup") return answer;
+        const { spaceId, state, senses } = current();
+        const tried = triedFacts(
+          policy,
+          { personaId, senses, spaceId, state },
+          answer,
+          action.objectId,
+        );
+        return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
+      },
       contested(input) {
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
         const operands = Object.entries(input).filter(([field]) => fields.includes(field));
