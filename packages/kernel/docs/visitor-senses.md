@@ -60,7 +60,8 @@ every room the visitor may enter, each judged by its own darkness for this visit
 photograph, film or `needsLight` medium in a dark room is not listed, nor is a grouped
 medium in a lit room: looking shows only its group and reaching refuses it with `group`. Undiscovered `discoverBy` media are listed with `noticed: false`. It costs one
 pass over the world's entities, the policy's entities and the visitor's discoveries,
-whatever the scope.
+whatever the scope. `countListingSteps` counts the records it visits and the lookups it
+makes, which the scaling test asserts exactly.
 
 ## Referee proposals
 

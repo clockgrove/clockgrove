@@ -90,6 +90,26 @@ const entityCreate = (archetypeId: string) =>
     locationId: { id: "primary-cover" },
   }) as CompiledAuthoringCommand["payload"];
 
+const frameId = initial.spatialFrames[0]!.frameId;
+const region = (regionId: string) =>
+  ({
+    regionId,
+    version: 1,
+    frameId,
+    frameVersion: 1,
+    shape: { kind: "circle", center: [fixedPoint(0n), fixedPoint(0n)], radius: fixedPoint(5n) },
+  }) as const;
+const portal = {
+  schemaVersion: 1,
+  opId: "door",
+  target: "portal",
+  action: "create",
+  id: "door",
+  symbol: null,
+  fromSpaceId: { id: "weather-space" },
+  toSpaceId: { id: "porch" },
+} as CompiledAuthoringCommand["payload"];
+
 it("a world with 128 actors refuses another actor by name but still takes a new object", async () => {
   const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
   const template = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES - actors));
@@ -105,26 +125,48 @@ it("a world with 128 actors refuses another actor by name but still takes a new 
   expect(cover.result.state.entities.length).toBe(template.partition.state.entities.length + 1);
 });
 
+it("a portal host that would be the 129th actor is refused by name, and the state is unchanged", async () => {
+  const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
+  const create = async (count: number) => {
+    const template = await weatherWorld(copies("subject", count - actors), {
+      spatialRegions: [region("weather-space"), region("porch")],
+    } as Partial<WorldState>);
+    const before = await stateHash(template.partition.state);
+    const result = executeWorldKernel({
+      ...authored(template, portal),
+      branchAuthoringDefinitions: { ...definitions, portalArchetypes: ["weather.resident@1"] },
+    });
+    expect(await stateHash(template.partition.state)).toBe(before);
+    return result;
+  };
+
+  const full = await create(LIFECYCLE_MAX_ENTRIES);
+  expect(full.ok ? undefined : full.error).toMatchObject({
+    ...limit,
+    check: "world.actor-limit@1",
+  });
+  const below = await create(LIFECYCLE_MAX_ENTRIES - 1);
+  if (!below.ok) throw new Error(JSON.stringify(below.error));
+  const made = below.result.state.entities.filter((e) => e.needs !== undefined);
+  expect(made.length).toBe(LIFECYCLE_MAX_ENTRIES);
+  expect(made.find((e) => e.objectId === "door")?.portal).toBeDefined();
+});
+
+it("no command leaves a world with more than 128 actors, however they were made", async () => {
+  const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
+  const over = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES + 1 - actors));
+  const cover = executeWorldKernel(authored(over, entityCreate("weather.cover@1")));
+  expect(cover.ok ? undefined : cover.error).toMatchObject({
+    code: "invariant-violated",
+    path: "state.entities",
+    check: "world.actor-bound@1",
+  });
+  const within = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES - actors));
+  const ok = executeWorldKernel(authored(within, entityCreate("weather.cover@1")));
+  if (!ok.ok) throw new Error(JSON.stringify(ok.error));
+});
+
 it("a full world refuses a portal that needs a new host by name, and takes it one below", async () => {
-  const frameId = initial.spatialFrames[0]!.frameId;
-  const region = (regionId: string) =>
-    ({
-      regionId,
-      version: 1,
-      frameId,
-      frameVersion: 1,
-      shape: { kind: "circle", center: [fixedPoint(0n), fixedPoint(0n)], radius: fixedPoint(5n) },
-    }) as const;
-  const portal = {
-    schemaVersion: 1,
-    opId: "door",
-    target: "portal",
-    action: "create",
-    id: "door",
-    symbol: null,
-    fromSpaceId: { id: "weather-space" },
-    toSpaceId: { id: "porch" },
-  } as CompiledAuthoringCommand["payload"];
   const create = async (count: number) => {
     const template = await weatherWorld(copies("primary-cover", count - initial.entities.length), {
       spatialRegions: [region("weather-space"), region("porch")],

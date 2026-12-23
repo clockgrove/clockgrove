@@ -23,7 +23,7 @@ the revision once.
 
 A gift uses `object.give` with the transfer fields, authorized `spaceId` and quantity 1. It emits
 `resource.transferred` only for a donor, recipient and kind declared together by a world process.
-`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. Only that process's principal may give. Both holders must be uncontained in the authorized space. Ownership, stock, lifecycle, batch and capacity rules hold.
+`object.gift-accepted@1` refuses other routes at `payload.toObjectId`. Only its principal may give. Both holders must be uncontained in the authorized space. Ownership, stock, lifecycle, batch and capacity rules hold.
 
 Revision and version refusals:
 
@@ -99,7 +99,7 @@ All are `precondition-failed`, version 1.
 
 | Check | Paths and conditions |
 | --- | --- |
-| `world.entity-limit@1` | `state.entities` (an entity past a full world) |
+| `world.entity-limit@1` | `state.entities` (a full world) |
 | `world.actor-limit@1` | `state.entities` (a 129th Needs actor) |
 | `containment.fixture-and-references@1` | `continuation` (unsupported); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
 | `containment.operation@1` | `payload.objectId` (retiring a Needs actor or non-empty object, missing Containment, put of a contained object); `payload.containerId` / `payload.fromContainerId` (wrong source); `payload.containerId` / `payload.toContainerId` (incompatible destination, capacity, self or cycle) |
@@ -109,13 +109,13 @@ All are `precondition-failed`, version 1.
 
 ## Invariants
 
-These run after every command, including `world.advance` and `world.weather.set`. Failures are
-`invariant-violated`; a throwing check is `check-error`.
+These run after every command, `world.advance` included. Failures are `invariant-violated`; a throwing check is `check-error`.
 
 | Invariant | Path |
 | --- | --- |
 | `containment.structure@1` | `state.entities[i].spaceId` (missing or mismatched space); `.containment.capacity` (invalid or exceeded); `.containment.containerId` (unknown, inactive or non-container parent, or cycle) |
 | `object.immutable-scope@1` | `state.tenantId`, `.worldId`, `.timelineId`, `.partitionId` (changed scope); `state.entities` (removed identity; a dead actor may leave only into `lifecycle.lineage`, or out of state while that lineage is at its 1,024 bound); `state.entities[i].<scope-field>` (per-object scope) |
+| `world.actor-bound@1` | `state.entities` (over 128 Needs actors) |
 | `object.lifecycle@1` | `state.entities[i]` (terminal object changed); `.lifecycle.status` (terminal container with active contents); `.resource.quantity` (retirement without disposition) |
 | `resource.closed-world@1` | `events[i].type` for offered, appeared or positive-inventory created events |
 | `resource.quantity-conservation@1` | `state.entities[i].resource.quantity` (invalid kind or quantity); `state.resources.food`, `state.resources.water` (unrecorded total change) |

@@ -1,7 +1,12 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { type MobilityState, type VisitorMap, visibleVisitorMedia } from "../src/index.js";
+import {
+  countListingSteps,
+  type MobilityState,
+  type VisitorMap,
+  visibleVisitorMedia,
+} from "../src/index.js";
 import { mover } from "./spatial.scenario.js";
 
 const ada = "ada" as WorldPersonaId;
@@ -56,74 +61,65 @@ function world(n: number, rooms: number) {
 }
 
 const sizes = [1_000, 10_000, 100_000];
-// The fastest round is the least disturbed by other work on the machine.
-const fastest = (xs: number[]) => Math.min(...xs);
+const STEPS: Record<string, { visited: number; lookups: number }[]> = {
+  "one room": [
+    { visited: 4_158, lookups: 11_912 },
+    { visited: 41_508, lookups: 119_012 },
+    { visited: 415_008, lookups: 1_190_012 },
+  ],
+  "1,000 rooms, world": [
+    { visited: 10_152, lookups: 21_902 },
+    { visited: 47_502, lookups: 129_002 },
+    { visited: 421_002, lookups: 1_200_002 },
+  ],
+  "1,000 rooms, one room": [
+    { visited: 7_251, lookups: 11_758 },
+    { visited: 36_513, lookups: 63_568 },
+    { visited: 329_094, lookups: 581_621 },
+  ],
+};
 const layouts = [
   ["one room", 1, "r0"],
   ["1,000 rooms, world", 1_000, "world"],
   ["1,000 rooms, one room", 1_000, "r0"],
 ] as const;
 
-/** A pass that is linear by construction: one map entry written and read back per entity. */
-function linearPass(count: number) {
-  const ids = Array.from({ length: count }, (_, i) => `e${i}`);
-  return () => {
-    const byId = new Map<string, { id: string }>();
-    for (const id of ids) byId.set(id, { id });
-    let found = 0;
-    for (const id of ids) if (byId.get(id)) found++;
-    return found;
-  };
-}
-
-it("lists visible media in time that grows with the number of items", () => {
+it("lists visible media in steps that grow with the number of items", () => {
   for (const [layout, rooms, scope] of layouts) {
-    const lists = sizes.map((n) => {
+    const counted = sizes.map((n) => {
       const { policy, current, discoveries } = world(n, rooms);
-      // Fresh senses each call, so the discovered lookup is rebuilt and timed too.
+      // A fresh policy and fresh senses each call, so the pack index and the discovered lookup
+      // are rebuilt and counted too.
       const list = () =>
         visibleVisitorMedia(
-          policy,
+          { ...policy },
           current,
-          { personaId: ada, senses: { burning: [], discoveries, crossings: [] } },
+          { personaId: ada, senses: { burning: [], discoveries: [...discoveries], crossings: [] } },
           scope === "world" ? "world" : { room: scope as SpaceId },
         );
+      const { result, steps } = countListingSteps(list);
       const shown = Array.from({ length: scope === "world" ? n : n / rooms }, (_, i) => i).filter(
         (i) => i % 10 !== 9,
       );
-      expect(list().map((m) => `${m.objectId}:${m.noticed}`)).toEqual(
+      expect(result.map((m) => `${m.objectId}:${m.noticed}`)).toEqual(
         shown.map((i) => `m${i}:${i % 4 !== 1}`),
       );
-      return list;
-    });
-    const references = sizes.map((n) => linearPass(n + rooms));
-    // Rounds interleave the sizes and the reference, so a busy machine slows each alike. A small
-    // size repeats, so each timing spans at least 10,000 items.
-    const time = (run: () => unknown, n: number) => {
-      const repeats = Math.max(1, 10_000 / n);
-      const start = performance.now();
-      for (let i = 0; i < repeats; i++) run();
-      return (performance.now() - start) / repeats;
-    };
-    const runs = sizes.map((): number[] => []);
-    const refs = sizes.map((): number[] => []);
-    for (let round = 0; round < 7; round++)
-      sizes.forEach((n, s) => {
-        runs[s]!.push(time(lists[s]!, n));
-        refs[s]!.push(time(references[s]!, n));
+      // Measured for the pull request's report only: the clock is no measure of growth.
+      const times = Array.from({ length: 5 }, () => {
+        const start = performance.now();
+        list();
+        return performance.now() - start;
       });
-    const [t1, t10, t100] = runs.map(fastest) as [number, number, number];
-    const [r1, r10, r100] = refs.map(fastest) as [number, number, number];
-    const show = (ts: number[]) => ts.map((t) => t.toFixed(2)).join(" / ");
-    console.log(
-      `${layout}: ${show([t1, t10, t100])} ms; linear reference ${show([r1, r10, r100])} ms`,
+      console.log(
+        `${layout}, ${n} items: ${JSON.stringify(steps)}, ${Math.min(...times).toFixed(2)} ms`,
+      );
+      return steps;
+    });
+    // The exact steps at 1,000, 10,000 and 100,000 items: ten times the items, ten times the
+    // steps, and never more than a fixed number per item and per room.
+    expect(counted, layout).toEqual(STEPS[layout]);
+    counted.forEach(({ visited, lookups }, s) =>
+      expect(visited + lookups).toBeLessThanOrEqual(17 * (sizes[s]! + rooms)),
     );
-    // Ten times the items: linear is 10×, quadratic 100×. Larger maps outgrow the caches, so a
-    // linear pass over them grows by more than 10× too; the reference measures that on this machine.
-    // The listing grows no faster than it: within 3× of its growth, where quadratic would be 10×.
-    const unit = [t1 / r1, t10 / r10, t100 / r100] as const;
-    expect(t10 / t1).toBeLessThanOrEqual(3 * (r10 / r1));
-    expect(t100 / t10).toBeLessThanOrEqual(3 * (r100 / r10));
-    console.log(`${layout}: ${unit.map((u) => u.toFixed(1)).join(" / ")} reference units`);
   }
 });

@@ -350,6 +350,13 @@ export interface WorldKernelInput
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 
+/** The actors with needs, which `world.actor-bound@1` keeps within `LIFECYCLE_MAX_ENTRIES`. */
+function actorCount(state: WorldState) {
+  let actors = 0;
+  for (const entity of state.entities) if (entity.needs !== undefined) actors++;
+  return actors;
+}
+
 /** `resource.quantity-conservation`, the kernel invariant that no resource quantity appears or vanishes without a cause. */
 export const RESOURCE_CONSERVATION_INVARIANT = "resource.quantity-conservation";
 export const RESOURCE_CONSERVATION_VERSION = 1;
@@ -4036,17 +4043,35 @@ function registerWorldChecks(
           : undefined;
       },
     }),
+    // Objects made in play raise the world bound, never the actor bound advancing relies on.
     preconditions.register({
       name: "world.actor-limit",
       version: 1,
-      commands: ["world.entity.create"],
-      check: ({ state, payload, input }) => {
-        // Objects made in play raise the world bound, never the actor bound advancing relies on.
-        const created = authoredEntity(state, payload, input.branchAuthoringDefinitions!);
-        if (created.needs === undefined) return undefined;
-        const actors = state.entities.filter((entity) => entity.needs !== undefined).length;
-        return actors >= LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined;
+      commands: ["world.entity.create", "world.portal.create"],
+      check: ({ state, command, payload, input }) => {
+        const definitions = input.branchAuthoringDefinitions;
+        if (!definitions) return undefined;
+        let created: { readonly needs?: unknown } | undefined;
+        try {
+          if (command.type === "world.entity.create")
+            created = authoredEntity(state, payload, definitions);
+          else {
+            const event = authoredPortal(state, payload, definitions, "create");
+            created = event.type === "object.created" ? event.payload.object : undefined;
+          }
+        } catch {
+          return undefined; // The command refuses a malformed payload itself.
+        }
+        if (created?.needs === undefined) return undefined;
+        return actorCount(state) >= LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined;
       },
+    }),
+    // However an actor is made, no command leaves more than `world.advance`'s event budget covers.
+    invariants.register({
+      name: "world.actor-bound",
+      version: 1,
+      check: ({ state }) =>
+        actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",
