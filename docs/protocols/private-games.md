@@ -80,6 +80,25 @@ undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
 
+Any private game can have characters, not only a cave. A pack's
+[visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
+character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
+and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
+
+`talk` takes `characterId` and `topic`, the player's question in plain words of at most 1000
+characters; a longer one is refused `invalid-action`. Talking to a character in the player's place
+takes one turn; one elsewhere is refused `not-present`. The answer's `speech` holds the reply as
+`{speaker, text}`. The reply draws only on what that character perceived in this game and what the
+pack says they knew. A character perceives each accepted act of a visitor in its own place: by
+sight where the place is lit, by hearing in the dark. It perceives nothing elsewhere, and never a
+thing's description or what the player found. Visitors are named "the visitor"; no name or guest
+id reaches a model. The turn's journal entry stores the reply's words and their source: `model`,
+or `fallback` with why (`off`, `budget` or `failed`). Resume, undo, copies and replay give the
+same words and never call a model. With no model, a spent budget or a failed call, the character
+answers the pack's `unavailable` line and play goes on. Until a world is set up to ask a model for
+characters, every reply is that line (`off`). A reply changes nothing: no thing moves and no point
+is earned.
+
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
 answer adds `speech`, the `{speaker, text}` lines heard during that turn, when someone spoke;
