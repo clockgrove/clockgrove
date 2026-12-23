@@ -41,6 +41,10 @@ const actions = [
   "fasten",
   "force",
   "brace",
+  "teach",
+  "learn",
+  "read",
+  "rest",
   "referee",
   "hit",
   "mend",
@@ -115,6 +119,16 @@ function normalizedAction(value: unknown, path: string) {
     // Set a carried thing against an exit here.
     case "brace":
       return fields({ kind: choice(kind), objectId: string, exit: text })(value, path);
+    // Know-how by its id, to or from a person here.
+    case "teach":
+      return fields({ kind: choice(kind), knowHow: text, to: text })(value, path);
+    case "learn":
+      return fields({ kind: choice(kind), knowHow: text, from: text })(value, path);
+    case "read":
+      return fields({ kind: choice(kind), objectId: string })(value, path);
+    // In a game with tiredness: rest a turn.
+    case "rest":
+      return fields({ kind: choice(kind) })(value, path);
     case "referee":
       return refereeAction(value, path);
     // Strike a thing in reach, or a visitor where the pack allows harm, with a carried tool.
@@ -439,6 +453,19 @@ function factValue(value: unknown, path: string): number | string | readonly str
   throw new ContractDecodeError(path, "expected a number, a string or a list of strings");
 }
 
+/** Taught by a person, read in a thing, or worked out by a deed. */
+function knowHowCause(value: unknown, path: string) {
+  const kind = choice("taught", "read", "worked-out")(record(value, path).kind, path);
+  switch (kind) {
+    case "taught":
+      return fields({ kind: choice(kind) }, { by: text })(value, path);
+    case "read":
+      return fields({ kind: choice(kind) }, { thing: text })(value, path);
+    case "worked-out":
+      return fields({ kind: choice(kind) }, { by: fact })(value, path);
+  }
+}
+
 /** A plain fact the visitor's senses reach, as data and in words. */
 const knownFact = fields({
   subject: string,
@@ -489,6 +516,10 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** In a game with know-how: what the visitor knows, each with how they came to know it. */
+    knowHow: list(fields({ id: string, name: string, cause: knowHowCause })),
+    /** In a game with tiredness: the visitor's, from 0 to the pack's limit. */
+    tiredness: fields({ level: nonNegativeInteger, limit: positiveInteger }),
     /** In a game that allows harm: how hurt the visitor's own body is. */
     hurt: choice("bruised", "hurt"),
     /** Only for a pack with carrying: how laden the visitor is, and what that does. */
