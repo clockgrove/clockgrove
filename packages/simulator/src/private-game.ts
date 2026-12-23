@@ -126,6 +126,14 @@ export type GameAction =
       readonly characterId: string;
     }
   | { readonly kind: "wait" }
+  /** Teach know-how the visitor holds to a visitor (by person id) or a character in the same place. */
+  | { readonly kind: "teach"; readonly knowHow: string; readonly to: string }
+  /** Be taught know-how by a character in the same place who holds it. */
+  | { readonly kind: "learn"; readonly knowHow: string; readonly from: string }
+  /** Read a thing within reach that holds know-how. */
+  | { readonly kind: "read"; readonly objectId: ObjectId }
+  /** In a game with tiredness: rest a turn. */
+  | { readonly kind: "rest" }
   /** On a shared cave board, call back a thing another visitor carries, from home. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
@@ -199,6 +207,8 @@ type CharacterFact =
     }
   | { readonly kind: "waited" }
   | { readonly kind: "recalled"; readonly objectId: string }
+  | { readonly kind: "taught" | "learned" | "read"; readonly knowHow: string }
+  | { readonly kind: "rested" }
   /** The expedition command a structured action played. */
   | {
       readonly kind: "expedition";
@@ -390,6 +400,10 @@ interface Turn extends MobilityState {
   readonly tool?: ObjectId;
   /** What that action showed of itself, for whoever could see or hear it. */
   readonly witnessed?: Omit<Parameters<typeof witness>[2], "before" | "after">;
+  /** Each person's know-how, by `holderOf` key, in the order they came by it. */
+  readonly knows: ReadonlyMap<string, readonly KnowHowRecord[]>;
+  /** In a game with tiredness: each visitor's, by guest id, when above zero. */
+  readonly tired: ReadonlyMap<string, number>;
 }
 
 /** What a game's visitors share: the world, its journal, its score and its turns. */
@@ -434,6 +448,31 @@ export interface EarnedPoint {
 }
 
 export type Refusal = { readonly code: string; readonly reason: string };
+
+/**
+ * A piece of know-how a person holds, and how they came by it: taught (by a visitor's person id or
+ * a character's id; none for a character's know-how from before the game), read (in a thing, by the
+ * id the reader saw it under) or worked out by doing (the act that did it). It is held or not:
+ * nothing about it counts up.
+ */
+export interface KnowHowRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly cause:
+    | { readonly kind: "taught"; readonly by?: string }
+    | { readonly kind: "read"; readonly thing?: string }
+    | { readonly kind: "worked-out"; readonly by?: GameFact };
+}
+
+/** Work tires a body: taking up, stowing and using things, but not eating. */
+const working = (action: GameAction) =>
+  action.kind === "pickup" ||
+  action.kind === "put" ||
+  (action.kind === "use" && action.use !== "consume");
+
+/** The key of a visitor's or a character's know-how on a turn. */
+export const holderOf = (who: { readonly guestId: string } | { readonly characterId: string }) =>
+  "guestId" in who ? `visitor:${who.guestId}` : `character:${who.characterId}`;
 
 export type PrivateGameLight = "daylight" | "lantern" | "dark";
 
@@ -493,6 +532,10 @@ export interface GameAnswer extends Guest {
   readonly ruling?: RefereeAnswer;
   /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
   readonly facts?: readonly KnownFact[];
+  /** In a game with know-how: what this visitor knows, each with its cause. */
+  readonly knowHow?: readonly KnowHowRecord[];
+  /** In a game with tiredness: this visitor's, from 0 to the pack's limit. */
+  readonly tiredness?: { readonly level: number; readonly limit: number };
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -799,7 +842,18 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
   }
 }
 
-const characterFacts = new Set(["talked", "said", "whispered", "gave", "waited", "recalled"]);
+const characterFacts = new Set([
+  "talked",
+  "said",
+  "whispered",
+  "gave",
+  "waited",
+  "recalled",
+  "taught",
+  "learned",
+  "read",
+  "rested",
+]);
 function isGameFact(
   event: GameFact | CharacterFact | RefereeEvent | RecallEvent,
 ): event is GameFact {
@@ -841,6 +895,8 @@ export function createPrivateGameWorld(
   const protectedItems = policy.entities.some((item) => item.discoverBy || item.group);
   const hasSounds = !!policy.standingSounds?.length;
   const characters = policy.game?.characters ?? [];
+  const knowHow = policy.game?.knowHow ?? [];
+  const tiredness = policy.game?.tiredness;
   const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
   /** A character as `people` and speakers show them. */
   const inhabitant = (id: string): PrivateGamePerson => {
@@ -875,6 +931,23 @@ export function createPrivateGameWorld(
     action: 0,
     senses: emptyVisitorSenses,
     heard: [],
+    knows: new Map(
+      characters.flatMap(({ id, knows = [] }) =>
+        knows.length
+          ? [
+              [
+                holderOf({ characterId: id }),
+                knows.map(({ knowHow: known, cause }) => ({
+                  id: known,
+                  name: knowHow.find((rule) => rule.id === known)!.name,
+                  cause: { kind: cause },
+                })),
+              ],
+            ]
+          : [],
+      ),
+    ),
+    tired: new Map(),
   };
   const refusals = {
     "name-invalid": "A name is 1 to 64 characters of plain text.",
@@ -1412,7 +1485,7 @@ export function createPrivateGameWorld(
       ruling?: RefereeAnswer,
       speech?: readonly PrivateGameSpeech[],
     ): GameAnswer {
-      const { spaceId, state, possessions, outcome, earned, senses } = current();
+      const { spaceId, state, possessions, outcome, earned, senses, knows, tired } = current();
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
       const answer = {
@@ -1457,6 +1530,10 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
+        ...(knowHow.length && { knowHow: knows.get(holderOf({ guestId })) ?? [] }),
+        ...(tiredness && {
+          tiredness: { level: tired.get(guestId) ?? 0, limit: tiredness.limit },
+        }),
       };
       const facts = policy.facts?.length
         ? answerFacts(
@@ -1695,6 +1772,24 @@ export function createPrivateGameWorld(
       const before = current();
       const stop = blocked();
       if (stop) return { ok: false, ...stop } as const;
+      const own = holderOf({ guestId });
+      const knows = (holder: string, id: string) =>
+        before.knows.get(holder)?.some((known) => known.id === id) ?? false;
+      const level = before.tired.get(guestId) ?? 0;
+      // Tiredness stops work alone: walking, talking and looking are never refused for it.
+      if (tiredness && working(input) && level >= tiredness.limit)
+        return {
+          ok: false,
+          code: "tired",
+          reason: "You are too tired for that work. Rest, warm yourself or eat first.",
+        } as const;
+      const notHere = (id: string) =>
+        ({
+          ok: false,
+          code: "not-present",
+          reason: `${capitalized(called(entityOf(id)!))} is not here.`,
+        }) as const;
+      let learned: { readonly holder: string; readonly record: KnowHowRecord } | undefined;
       const { kind } = input;
       let action: GameAction;
       const visitor = visitorOf(before);
@@ -1805,6 +1900,15 @@ export function createPrivateGameWorld(
             targetId: target.objectId,
           });
           if (!result.ok) return result;
+          const needed = knowHow.filter(({ opens }) =>
+            opens.some(({ use, targetId }) => use === input.use && targetId === target.objectId),
+          );
+          if (needed.length && !needed.some(({ id }) => knows(own, id)))
+            return {
+              ok: false,
+              code: "know-how",
+              reason: `That takes know-how you lack: ${needed[0]!.name}.`,
+            } as const;
           state = result.state;
           used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
@@ -1956,6 +2060,94 @@ export function createPrivateGameWorld(
           };
           break;
         }
+        case "teach": {
+          const rule = knowHow.find(({ id }) => id === input.knowHow);
+          if (!rule || !knows(own, rule.id))
+            return {
+              ok: false,
+              code: "not-known",
+              reason: "You do not know that, so you cannot teach it.",
+            } as const;
+          const character = characters.find(({ id }) => id === input.to);
+          let holder: string;
+          if (character) {
+            if (character.placeId !== spaceId) return notHere(character.id);
+            holder = holderOf({ characterId: character.id });
+          } else {
+            const recipient = addressee(input.to, spaceId);
+            if (!recipient.ok) return recipient;
+            holder = holderOf({ guestId: recipient.member.guestId });
+          }
+          if (knows(holder, rule.id))
+            return { ok: false, code: "already-known", reason: "They already know that." } as const;
+          learned = {
+            holder,
+            record: { id: rule.id, name: rule.name, cause: { kind: "taught", by: self.id } },
+          };
+          action = { kind, knowHow: rule.id, to: input.to };
+          event = { kind: "taught", knowHow: rule.id };
+          break;
+        }
+        case "learn": {
+          const character = characters.find(({ id }) => id === input.from);
+          if (!character) return unknownCharacter;
+          if (character.placeId !== spaceId) return notHere(character.id);
+          const rule = knowHow.find(({ id }) => id === input.knowHow);
+          if (!rule || !knows(holderOf({ characterId: character.id }), rule.id))
+            return {
+              ok: false,
+              code: "not-known",
+              reason: `${capitalized(called(entityOf(character.id)!))} does not know that.`,
+            } as const;
+          if (knows(own, rule.id))
+            return { ok: false, code: "already-known", reason: "You already know that." } as const;
+          learned = {
+            holder: own,
+            record: { id: rule.id, name: rule.name, cause: { kind: "taught", by: character.id } },
+          };
+          action = { kind, knowHow: rule.id, from: character.id };
+          event = { kind: "learned", knowHow: rule.id };
+          break;
+        }
+        case "read": {
+          const thing = resolve(input.objectId);
+          if (!thing.ok) return thing;
+          const taught = knowHow.filter(({ readIn }) => readIn?.includes(thing.objectId));
+          if (!taught.length)
+            return {
+              ok: false,
+              code: "nothing-to-read",
+              reason: "There is nothing to learn from reading that.",
+            } as const;
+          if (visitorDark(policy, spaceId, state, senses))
+            return { ok: false, code: "dark", reason: "It is too dark to read." } as const;
+          const rule = taught.find(({ id }) => !knows(own, id));
+          if (!rule)
+            return {
+              ok: false,
+              code: "already-known",
+              reason: "You already know what that teaches.",
+            } as const;
+          learned = {
+            holder: own,
+            record: {
+              id: rule.id,
+              name: rule.name,
+              cause: { kind: "read", thing: publicId(thing.objectId) },
+            },
+          };
+          action = { kind, objectId: input.objectId };
+          event = { kind: "read", knowHow: rule.id };
+          break;
+        }
+        case "rest":
+          if (!tiredness)
+            return { ok: false, code: "policy-denied", reason: "Nothing here tires you." } as const;
+          if (!level)
+            return { ok: false, code: "not-tired", reason: "You are not tired." } as const;
+          action = { kind };
+          event = { kind: "rested" };
+          break;
         case "deposit":
           return {
             ok: false,
@@ -2124,6 +2316,7 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        learned,
       } as const;
     }
     /**
@@ -2195,6 +2388,7 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        learned,
       } = result;
       const by = together() ? { by: guestId } : {};
       const cause = journal.push({
@@ -2221,6 +2415,39 @@ export function createPrivateGameWorld(
         });
       }
       const top = turns[turns.length - 1]!;
+      let knows = top.knows;
+      const learn = (holder: string, record: KnowHowRecord) => {
+        knows = new Map(knows).set(holder, [...(knows.get(holder) ?? []), record]);
+      };
+      if (learned) learn(learned.holder, learned.record);
+      const holder = holderOf({ guestId });
+      // Doing a thing once works out the know-how it teaches; doing it again adds nothing.
+      for (const { id, name, workedOutBy } of knowHow)
+        if (
+          workedOutBy &&
+          matches(workedOutBy, event) &&
+          !knows.get(holder)?.some((known) => known.id === id)
+        )
+          learn(holder, { id, name, cause: { kind: "worked-out", by: publicEvent(workedOutBy) } });
+      let tired = top.tired;
+      if (tiredness) {
+        const level = tired.get(guestId) ?? 0;
+        const next = working(action)
+          ? Math.min(tiredness.limit, level + 1)
+          : action.kind === "rest"
+            ? tiredness.warm?.includes(spaceId)
+              ? 0
+              : level - 1
+            : action.kind === "use" && action.use === "consume"
+              ? Math.max(0, level - 1)
+              : level;
+        if (next !== level) {
+          const changed = new Map(tired);
+          if (next) changed.set(guestId, next);
+          else changed.delete(guestId);
+          tired = changed;
+        }
+      }
       const changes: SoundExplanation[] = [];
       const heard: Turn["heard"][number][] = [];
       if (hasSounds) {
@@ -2376,6 +2603,8 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
         ...(used && { tool: used }),
+        knows,
+        tired,
       });
       lastSeen = turns.length - 1;
       for (const member of members) {

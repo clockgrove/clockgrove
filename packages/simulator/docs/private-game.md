@@ -461,6 +461,47 @@ the question (when there is one) and the reply; visitors elsewhere hear neither.
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
 
+## Know-how and tiredness
+
+In a game whose pack lists [know-how](../../world-pack-sdk/docs/visitors.md#know-how), every
+answer carries `knowHow`: what the visitor knows, in the order they came by it. Each entry is
+`{ id, name, cause }`, and `cause` is one of these.
+
+- `{ kind: "taught", by }`: `by` is the teacher, a visitor's person id or a character's id. A
+  character's know-how from before the game has no `by`.
+- `{ kind: "read", thing }`: the thing read, by the id the reader saw it under.
+- `{ kind: "worked-out", by }`: the pack's `workedOutBy` event the visitor's act matched.
+
+A visitor starts knowing nothing, so every visitor's body is the same. Know-how is held or not:
+nothing counts up with repetition. A `use` the know-how `opens` is refused with `know-how` to
+anyone who lacks it, naming it: `That takes know-how you lack: picking a simple lock.`
+
+| Act | Does |
+| --- | --- |
+| `{ kind: "teach", knowHow, to }` | Teaches what the visitor knows to `to`, a visitor's person id or a character's id, in the same place |
+| `{ kind: "learn", knowHow, from }` | A character in the same place who knows it teaches the visitor |
+| `{ kind: "read", objectId }` | Reads a thing within reach that the pack's `readIn` names, in light, and learns the first of its know-how the visitor lacks |
+
+Characters follow the same rules. A character holds know-how with a cause, learns only by being
+taught, and teaches only what it holds to a visitor where it stands. Each act takes a turn and
+earns no point. The first accepted act that matches a `workedOutBy` event teaches the actor that
+know-how. Refusals: `not-known` (the teacher lacks it), `already-known`, `not-present`,
+`unknown-character`, `nothing-to-read` and `dark`. Undo, start over and replay keep know-how with
+the turns that gave it.
+
+A pack's `tiredness` gives every answer `tiredness: { level, limit }`. Work (`pickup`, `put`, and
+`use` other than `consume`) adds one, up to the limit. At the limit, work is refused with `tired`.
+Moving, talking, saying, whispering, giving, listening, touching, lighting, examining, reading,
+learning and teaching are never refused for tiredness. Tiredness passes three ways:
+
+- `{ kind: "rest" }` takes a turn and takes one away, refused with `not-tired` at zero.
+- Rest in a place the pack lists as `warm` takes all of it away.
+- Eating (`use` with `consume`) takes one away.
+
+Characters do no work in a private game, so they never tire. Winnability and hints try reading,
+learning, teaching and rest. They tell positions apart by who knows what and how tired each
+visitor is, never by how anyone came by it.
+
 ## Play the humming stone cave
 
 Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private

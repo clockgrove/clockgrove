@@ -54,6 +54,7 @@ export {
   type GameStanding,
   type GameVisitor,
   type JoinResult,
+  type KnowHowRecord,
   type PlayableGameSession,
   type PrivateGameDefinition,
   type PrivateGameFeedEntry,
