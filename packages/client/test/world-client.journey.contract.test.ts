@@ -11,6 +11,7 @@ import { connectionTicket } from "../src/credentials.js";
 import {
   decodePrivateGameAction,
   decodePrivateGameAnswer,
+  decodePrivateGameJournal,
   decodePrivateGamePerceptions,
   PrivateGameClient,
 } from "../src/private-games.js";
@@ -565,6 +566,23 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     { kind: "put-out", target: "lamp" },
   ])
     expect(() => decodePrivateGameAction(action)).toThrow(ContractDecodeError);
+});
+
+it("reads a talk's journaled reply, which no submitted action may carry", () => {
+  const reply = { text: "Aye.", source: "fallback", why: "off" };
+  const talk = { kind: "talk", characterId: "beacon.pilot", reply };
+  const read = decodePrivateGameJournal({
+    journal: [{ kind: "action", action: talk }],
+    refusals: [],
+  });
+  expect(read.journal[0]).toEqual({ kind: "action", action: talk });
+  expect(() => decodePrivateGameAction(talk)).toThrow(ContractDecodeError);
+  expect(() =>
+    decodePrivateGameJournal({
+      journal: [{ kind: "action", action: { ...talk, reply: { text: "Aye.", source: "oracle" } } }],
+      refusals: [],
+    }),
+  ).toThrow(ContractDecodeError);
 });
 
 it("decodes how each name reads: proper, with an article, or undeclared", () => {

@@ -404,6 +404,42 @@ Each hint shown costs `cost` points, a nonnegative safe integer defaulting to
 zero. Use `offReason` for the disabled sentence and `unseen` for the sentence
 shown when the next step requires something the guest has yet to perceive.
 
+### Characters
+
+An ordinary game can list `characters` that visitors talk to. A `cave` or
+`expedition` game takes none.
+
+```json
+[
+  {
+    "id": "keeper",
+    "placeId": "lamp-room",
+    "persona": "The lighthouse keeper, tired and careful.",
+    "speech": "Short sentences. Never guesses.",
+    "knew": ["The lamp failed twice last winter."],
+    "unavailable": "The keeper only nods."
+  }
+]
+```
+
+List 1 to 8 characters, matching the visitor ceiling. Each `id` is a distinct
+entity and `placeId` a space of this visitor policy. The entity must stand in
+`placeId` in the pack's seed, or no game starts, so look, people and talk agree
+on where the character is. A character's entity cannot set `discoverBy` or
+`group`: people and talk name it outright. Nor can it be anything a visitor
+could move: a light, a tool, an entity with `visitorUses` or `media`, or one
+whose archetype's mobility is not `anchored`, is a container, or has an
+object binding that allows a move. Validation refuses such a pack with a
+message naming the character and the entity, and so does starting its game.
+Write `persona` in at most
+2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
+500. `knew` holds at most 16 lines. These bounds keep one talk request small.
+
+The runtime builds each answer only from what the character perceived in the
+game and from `knew`, the things it knew before the game began. When no model
+answers, because models are off, the budget is spent or the model failed, the
+character says `unavailable`.
+
 ## Cave policy
 
 For a cave, supply only `cave` inside `game`. The SDK validates the following
