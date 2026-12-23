@@ -980,7 +980,8 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
       ticketId: uuid(v.ticketId, "media.ticketId", "ticket id"),
       outcome: literal(v.outcome, MEDIA_OUTCOMES, "media.outcome"),
     };
-  if (route === "collect") return { scope, ticketId: uuid(v.ticketId, "media.ticketId", "ticket id") };
+  if (route === "collect")
+    return { scope, ticketId: uuid(v.ticketId, "media.ticketId", "ticket id") };
   if (fields[0] === "receipt")
     return {
       scope,
@@ -1311,7 +1312,9 @@ export async function answerMedia(
         // As a report, but in the desk's own word; a category the world doesn't know wasn't judged.
         const known = (MEDIA_OUTCOMES as readonly string[]).includes(answer.category);
         const outcome = known ? answer.category : "check-failed";
-        const state = (NOT_CHECKED as readonly string[]).includes(outcome) ? "unchecked" : "refused";
+        const state = (NOT_CHECKED as readonly string[]).includes(outcome)
+          ? "unchecked"
+          : "refused";
         await port.tickets((store) =>
           store.answer(authorization, scope, ticketId, { state, outcome }),
         );
