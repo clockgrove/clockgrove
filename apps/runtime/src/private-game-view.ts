@@ -188,7 +188,7 @@ export function redactPerception(perception: PrivateGameFeedPerception) {
 
 export function redactJournal(journal: readonly GameEvent[]): GameEvent[] {
   return journal.map((entry) =>
-    entry.kind === "action"
+    entry.kind === "action" || entry.kind === "warned"
       ? { ...entry, action: redactAction(entry.action) }
       : entry.kind === "perception"
         ? { ...entry, perception: redactPerception(entry.perception) }
@@ -209,6 +209,9 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         const { ruling: _proposal, ...described } = action;
         return { kind, action: described, ruling: { ...entry.ruling, disclosure }, place };
       }
+      // The act the visitor was warned would bring parts down.
+      case "warned":
+        return { kind, action: entry.action, place };
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "perception":

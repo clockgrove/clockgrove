@@ -141,6 +141,7 @@ const rules = new Map(
     "not-owner": "Claimer or game starter",
     "not-broken": "Broken thing to restore",
     "no-harm": "Bodies unharmed",
+    "would-fall": "Warning before bringing parts down",
   }),
 );
 

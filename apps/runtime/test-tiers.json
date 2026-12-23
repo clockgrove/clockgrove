@@ -946,6 +946,11 @@
     "seconds": 1.5,
     "claim": "In a shared private game a visitor leaves and what they held lies where they stood, the earliest present joiner then invites and removes, a removed visitor's token is answered as a stranger's, the last visitor cannot leave, and a visitor calls back at the entry, only there, a thing another holds, whose feed says it left them."
   },
+  "test/private-game-collapse.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Over the runtime's HTTP routes, through the client, a visitor who could tell is warned before bringing parts down, and the history read tells what fell, in what order and where it came to rest, from acts alone."
+  },
   "test/private-game-breakage.journey.test.ts": {
     "tier": 0,
     "seconds": 2,

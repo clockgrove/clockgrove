@@ -287,6 +287,7 @@ const refusalCodes = [
   "not-yours",
   "not-owner",
   "not-broken",
+  "would-fall",
   "no-harm",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
@@ -708,10 +709,19 @@ const thingChange = fields(
     cause: positiveInteger,
     act: string,
     by: string,
-    how: choice("blow", "fall", "load", "wear", "mend", "restore"),
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "collapse"),
     to: string,
   },
-  { from: string, pieces: list(string), spilled: list(string), used: string },
+  {
+    from: string,
+    pieces: list(string),
+    spilled: list(string),
+    used: string,
+    // In a collapse: the change before this one; for a fallen part, where it came to rest.
+    after: string,
+    on: string,
+    place: string,
+  },
 );
 /** What the reader may know of a thing's changes, and the condition it shows them now. */
 export const decodePrivateGameThingHistory = fields(
@@ -824,6 +834,7 @@ function entry(value: unknown, path: string) {
       "hint",
       "left",
       "recalled",
+      "warned",
     ],
     path,
   );
@@ -860,6 +871,9 @@ function entry(value: unknown, path: string) {
         );
       return result;
     }
+    // The visitor was warned this act would bring parts down; repeated next, it goes ahead.
+    case "warned":
+      return fields({ kind: choice(kind), action: journaledAction }, visit)(value, path);
     case "hearing":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
         value,

@@ -238,7 +238,7 @@ it("a 40-part building stands without its redundant post, and taking out the rig
     act === "pickup" ? again.act({ kind: "pickup", objectId: hammer }) : hit(again, act);
   expect(story(again)).toEqual(expected);
   const journal = ann.snapshot().journal;
-  expect(journal.filter((entry) => entry.kind === "action" && entry.heeded)).toHaveLength(1);
+  expect(journal.filter((entry) => entry.kind === "warned")).toHaveLength(1);
   expect(world.resume(issuer, journal).thingHistory!()).toEqual(ann.thingHistory!());
 
   const falls = expected.length - 2;

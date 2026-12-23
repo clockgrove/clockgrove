@@ -429,9 +429,9 @@ export type GameEvent =
       readonly facts?: readonly VisitorSenseFact[];
       /** A cave's live character choices for this action, replayed on resume. */
       readonly decisions?: readonly LiveDecisionRecord[];
-      /** The act repeated after a warning that it would bring parts down. */
-      readonly heeded?: true;
     }
+  /** The visitor was warned `action` would bring parts down; repeated next, it goes ahead. */
+  | { readonly kind: "warned"; readonly by?: string; readonly action: GameAction }
   | {
       readonly kind: "perception";
       readonly cause: number;
@@ -1915,10 +1915,23 @@ export function createPrivateGameWorld(
     // reproduces it, and one to decide against instead of the latest.
     let lastSeen = turns.length - 1;
     let viewing: number | undefined;
-    /** The act this visitor was just warned would bring parts down: repeated next, it goes ahead. */
-    let warned: GameAction | undefined;
-    const heeding = (input: GameAction) =>
-      warned !== undefined && bytesEqual(canonicalBytes(warned), canonicalBytes(input));
+    /**
+     * Whether `input` repeats the act this visitor was warned would bring parts down: their latest
+     * act or warning in the journal, since any undo or start over, is that warning.
+     */
+    function heeding(input: GameAction) {
+      const starter = journal[0]?.kind === "started" ? journal[0].guestId : guestId;
+      for (let index = journal.length - 1; index >= 0; index--) {
+        const entry = journal[index]!;
+        if (entry.kind === "undo" || entry.kind === "start-over") return false;
+        if (entry.kind !== "action" && entry.kind !== "warned") continue;
+        if ((entry.by ?? starter) !== guestId) continue;
+        return (
+          entry.kind === "warned" && bytesEqual(canonicalBytes(entry.action), canonicalBytes(input))
+        );
+      }
+      return false;
+    }
     function current(): Seat {
       const turn =
         viewing !== undefined ? turns[viewing]! : (departed?.turn ?? turns[turns.length - 1]!);
@@ -4062,12 +4075,11 @@ export function createPrivateGameWorld(
       if (departed) return read(gone());
       const result = decide(input);
       if (!result.ok) {
-        const answer = read(explained(input, result));
-        warned = result.code === "would-fall" ? input : undefined;
-        return answer;
+        // A warning is kept, so that the act repeated goes ahead, on replay too.
+        if (result.code === "would-fall")
+          journal.push({ kind: "warned", action: input, ...(together() && { by: guestId }) });
+        return read(explained(input, result));
       }
-      const heeded = heeding(input);
-      warned = undefined;
       const {
         before,
         visitor,
@@ -4098,7 +4110,6 @@ export function createPrivateGameWorld(
         ...(ruling && { ruling }),
         ...(facts.length ? { facts } : {}),
         ...by,
-        ...(heeded && { heeded: true as const }),
       });
       const causes: {
         cause: number;
@@ -4443,7 +4454,6 @@ export function createPrivateGameWorld(
       return clonePlain({ changes, ...(shows !== undefined && { shows }) });
     }
     function undo() {
-      warned = undefined;
       if (departed) return read(gone());
       if (together()) return read(refuse("shared-game"));
       route = undefined;
@@ -4453,7 +4463,6 @@ export function createPrivateGameWorld(
       return remember(journal.length, read());
     }
     function startOver() {
-      warned = undefined;
       if (departed) return read(gone());
       if (together()) return read(refuse("shared-game"));
       progress();
@@ -4942,8 +4951,7 @@ export function createPrivateGameWorld(
           enter(table, entry.guestId, entry.name, entry.agreed);
           break;
         case "action":
-          // An act taken after a warning is warned again first, as it was.
-          if (entry.heeded) by(entry.by).act(entry.action);
+        case "warned":
           by(entry.by).act(entry.action);
           break;
         case "left": {
