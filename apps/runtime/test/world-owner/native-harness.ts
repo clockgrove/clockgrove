@@ -161,6 +161,8 @@ const FRESH_SESSIONS: Readonly<Record<string, string>> = {
     "it counts every clockgrove_runtime session in pg_stat_activity, idle ones included",
   "apps/runtime/test/canonical-outage.postgres.test.ts":
     "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
+  "apps/runtime/test/place-owner-outage.postgres.test.ts":
+    "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
   "apps/runtime/test/durable-catch-up.postgres.test.ts":
     "its outage turns the clockgrove_runtime role's login off",
   "apps/runtime/test/load-curves.long-run.test.ts":

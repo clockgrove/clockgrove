@@ -1,0 +1,153 @@
+import {
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  type WorldCommandResult,
+} from "@clockgrove/application";
+import type { CommandEnvelope } from "@clockgrove/contracts";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
+import {
+  advanceCommand,
+  commandCounts,
+  kernelModel,
+  pureStep,
+  stateHash,
+} from "./world-fixture.js";
+import {
+  canonicalResponse,
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer(
+  "it limits and terminates every clockgrove_runtime connection on the server",
+);
+
+const FILE = "apps/runtime/test/place-owner-outage.postgres.test.ts";
+/**
+ * The outage: PostgreSQL refuses every new canonical-role connection (role connection limit 0) and
+ * terminates every open one. Authentication and authorization use their own roles, so requests
+ * still reach the place's owner.
+ */
+const OUTAGE =
+  "ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename='clockgrove_runtime'";
+const RESTORE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT -1";
+/** Decision (issue 1968): the outage the acceptance names. */
+const OUTAGE_MS = 30_000;
+
+describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
+  it.skipIf(isNativeWorldOwnerChild())(
+    "owns the native process and disposable PostgreSQL",
+    async () => {
+      await runNativeWorldOwnerProcess(FILE);
+    },
+    240_000,
+  );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
+    "answers no act for 30 seconds, refuses each with when to retry and writes nothing, then commits every retried act once",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const { world, sql } = owner;
+        const model = kernelModel(world);
+        const expected = async (command: CommandEnvelope<string, unknown>) => {
+          const pure = pureStep(world, model, command);
+          return {
+            counts: `1|1|${pure.events.length}`,
+            value: {
+              status: "committed",
+              revision: model.state.revision.toString(),
+              simulationTime: model.state.simulationTime.toString(),
+              complete: pure.complete,
+              eventCount: pure.events.length,
+              stateHash: await stateHash(model.state),
+            },
+          };
+        };
+        /** The command as a client sends it, with the response's retry hint. */
+        const post = async (command: CommandEnvelope<string, unknown>) => {
+          const response = await owner.fetch(
+            new Request(new URL("/v1/runtime/commands", await owner.origin()), {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${await owner.token()}`,
+                "x-correlation-id": "native-world-owner",
+              },
+              body: JSON.stringify({
+                schemaVersion: 1,
+                ...owner.scope,
+                routingEpoch: "1",
+                authorityEpoch: "1",
+                command: encodeCanonicalNode(command),
+              }),
+            }),
+          );
+          return {
+            status: response.status,
+            retryAfter: response.headers.get("retry-after"),
+            body: (await response.json()) as unknown,
+          };
+        };
+        const value = (body: unknown) =>
+          (decodeCanonicalNode(canonicalResponse(body)) as WorldCommandResult).value;
+        let time: bigint = world.birth.state.simulationTime;
+        const act = (key: string) => {
+          time += 60_000n;
+          return advanceCommand(world, key, time, null);
+        };
+
+        // The owner holds the place in memory before PostgreSQL goes away.
+        const warm = act("outage-warm");
+        const warmed = await expected(warm);
+        const answered = await post(warm);
+        expect({ status: answered.status, value: value(answered.body) }).toEqual({
+          status: 200,
+          value: warmed.value,
+        });
+        const unchanged = await owner.durable();
+
+        const acts = ["outage-a", "outage-b", "outage-c"].map(act);
+        const wanted = [];
+        for (const command of acts) wanted.push(await expected(command));
+        await sql(OUTAGE);
+        const away = Date.now();
+        const refused = { status: 503, retryAfter: "1", body: { error: "database_unavailable" } };
+        let rounds = 0;
+        while (Date.now() - away < OUTAGE_MS) {
+          // Acts that arrive together, as one batch would hold them, and each alone.
+          for (const response of await Promise.all(acts.map(post)))
+            expect(response).toEqual(refused);
+          for (const command of acts) expect(await post(command)).toEqual(refused);
+          rounds += 1;
+          await new Promise((resolve) => setTimeout(resolve, Number(refused.retryAfter) * 1_000));
+        }
+        expect(rounds).toBeGreaterThan(1);
+        expect(await owner.durable()).toBe(unchanged);
+        for (const command of acts)
+          expect(await commandCounts(sql, command.commandId)).toBe("0|0|0");
+
+        await sql(RESTORE);
+        for (const [index, command] of acts.entries()) {
+          // The first retry after the outage may still meet a connection it ended.
+          await expect
+            .poll(async () => (await post(command)).status, { timeout: 30_000, interval: 1_000 })
+            .toBe(200);
+          const again = await post(command);
+          expect({ status: again.status, value: value(again.body) }).toEqual({
+            status: 200,
+            value: wanted[index]!.value,
+          });
+          expect(await commandCounts(sql, command.commandId)).toBe(wanted[index]!.counts);
+        }
+        expect(await commandCounts(sql, warm.commandId)).toBe(warmed.counts);
+        expect(await sql("SELECT state_hash FROM clockgrove.partition_states")).toBe(
+          await stateHash(model.state),
+        );
+      });
+    },
+    180_000,
+  );
+});

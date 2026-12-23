@@ -64,7 +64,7 @@ describe("a place's owner killed around its batch write (issue 1968)", () => {
             },
           };
         };
-        let time = world.birth.state.simulationTime;
+        let time: bigint = world.birth.state.simulationTime;
         const act = (key: string) => {
           time += 60_000n;
           return advanceCommand(world, key, time, null);
