@@ -359,10 +359,10 @@ function checkCave(
 ) {
   const rules: Rules = policy.game!.cave!;
   const home = policy.entrySpaceId;
-  const positions = new Map<string, CavePosition>();
+  const positions = new Map<number | string, CavePosition>();
   const winning: CavePosition[] = [];
   function visit(state: CaveState, action?: string) {
-    const key = game.position(state);
+    const key = game.key(state);
     const known = positions.get(key);
     if (known) return known;
     if (positions.size >= limit) return undefined;
@@ -497,12 +497,17 @@ function checkCave(
 }
 
 /** Whether some route from `start` wins, or undefined past `limit` positions. */
-function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>, limit: number) {
-  const queue = new Map([[game.position(start), start]]);
+function canFinish(
+  game: Cave,
+  start: CaveState,
+  proven: Map<number | string, CavePosition>,
+  limit: number,
+) {
+  const queue = new Map([[game.key(start), start]]);
   for (const [key, board] of queue) {
     if (board.won || proven.has(key)) return true;
     for (const { state } of game.transitions(board)) {
-      const next = game.position(state);
+      const next = game.key(state);
       if (queue.has(next)) continue;
       if (queue.size >= limit) return undefined;
       queue.set(next, state);

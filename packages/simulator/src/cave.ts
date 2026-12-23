@@ -71,6 +71,12 @@ export type CaveTurn =
   | { ok: true; state: CaveState; events: readonly CaveEvent[]; message: string }
   | { ok: false; reason: string };
 
+function replaced(locations: readonly Location[], i: number, to: Location) {
+  const copy = locations.slice();
+  copy[i] = to;
+  return copy;
+}
+
 /** Bind only a seeded, validated cave. The host supplies identities, never command text. */
 export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: SpaceId) {
   const rules = policy.game?.cave;
@@ -171,19 +177,76 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   function loose(loc: Location, room: string) {
     return typeof loc === "object" && "room" in loc && loc.room === room;
   }
+  // The search builds menus for millions of boards, so name every move once.
+  const lightIndex = index.get(lightId)!;
+  const forkIndex = index.get(hermit.forkId)!;
+  const treasureIndexes = treasures.map((id) => index.get(id)!);
+  const itemWords = items.map((item) => {
+    const entity = entities.get(item.id)!;
+    const n = entity.name;
+    return {
+      entity,
+      take: {
+        action: `take ${n}`,
+        key: `take:${item.id}`,
+        message: `You take the ${n}.`,
+      },
+      drop: {
+        action: `drop ${n}`,
+        key: `drop:${item.id}`,
+        message: `You leave the ${n} at home.`,
+      },
+      deposit: {
+        action: `deposit ${n}`,
+        key: `deposit:${item.id}`,
+        message: `You deposit the ${n}.`,
+      },
+      recall: {
+        action: `recall ${n}`,
+        key: `recall:${item.id}`,
+        exchanged: `${capitalized(reading.thing(item.id))} returns to ${choir}. Its holder returns home.`,
+        floor: `${capitalized(reading.thing(item.id))} returns to its starting place. Its holder returns home.`,
+      },
+      treasure: treasures.includes(item.id),
+    };
+  });
+  const exitGuards = new Map(
+    policy.spaces.map((room) => [
+      room.id,
+      room.exits.map((exit) => guards.findIndex((g) => g.from === room.id && g.exit === exit.name)),
+    ]),
+  );
+  const useWords = guards.map((guard) =>
+    "toolId" in guard
+      ? {
+          action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
+          key: `use:${guard.toolId}:${guard.targetId}`,
+          missing: `You need to hold the ${name(guard.toolId)} first.`,
+          message: `You open the way toward ${guard.exit}.`,
+        }
+      : undefined,
+  );
   function menu(s: CaveState, actor: string, shared?: SharedProjection) {
     const place = s.visitors.find((v) => v.actor === actor)?.place ?? home;
     const room = rooms.get(place)!;
-    function held(id: string) {
-      const loc = slot(s, id);
+    const locations = s.locations;
+    function heldAt(i: number) {
+      const loc = locations[i]!;
       return typeof loc === "object" && "holder" in loc && loc.holder === actor;
     }
-    const inventory = shared && place !== home ? [] : items.filter((i) => held(i.id));
+    const held = (id: string) => heldAt(index.get(id)!);
+    const inventory: (typeof items)[number][] = [];
+    const visible: (typeof itemWords)[number]["entity"][] = [];
+    const visibleIndexes: number[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if ((!shared || place === home) && heldAt(i)) inventory.push(items[i]!);
+      if (loose(locations[i]!, place)) {
+        visible.push(itemWords[i]!.entity);
+        visibleIndexes.push(i);
+      }
+    }
     const load = inventory.reduce((total, item) => total + item.weight, 0);
-    const lit = held(lightId) && s.lit;
-    const visible = items
-      .filter((item) => loose(slot(s, item.id), place))
-      .map((item) => entities.get(item.id)!);
+    const lit = heldAt(lightIndex) && s.lit;
     const moves: Move[] = [];
     if (!s.won) {
       if (!shared || shared.wait) moves.push({ action: "wait", key: "wait", message: "You wait." });
@@ -193,8 +256,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           key: "listen",
           message: hints.get(place) ?? `You cannot hear ${choir} from here.`,
         });
-      for (const exit of room.exits) {
-        const i = guards.findIndex((g) => g.from === place && g.exit === exit.name);
+      const guarded = exitGuards.get(place)!;
+      for (const [e, exit] of room.exits.entries()) {
+        const i = guarded[e]!;
         const guard = guards[i];
         if (!shared) {
           const target = rooms.get(exit.to)!;
@@ -210,25 +274,24 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           });
         }
         if (guard && "toolId" in guard && !s.opened.includes(i)) {
+          const words = useWords[i]!;
           moves.push({
-            action: `use ${name(guard.toolId)} on ${name(guard.targetId)}`,
-            key: `use:${guard.toolId}:${guard.targetId}`,
-            reason: held(guard.toolId)
-              ? undefined
-              : `You need to hold the ${name(guard.toolId)} first.`,
+            action: words.action,
+            key: words.key,
+            reason: held(guard.toolId) ? undefined : words.missing,
             open: i,
-            message: `You open the way toward ${exit.name}.`,
+            message: words.message,
           });
         }
       }
-      for (const item of visible)
+      for (const i of visibleIndexes)
         moves.push({
-          action: `take ${item.name}`,
-          key: `take:${item.id}`,
-          item: { index: index.get(item.id)!, to: { holder: actor } },
-          message: `You take the ${item.name}.`,
+          action: itemWords[i]!.take.action,
+          key: itemWords[i]!.take.key,
+          item: { index: i, to: { holder: actor } },
+          message: itemWords[i]!.take.message,
         });
-      if ((!shared || place === home) && held(lightId))
+      if ((!shared || place === home) && heldAt(lightIndex))
         moves.push(
           lit
             ? {
@@ -241,20 +304,21 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       if (place === home) {
         for (const { id } of inventory) {
           const i = index.get(id)!;
+          const words = itemWords[i]!;
           moves.push({
-            action: `drop ${name(id)}`,
-            key: `drop:${id}`,
+            action: words.drop.action,
+            key: words.drop.key,
             drop: true,
             item: { index: i, to: { room: home } },
-            message: `You leave the ${name(id)} at home.`,
+            message: words.drop.message,
           });
-          if (treasures.includes(id))
+          if (words.treasure)
             moves.push({
-              action: `deposit ${name(id)}`,
-              key: `deposit:${id}`,
+              action: words.deposit.action,
+              key: words.deposit.key,
               item: { index: i, to: { credit: actor } },
               event: { kind: "deposit", actor, itemId: id },
-              message: `You deposit the ${name(id)}.`,
+              message: words.deposit.message,
             });
         }
         if (!shared || shared.recall)
@@ -262,13 +326,14 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
             const id = items[i]!.id;
             const exchanged = s.collected.includes(id);
+            const words = itemWords[i]!.recall;
             moves.push({
-              action: `recall ${name(id)}`,
-              key: `recall:${id}`,
+              action: words.action,
+              key: words.key,
               move: { actor: loc.holder, place: home },
               item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
               event: { kind: "recall", holder: loc.holder, itemId: id },
-              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}. Its holder returns home.`,
+              message: exchanged ? words.exchanged : words.floor,
             });
           });
       }
@@ -279,12 +344,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           const event = answer(hermit, slot(s, hermit.forkId) === "hermit");
           moves.push({ action: "talk", key: "talk", event, message: event.message });
         }
-        if (held(hermit.forkId)) {
+        if (heldAt(forkIndex)) {
           const clue = answer(hermit, true);
           moves.push({
             action: `return ${name(hermit.forkId)}`,
             key: `return:${hermit.forkId}`,
-            item: { index: index.get(hermit.forkId)!, to: "hermit" },
+            item: { index: forkIndex, to: "hermit" },
             event: clue,
             message: clue.message,
           });
@@ -318,10 +383,28 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   const learnedAfter = 3; // Three visitor drops, per the cave learning rule (#1512).
   const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
   const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
-  function* advance(s: CaveState, m: Move, observe = true) {
+  function trades(locations: readonly Location[], place: string) {
+    return (
+      place !== home &&
+      place !== tinker.choir &&
+      trinkets.some(({ i }) => locations[i] === "tinker") &&
+      sounding.some(({ i }) => loose(locations[i]!, place))
+    );
+  }
+  const litAfter = (s: CaveState, m: Move) =>
+    m.action === "light" || (s.lit && m.action !== "extinguish" && m.item?.index !== lightIndex);
+  const openedAfter = (s: CaveState, m: Move) =>
+    m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b);
+  const wonAfter = (locations: readonly Location[]) =>
+    treasureIndexes.every((i) => {
+      const loc = locations[i]!;
+      return typeof loc === "object" && "credit" in loc;
+    });
+  // Only a trade asks a question, so searches settle every other move without a generator.
+  function prepare(s: CaveState, m: Move, observe: boolean) {
     const events: CaveEvent[] = m.event ? [m.event] : [];
     const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
-    const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
+    const locations = m.item ? replaced(s.locations, m.item.index, m.item.to) : s.locations;
     const phase = (s.phase + 1) % tinker.route.length;
     const place = tinker.route[phase]!;
     const homeDrops = observe ? Math.min(learnedAfter, (s.homeDrops ?? 0) + (m.drop ? 1 : 0)) : 0;
@@ -339,15 +422,18 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         });
     }
     events.push({ kind: "walk", actorId: tinker.actorId, place });
-    let exchange: Exchange | undefined;
-    if (
-      place !== home &&
-      place !== tinker.choir &&
-      trinkets.some(({ i }) => locations[i] === "tinker")
-    ) {
-      const nearby = sounding.filter(({ i }) => loose(locations[i]!, place));
-      if (nearby.length)
-        exchange = yield* collect(
+    const nearby = trades(locations, place)
+      ? sounding.filter(({ i }) => loose(locations[i]!, place))
+      : [];
+    return { events, visitors, locations, phase, place, homeDrops, nearby };
+  }
+  function* advance(s: CaveState, m: Move, observe = true) {
+    return yield* trade(s, m, prepare(s, m, observe));
+  }
+  function* trade(s: CaveState, m: Move, prepared: ReturnType<typeof prepare>) {
+    const { locations, place, nearby } = prepared;
+    const exchange = nearby.length
+      ? yield* collect(
           tinker,
           reading,
           place,
@@ -355,29 +441,32 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
           nearby.map(({ item }) => item),
           s.collected,
           trinkets.filter(({ i }) => locations[i] === "tinker").map(({ id }) => id),
-        );
-    }
+        )
+      : undefined;
+    return settle(s, m, prepared, exchange);
+  }
+  function settle(
+    s: CaveState,
+    m: Move,
+    { events, visitors, locations, phase, place, homeDrops }: ReturnType<typeof prepare>,
+    exchange: Exchange | undefined,
+  ) {
     let after = locations;
     if (exchange) {
       events.push(exchange);
-      after = locations
-        .with(index.get(exchange.itemId)!, { room: tinker.choir })
-        .with(index.get(exchange.trinketId)!, { room: place });
+      const traded = replaced(locations, index.get(exchange.itemId)!, { room: tinker.choir });
+      traded[index.get(exchange.trinketId)!] = { room: place };
+      after = traded;
     }
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
       ...(homeDrops && { homeDrops }),
       phase,
-      lit:
-        m.action === "light" ||
-        (s.lit && m.action !== "extinguish" && m.item?.index !== index.get(lightId)),
+      lit: litAfter(s, m),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
-      opened: m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b),
-      won: treasures.every((id) => {
-        const loc = after[index.get(id)!]!;
-        return typeof loc === "object" && "credit" in loc;
-      }),
+      opened: openedAfter(s, m),
+      won: wonAfter(after),
     };
     return { state, events, message: m.message, ok: true } as const;
   }
@@ -449,8 +538,54 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const shared = typeof filter === "function" ? undefined : filter;
     const include = typeof filter === "function" ? filter : undefined;
     for (const m of menu(state, actor, shared).moves)
-      if (!m.reason && (!include || include(m.action)))
-        yield { action: m.action, state: fixed(advance(state, m, false)).state };
+      if (!m.reason && (!include || include(m.action))) {
+        const prepared = prepare(state, m, false);
+        const turn = prepared.nearby.length
+          ? fixed(trade(state, m, prepared))
+          : settle(state, m, prepared, undefined);
+        yield { action: m.action, state: turn.state };
+      }
+  }
+  /**
+   * The shared transitions of `transitions(state, actor, shared)`, each with
+   * its `key(next, true)` and whether the tinker traded. A move without a
+   * trade is keyed before its state is built, so a search builds `next()` only
+   * for boards it has not seen.
+   */
+  function sharedTransitions(
+    state: CaveState,
+    actor: string,
+    shared: SharedProjection,
+    each: (key: number | string, traded: boolean, next: () => CaveState) => void,
+  ) {
+    const phase = (state.phase + 1) % tinker.route.length;
+    const place = tinker.route[phase]!;
+    for (const m of menu(state, actor, shared).moves) {
+      if (m.reason) continue;
+      const locations = m.item
+        ? replaced(state.locations, m.item.index, m.item.to)
+        : state.locations;
+      if (trades(locations, place)) {
+        const next = fixed(advance(state, m, false)).state;
+        each(key(next, true), next.collected.length > state.collected.length, () => next);
+        continue;
+      }
+      const changed = m.item ? m.item.index : -1;
+      const board: CaveState = {
+        visitors: [],
+        locations,
+        phase,
+        lit: litAfter(state, m),
+        collected: state.collected,
+        opened: openedAfter(state, m),
+        won: wonAfter(locations),
+      };
+      each(
+        encode(board, true, state.locations, changed),
+        false,
+        () => fixed(advance(state, m, false)).state,
+      );
+    }
   }
   // Explicit names avoid ambiguity. Speech and corner answers change only the
   // transcript, so only the collection choice branches the physical turn.
@@ -518,7 +653,6 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     };
   }
   // A room number, a holder string and a one-element credit array cannot alias.
-  const roomNumbers = new Map(policy.spaces.map((room, i) => [room.id, i]));
   function position(s: CaveState) {
     return JSON.stringify([
       s.visitors,
@@ -536,6 +670,129 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       s.won,
     ]);
   }
+  // Searches key millions of boards. Small caves pack every fact into one
+  // safe integer: collected ids in bijective numeration, then fixed-radix
+  // fields. Anything that does not fit falls back to the string position.
+  const roomNumbers = new Map(policy.spaces.map((room, i) => [room.id, i]));
+  const holderNumbers = new Map<string, number>();
+  const creditNumbers = new Map<string, number>();
+  const holderCap = 16;
+  const creditCap = 8;
+  const actorCap = 2;
+  function capped(numbers: Map<string, number>, text: string, cap: number) {
+    let n = numbers.get(text);
+    if (n === undefined && numbers.size < cap) numbers.set(text, (n = numbers.size));
+    return n;
+  }
+  const roomCount = policy.spaces.length;
+  const slotRadix = 2 + roomCount + holderCap + creditCap;
+  const visitorRadix = 1 + roomCount * actorCap;
+  const sharedHolderCodes: (number | undefined)[] = [];
+  const sharedOwners: string[] = [];
+  /** A slot's code, its holder's name, or undefined when it has no code. */
+  function slotCode(loc: Location, shared: boolean) {
+    if (loc === "hermit") return 0;
+    if (loc === "tinker") return 1;
+    if ("room" in loc) {
+      const room = roomNumbers.get(loc.room);
+      return room === undefined ? undefined : 2 + room;
+    }
+    if ("holder" in loc) return loc.holder;
+    const c = capped(creditNumbers, shared ? "solo" : loc.credit, creditCap);
+    return c === undefined ? undefined : 2 + roomCount + holderCap + c;
+  }
+  // Successive keys share most slots and the collected list, so remember the last ones.
+  let baseFor: readonly Location[] | undefined;
+  let baseShared = false;
+  const baseCodes: (number | string | undefined)[] = [];
+  let collectedFor: readonly string[] | undefined;
+  let collectedTotal: number | undefined;
+  /**
+   * An exact key for `position(s)`, or with `shared` for the board that keeps
+   * the partition of items into inventories, numbering holders in first-item
+   * order and dropping visitors and deposit attribution.
+   */
+  function key(s: CaveState, shared = false) {
+    return encode(s, shared, undefined, -1);
+  }
+  /** `key(s, shared)`, given that `s.locations` matches `base` except at `changed`. */
+  function encode(
+    s: CaveState,
+    shared: boolean,
+    base: readonly Location[] | undefined,
+    changed: number,
+  ): number | string {
+    if (s.collected !== collectedFor) {
+      let prefix: number | undefined = 0;
+      for (const id of s.collected) {
+        const i = index.get(id);
+        if (i === undefined) {
+          prefix = undefined;
+          break;
+        }
+        prefix = prefix * (items.length + 1) + i + 1;
+      }
+      collectedFor = s.collected;
+      collectedTotal = prefix;
+    }
+    if (collectedTotal === undefined) return fallback(s, shared);
+    let total = collectedTotal;
+    if (base && (base !== baseFor || shared !== baseShared)) {
+      baseCodes.length = 0;
+      for (const loc of base) baseCodes.push(slotCode(loc, shared));
+      baseFor = base;
+      baseShared = shared;
+    }
+    let visitors = 0;
+    if (!shared && s.visitors.length) {
+      const [visitor] = s.visitors;
+      const actor = capped(holderNumbers, visitor!.actor, actorCap);
+      const room = roomNumbers.get(visitor!.place);
+      if (s.visitors.length > 1 || actor === undefined || actor >= actorCap || room === undefined)
+        return fallback(s, shared);
+      visitors = 1 + room + roomCount * actor;
+    }
+    total = total * visitorRadix + visitors;
+    sharedOwners.length = 0;
+    const { locations } = s;
+    for (let i = 0; i < locations.length; i++) {
+      let code = base && i !== changed ? baseCodes[i] : slotCode(locations[i]!, shared);
+      if (typeof code === "string") {
+        let h: number | undefined;
+        if (shared) {
+          let n = sharedOwners.indexOf(code);
+          if (n < 0) n = sharedOwners.push(code) - 1;
+          h = sharedHolderCodes[n] ??= capped(holderNumbers, String(n), holderCap);
+        } else h = capped(holderNumbers, code, holderCap);
+        code = h === undefined ? undefined : 2 + roomCount + h;
+      }
+      if (code === undefined) return fallback(s, shared);
+      total = total * slotRadix + code;
+    }
+    total = total * 4 + (s.lit ? 1 : 0) + (s.won ? 2 : 0);
+    if (!(s.phase >= 0 && s.phase < tinker.route.length)) return fallback(s, shared);
+    total = total * tinker.route.length + s.phase;
+    let mask = 0;
+    let last = -1;
+    for (const i of s.opened) {
+      if (!(i > last && i < guards.length && Number.isInteger(i))) return fallback(s, shared);
+      mask += 2 ** i;
+      last = i;
+    }
+    total = total * 2 ** guards.length + mask;
+    return total <= Number.MAX_SAFE_INTEGER ? total : fallback(s, shared);
+  }
+  function fallback(s: CaveState, shared: boolean) {
+    if (!shared) return position(s);
+    const owners = new Map<string, string>();
+    const locations = s.locations.map((slot): Location => {
+      if (typeof slot === "string" || "room" in slot) return slot;
+      if ("credit" in slot) return { credit: "solo" };
+      if (!owners.has(slot.holder)) owners.set(slot.holder, String(owners.size));
+      return { holder: owners.get(slot.holder)! };
+    });
+    return position({ ...s, locations, visitors: [] });
+  }
   return {
     renewal: rules.renewal,
     /** The refusal for entering the dark without a burning light. */
@@ -547,7 +804,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     actions,
     view,
     transitions,
+    sharedTransitions,
     responses,
     position,
+    key,
   };
 }
