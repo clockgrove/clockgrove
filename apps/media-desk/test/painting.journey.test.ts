@@ -291,4 +291,28 @@ describe("a look around brings a checked painting", () => {
     const newer = paintings.paint(holder, { answer: fixture.cave[0], asked: "look" }, signal());
     expect([await older, await newer]).toMatchObject(["superseded", { painted: true }]);
   });
+
+  it("tries the reader on the desk's own board, and keeps the dark dark on an unchanged return", async () => {
+    // The first request after a start is a shared world's market; the board is still the desk's.
+    const set = await paintingDesk([readings.cave, readings.market]);
+    const paintings = createPaintings({
+      desk: set.desk,
+      look: await look("ink"),
+      shelf: set.shelf,
+    });
+    expect(
+      await paintings.paint(holder, { answer: fixture.shared[0], asked: "look" }, signal()),
+    ).toMatchObject({ painted: true });
+    const well = fixture.cave[4];
+    expect(
+      await paintings.paint(holder, { answer: well, before: well, asked: "return" }, signal()),
+    ).toEqual({
+      painted: false,
+      type: "image/svg+xml",
+      svg: DARK_SVG,
+      alt: "It is dark.",
+      why: "dark",
+    });
+    expect(ops(set.calls)).toEqual(["vision", "image", "vision"]);
+  });
 });

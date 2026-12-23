@@ -9,7 +9,15 @@ import type { MadeMedia, Making, PaintingShelf } from "../ports.js";
 import { altText } from "./alt.js";
 import { draw } from "./draw.js";
 import type { Look } from "./look.js";
-import { compare, type Facts, factBoard, factsOf, paintRequest, readRequest } from "./paint.js";
+import {
+  BOARD_FACTS,
+  compare,
+  type Facts,
+  factBoard,
+  factsOf,
+  paintRequest,
+  readRequest,
+} from "./paint.js";
 import { buildView, decodeAnswer, type View } from "./view.js";
 
 /** Decision: one image call and its readings take well under this; a look is a pause in play. */
@@ -121,7 +129,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]),
     ]),
   );
-  // The reader must read a board drawn by code, where the truth is known, before any painting.
+  // The reader must read the desk's own board, drawn by code where the truth is known, before any
+  // painting. The board is fixed, so no caller's facts can make it misread.
   let qualified = false;
   let misread = false;
   // One painting, and one strip, under way per visitor: a newer request drops the older.
@@ -183,9 +192,9 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     };
     if (!qualified) {
       if (misread) return drawn(view, "unqualified");
-      const board = await desk.read(readRequest(await factBoard(facts)), { signal: deadline });
+      const board = await desk.read(readRequest(await factBoard()), { signal: deadline });
       if (!board.ok) return failed(board);
-      if (compare(facts, board.value) !== "match") {
+      if (compare(BOARD_FACTS, board.value) !== "match") {
         misread = true;
         count(false);
         return drawn(view, "unqualified");
@@ -252,7 +261,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       if (view === undefined) return "nothing";
       const shown = view;
       return alone(JSON.stringify([holder.world, holder.holder]), signal, (mine) =>
-        body.asked === "return" && !changed(shown, answer)
+        body.asked === "return" && shown.light !== "dark" && !changed(shown, answer)
           ? Promise.resolve(drawn(shown, "unchanged"))
           : moment(holder, answer, shown, mine),
       );
