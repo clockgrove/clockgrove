@@ -350,6 +350,14 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     expect(copied).toBeGreaterThan(0);
     // Appended at the very end, one byte is a trailing byte: refused.
     await expect(cleanSound(new Uint8Array([...base, 0]))).rejects.toBeInstanceOf(CleanError);
+    // A header whose version doesn't fit its length would be misread, the demuxer then timing the
+    // sound by the wrong numbers (version 1 of the media header read the 0.25 s trim as all 48
+    // packets): each of the movie, track and media headers set to version 1 is refused.
+    for (const tag of ["mvhd", "tkhd", "mdhd"]) {
+      const misread = base.slice();
+      misread[Buffer.from(misread).indexOf(tag, 0, "latin1") + 4] = 1;
+      await expect(cleanSound(misread), tag).rejects.toBeInstanceOf(CleanError);
+    }
   });
 
   it("refuses a recording with more than one audio track, as it can't know which was meant", async () => {

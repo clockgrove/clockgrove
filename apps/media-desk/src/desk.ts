@@ -126,10 +126,13 @@ export interface Desk {
    */
   sweep(): Promise<void>;
   /**
-   * Hands the ledger over: stops the sweep timer and the save loop's retries, waits for the save
-   * under way and every paid call to settle, then saves once more what is unsaved. Once it resolves
-   * this desk writes the ledger no more, so a desk started after it can own it. A save or paid call
-   * that never answers keeps it pending, and the ledger isn't to be handed over until it resolves.
+   * Hands the ledger over: refuses new admissions and checks, stops the sweep timer and the save
+   * loop's retries, waits for every check under way (its finish and any correction included), the
+   * save under way and every paid call to settle, then saves once more what is unsaved. Every call
+   * shares one shutdown, so only one final save runs. It rejects when that save fails: the ledger
+   * then lacks what this desk spent and isn't to be handed over. Once it resolves this desk writes
+   * the ledger no more, so a desk started after it can own it. A save or paid call that never
+   * answers keeps it pending, and the ledger isn't to be handed over until it resolves.
    */
   close(): Promise<void>;
   link(
@@ -248,6 +251,13 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   let loopDone: Promise<void> = Promise.resolve();
   // Paid calls not yet settled: `close` waits for their cost before its last save.
   const settling = new Set<Promise<void>>();
+  // Checks under way, from the file's arrival to its finish or correction: `close` drains them.
+  const checking = new Set<Promise<unknown>>();
+  // Set when `close` starts: nothing new is admitted or appealed, while the checks under way drain
+  // with the save loop still running for them; `closed` follows once they have.
+  let closing = false;
+  // The one shutdown every `close` call shares.
+  let shutdown: Promise<void> | undefined;
   const waiters = new Set<{
     readonly upTo: number;
     readonly resolve: () => void;
@@ -709,6 +719,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const ticket = await verified(() => tickets.verifyUpload(ticketToken));
     let category: RefusalCategory | undefined;
     if (ticket === undefined) category = "ticket";
+    // A closing desk starts nothing more; the sender tries again with the desk that follows it.
+    else if (closing) category = "busy";
     else if (slots >= maxHeld) category = "busy";
     else if (ticket.kind === "photo" && !matcher.ready) category = "photos-off";
     else if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd)
@@ -736,12 +748,26 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return admission;
   }
 
-  async function check(
+  /** Checks one admitted file; `close` waits for every check started before it. */
+  function check(admission: Admission, body: Uint8Array | "too-large"): Promise<IntakeResult> {
+    const checked = checkAdmitted(admission, body);
+    checking.add(checked);
+    void checked.finally(() => checking.delete(checked)).catch(noop);
+    return checked;
+  }
+
+  async function checkAdmitted(
     admission: Admission,
     body: Uint8Array | "too-large",
   ): Promise<IntakeResult> {
     const state = admissions.get(admission);
     try {
+      if (state !== undefined && state.status === "waiting" && closing) {
+        close(state, "released");
+        const refused = refuse("busy");
+        markChanged();
+        return refused;
+      }
       if (state === undefined || state.status !== "waiting") {
         const refused = refuse(state?.status === "expired" ? "timeout" : "ticket");
         markChanged();
@@ -780,6 +806,38 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   sweeper?.unref?.();
   // A desk that starts finds what an earlier one left in the holding place.
   void sweep().catch(noop);
+
+  async function handOver(): Promise<void> {
+    if (sweeper !== undefined) clearInterval(sweeper);
+    closing = true;
+    // Checks first: a check's finish or correction changes counts and spending after its paid calls,
+    // and its finish waits for the save loop, which runs on until they have drained.
+    while (checking.size > 0) await Promise.allSettled([...checking]);
+    closed = true;
+    wake?.();
+    await loopDone;
+    while (settling.size > 0) await Promise.all([...settling]);
+    if (savedUpTo >= changed) return;
+    const upTo = changed;
+    let failure: unknown;
+    try {
+      await ledger.save(snapshot());
+      savedUpTo = upTo;
+    } catch (error) {
+      failure = error ?? new Error("The ledger save failed");
+    }
+    for (const waiter of waiters)
+      if (waiter.upTo <= upTo) {
+        waiters.delete(waiter);
+        if (failure === undefined) waiter.resolve();
+        else waiter.reject(failure);
+      }
+    // The caller must not mistake lost spending for a finished hand-over.
+    if (failure !== undefined)
+      throw new Error("The ledger's last save failed; it can't be handed over", {
+        cause: failure,
+      });
+  }
 
   function trimAppeals(): void {
     while (appeals.length > MAX_APPEALS) {
@@ -821,6 +879,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         at: new Date(now()).toISOString(),
         status: "open",
       };
+      // A closed desk changes nothing its last save wouldn't hold.
+      if (closing) throw new Error("The desk is closed");
       appeals.push(appeal);
       trimAppeals();
       await persist();
@@ -843,6 +903,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (decision !== "upheld" && decision !== "overturned") return undefined;
       const appeal = appeals.find((entry) => entry.id === id);
       if (appeal === undefined) return undefined;
+      if (closing) throw new Error("The desk is closed");
       appeals = appeals.map((entry) => (entry.id === id ? { ...entry, status: decision } : entry));
       await persist();
       return { id, status: decision };
@@ -869,29 +930,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
     sweep,
 
-    async close() {
-      if (sweeper !== undefined) clearInterval(sweeper);
-      closed = true;
-      wake?.();
-      await loopDone;
-      while (settling.size > 0) await Promise.all([...settling]);
-      if (savedUpTo < changed) {
-        const upTo = changed;
-        let failure: unknown;
-        try {
-          await ledger.save(snapshot());
-          savedUpTo = upTo;
-        } catch (error) {
-          // Unsaved counts are lost with this desk; nothing it holds is written later.
-          failure = error ?? new Error("The ledger save failed");
-        }
-        for (const waiter of waiters)
-          if (waiter.upTo <= upTo) {
-            waiters.delete(waiter);
-            if (failure === undefined) waiter.resolve();
-            else waiter.reject(failure);
-          }
-      }
+    close() {
+      shutdown ??= handOver();
+      return shutdown;
     },
 
     async link(worldRequestToken) {

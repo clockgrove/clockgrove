@@ -176,8 +176,15 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     expect(await first.intake("not a ticket", new Uint8Array(4))).toMatchObject({
       category: "ticket",
     });
-    await first.close();
+    // Every caller shares one shutdown, so one last save runs, and its failure reaches each caller:
+    // nobody mistakes the lost spending for a finished hand-over.
+    const saves = afterClose.length;
     handedOver = true;
+    const closing = first.close();
+    expect(first.close()).toBe(closing);
+    await expect(closing).rejects.toThrow("can't be handed over");
+    expect(afterClose.length - saves).toBe(1);
+    afterClose.length = 0;
     failing = false;
     const second = await createDesk(set.deps);
     const ticket = await set.worldTicket({ kind: "sound", mode: "invited" });
@@ -187,6 +194,35 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(afterClose.every((state) => (state.counts.refused.ticket ?? 0) === 0)).toBe(true);
     expect(stored).toMatchObject({ spentMicrousd: 830, counts: { passed: 1 } });
+    await second.close();
+  });
+
+  it("drains a check under way before handing the ledger over, and admits nothing once closing", async () => {
+    let stored: LedgerState | undefined;
+    const ledger = {
+      load: async () => (stored === undefined ? undefined : structuredClone(stored)),
+      save: async (state: LedgerState) => {
+        stored = structuredClone(state);
+      },
+    };
+    const set = await recordedDeps("clear", { ledger, budgetMicrousd: 830 });
+    const ticket = () => set.worldTicket({ kind: "sound", mode: "invited" });
+    const first = await createDesk(set.deps);
+    const admission = await first.admit(await ticket());
+    if ("error" in admission) throw new Error("not admitted");
+    // The recording is still being cleaned, before its first paid call, when the desk closes.
+    const checked = first.check(admission, sound.slice());
+    const closing = first.close();
+    expect(await first.admit(await ticket())).toMatchObject({ category: "busy" });
+    expect(await checked).toMatchObject({ status: "passed" });
+    await closing;
+    expect(stored).toMatchObject({ spentMicrousd: 830, counts: { passed: 1 } });
+    // The successor starts from what the first spent, so the shared budget is spent once.
+    const second = await createDesk(set.deps);
+    expect(await second.intake(await ticket(), sound.slice())).toMatchObject({
+      category: "budget",
+    });
+    expect(set.calls.filter((call) => call === "transcriber")).toHaveLength(1);
     await second.close();
   });
 

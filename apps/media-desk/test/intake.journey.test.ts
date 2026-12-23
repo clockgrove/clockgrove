@@ -22,6 +22,8 @@ const refused = (category: RefusalCategory, appeal = true) => ({
   reason: REFUSAL_REASONS[category],
   ...(appeal ? { appealToken: expect.any(String) } : {}),
 });
+// A close the test doesn't wait for: a stalled or failed last save is what it exercises.
+const noop = () => undefined;
 let photo: Uint8Array;
 const sound = fixture("voice-memo.m4a");
 beforeAll(async () => {
@@ -317,7 +319,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     await desk.sweep();
     await desk.settled();
     expect(items.size).toBe(0);
-    desk.close();
+    void desk.close().catch(noop);
   });
 
   it("gives no link while the pass is being saved, and erases it when the save never finishes", async () => {
@@ -549,7 +551,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     await later(400);
     // The finish is a conditional commit: nothing was held, so nothing is kept or linkable.
     expect(items.size).toBe(0);
-    desk.close();
+    void desk.close().catch(noop);
   });
 
   it("leaves a finished item a stale listing still shows as held, and its link works", async () => {
@@ -584,7 +586,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     expect(await desk.link(await set.worldRequest("link", item))).toMatchObject({
       url: expect.stringContaining(item),
     });
-    desk.close();
+    void desk.close().catch(noop);
   });
 
   it("leaves an id it is already erasing to that erasure, however many sweeps list it", async () => {
@@ -610,7 +612,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     for (let sweep = 0; sweep < 11; sweep += 1) await desk.sweep();
     await later(20);
     expect(erases).toBe(1);
-    desk.close();
+    void desk.close().catch(noop);
   });
 
   it("keeps the correction of a pass whose finish failed until the ledger saves it, after an outage", async () => {
@@ -646,7 +648,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     expect(saved.at(-1)).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
     await desk.settled();
     expect(items.size).toBe(0);
-    desk.close();
+    void desk.close().catch(noop);
   });
 
   it("refuses an edit list whose bytes don't match what it declares with the edited reason", async () => {
@@ -660,6 +662,6 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
         ),
       ).toEqual(refused("edited"));
     expect(set.items.size).toBe(0);
-    desk.close();
+    void desk.close().catch(noop);
   });
 });

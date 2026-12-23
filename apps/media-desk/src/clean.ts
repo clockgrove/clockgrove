@@ -215,6 +215,18 @@ function only(boxes: readonly BoxAt[], type: string, fail: () => Error): BoxAt {
   return box;
 }
 
+/**
+ * A full box's version, 0 or 1, whose body is exactly `v0` or `v1` bytes long to match it; any
+ * other version or length is a failure.
+ */
+function fullBox(view: DataView, box: BoxAt, v0: number, v1: number, fail: () => Error): 0 | 1 {
+  const length = box.end - box.body;
+  const version = length >= 4 ? view.getUint8(box.body) : -1;
+  if (version === 0 && length === v0) return 0;
+  if (version === 1 && length === v1) return 1;
+  throw fail();
+}
+
 /** The box types accepted on the way to the edit list; any other refuses the recording. */
 const PADDING = ["free", "skip"];
 const FILE_BOXES = new Set(["ftyp", "mdat", "moov", "wide", ...PADDING]);
@@ -265,18 +277,20 @@ export function readEditRange(bytes: Uint8Array): EditRange {
   const mvhd = only(inMovie, "mvhd", unreadable);
   const trak = only(inMovie, "trak", unreadable);
   // A movie header is 100 bytes in version 0 and 112 in version 1; the timescale follows the times.
-  const mvhdVersion = mvhd.end - mvhd.body >= 4 ? view.getUint8(mvhd.body) : -1;
-  if (mvhdVersion !== 0 && mvhdVersion !== 1) throw unreadable();
-  if (mvhd.end - mvhd.body !== (mvhdVersion === 0 ? 100 : 112)) throw unreadable();
+  const mvhdVersion = fullBox(view, mvhd, 100, 112, unreadable);
   const timescale = view.getUint32(mvhd.body + (mvhdVersion === 0 ? 12 : 20));
   if (timescale === 0) throw unreadable();
   const inTrack = scanBoxes(view, trak.body, trak.end, TRACK_BOXES, unreadable);
+  // A track header is 84 bytes in version 0 and 96 in version 1.
+  fullBox(view, only(inTrack, "tkhd", unreadable), 84, 96, unreadable);
   const mdia = only(inTrack, "mdia", unreadable);
-  const hdlr = only(
-    scanBoxes(view, mdia.body, mdia.end, MEDIA_BOXES, unreadable),
-    "hdlr",
-    unreadable,
-  );
+  const inMedia = scanBoxes(view, mdia.body, mdia.end, MEDIA_BOXES, unreadable);
+  // The demuxer times the sound by the media header's timescale, which follows its times: a version
+  // that doesn't match the header's length would misplace it, so the length must fit the version.
+  const mdhd = only(inMedia, "mdhd", unreadable);
+  const mdhdVersion = fullBox(view, mdhd, 24, 36, unreadable);
+  if (view.getUint32(mdhd.body + (mdhdVersion === 0 ? 12 : 20)) === 0) throw unreadable();
+  const hdlr = only(inMedia, "hdlr", unreadable);
   // Version and flags, a reserved word, the handler type, three reserved words, then a name.
   if (hdlr.end - hdlr.body < 24 || view.getUint8(hdlr.body) !== 0) throw unreadable();
   const handler = String.fromCharCode(...bytes.subarray(hdlr.body + 8, hdlr.body + 12));
