@@ -273,7 +273,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   function snapshot() {
     return {
       counts: { ...counts, refused: { ...counts.refused } },
-      spentMicrousd,
+      // A reservation not yet settled is saved as spent, so a desk that stops before a paid call
+      // settles leaves that call's whole reservation on the books.
+      spentMicrousd: spentMicrousd + reservedMicrousd,
       appeals: [...appeals],
     };
   }
@@ -384,13 +386,28 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     }
     const held = known ? (stated ?? 0) : 0;
     reservedMicrousd += held;
-    const call = Promise.resolve().then(work);
+    // With a budget set, the reservation is saved before the call goes out. A save that fails, or
+    // that a later desk fenced off, sends nothing: only one desk spends against the owner's budget.
+    const reserved = budgetSet ? savedThrough(markChanged(), item.signal) : Promise.resolve();
+    let dispatched = false;
+    const call = reserved.then(
+      () => {
+        dispatched = true;
+        return work();
+      },
+      (error: unknown) => {
+        const unsaved = new Refused("check-failed");
+        if (!item.signal.aborted) item.stopped ??= unsaved;
+        throw item.signal.aborted ? error : unsaved;
+      },
+    );
     const settled = call
       .then(cost, () => null)
       .catch(() => null)
       .then((actual) => {
         reservedMicrousd -= held;
-        spentMicrousd += actual === null || !Number.isFinite(actual) ? held : Math.max(0, actual);
+        if (dispatched)
+          spentMicrousd += actual === null || !Number.isFinite(actual) ? held : Math.max(0, actual);
         markChanged();
       })
       .finally(() => settling.delete(settled));
@@ -730,16 +747,27 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return admitted;
   }
 
-  async function admitOne(ticketToken: string): Promise<Admission | Refusal> {
-    const ticket = await verified(() => tickets.verifyUpload(ticketToken));
-    let category: RefusalCategory | undefined;
-    if (ticket === undefined) category = "ticket";
+  function admissionStop(ticket: UploadTicket | undefined): RefusalCategory | undefined {
+    if (ticket === undefined) return "ticket";
     // A closing desk starts nothing more; the sender tries again with the desk that follows it.
-    else if (closing) category = "busy";
-    else if (slots >= maxHeld) category = "busy";
-    else if (ticket.kind === "photo" && !matcher.ready) category = "photos-off";
-    else if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd)
-      category = "budget";
+    if (closing || slots >= maxHeld) return "busy";
+    if (ticket.kind === "photo" && !matcher.ready) return "photos-off";
+    if (budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd) return "budget";
+    return undefined;
+  }
+
+  async function admitOne(ticketToken: string): Promise<Admission | Refusal> {
+    let ticket: UploadTicket | undefined;
+    let category: RefusalCategory | undefined;
+    try {
+      // Claiming the ticket's one use reads and writes the store: it has the deadline too, and a
+      // store that fails or stalls gets the sender a plain refusal.
+      ticket = await bounded(deadlineMs, () => verified(() => tickets.verifyUpload(ticketToken)));
+    } catch (error) {
+      category =
+        error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "check-failed";
+    }
+    category ??= admissionStop(ticket);
     if (category !== undefined || ticket === undefined) {
       const refused = refuse(category ?? "ticket");
       markChanged();

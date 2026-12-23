@@ -13,7 +13,7 @@ import { noKnownImageMatcher } from "./adapters/none.js";
 import { openaiTranscriber, type TranscriptionBilling } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { createDesk, type Desk } from "./desk.js";
-import { groveKeeper, groveLedger, groveUsedTokens } from "./keep.js";
+import { groveKeeper, groveLedger, groveUsedTokens, storesOverlap } from "./keep.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
 import { MEDIA_WORDS_POLICY } from "./words.js";
@@ -152,8 +152,18 @@ export function readConfig(env: Env): DeskConfig {
   };
   if (missing.length > 0) throw new ConfigError(`Missing or empty: ${missing.join(", ")}`);
 
-  if (names.holdUri === names.keepUri)
-    throw new ConfigError("MEDIA_DESK_HOLD_URI and MEDIA_DESK_KEEP_URI name different stores");
+  let overlap: boolean;
+  try {
+    overlap = storesOverlap(names.holdUri, names.keepUri);
+  } catch {
+    throw new ConfigError("MEDIA_DESK_HOLD_URI and MEDIA_DESK_KEEP_URI are store URIs");
+  }
+  // The holding place is swept and expires after a day: the kept place can't be in it, nor it in
+  // the kept place.
+  if (overlap)
+    throw new ConfigError(
+      "MEDIA_DESK_HOLD_URI and MEDIA_DESK_KEEP_URI name different places, neither inside the other",
+    );
   const port = Number(env.MEDIA_DESK_PORT ?? "8080");
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new ConfigError("MEDIA_DESK_PORT is a port number");
@@ -218,6 +228,19 @@ export function readConfig(env: Env): DeskConfig {
   };
 }
 
+/** Schemes whose stores keep no versions: a delete there removes the only copy. */
+const UNVERSIONED_SCHEMES: ReadonlySet<string> = new Set(["file", "memory"]);
+
+/**
+ * True when a delete in this store removes the file for good: the store reports versioning off,
+ * or it is a local store that keeps no versions. A bucket whose versioning is on or can't be read
+ * would keep each erased file as an older version.
+ */
+export function erasesForGood(description: { scheme: string; versioning?: string }): boolean {
+  if (description.versioning === "off") return true;
+  return description.versioning === undefined && UNVERSIONED_SCHEMES.has(description.scheme);
+}
+
 /**
  * Opens a store with the desk's store key and checks it can do what the desk needs of it. The key
  * is offered to an `s3` store (AWS S3 or Cloudflare R2) only.
@@ -235,7 +258,12 @@ export async function openDeskStore(
         : undefined,
   };
   const store = await openBlobStore(uri, { credentialSources: [storeKey] });
-  const { operations } = await store.describe();
+  const description = await store.describe();
+  if (!erasesForGood(description))
+    throw new ConfigError(
+      `The store ${uri} must report versioning off: on a versioned bucket an erased file stays readable`,
+    );
+  const { operations } = description;
   const can = (operation: "list" | "remove" | "share") =>
     operations?.[operation]?.state !== "unsupported";
   if (!store.list || !store.removeIf || !can("list") || !can("remove"))

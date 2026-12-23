@@ -109,8 +109,9 @@ export interface Keeper {
    */
   list(): Promise<readonly HeldItem[]>;
   /**
-   * Removes from the holding place, by looking at the store itself, what no listed file accounts
-   * for and that is older than `olderThanMs`: a write that landed in part, or after its erase.
+   * Removes, by looking at the stores themselves, what no listed file accounts for and that is
+   * older than `olderThanMs`: a write that landed in part, or after its erase, in the holding place
+   * and in the kept place, and an erase that stopped before it confirmed.
    */
   tidy?(olderThanMs: number): Promise<void>;
   /**

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/grovestore";
 import { describe, expect, it } from "vitest";
 import { createDesk } from "../src/desk.js";
-import { groveKeeper, groveLedger, groveUsedTokens } from "../src/keep.js";
+import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
 import { emptyLedgerState } from "../src/ledger.js";
 import { createTicketBook } from "../src/tickets.js";
 import { fixture, recordedDeps } from "./recorded.js";
@@ -29,26 +29,40 @@ async function scan(dir: string): Promise<string[]> {
  * A gate on writes whose key matches: the write waits until `open()`, then commits to the folder,
  * and its caller never hears back.
  */
-function gate(matches: (key: string) => boolean) {
+function gate(matches: (key: string) => boolean, answers = false) {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => (open = resolve));
   let committed!: (key: string) => void;
   const landed = new Promise<string>((resolve) => (committed = resolve));
-  return { matches, open, opened, landed, committed };
+  let reached!: () => void;
+  const waiting = new Promise<void>((resolve) => (reached = resolve));
+  return { matches, answers, open, opened, landed, committed, waiting, reached };
 }
 type Gate = ReturnType<typeof gate>;
 
 /** A `file` store that can share (as a bucket store can) and whose gated writes never answer. */
-async function folderStore(gates: Gate[] = []): Promise<{ store: BlobStore; dir: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "media-desk-store-"));
+async function folderStore(
+  gates: Gate[] = [],
+  failDelete: Set<string> = new Set(),
+  at = join(tmpdir(), "media-desk-store-"),
+): Promise<{ store: BlobStore; dir: string }> {
+  const dir = at.endsWith("-") ? await mkdtemp(at) : at;
   const late = async (key: string, write: () => Promise<unknown>) => {
     const held = gates.find((g) => g.matches(key));
     if (held === undefined) return write();
+    held.reached();
     await held.opened;
-    await write();
+    const result = await write();
     held.committed(key);
-    return new Promise(() => {});
+    return held.answers ? result : new Promise(() => {});
   };
+  // A blob delete in `failDelete` fails once, as a bucket's transient error would.
+  const deleting =
+    (remove: (hash: string, ...rest: unknown[]) => Promise<unknown>) =>
+    async (hash: string, ...rest: unknown[]) => {
+      if (failDelete.delete(hash)) throw new Error("The bucket is briefly out");
+      return remove(hash, ...rest);
+    };
   const adapter: StoreAdapter = {
     scheme: "folder",
     async open(uri, context) {
@@ -68,6 +82,10 @@ async function folderStore(gates: Gate[] = []): Promise<{ store: BlobStore; dir:
               late(`sha256/${hash}`, () =>
                 (target.put as (...a: unknown[]) => Promise<void>)(hash, ...rest),
               );
+          if ((property === "remove" || property === "removeIf") && target[property])
+            return deleting(
+              (target[property] as (...a: unknown[]) => Promise<unknown>).bind(target),
+            );
           if (property === "records" && records)
             return {
               ...records,
@@ -87,9 +105,9 @@ async function folderStore(gates: Gate[] = []): Promise<{ store: BlobStore; dir:
   return { store, dir };
 }
 
-async function stores(gates: { hold?: Gate[]; kept?: Gate[] } = {}) {
+async function stores(gates: { hold?: Gate[]; kept?: Gate[]; failDelete?: Set<string> } = {}) {
   const hold = await folderStore(gates.hold);
-  const kept = await folderStore(gates.kept);
+  const kept = await folderStore(gates.kept, gates.failDelete);
   const books = await folderStore();
   return {
     hold,
@@ -309,8 +327,177 @@ describe("what the desk remembers survives a restart and a second desk", () => {
     const second = groveLedger(store);
     expect(await second.load()).toEqual(state(1));
     await second.save(state(2));
-    // The first desk's save lands late, after the second desk took over.
-    await first.save(state(99));
+    // The first desk's save after the second desk took over is refused, and it stays refused.
+    await expect(first.save(state(99))).rejects.toThrow(LedgerFenced);
+    await expect(first.save(state(100))).rejects.toThrow(LedgerFenced);
     expect(await groveLedger(store).load()).toEqual(state(2));
+  });
+
+  it("keeps one snapshot of the ledger: each save erases the one it replaces, blob and all", async () => {
+    const { store, dir } = await folderStore();
+    const ledger = groveLedger(store);
+    await ledger.load();
+    const state = (passed: number) => ({
+      ...emptyLedgerState(),
+      counts: { held: passed, passed, matched: 0, refused: {} },
+    });
+    await ledger.save(state(1));
+    const once = (await scan(dir)).length;
+    for (const passed of [2, 3, 4]) await ledger.save(state(passed));
+    expect((await scan(dir)).length).toBe(once);
+  });
+
+  it("a desk started while another runs fences it off: one budget is never spent twice", async () => {
+    const { store } = await folderStore();
+    const desks = [];
+    let set!: Awaited<ReturnType<typeof recordedDeps>>;
+    for (let n = 0; n < 2; n += 1) {
+      set = await recordedDeps("clear", { ledger: groveLedger(store), budgetMicrousd: 800 });
+      desks.push({ desk: await createDesk(set.deps), set });
+    }
+    const [first, second] = desks;
+    if (first === undefined || second === undefined) throw new Error("two desks");
+    // The first desk may no longer spend: its reservation can't be saved, so nothing is sent.
+    expect(
+      await first.desk.intake(
+        await first.set.worldTicket({ kind: "sound", mode: "invited" }),
+        sound.slice(),
+      ),
+    ).toMatchObject({ category: "check-failed" });
+    expect(first.set.calls).not.toContain("transcriber");
+    await second.desk.intake(
+      await second.set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(second.set.calls.filter((call) => call === "transcriber")).toHaveLength(1);
+    await second.desk.close();
+    expect((await groveLedger(store).load())?.spentMicrousd).toBe(800);
+  });
+
+  it("a paid call's whole reservation is saved before the call goes out", async () => {
+    const { store } = await folderStore();
+    let sent!: () => void;
+    const dispatched = new Promise<void>((resolve) => (sent = resolve));
+    const set = await recordedDeps("clear", {
+      ledger: groveLedger(store),
+      budgetMicrousd: 5_000,
+      transcriber: {
+        maxCostMicrousd: () => 800,
+        transcribe: () => (sent(), new Promise(() => undefined)),
+      },
+    });
+    const desk = await createDesk(set.deps);
+    void desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice());
+    await dispatched;
+    // The desk stops here, before the call settles: a desk started now finds the reservation spent.
+    expect((await groveLedger(store).load())?.spentMicrousd).toBe(800);
+  });
+});
+
+describe("what the review found the store can leave behind", () => {
+  it("an erase of the held place whose answer was lost, after a finish copied and stopped, never makes a kept item", async () => {
+    const place = await stores();
+    const id = randomUUID();
+    await place.keeper.keep(id, "sound", sound);
+    // A finish copied the file and stopped before deciding.
+    await openFiles(place.kept.store).put(sound, { name: `items/${id}`, contentType: "audio/mp4" });
+    // The sweep's erase removed the hold token, and its answer was lost; it tries again.
+    const token = createHash("sha256")
+      .update(`clockgrove media-desk hold token ${id}\n`)
+      .digest("hex");
+    await place.kept.store.removeIf?.(token, { notWrittenAfter: Number.MAX_SAFE_INTEGER });
+    await place.keeper.eraseHeld(id);
+    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("a blob delete that fails once is finished by the next erase, even from a restarted desk", async () => {
+    const failDelete = new Set<string>();
+    const place = await stores({ failDelete });
+    const id = randomUUID();
+    await place.keeper.keep(id, "sound", sound);
+    await place.keeper.finish(id);
+    const entry = await openFiles(place.kept.store).latest(`items/${id}`);
+    failDelete.add(entry?.hash ?? "");
+    await place.keeper.erase(id).catch(() => undefined);
+    // A restarted desk's keeper erases again.
+    await groveKeeper({ hold: place.hold.store, kept: place.kept.store }).erase(id);
+    expect(failDelete.size).toBe(0);
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("the kept store's tidy erases what a write left there unfinished or without its name", async () => {
+    const place = await stores();
+    const finished = randomUUID();
+    await place.keeper.keep(finished, "photo", sound);
+    await place.keeper.finish(finished);
+    const before = (await scan(place.kept.dir)).length;
+    // A copy no finish decided on, and bytes whose name was never written.
+    await openFiles(place.kept.store).put(sound.slice(0, 4_000), { name: `items/${randomUUID()}` });
+    await place.kept.store.put(sound.slice(0, 5_000));
+    expect((await scan(place.kept.dir)).length).toBeGreaterThan(before);
+    await place.keeper.tidy?.(0);
+    expect((await scan(place.kept.dir)).length).toBe(before);
+    expect(await place.keeper.link(finished)).toMatchObject({ expiresInS: 300 });
+  });
+
+  it("an identical upload finishing while an older one is erased keeps its file", async () => {
+    const second = randomUUID();
+    const naming = gate((key) => key.includes(`items/${second}`), true);
+    const place = await stores({ kept: [naming] });
+    const first = randomUUID();
+    await place.keeper.keep(first, "sound", sound);
+    await place.keeper.finish(first);
+    await place.keeper.keep(second, "sound", sound);
+    const finishing = place.keeper.finish(second);
+    // The second copy's bytes are written; its name isn't yet when the first is erased.
+    await naming.waiting;
+    await place.keeper.erase(first);
+    naming.open();
+    await finishing;
+    const entry = await openFiles(place.kept.store).latest(`items/${second}`);
+    expect(await place.kept.store.has(entry?.hash ?? "")).toBe(true);
+    expect(await place.keeper.link(second)).toMatchObject({ expiresInS: 300 });
+    await place.keeper.erase(second);
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("refuses holding and kept places that are one place or one inside the other", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "media-desk-overlap-"));
+    const outer = await folderStore([], new Set(), dir);
+    const sameWithSlash = await folderStore([], new Set(), `${dir}/`);
+    const inner = await folderStore([], new Set(), join(dir, "kept"));
+    expect(() => groveKeeper({ hold: outer.store, kept: sameWithSlash.store })).toThrow(
+      "must be different stores",
+    );
+    expect(() => groveKeeper({ hold: outer.store, kept: inner.store })).toThrow(
+      "must be different stores",
+    );
+  });
+
+  it("a claim decided after its token expired is refused, though it is alone", async () => {
+    const { store } = await folderStore();
+    const used = groveUsedTokens(store);
+    const nowS = Math.floor(Date.now() / 1000);
+    // Admitted while the token was live; the earlier claim was swept once it expired.
+    expect(await used.claim("late-token", nowS - 1, (nowS - 2) * 1000)).toBe(false);
+  });
+
+  it("a store that fails or stalls while claiming a ticket gets the sender a plain refusal", async () => {
+    const plain = await recordedDeps("clear");
+    for (const [claim, category] of [
+      [async () => Promise.reject(new Error("The bucket is out")), "check-failed"],
+      [() => new Promise<boolean>(() => undefined), "timeout"],
+    ] as const) {
+      const tickets = createTicketBook({
+        worldKey: plain.worldKey,
+        deskKey: plain.deskKey,
+        used: { claim },
+      });
+      const desk = await createDesk({ ...plain.deps, tickets, deadlineMs: 200 });
+      const ticket = await plain.worldTicket({ kind: "sound", mode: "invited" });
+      expect(await desk.intake(ticket, sound.slice())).toMatchObject({ category });
+      await desk.close();
+    }
   });
 });

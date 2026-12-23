@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { openBlobStore } from "@clockgrove/grovestore";
 import { exportJWK, generateKeyPair } from "jose";
 import { describe, expect, it } from "vitest";
-import { ConfigError, openDeskStore, readConfig, startDesk } from "../src/main.js";
+import { ConfigError, erasesForGood, openDeskStore, readConfig, startDesk } from "../src/main.js";
 
 const OWNER = "an-owner-token-long-enough";
 /** A stand-in credential, made from its setting's name. */
@@ -76,6 +76,11 @@ describe("the desk's configuration is checked before it starts", () => {
     ],
     ["MEDIA_DESK_BUDGET_MICROUSD", "Infinity"],
     ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk/hold?region=eu-west-1"],
+    // GroveStore reads these as the holding place itself, or a place inside it or around it.
+    ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk/hold/?region=eu-west-1"],
+    ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket//media-desk/hold?region=us-east-1"],
+    ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk/hold/kept?region=eu-west-1"],
+    ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk?region=eu-west-1"],
     ["MEDIA_DESK_OWNER_TOKEN", "short"],
     [
       "MEDIA_DESK_DESCRIBE_PRICE",
@@ -93,6 +98,17 @@ describe("the desk's configuration is checked before it starts", () => {
     expect(() =>
       readConfig({ ...env, MEDIA_DESK_PRIVATE_JWK: env.MEDIA_DESK_WORLD_PUBLIC_JWK as string }),
     ).toThrow("MEDIA_DESK_PRIVATE_JWK holds the private part");
+  });
+
+  it("uses only stores where an erase removes the file for good", () => {
+    expect(erasesForGood({ scheme: "s3", versioning: "off" })).toBe(true);
+    expect(erasesForGood({ scheme: "file" })).toBe(true);
+    expect(erasesForGood({ scheme: "memory" })).toBe(true);
+    // A versioned bucket keeps each erased file as an older version; one that can't say is refused.
+    expect(erasesForGood({ scheme: "s3", versioning: "on" })).toBe(false);
+    expect(erasesForGood({ scheme: "s3", versioning: "unknown" })).toBe(false);
+    expect(erasesForGood({ scheme: "s3" })).toBe(false);
+    expect(erasesForGood({ scheme: "file", versioning: "on" })).toBe(false);
   });
 
   it("refuses a kept store that can't share links", async () => {
