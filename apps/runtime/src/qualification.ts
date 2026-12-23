@@ -187,6 +187,30 @@ export async function observePlacement() {
   return colo;
 }
 
+interface PlacementProbe {
+  qualificationPlacement?(
+    scope: QualificationOwner["scope"],
+    context: QualificationOwner["context"],
+  ): Promise<{ readonly route: string | undefined; readonly colo: string }>;
+}
+
+/**
+ * Where the owner of `owner.scope`'s space runs, as that owner observes it (the egress colo), for
+ * the busy-place measurement (scripts/ci/qualify-busy-place-staging.mjs): a location hint is only
+ * a request, so a badly placed owner shows here and not in the hint.
+ */
+export async function qualifyPlacement(
+  owner: QualificationOwner,
+  space: (name: string) => PlacementProbe,
+) {
+  const route = await runtimeRouteName("space", owner.scope);
+  const stub = space(route);
+  if (!stub.qualificationPlacement) throw new Error("Missing placement probe");
+  const observation = await stub.qualificationPlacement(owner.scope, owner.context);
+  if (observation.route !== route) throw new Error("Unexpected SpaceDO route");
+  return { route, colo: observation.colo };
+}
+
 interface RouteProbe {
   qualificationRoute?(
     scope: QualificationOwner["scope"],
