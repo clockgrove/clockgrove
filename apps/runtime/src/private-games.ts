@@ -1528,8 +1528,17 @@ export function openPrivateGames(options: {
         switch (operation) {
           case "answer":
             return result(inspect ? game.read() : playerAnswer(game.read(), narrator));
-          case "resume":
-            return result({ answer: playerAnswer(game.read(), narrator), identity, token });
+          case "resume": {
+            // Checked again in the store's transaction: a winning move may land after the check above.
+            const now = game.read();
+            if (now.outcome === "won" || game.standing().finished) {
+              return {
+                response: refused({ code: "game-finished", reason: "This game has ended." }, 409),
+                call: callRecord(note, "game-finished"),
+              };
+            }
+            return result({ answer: playerAnswer(now, narrator), identity, token });
+          }
           case "actions":
             return result({ actions: game.availableActions() });
           case "look":

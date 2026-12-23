@@ -20,6 +20,8 @@ const { answer, identity, token } = await client.startHosted(process.env.HOST);
 const hammer = "beacon.hammer";
 const taken = await client.act(answer.gameId, token, { kind: "pickup", objectId: hammer });
 const dropped = await client.act(answer.gameId, token, { kind: "drop", objectId: hammer });
+// A guest with assists on is resumed too: the resumed answer carries \`assists: true\`.
+await client.setAssists(answer.gameId, token, true);
 console.log(JSON.stringify({
   gameId: answer.gameId, guestId: answer.guestId, subject: identity.subject,
   turns: [taken.turn, dropped.turn], outcomes: [taken.outcome, dropped.outcome]
@@ -37,7 +39,7 @@ const { journal } = await client.journal(GAME, resumed.token);
 const other = await client.startHosted(PLAYER);
 const plain = await client.start();
 console.log(JSON.stringify({
-  resumed: [resumed.answer.guestId, resumed.identity.subject, resumed.answer.turn],
+  resumed: [resumed.answer.guestId, resumed.identity.subject, resumed.answer.turn, resumed.assists],
   won: [won.turn, won.outcome],
   journal,
   ended: await why(client.resume(GAME, HOST)),
@@ -132,7 +134,7 @@ it("resumes a hosted guest's game in a new process and refuses everyone else", a
     const { journal, ...resumed } = JSON.parse(second.stdout);
     const notHost = [403, "Only the program that started this game can resume it."];
     expect(resumed).toEqual({
-      resumed: [started.guestId, started.subject, 2],
+      resumed: [started.guestId, started.subject, 2, true],
       won: [3, "won"],
       ended: [409, "This game has ended."],
       otherHost: notHost,

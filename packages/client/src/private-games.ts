@@ -400,6 +400,7 @@ export const decodePrivateGameStart = fields(
     identity: fields({ issuer: string, subject: string }),
   },
   {
+    ...assisted,
     token: string,
     opening: string,
     goal: string,
