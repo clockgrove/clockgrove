@@ -75,6 +75,7 @@ import {
   type InstalledSuccessorPolicy,
   isRegionCrossing,
   type LearnedCognition,
+  LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_MAX_LINEAGE,
   lifecycleDisagreement,
   lifecycleForKind,
@@ -139,6 +140,7 @@ import {
   validateWorldBehaviorPack,
   validateWorldState,
   WORLD_COMMAND_DEFINITIONS,
+  WORLD_MAX_ENTITIES,
   type WorldBehaviorPack,
   type WorldBehaviorPolicy,
   type WorldCommandType,
@@ -347,6 +349,19 @@ export interface WorldKernelInput
   readonly witnessedLead?: WitnessedLead;
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
+
+/** The actors with needs, which `world.actor-bound@1` keeps within `LIFECYCLE_MAX_ENTRIES`. */
+function gestatingCount(state: WorldState) {
+  let pending = 0;
+  for (const entry of state.lifecycle?.entries ?? []) if (entry.gestation !== null) pending++;
+  return pending;
+}
+
+function actorCount(state: WorldState) {
+  let actors = 0;
+  for (const entity of state.entities) if (entity.needs !== undefined) actors++;
+  return actors;
+}
 
 /** `resource.quantity-conservation`, the kernel invariant that no resource quantity appears or vanishes without a cause. */
 export const RESOURCE_CONSERVATION_INVARIANT = "resource.quantity-conservation";
@@ -4008,12 +4023,62 @@ function registerWorldChecks(
       name: "world.entity-budget-and-pinned-archetypes",
       version: 1,
       check: ({ state, input }) => {
-        if (state.entities.length > 128) return "state.entities";
+        if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
         const index = state.entities.findIndex(
           (entity) => !input.pack.pack.archetypes.includes(entity.archetypeId),
         );
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
+    }),
+    preconditions.register({
+      name: "world.entity-limit",
+      version: 1,
+      commands: ["object.create", "world.entity.create", "world.portal.create"],
+      check: ({ state, command, payload }) => {
+        // A portal on an existing host adds no entity.
+        if (
+          command.type === "world.portal.create" &&
+          state.entities.some((entity) => entity.objectId === (payload as { id: unknown }).id)
+        )
+          return undefined;
+        // Pending births keep their room, so no creation strands the world past its bound.
+        return state.entities.length + gestatingCount(state) >= WORLD_MAX_ENTITIES
+          ? "state.entities"
+          : undefined;
+      },
+    }),
+    // Objects made in play raise the world bound, never the actor bound advancing relies on.
+    preconditions.register({
+      name: "world.actor-limit",
+      version: 1,
+      commands: ["world.entity.create", "world.portal.create"],
+      check: ({ state, command, payload, input }) => {
+        const definitions = input.branchAuthoringDefinitions;
+        if (!definitions) return undefined;
+        let created: { readonly needs?: unknown } | undefined;
+        try {
+          if (command.type === "world.entity.create")
+            created = authoredEntity(state, payload, definitions);
+          else {
+            const event = authoredPortal(state, payload, definitions, "create");
+            created = event.type === "object.created" ? event.payload.object : undefined;
+          }
+        } catch {
+          return undefined; // The command refuses a malformed payload itself.
+        }
+        if (created?.needs === undefined) return undefined;
+        // A pending birth adds a lifecycle entry, one per actor, so it keeps its slot here too.
+        return actorCount(state) + gestatingCount(state) >= LIFECYCLE_MAX_ENTRIES
+          ? "state.entities"
+          : undefined;
+      },
+    }),
+    // However an actor is made, no command leaves more than `world.advance`'s event budget covers.
+    invariants.register({
+      name: "world.actor-bound",
+      version: 1,
+      check: ({ state }) =>
+        actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",
@@ -4820,10 +4885,7 @@ function buildWorldKernel(): WorldKernelCreation {
     const change = (state: WorldState, value: unknown, input: WorldKernelInput) => {
       if (!input.branchAuthoringDefinitions)
         throw new RangeError("installed portal declarations required");
-      const planned = authoredPortal(state, value, input.branchAuthoringDefinitions, action);
-      if (planned.type === "object.created" && state.entities.length >= MAX_CREATED_ENTITIES)
-        throw new RangeError("entity limit reached");
-      return planned;
+      return authoredPortal(state, value, input.branchAuthoringDefinitions, action);
     };
     const portal = commands.register({
       type: `world.portal.${action}`,
@@ -5045,8 +5107,6 @@ function buildWorldKernel(): WorldKernelCreation {
         return { type: "entity.retyped" as const, payload: { object } };
       }
       if (type === "world.entity.create") {
-        if (state.entities.length >= MAX_CREATED_ENTITIES)
-          throw new RangeError("entity limit reached");
         return {
           type: "object.created" as const,
           payload: {
@@ -6297,11 +6357,15 @@ function leavesStart(movement: MovementRecord): boolean {
 function entityPath(state: WorldState, entity: WorldEntity): string {
   return `state.entities[${state.entities.indexOf(entity)}]`;
 }
+/** Each object id's first entity, as `entities.find` would return it. */
+function entitiesById(entities: readonly WorldEntity[]): ReadonlyMap<string, WorldEntity> {
+  const byId = new Map<string, WorldEntity>();
+  for (const entity of entities) if (!byId.has(entity.objectId)) byId.set(entity.objectId, entity);
+  return byId;
+}
 function children(state: WorldState, id: string): readonly WorldEntity[] {
   return state.entities.filter((entity) => entity.containment?.containerId === id);
 }
-
-const MAX_CREATED_ENTITIES = 128;
 
 function canRetire(state: WorldState, entity: WorldEntity) {
   return entity.needs === undefined && children(state, entity.objectId).length === 0;
@@ -6979,11 +7043,12 @@ function registerMovementChecks(
             .map(objectOf),
         );
         if (!moved.has(mover)) return "events";
+        const initialById = entitiesById(initial.entities);
         for (const objectId of moved)
           if (
             objectId !== mover &&
             !born.has(objectId as string) &&
-            initial.entities.find((entity) => entity.objectId === objectId)?.needs === undefined
+            initialById.get(objectId as string)?.needs === undefined
           )
             return "events";
         const weather = events.some((event) => event.type === "weather.transitioned");
@@ -7011,9 +7076,7 @@ function registerMovementChecks(
         }
         if (removedEntityDisagreement(initial, state)) return "state.entities";
         for (const entity of state.entities) {
-          const before = initial.entities.find(
-            (candidate) => candidate.objectId === entity.objectId,
-          );
+          const before = initialById.get(entity.objectId);
           if (before === undefined) {
             if (!born.has(entity.objectId)) return "state.entities";
             continue;
@@ -8097,7 +8160,6 @@ function registerContainmentChecks(
       const p = payload as Record<string, unknown>;
       if (command.type === "object.create") {
         const value = (payload as ContainmentPayload<"object.create">).object;
-        if (state.entities.length >= MAX_CREATED_ENTITIES) return "state.entities";
         if (state.entities.some((entity) => entity.objectId === value.objectId))
           return "payload.object.objectId";
         if (!input.pack.pack.archetypes.includes(value.archetypeId))
@@ -8251,29 +8313,39 @@ function registerContainmentChecks(
       name: "containment.structure",
       version: 1,
       check: ({ state }) => {
+        const byId = entitiesById(state.entities);
+        const sound = new Set<WorldEntity>();
+        const childCounts = new Map<string, number>();
         for (const entity of state.entities) {
-          const path = entityPath(state, entity);
+          const parentId = entity.containment?.containerId;
+          if (parentId !== undefined)
+            childCounts.set(parentId, (childCounts.get(parentId) ?? 0) + 1);
+        }
+        for (const [index, entity] of state.entities.entries()) {
+          const path = `state.entities[${index}]`;
           if (typeof entity.spaceId !== "string" || entity.spaceId.length === 0)
             return `${path}.spaceId`;
           const containment = entity.containment;
           if (containment === undefined) continue;
           if (!Number.isSafeInteger(containment.capacity) || containment.capacity < 1)
             return `${path}.containment.capacity`;
-          if (children(state, entity.objectId).length > containment.capacity)
+          if ((childCounts.get(entity.objectId) ?? 0) > containment.capacity)
             return `${path}.containment.capacity`;
+          // A chain already found sound ends the walk, so each entity is walked once overall.
           let ancestor: WorldEntity | undefined = entity;
           const seen = new Set<string>();
-          while (ancestor?.containment?.containerId !== undefined) {
+          const chain: WorldEntity[] = [];
+          while (ancestor?.containment?.containerId !== undefined && !sound.has(ancestor)) {
             if (seen.has(ancestor.objectId)) return `${path}.containment.containerId`;
             seen.add(ancestor.objectId);
-            const parent: WorldEntity | undefined = state.entities.find(
-              (candidate) => candidate.objectId === ancestor!.containment!.containerId,
-            );
+            chain.push(ancestor);
+            const parent: WorldEntity | undefined = byId.get(ancestor.containment.containerId);
             if (parent?.containment === undefined || !active(parent))
               return `${path}.containment.containerId`;
             if (parent.spaceId !== entity.spaceId) return `${path}.spaceId`;
             ancestor = parent;
           }
+          for (const link of chain) sound.add(link);
         }
         return undefined;
       },
@@ -8296,18 +8368,22 @@ function registerContainmentChecks(
       name: "object.lifecycle",
       version: 1,
       check: ({ initial, state }) => {
+        const initialById = entitiesById(initial.entities);
+        const activeParents = new Set<string>();
         for (const entity of state.entities) {
-          const path = entityPath(state, entity);
-          const before = initial.entities.find(
-            (candidate) => candidate.objectId === entity.objectId,
-          );
+          const parentId = entity.containment?.containerId;
+          if (parentId !== undefined && active(entity)) activeParents.add(parentId);
+        }
+        for (const [index, entity] of state.entities.entries()) {
+          const path = `state.entities[${index}]`;
+          const before = initialById.get(entity.objectId);
           if (
             before !== undefined &&
             !active(before) &&
             canonicalSerialize(before) !== canonicalSerialize(entity)
           )
             return path;
-          if (!active(entity) && children(state, entity.objectId).some(active))
+          if (!active(entity) && activeParents.has(entity.objectId))
             return `${path}.lifecycle.status`;
           if (
             !active(entity) &&

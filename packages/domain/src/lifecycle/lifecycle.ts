@@ -172,6 +172,8 @@ export const LIFECYCLE_POLICY_VERSION = 2;
 export const LIFECYCLE_MAX_STAGES = 16;
 export const LIFECYCLE_MAX_KINDS = 16;
 export const LIFECYCLE_MAX_ENTRIES = 128;
+/** What an author installs and the actors, plus 10,000 objects made while playing (#1928). */
+export const WORLD_MAX_ENTITIES = LIFECYCLE_MAX_ENTRIES + 10_000;
 /**
  * Decision (#358): eight full populations of the 128-actor cap. Past it the earliest dead that no
  * entry names as a parent or co-parent leave the state; the journal keeps every life's events.

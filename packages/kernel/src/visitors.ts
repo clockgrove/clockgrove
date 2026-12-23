@@ -7,6 +7,7 @@ import {
   remembersPassage,
   type VisitorObserver,
   visitorDark,
+  visitorInView,
   visitorItem,
 } from "./visitor-senses.js";
 import { describeUseCondition, type ObjectUse } from "./visitor-use.js";
@@ -227,18 +228,9 @@ export function lookAsVisitor(
       entities: [],
     };
   const groups = new Set<string>();
-  const held = new Set(possessions.map(({ objectId }) => objectId));
   const local = new Map<string, WorldEntity>();
-  for (const entity of state.entities) {
-    if (
-      !held.has(entity.objectId) &&
-      !entity.containment?.containerId &&
-      entity.spaceId === anchor &&
-      (!entity.lifecycle || entity.lifecycle.status === "active")
-    ) {
-      local.set(entity.objectId, entity);
-    }
-  }
+  for (const [id, seen] of visitorInView(policy, { state, possessions }, visitor, anchor) ?? [])
+    if (seen.loose && !seen.held) local.set(id, seen.entity);
   return {
     ok: true,
     spaceId: anchor,
