@@ -2435,6 +2435,7 @@ export function createPrivateGameWorld(
     function memories(character: PrivateGameCharacter) {
       const place = character.placeId;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
+      const names = maximum > 1 ? rememberedNames() : [];
       const lines = turns.slice(1).flatMap((turn, index) => {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
@@ -2455,26 +2456,33 @@ export function createPrivateGameWorld(
           return view ? called(view) : "something";
         };
         // In a shared game a character knows each visitor by the name the others know them by,
-        // kept to one quoted line, as a visitor chose it.
-        const who =
-          maximum > 1
-            ? visitorName(
-                personOf({
-                  // From the journal, so a visitor who has since left is still known by name.
-                  ...journal.find(
-                    (entry) =>
-                      (entry.kind === "started" || entry.kind === "joined") &&
-                      entry.guestId === turn.actor,
-                  ),
-                  ordinal: ordinalOf(journal, turn.actor),
-                }).name,
-              )
-            : undefined;
+        // kept to one quoted line, as a visitor chose it, and by their own join order, so a
+        // newcomer who took a departed visitor's name is never them.
+        const who = maximum > 1 ? names[ordinalOf(journal, turn.actor) - 1] : undefined;
         const deed = turn.witnessed?.deed;
-        const recipient = deed?.kind === "give" ? visitorName(deed.recipient.name) : undefined;
+        const recipient =
+          deed?.kind === "give"
+            ? (names[Number(deed.recipient.id.slice("visitor-person-".length)) - 1] ??
+              visitorName(deed.recipient.name))
+            : undefined;
         return remembered(entry, character, sight, reading, turn.tool, who, recipient);
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    /**
+     * Each visitor's name as a character's memories hold it, in join order from 1, those who
+     * left too (`visitorName`). A name an earlier visitor already had is followed by the
+     * visitor's join number, so each line, and each alias the prompt gives it, is one visitor's.
+     */
+    function rememberedNames(): readonly string[] {
+      const names: string[] = [];
+      for (const entry of journal) {
+        if (entry.kind !== "started" && entry.kind !== "joined") continue;
+        const ordinal = names.length + 1;
+        const name = visitorName(personOf({ ...entry, ordinal }).name);
+        names.push(names.includes(name) ? `${name} (${ordinal})` : name);
+      }
+      return names;
     }
     function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
       const { characterId, topic } = input;
@@ -2492,9 +2500,7 @@ export function createPrivateGameWorld(
         question: topic ?? "",
         ...(maximum > 1 && {
           // Every visitor in join order, those who left too, as memories still name them.
-          visitors: journal
-            .filter((entry) => entry.kind === "started" || entry.kind === "joined")
-            .map((entry, index) => visitorName(personOf({ ...entry, ordinal: index + 1 }).name)),
+          visitors: rememberedNames(),
         }),
       };
       return clonePlain({ ok: true, request } as const);

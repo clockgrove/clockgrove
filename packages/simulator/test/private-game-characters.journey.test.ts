@@ -367,3 +367,24 @@ it("remembers a visitor calling back a thing at the entry, as the character read
     'I saw "Ana" call back the Hammer.',
   ]);
 });
+
+it("tells a newcomer who took a departed visitor's name apart from them in the prompt", async () => {
+  const keeper = { ...pilot, id: "beacon.master", placeId: "beacon.hall" };
+  const { issuer, world } = await lighthouse([keeper], undefined, { visitors: { maximum: 2 } });
+  const ana = world.start(issuer, { name: "Ana" });
+  const first = world.join(issuer, ana, { name: "Bo" });
+  if (!first.ok) throw new Error(first.refusal.reason);
+  expect(first.session.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(first.session.leave().refusal).toBeUndefined();
+  const second = world.join(issuer, ana, { name: "Bo" });
+  if (!second.ok) throw new Error(second.refusal.reason);
+  expect(second.session.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  const asking = ana.characterTalk({ characterId: "beacon.master" });
+  if (!asking.ok) throw new Error(asking.refusal.reason);
+  expect(asking.request.visitors).toEqual(['"Ana"', '"Bo"', '"Bo" (3)']);
+  const { prompt } = characterTalkPrompt(asking.request);
+  // What each Bo did is told as theirs: the one who left took the Hammer first.
+  expect(prompt).toContain("- I saw visitor 2 take the Hammer.");
+  expect(prompt).toContain("- I saw visitor 3 take the Hammer.");
+  expect(prompt).not.toContain("Bo");
+});

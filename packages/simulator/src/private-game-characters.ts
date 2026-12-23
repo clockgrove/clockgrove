@@ -31,8 +31,10 @@ export interface CharacterTalkRequest {
   readonly knew: readonly string[];
   readonly memories: readonly string[];
   /**
-   * Each visitor's name as the memories hold it (`visitorName`), in a shared game; the prompt
-   * calls them "visitor 1", "visitor 2" and so on, so no name reaches a model.
+   * Each visitor's name as the memories hold it (`visitorName`), in join order, in a shared game;
+   * a name an earlier visitor had is followed by the visitor's join number, so each is one
+   * visitor's. The prompt calls them "visitor 1", "visitor 2" and so on, so no name reaches a
+   * model.
    */
   readonly visitors?: readonly string[];
   /** The player's topic as sent, empty when they only spoke to the character. */
