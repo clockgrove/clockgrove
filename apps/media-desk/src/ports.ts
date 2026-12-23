@@ -227,6 +227,11 @@ export interface LedgerState {
   readonly counts: DeskCounts;
   readonly spentMicrousd: number;
   readonly appeals: readonly Appeal[];
+  /**
+   * The SHA-256 of each file the desk kept from a player, saved before the item is finished so a
+   * desk started later still refuses it as a reference. A ledger saved before this field has none.
+   */
+  readonly playerMedia?: readonly string[];
 }
 export interface Ledger {
   load(): Promise<LedgerState | undefined>;

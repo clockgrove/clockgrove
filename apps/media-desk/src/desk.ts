@@ -275,7 +275,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
   // The SHA-256 of every file a player sent, its clean copy and its kept copy: never made from.
-  const playerMedia = new Set<string>();
+  // The kept copies' digests are saved with the ledger, so a restart forgets none of them.
+  const keptMedia = new Set<string>(loaded.playerMedia ?? []);
+  const playerMedia = new Set<string>(keptMedia);
   const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   const sentByPlayer = (bytes: Uint8Array) => void playerMedia.add(digest(bytes));
   // One loop owns saving the ledger. A change marks the ledger changed; the loop saves again while
@@ -312,6 +314,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       // settles leaves that call's whole reservation on the books.
       spentMicrousd: spentMicrousd + reservedMicrousd,
       appeals: [...appeals],
+      playerMedia: [...keptMedia],
     };
   }
 
@@ -564,6 +567,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     working.add(id);
     sentByPlayer(bytes);
     const { keep } = ticket;
+    // Saved by `finalize` before the item is finished, so no kept file outlives its digest.
+    if (keep === "file") keptMedia.add(digest(bytes));
     const keeping =
       keep === "file"
         ? Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes))

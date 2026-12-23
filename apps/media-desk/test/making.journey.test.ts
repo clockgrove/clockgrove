@@ -147,22 +147,27 @@ describe("the desk makes pictures and sound through Assetgrove, within the owner
 
   it("never sends a photo a player sent to the library, as sent, cleaned or kept", async () => {
     const { calls, maker } = recorder();
-    const { desk, items, worldTicket } = await deskWith(maker);
+    const { desk: first, deps, items, worldTicket } = await deskWith(maker);
     const planted = await smallPhoto();
-    const sent = await desk.intake(
+    const sent = await first.intake(
       await worldTicket({ kind: "photo", mode: "invited" }),
       planted.slice(),
     );
     expect(sent).toMatchObject({ status: "passed" });
     const kept = [...items.values()][0]?.bytes ?? new Uint8Array();
-    for (const bytes of [planted, kept]) {
+    const refused = async (desk: typeof first, bytes: Uint8Array) => {
       const reference = { bytes, mediaType: "image/jpeg", role: "style" as const };
       expect(
         await desk.make({ ...picture(), references: [reference] }, { signal: signal() }),
       ).toMatchObject({ error: "player-media" });
       const read = { picture: reference, prompt: "Read it.", maxOutputTokens: 64, decode: String };
       expect(await desk.read(read, { signal: signal() })).toMatchObject({ error: "player-media" });
-    }
+    };
+    for (const bytes of [planted, kept]) await refused(first, bytes);
+    // After a restart the kept copy, the one a caller can still fetch, is refused all the same.
+    await first.close();
+    const desk = await createDesk(deps);
+    await refused(desk, kept);
     const art = { bytes: worldArt(), mediaType: "image/png", role: "piece" as const };
     expect(
       await desk.make({ ...picture(), references: [art] }, { signal: signal() }),

@@ -403,7 +403,12 @@ function parseLedger(bytes: Uint8Array): { state: LedgerState; retiring: string[
         typeof appeal?.id === "string" &&
         ["open", "upheld", "overturned"].includes(appeal.status) &&
         typeof appeal.category === "string",
-    );
+    ) &&
+    (state.playerMedia === undefined ||
+      (Array.isArray(state.playerMedia) &&
+        state.playerMedia.every(
+          (hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash),
+        )));
   if (!ok) throw new Error("The stored ledger is not a desk ledger");
   const ids = Array.isArray(retiring) ? retiring : [];
   return { state, retiring: ids.filter((id): id is string => typeof id === "string") };
