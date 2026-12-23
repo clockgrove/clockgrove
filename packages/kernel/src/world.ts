@@ -351,6 +351,12 @@ export interface WorldKernelInput
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 
 /** The actors with needs, which `world.actor-bound@1` keeps within `LIFECYCLE_MAX_ENTRIES`. */
+function gestatingCount(state: WorldState) {
+  let pending = 0;
+  for (const entry of state.lifecycle?.entries ?? []) if (entry.gestation !== null) pending++;
+  return pending;
+}
+
 function actorCount(state: WorldState) {
   let actors = 0;
   for (const entity of state.entities) if (entity.needs !== undefined) actors++;
@@ -4036,9 +4042,7 @@ function registerWorldChecks(
         )
           return undefined;
         // Pending births keep their room, so no creation strands the world past its bound.
-        const gestating =
-          state.lifecycle?.entries.filter((entry) => entry.gestation !== null).length ?? 0;
-        return state.entities.length + gestating >= WORLD_MAX_ENTITIES
+        return state.entities.length + gestatingCount(state) >= WORLD_MAX_ENTITIES
           ? "state.entities"
           : undefined;
       },
@@ -4063,7 +4067,10 @@ function registerWorldChecks(
           return undefined; // The command refuses a malformed payload itself.
         }
         if (created?.needs === undefined) return undefined;
-        return actorCount(state) >= LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined;
+        // A pending birth adds a lifecycle entry, one per actor, so it keeps its slot here too.
+        return actorCount(state) + gestatingCount(state) >= LIFECYCLE_MAX_ENTRIES
+          ? "state.entities"
+          : undefined;
       },
     }),
     // However an actor is made, no command leaves more than `world.advance`'s event budget covers.

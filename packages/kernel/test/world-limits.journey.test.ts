@@ -152,6 +152,54 @@ it("a portal host that would be the 129th actor is refused by name, and the stat
   expect(made.find((e) => e.objectId === "door")?.portal).toBeDefined();
 });
 
+it("a pending birth keeps its lifecycle slot, so a world of 127 actors refuses another", async () => {
+  // One adult founder that always conceives, beside 126 newborns: 127 actors, room for one more.
+  const actors = Array.from({ length: LIFECYCLE_MAX_ENTRIES - 2 }, (_, i) => [`b-${i}`, null]);
+  const spec = {
+    ...SURE_SPEC,
+    actors: [...SURE_SPEC.actors, ...actors],
+    lifecycle: { ...SURE_SPEC.lifecycle, maxPopulation: LIFECYCLE_MAX_ENTRIES },
+  } as typeof SURE_SPEC;
+  const start = await lifeWorld(spec);
+  const conceived = lifeChain(start, "conceive", 1000n).world;
+  const create = (world: typeof start) => {
+    expect(world.state.entities.filter((e) => e.needs !== undefined)).toHaveLength(
+      LIFECYCLE_MAX_ENTRIES - 1,
+    );
+    const template = {
+      ...world.template,
+      partition: {
+        ...world.template.partition,
+        state: world.state,
+        revision: world.state.revision,
+      },
+      schedules: world.schedules,
+      randomState: world.random,
+      simulationTime: world.state.simulationTime,
+    };
+    const input = authored(template, {
+      ...entityCreate("weather.resident@1"),
+      spaceId: { id: "zone" },
+      locationId: { id: "a-resident" },
+    } as CompiledAuthoringCommand["payload"]);
+    if (input.input.kind !== "command") throw new Error("expected a command");
+    const command = {
+      ...input.input.command,
+      expected: { partitionRevision: world.state.revision },
+    };
+    return executeWorldKernel({ ...input, input: { kind: "command", command } });
+  };
+
+  expect(conceived.state.lifecycle!.entries.filter((e) => e.gestation !== null)).toHaveLength(1);
+  const reserved = create(conceived);
+  expect(reserved.ok ? undefined : reserved.error).toMatchObject({
+    ...limit,
+    check: "world.actor-limit@1",
+  });
+  const free = create(start);
+  expect(free.ok ? undefined : free.error.check).not.toBe("world.actor-limit@1");
+});
+
 it("no command leaves a world with more than 128 actors, however they were made", async () => {
   const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
   const over = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES + 1 - actors));

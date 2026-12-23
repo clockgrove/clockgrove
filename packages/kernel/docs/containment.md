@@ -100,7 +100,7 @@ All are `precondition-failed`, version 1.
 | Check | Paths and conditions |
 | --- | --- |
 | `world.entity-limit@1` | `state.entities` (a full world) |
-| `world.actor-limit@1` | `state.entities` (a 129th Needs actor) |
+| `world.actor-limit@1` | `state.entities` (a 129th Needs actor, pending births counted) |
 | `containment.fixture-and-references@1` | `continuation` (unsupported); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
 | `containment.operation@1` | `payload.objectId` (retiring a Needs actor or non-empty object, missing Containment, put of a contained object); `payload.containerId` / `payload.fromContainerId` (wrong source); `payload.containerId` / `payload.toContainerId` (incompatible destination, capacity, self or cycle) |
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive creation |
