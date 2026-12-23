@@ -1,3 +1,4 @@
+import { decodePrivateGameWhyScore } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -224,6 +225,11 @@ it("the rules settle every result first; the app's claim only picks one, recorde
         entry.kind === "action" && entry.skill ? [entry.skill.source] : [],
       ),
   ).toEqual(["app-claim", "app-claim", "app-claim"]);
+  // An inspector's why-score names the point a claimed result earned, and the client decodes it.
+  const points = session.why().map(({ id, cause, event }) => ({ id, cause, event }));
+  expect(decodePrivateGameWhyScore({ points }).points).toContainEqual(
+    expect.objectContaining({ event: { kind: "skill", test: "swing", result: "good" } }),
+  );
 });
 
 it("without an app the player gets the fair result and the game can still be won", async () => {

@@ -2824,17 +2824,22 @@ export function createPrivateGameWorld(
       read: () => read(),
       standing: () => standing(table),
       act(action) {
-        if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
+        // A claimed try at a lift is a lift too: it reveals what a plain one does, when it happens.
+        const lift = action.kind === "try" ? action.action : action;
+        if (lift.kind !== "pickup" || !policy.facts?.length) return act(action);
         // Only a lift of the very thing the handle names, within the visitor's reach, reveals its
-        // secrets: one the world carried out, or refused because the thing is fixed in place. They
+        // secrets: one the world carried out, or refused because the thing is fixed in place. A
+        // test of skill's result that does not happen lifts nothing, so it reveals nothing. They
         // are told under the handle the scene shows the thing by, whatever name was sent.
-        const target = resolverOf(current())(action.objectId);
+        const target = resolverOf(current())(lift.objectId);
         const reached = target.ok
           ? shownThings(read()).find(({ entity }) => entity === target.objectId)
           : undefined;
         const answer = act(action);
         const tried =
-          reached && (answer.refusal === undefined || answer.refusal.code === "anchored")
+          reached &&
+          answer.skill?.happens !== false &&
+          (answer.refusal === undefined || answer.refusal.code === "anchored")
             ? triedFacts(policy, reached.entity, reached.shown)
             : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;

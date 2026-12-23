@@ -420,7 +420,8 @@ decide. A point or the win that names `{ "kind": "skill", "test": "swing", "resu
 earned by that result alone. So that a player without an app that runs the test can still finish,
 the `fair` result must let the act happen, and the win (or a point it requires) cannot name a
 `good` or `poor` result. A game with `ranks` cannot declare tests, since a claimed try is the
-player's own word. Caves and expeditions take none. How a game plays a test, and how the
+player's own word. Caves and expeditions take none. The pack is refused for what its text shows;
+`winnability` proves that a player without an app can finish. How a game plays a test, and how the
 winnability check counts it, is in [private games](../../simulator/docs/private-game.md#tests-of-skill).
 
 ### Hints

@@ -653,6 +653,7 @@ const factKind = choice(
   "use",
   "sound-stopped",
   "sound-returned",
+  "skill",
 );
 function fact(value: unknown, path: string) {
   const kind = factKind(record(value, path).kind, path);
@@ -671,6 +672,8 @@ function fact(value: unknown, path: string) {
     case "sound-stopped":
     case "sound-returned":
       return fields({ kind: sound })(value, path);
+    case "skill":
+      return fields({ kind: choice(kind), test: string, result: skill.result })(value, path);
   }
 }
 const point = { cause: nonNegativeInteger };
