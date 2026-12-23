@@ -71,6 +71,20 @@ it("lists only the open plots whose place and things the visitor policy shows", 
   expect(
     discoverableOpenPlots(policy, elsewhere, installed(visitors)).map((plot) => plot.id),
   ).not.toContain(STILE);
+
+  // The review's case: the Stile bed in `wick.private`, that space and the bed's crop, can and
+  // basket all left out of the visitor policy. Discovery speaks neither its name nor that space.
+  const stile = policy.plots!.entries.find((entry) => entry.id === STILE)!;
+  const farming = [stile.plantId, stile.waterObjectId, stile.foodObjectId];
+  const kept = {
+    ...visitors,
+    spaces: (visitors.spaces as Rec[]).filter((space) => space.id !== "wick.private"),
+    entities: (visitors.entities as Rec[]).filter((entity) => !farming.includes(String(entity.id))),
+  };
+  const told = JSON.stringify(discoverableOpenPlots(policy, elsewhere, installed(kept)));
+  expect(told).not.toContain(STILE);
+  expect(told).not.toContain(stile.name);
+  expect(told).not.toContain("wick.private");
 });
 
 it("replays a harvest at the time it was decided, after the live clock moved on", async () => {
