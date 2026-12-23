@@ -290,6 +290,8 @@ interface Member extends GameVisitor {
   forget(): void;
   /** Take in what the visitor's place shows after another visitor's turn. */
   observe(): void;
+  /** The ids this visitor's own answers showed, and, in a contested replay, their view after each turn. */
+  views(): ReadonlySet<string>;
 }
 
 /** A turn as one visitor stands in it. */
@@ -678,6 +680,8 @@ export function createPrivateGameWorld(
 
   // Each session answers for one visitor of its table.
   const tables = new WeakMap<PrivateGameSession, Table>();
+  // The visitor whose view a contested act's replay collects after every turn; none otherwise.
+  let collecting: string | undefined;
 
   function open({ gameId, guestId, name }: Guest & { readonly name?: string }, turns?: Turn[]) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
@@ -992,10 +996,11 @@ export function createPrivateGameWorld(
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
-    // Every id in this visitor's own view since they joined, after their own turns and after each
-    // turn another visitor took (a replay calls `observe` for each): the only ids a contested act
-    // may name. Nothing here is recorded.
+    // Every id this visitor's own answers showed and, only in a contested act's replay, every id in
+    // their view after each turn another visitor took since they joined: the only ids a contested
+    // act may name. Nothing here is recorded.
     const shown = new Set<string>();
+    const collects = collecting === guestId;
     function show({ look, found, inventory }: GameAnswer, into: Set<string>) {
       if (look.ok) for (const { id } of look.entities) into.add(id);
       for (const { id } of [...(found ?? []), ...inventory]) into.add(id);
@@ -1718,6 +1723,16 @@ export function createPrivateGameWorld(
         ),
       };
     }
+    /** Replay the stored game, collecting this visitor's view after each turn since they joined. */
+    function viewsSinceJoining(): ReadonlySet<string> {
+      collecting = guestId;
+      try {
+        const replay = tables.get(restore(table.journal));
+        return replay!.members.find((member) => member.guestId === guestId)!.views();
+      } finally {
+        collecting = undefined;
+      }
+    }
     function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned, senses } = current();
       return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
@@ -1727,11 +1742,14 @@ export function createPrivateGameWorld(
       standing: () => standing(table),
       act,
       contested(input) {
-        const now = show(read(), new Set(shown));
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
         const operands = Object.entries(input).filter(([field]) => fields.includes(field));
-        if (operands.some(([, value]) => typeof value !== "string" || !now.has(value)))
-          return false;
+        if (operands.some(([, value]) => typeof value !== "string")) return false;
+        let now: ReadonlySet<string> = show(read(), new Set(shown));
+        // Only here, and only when the visitor's own answers do not cover it, replay the game to
+        // collect their view after every turn since they joined. It records nothing.
+        if (operands.some(([, value]) => !now.has(value as string))) now = viewsSinceJoining();
+        if (operands.some(([, value]) => !now.has(value as string))) return false;
         const result = decide(input);
         return !result.ok && explained(input, result).reason !== result.reason;
       },
@@ -1853,9 +1871,10 @@ export function createPrivateGameWorld(
       },
       observe: () => {
         const answer = read();
-        show(answer, shown);
+        if (collects) show(answer, shown);
         notice(answer);
       },
+      views: () => show(read(), new Set(shown)),
     };
     members.push(member);
     tables.set(game, table);
