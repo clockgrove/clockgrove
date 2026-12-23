@@ -4,16 +4,19 @@
 # own unmodified packages, never bundled, so the LGPL parts that `@clockgrove/assetgrove-make` and
 # `heic-decode` bring stay replaceable, and their notices ship with the image.
 FROM node:26.15.0-bookworm-slim
-ENV CI=true NODE_ENV=production
+ENV CI=true
 WORKDIR /clockgrove
 RUN corepack enable
 COPY . .
+# The install keeps devDependencies: the start command's TypeScript hook loads esbuild, which only
+# the repository root declares, as a devDependency. NODE_ENV is set to production after it.
 # No package's install script runs: every native part the desk uses (sharp's libvips, esbuild)
 # comes as its own prebuilt platform package.
 RUN pnpm install --frozen-lockfile --ignore-scripts \
   && mkdir -p /usr/share/doc/clockgrove-media-desk \
   && cp -r apps/media-desk/NOTICE.md apps/media-desk/licenses LICENSE THIRD_PARTY_NOTICES.md \
     /usr/share/doc/clockgrove-media-desk/
+ENV NODE_ENV=production
 USER node
 WORKDIR /clockgrove/apps/media-desk
 EXPOSE 8080
