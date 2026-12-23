@@ -311,6 +311,37 @@ Without a ruling, the action refuses with `referee-off`. When the caller could n
 send `ruling: { refused }` with `referee-off`, `referee-budget` or `referee-unavailable`.
 The action refuses with that code and takes no turn.
 
+## Talk to characters
+
+In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
+those in the visitor's place as `kind: "inhabitant"`, `scene().people` gives their ids, and
+`talk` is offered there. Without characters, `people` is `[]` and `talk` refuses
+`unknown-character`.
+
+`game.characterTalk({ characterId, topic? })` changes nothing. It refuses as `talk` would:
+`unknown-character`, `not-present` for a character elsewhere, `invalid-action` for a topic over
+1000 characters, then `won` or `turn-limit`. Otherwise it returns
+`{ ok: true, request: { characterId, name, persona, speech, knew, memories, question } }`.
+`characterTalkPrompt(request)` turns that into the `{ system, prompt }` text sent to a model.
+Every player's word in it, in the question and the memories, follows `NO_AUTHORITY_MARKER`.
+
+The caller then sends `{ kind: "talk", characterId, topic?, answer? }`. `answer` is the model's
+`{ text }` or `{ refused: "budget" | "failed" }`. The game trims the text, collapses its
+whitespace and cuts it to 1000 characters. A missing answer gives the character's `unavailable`
+line with `why: "off"`, a refusal gives it with that why, and an empty text with `failed`. The
+answer's `speech` holds the reply. The talk takes a turn, changes nothing and earns nothing.
+The journal keeps the action as `{ kind: "talk", characterId, topic?, reply }`, `reply` being
+`{ text, source: "model" }` or `{ text, source: "fallback", why }`, with the event
+`{ kind: "talked", characterId }`. `resume`, `replay`, undo and copies reuse the stored reply and
+never ask a model.
+
+Memories come from the active turns on demand; nothing extra is stored. A character remembers
+each accepted action that started or ended in its place, oldest first. If the place was lit for
+that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
+the reply, whether to this character or another. The actor is always "the visitor", and things
+appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
+hold at most 1000 characters, the same limit as `say`.
+
 ## Play the humming stone cave
 
 Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private

@@ -60,6 +60,15 @@ export {
   type RefereeProposal,
   type RefereeRuling,
 } from "./private-game.js";
+export {
+  CHARACTER_MEMORY_LINES,
+  CHARACTER_TEXT_LIMIT,
+  type CharacterAnswer,
+  type CharacterReply,
+  type CharacterTalkRequest,
+  characterTalkPrompt,
+  NO_AUTHORITY_MARKER,
+} from "./private-game-characters.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,
