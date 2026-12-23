@@ -167,6 +167,7 @@ import {
   RefusalSignal,
   type RegistrationResult,
   refusal,
+  registrationRefusal,
 } from "./execute/refusal.js";
 import {
   CheckRegistry,
@@ -175,6 +176,7 @@ import {
   type HandlerContext,
   type HandlerOutput,
   type InvariantContext,
+  type NamedCheck,
   type PreconditionContext,
 } from "./execute/registry.js";
 import { lifecycleScheduleId, lifecycleSuccessorId } from "./lifecycle/ids.js";
@@ -3900,9 +3902,35 @@ function worldPayload(context: WorldPrecondition): WorldCommandPayload {
   return context.payload as WorldCommandPayload;
 }
 
+/**
+ * A world check. One not tied to commands checks a whole state, as `checkWholeWorld` runs it, so it
+ * says whether it reads the pack's behaviour policy (`readsPolicy`): a world with no policy runs
+ * those that do not (`worldStateChecks({ policyFree: true })`).
+ */
+type WorldCheck<TSubject> = NamedCheck<TSubject> &
+  (
+    | { readonly commands: readonly string[]; readonly readsPolicy?: undefined }
+    | { readonly commands?: undefined; readonly readsPolicy: boolean }
+  );
+
+/** The world kernel's checks: it refuses a check not tied to commands that leaves out `readsPolicy`. */
+class WorldCheckRegistry<TSubject> extends CheckRegistry<TSubject> {
+  override register(check: WorldCheck<TSubject>): RegistrationResult {
+    const candidate = check as Partial<NamedCheck<TSubject>> | null;
+    if (
+      candidate !== null &&
+      typeof candidate === "object" &&
+      candidate.commands === undefined &&
+      typeof candidate.readsPolicy !== "boolean"
+    )
+      return registrationRefusal("missing-registration-part", "check.readsPolicy");
+    return super.register(check);
+  }
+}
+
 function registerWorldChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const results = [
     preconditions.register({
@@ -3931,11 +3959,13 @@ function registerWorldChecks(
     preconditions.register({
       name: "process.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => worldProcessDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: "process.journaled-commands",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) =>
         activePolicy === undefined
           ? undefined
@@ -3944,33 +3974,39 @@ function registerWorldChecks(
     preconditions.register({
       name: SURFACE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => surfaceDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: SURFACE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : surfaceDisagreement(activePolicy, state),
     }),
     invariants.register({
       name: "surface.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, events }) => surfaceJournalDisagreement(initial, events),
     }),
     preconditions.register({
       name: ENVIRONMENT_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => environmentDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: ENVIRONMENT_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : environmentDisagreement(activePolicy, state),
     }),
     preconditions.register({
       name: ECOLOGY_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) =>
         (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
           input.pack.pack.policy,
@@ -3980,6 +4016,7 @@ function registerWorldChecks(
     invariants.register({
       name: ECOLOGY_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (activePolicy === undefined) return undefined;
         const disagreement = (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
@@ -4060,28 +4097,33 @@ function registerWorldChecks(
     preconditions.register({
       name: WELLBEING_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => wellbeingDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: WELLBEING_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : wellbeingDisagreement(activePolicy, state),
     }),
     preconditions.register({
       name: LIFECYCLE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => lifecycleDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: LIFECYCLE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : lifecycleDisagreement(activePolicy, state),
     }),
     invariants.register({
       name: "lifecycle.successor-distinct",
       version: 1,
+      readsPolicy: false,
       check: ({ state, events }) => {
         const index = events.findIndex(
           (event) =>
@@ -4095,11 +4137,13 @@ function registerWorldChecks(
     preconditions.register({
       name: PLAN_MATCHES_ACTION_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => utilityPlanDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: PLAN_MATCHES_ACTION_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : utilityPlanDisagreement(activePolicy, state),
     }),
@@ -4118,6 +4162,7 @@ function registerWorldChecks(
     preconditions.register({
       name: "world.entity-budget-and-pinned-archetypes",
       version: 1,
+      readsPolicy: false,
       check: ({ state, input }) => {
         if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
         const index = state.entities.findIndex(
@@ -4173,12 +4218,14 @@ function registerWorldChecks(
     invariants.register({
       name: "world.actor-bound",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) =>
         actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => {
         const interval = input.pack.pack.policy.decisionIntervalMs;
         const index = state.entities.findIndex(
@@ -4193,6 +4240,7 @@ function registerWorldChecks(
     invariants.register({
       name: "world.state-valid",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         try {
           validateWorldState(state);
@@ -4205,18 +4253,21 @@ function registerWorldChecks(
     invariants.register({
       name: "world.revision-counts-events",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state, events }) =>
         state.revision === initial.revision + BigInt(events.length) ? undefined : "state.revision",
     }),
     invariants.register({
       name: "world.simulation-time-monotonic",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) =>
         state.simulationTime >= initial.simulationTime ? undefined : "state.simulationTime",
     }),
     invariants.register({
       name: "world.needs-integrated-through-now",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         const index = state.entities.findIndex(
           (entity) =>
@@ -4884,8 +4935,8 @@ function buildWorldKernel(): WorldKernelCreation {
   >();
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<WorldState, WorldEvent>();
-  const preconditions = new CheckRegistry<WorldPrecondition>();
-  const invariants = new CheckRegistry<WorldInvariantSubject>();
+  const preconditions = new WorldCheckRegistry<WorldPrecondition>();
+  const invariants = new WorldCheckRegistry<WorldInvariantSubject>();
   for (const { type, version } of WORLD_COMMAND_DEFINITIONS) {
     // Advancing to the current time with nothing due is a declared idempotent no-op.
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
@@ -5645,15 +5696,9 @@ export function observeWholeWorldChecks(
 
 /**
  * A pack with no behaviour policy: only its pinned archetypes (`name@version`). Its world runs no
- * acts, so the state checks that apply to it are those that read no policy (`POLICY_FREE_CHECKS`).
+ * acts, so the state checks that apply to it are those registered with `readsPolicy: false`.
  */
 export type PolicyFreePack = Readonly<{ archetypes: readonly string[]; policy?: undefined }>;
-
-/** The registered state checks that read no policy, which a policy-free world passes too. */
-const POLICY_FREE_CHECKS: ReadonlySet<string> = new Set([
-  "world.entity-budget-and-pinned-archetypes@1",
-  "world.state-valid@1",
-]);
 
 const policyFree = (pack: WorldBehaviorPack | PolicyFreePack): pack is PolicyFreePack =>
   pack.policy === undefined;
@@ -5667,14 +5712,15 @@ const policyFree = (pack: WorldBehaviorPack | PolicyFreePack): pack is PolicyFre
 export function worldStateChecks(options?: { readonly policyFree?: boolean }): readonly string[] {
   if (!WORLD_KERNEL.ok) return [];
   const definition = WORLD_KERNEL.kernel.definition;
+  const free = options?.policyFree === true;
   const registered = [
     ...definition.preconditions.ordered(EVERY_COMMAND),
     ...definition.invariants.ordered(EVERY_COMMAND),
-  ].map((check) => `${check.name}@${check.version}`);
+  ]
+    .filter((check) => !free || check.readsPolicy === false)
+    .map((check) => `${check.name}@${check.version}`);
   return Object.freeze(
-    options?.policyFree === true
-      ? ["input.state-valid", ...registered.filter((name) => POLICY_FREE_CHECKS.has(name))]
-      : [...INPUT_STATE_CHECKS, ...registered],
+    free ? ["input.state-valid", ...registered] : [...INPUT_STATE_CHECKS, ...registered],
   );
 }
 
@@ -5708,7 +5754,7 @@ export function checkWholeWorld(
   }
   things = whole.entities.length;
   ran("input.state-valid");
-  if (policyFree(pack)) return checkRegistered(whole, pack, [], POLICY_FREE_CHECKS, ran);
+  if (policyFree(pack)) return checkRegistered(whole, pack, [], true, ran);
   try {
     validateWorldBehaviorPack(pack);
     prepareEcologyPolicy(pack.policy.ecology);
@@ -5740,18 +5786,18 @@ export function checkWholeWorld(
     }
     ran("input.decision-queue");
   }
-  return checkRegistered(whole, pack, schedules ?? [], undefined, ran);
+  return checkRegistered(whole, pack, schedules ?? [], false, ran);
 }
 
 /**
- * Runs the registered state checks (those of `only`, when given) over `whole` as an act's input
- * and its result would be checked, with no events; the first refusal is returned.
+ * Runs the registered state checks (when `free`, only those that read no policy) over `whole` as an
+ * act's input and its result would be checked, with no events; the first refusal is returned.
  */
 function checkRegistered(
   whole: WorldState,
   pack: WorldBehaviorPack | PolicyFreePack,
   schedules: readonly unknown[],
-  only: ReadonlySet<string> | undefined,
+  free: boolean,
   ran: (check: string) => void,
 ): Refusal | undefined {
   if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
@@ -5783,7 +5829,7 @@ function checkRegistered(
       withActivePolicy(policy, () => {
         for (const precondition of definition.preconditions.ordered(EVERY_COMMAND)) {
           const name = `${precondition.name}@${precondition.version}`;
-          if (only !== undefined && !only.has(name)) continue;
+          if (free && precondition.readsPolicy !== false) continue;
           let offending: string | undefined;
           try {
             offending = precondition.check(context);
@@ -5795,7 +5841,7 @@ function checkRegistered(
         }
         for (const invariant of definition.invariants.ordered(EVERY_COMMAND)) {
           const name = `${invariant.name}@${invariant.version}`;
-          if (only !== undefined && !only.has(name)) continue;
+          if (free && invariant.readsPolicy !== false) continue;
           let offending: string | undefined;
           try {
             offending = invariant.check(subject);
@@ -6183,12 +6229,14 @@ function plantAt(
 /**
  * The continuous values at `through`, derived with the same lazy integration the kernel journals
  * (needs, wellbeing, plant growth). Pure: it reads the state and writes nothing, so it is a view,
- * never canonical state.
+ * never canonical state. `only`, when given, limits it to those things: an act on a place settles
+ * only the things it moves, and a plant elsewhere is not in its state.
  */
 export function worldContinuousAt(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   through: SimTimeMs,
+  only?: ReadonlySet<string>,
 ) {
   const at = through > state.simulationTime ? through : state.simulationTime;
   const environment = policy.environment;
@@ -6199,7 +6247,9 @@ export function worldContinuousAt(
     rain: number,
     to: SimTimeMs,
   ): WorldNeeds => integrateNeedsWith(needs, protection, rain, to, policy);
-  const actors = livingActorsOf(state);
+  const actors = livingActorsOf(state).filter(
+    (actor) => only === undefined || only.has(actor.objectId),
+  );
   return Object.freeze({
     simulationTime: at,
     needs: actors.map((actor) =>
@@ -6230,6 +6280,7 @@ export function worldContinuousAt(
       environment === undefined || policy.ecology === undefined
         ? []
         : policy.ecology.plants.flatMap((plant) => {
+            if (only !== undefined && !only.has(plant.objectId)) return [];
             const next = plantAt(
               state,
               plant.objectId,
@@ -6922,7 +6973,12 @@ function runComponentEdit(context: WorldContext, change: AuthoredComponentChange
       (change.type === "clockgrove.shelter" && e.locationId === change.objectId),
   );
   if (affected.length) {
-    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+    const continuous = worldContinuousAt(
+      state,
+      input.pack.pack.policy,
+      state.simulationTime,
+      new Set(affected.map((entity) => entity.objectId)),
+    );
     for (const occupant of affected) settleOccupant(state, continuous, emit, occupant);
   }
   const projectLocations = () => {
@@ -6950,7 +7006,12 @@ function runContainmentCommand(
       input.pack.pack.policy.utility !== undefined,
       placed,
     );
-    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+    const continuous = worldContinuousAt(
+      state,
+      input.pack.pack.policy,
+      state.simulationTime,
+      new Set(changes.map(({ occupant }) => occupant.objectId)),
+    );
     for (const { occupant, locationId } of changes) {
       settleOccupant(state, continuous, emit, occupant);
       emitOccupantLocation(context, emit, occupant.objectId, locationId);
@@ -6975,7 +7036,12 @@ function runContainmentCommand(
         true,
       );
       if (changes.length) {
-        const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+        const continuous = worldContinuousAt(
+          state,
+          input.pack.pack.policy,
+          state.simulationTime,
+          new Set(changes.map(({ occupant }) => occupant.objectId)),
+        );
         for (const { occupant } of changes) settleOccupant(state, continuous, emit, occupant);
       }
       emit({ type: "object.settled", payload: withoutVersion(move) });
@@ -7379,8 +7445,8 @@ function movingEventAuthority(
 }
 
 function registerMovementChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   /** `portal.use` moves its actor like `movement.start`, so it shares the movement invariants. */
   const moving = [...MOVEMENT_COMMAND_TYPES, "portal.use"] as const;
@@ -7444,6 +7510,7 @@ function registerMovementChecks(
     invariants.register({
       name: "movement.crossings-consistent",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         for (const entity of state.entities) {
           if (entity.movement === undefined) continue;
@@ -7560,8 +7627,8 @@ function removedEntityDisagreement(initial: WorldState, state: WorldState): bool
  * portal that is not open, so actors cross only through open portals.
  */
 function registerPortalChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const results = [
     ...PORTAL_CHECKS.map((name: PortalCheck) =>
@@ -7596,6 +7663,7 @@ function registerPortalChecks(
     invariants.register({
       name: "portal.transit-open",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         for (const entity of state.entities) {
           if (entity.movement === undefined) continue;
@@ -8381,8 +8449,8 @@ function boundaryJournalDisagreement(
 }
 
 function registerContainmentChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const registerPre = (name: string, check: (context: WorldPrecondition) => string | undefined) =>
     preconditions.register({
@@ -8472,6 +8540,7 @@ function registerContainmentChecks(
     preconditions.register({
       name: "boundary.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => boundaryExchangeDisagreement(input.pack.pack.policy, state),
     }),
     ...["surface.zone", "surface.interaction", "surface.actor", "surface.reach"].map((name) =>
@@ -8505,6 +8574,7 @@ function registerContainmentChecks(
     preconditions.register({
       name: "plots.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => plotDisagreement(input.pack.pack.policy, state),
     }),
     ...[
@@ -8531,11 +8601,13 @@ function registerContainmentChecks(
     invariants.register({
       name: "plots.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => plotJournalDisagreement(initial, state, events),
     }),
     preconditions.register({
       name: "trades.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => tradeDisagreement(input.pack.pack.policy, state),
     }),
     ...[
@@ -8561,6 +8633,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "trades.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => tradeJournalDisagreement(initial, state, events),
     }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
@@ -8576,12 +8649,14 @@ function registerContainmentChecks(
     invariants.register({
       name: "boundary.journaled-exchange",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events, payload }) =>
         boundaryJournalDisagreement(initial, state, events, payload),
     }),
     invariants.register({
       name: "resource.closed-world",
       version: 1,
+      readsPolicy: false,
       check: ({ events }) => {
         const index = events.findIndex(
           (event) =>
@@ -8782,6 +8857,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "containment.structure",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         const byId = entitiesById(state.entities);
         const sound = new Set<WorldEntity>();
@@ -8823,6 +8899,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "object.immutable-scope",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) => {
         for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const)
           if (initial[key] !== state[key]) return `state.${key}`;
@@ -8837,6 +8914,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "object.lifecycle",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) => {
         const initialById = entitiesById(initial.entities);
         const activeParents = new Set<string>();
@@ -8868,6 +8946,7 @@ function registerContainmentChecks(
     invariants.register({
       name: RESOURCE_CONSERVATION_INVARIANT,
       version: RESOURCE_CONSERVATION_VERSION,
+      readsPolicy: false,
       check: ({ initial, state, events }) => {
         const changes = emptyResourceQuantityChanges();
         addResourceQuantityChanges(changes, events);

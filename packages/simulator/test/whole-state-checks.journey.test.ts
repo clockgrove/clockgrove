@@ -143,8 +143,9 @@ it("pack build runs every state check over the whole seed world before it writes
   }
 });
 
-it("a world with no behaviour policy is born only once the checks that read no policy pass whole", async () => {
-  const { source, artifact } = await hall({
+/** The Section Hall with no behaviour policy; its keepers' needs were last integrated at `needsAt`. */
+async function policyFreeHall(needsAt = 0n) {
+  return hall({
     edit: ({ docs, manifest }) => {
       delete docs["policies/behavior.json"];
       for (const path of Object.keys(docs)) if (path.startsWith("cognition/")) delete docs[path];
@@ -152,20 +153,46 @@ it("a world with no behaviour policy is born only once the checks that read no p
       manifest.policies = (manifest.policies as { id: string }[]).filter(
         (entry) => entry.id !== "sec.behavior",
       );
+      const needs = docs["traits/needs.json"] as {
+        components: Record<string, { state: Record<string, unknown> }>;
+      };
+      needs.components["clockgrove.needs"]!.state.integratedAt = needsAt;
     },
   });
+}
+
+it("a world with no behaviour policy is born only once the checks that read no policy pass whole", async () => {
+  const { source, artifact } = await policyFreeHall();
   let result: Awaited<ReturnType<typeof seedGenesis>> | undefined;
   const seen = await observedAsync(async () => {
     result = await seedGenesis({ artifact, source }, ports);
   });
   if (!result?.ok) throw new Error(JSON.stringify(result?.error));
-  const things = (result.value.bundle.state as WorldState).entities.length;
+  const state = result.value.bundle.state as WorldState;
+  const things = state.entities.length;
   expect(things).toBeGreaterThan(0);
+  expect(state.entities.some((entity) => entity.needs !== undefined)).toBe(true);
   const checks = worldStateChecks({ policyFree: true });
+  // Each registered check says whether it reads the policy; those that read only the state run.
   expect(checks).toEqual(
-    expect.arrayContaining(["input.state-valid", "world.entity-budget-and-pinned-archetypes@1"]),
+    expect.arrayContaining([
+      "input.state-valid",
+      "world.entity-budget-and-pinned-archetypes@1",
+      "world.actor-bound@1",
+      "world.needs-integrated-through-now@1",
+    ]),
   );
+  expect(checks).not.toContain("world.need-remainders-within-denominator@1");
   expect(seen).toEqual(new Map(checks.map((check) => [check, things])));
+});
+
+it("a world with no behaviour policy whose keepers' needs run ahead of its clock is refused at birth", async () => {
+  // The hall is born at 100,000 ms; its keepers' needs claim to be integrated past that. The
+  // domain refuses such a state as it is built, before `world.needs-integrated-through-now@1`
+  // (which the born world above runs) could name it.
+  const { source, artifact } = await policyFreeHall(200_000n);
+  const result = await seedGenesis({ artifact, source }, ports);
+  expect(result.ok ? null : result.error).toMatchObject({ code: "INVALID_INITIAL_STATE" });
 });
 
 it("a scenario's restart, its last step, opens the restored world with every check and its decision queue", async () => {
