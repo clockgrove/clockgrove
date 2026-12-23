@@ -33,6 +33,7 @@ export * from "./lifecycle/index.js";
 export * from "./live-decision.js";
 export * from "./live-world/fingerprint.js";
 export * from "./live-world/rows.js";
+export * from "./live-world/world-rows.js";
 export * from "./mobility.js";
 export * from "./perception/anchors.js";
 export * from "./perception/resolver.js";

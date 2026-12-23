@@ -52,7 +52,14 @@ function virtualClock() {
 /** One world whose single lane serves an act in `serviceMs`, so a client waits behind the others. */
 function memoryWorld(
   clock,
-  { packId = "clockgrove.disposable.r1-1", serviceMs = 40, failAt, refuseFrom, markerFails } = {},
+  {
+    packId = "clockgrove.disposable.r1-1",
+    serviceMs = 40,
+    failAt,
+    refuseFrom,
+    markerFails,
+    answersWithinMs = Infinity,
+  } = {},
 ) {
   const calls = { acts: 0, probes: 0, cleanUps: 0 };
   let laneFreeAt = 0;
@@ -75,7 +82,9 @@ function memoryWorld(
       if (refuseFrom !== undefined && calls.acts >= refuseFrom)
         return { status: 429, code: "rate_limited" };
       laneFreeAt = Math.max(clock.now(), laneFreeAt) + serviceMs;
-      await clock.sleep(laneFreeAt - clock.now());
+      const waitMs = laneFreeAt - clock.now();
+      await clock.sleep(Math.min(waitMs, answersWithinMs));
+      if (waitMs > answersWithinMs) return {};
       return { status: 200, code: "" };
     },
     cleanUp: async () => {
@@ -457,6 +466,21 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
     expect(record.curve.every((point) => point.acts > 0)).toBe(true);
     expect(record.windows.thousandActs.committed).toBe(1000);
     expect(record.acts).toBeLessThanOrEqual(LIMITS.acts);
+  });
+
+  it("records acts a slow world leaves unanswered, adds no more clients and goes on", async () => {
+    const clock = virtualClock();
+    const { port } = memoryWorld(clock, { serviceMs: 1_000, answersWithinMs: 30_000 });
+    const record = await measureBusyPlace({
+      world: port,
+      meters: providers().meters,
+      clock,
+      limits: LIMITS,
+    });
+    expect(record.status).toBe("passed");
+    expect(record.curve.map((point) => point.clients)).toEqual([1, 2, 4, 8, 16, 32]);
+    expect(record.curve.at(-1).answers.unanswered).toBeGreaterThan(0);
+    expect(record.windows.thousandActs.committed).toBe(1000);
   });
 
   it("counts only committed acts toward the 1,000 and marks a short window incomplete", async () => {
