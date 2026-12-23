@@ -309,11 +309,19 @@
                       "objectId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "sense": {
+                        "type": "string",
+                        "enum": [
+                          "look",
+                          "touch",
+                          "smell",
+                          "listen"
+                        ]
                       }
                     },
                     "required": [
-                      "kind",
-                      "objectId"
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -682,11 +690,19 @@
                       "objectId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "sense": {
+                        "type": "string",
+                        "enum": [
+                          "look",
+                          "touch",
+                          "smell",
+                          "listen"
+                        ]
                       }
                     },
                     "required": [
-                      "kind",
-                      "objectId"
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -2111,11 +2127,19 @@
                       "objectId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "sense": {
+                        "type": "string",
+                        "enum": [
+                          "look",
+                          "touch",
+                          "smell",
+                          "listen"
+                        ]
                       }
                     },
                     "required": [
-                      "kind",
-                      "objectId"
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -2484,11 +2508,19 @@
                       "objectId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "sense": {
+                        "type": "string",
+                        "enum": [
+                          "look",
+                          "touch",
+                          "smell",
+                          "listen"
+                        ]
                       }
                     },
                     "required": [
-                      "kind",
-                      "objectId"
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
