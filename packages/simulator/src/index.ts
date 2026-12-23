@@ -108,3 +108,11 @@ export {
 export type { InMemorySceneObserver, InMemorySceneSource } from "./scene-projection.js";
 export type { VerifyResult } from "./verify.js";
 export { verifyGenesisBundle } from "./verify.js";
+export {
+  type Belief,
+  type BeliefSource,
+  type DeedKind,
+  type Standing,
+  WORD_ACTS,
+  type WordAct,
+} from "./word.js";

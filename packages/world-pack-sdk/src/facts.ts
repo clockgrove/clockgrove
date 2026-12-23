@@ -11,7 +11,7 @@ export const THING_FACTS = [
   "bears",
   "moves",
 ] as const;
-export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
@@ -20,6 +20,7 @@ export type PlainFactName =
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
+export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
 /** How well the ground holds a thing set on it against a push. */
@@ -96,6 +97,8 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_REACHES, value) ? value : undefined;
     case "strength":
       return has(FACT_STRENGTHS, value) ? value : undefined;
+    case "height":
+      return has(FACT_HEIGHTS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
     case "grip":

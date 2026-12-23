@@ -27,6 +27,7 @@ export {
   BODY_FACTS,
   FACT_FOOTINGS,
   FACT_GRIPS,
+  FACT_HEIGHTS,
   FACT_LIGHTS,
   FACT_MOVES,
   FACT_REACHES,
@@ -48,7 +49,7 @@ export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
 export { FASTENING_KINDS, returnExit } from "./fastenings.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";
+export type { GameFact, GameRain, PrivateGameCharacter, PrivateGameRules } from "./game.js";
 export {
   characterEntityMovable,
   movableCharacterMessage,

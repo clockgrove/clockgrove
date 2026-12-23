@@ -32,7 +32,11 @@ export type WitnessedDeed =
       readonly topic?: string;
       readonly reply: string;
       readonly character: PrivateGamePerson;
+      /** The character warned the others there about the visitor. */
+      readonly warned?: true;
     }
+  /** A shove of a character, or asking one to keep quiet. */
+  | { readonly kind: "shove" | "hush"; readonly character: PrivateGamePerson }
   | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson }
   /** `subject` names the exit ("the way north") or the thing as the actor saw it. */
   | { readonly kind: "unfasten" | "fasten" | "force"; readonly subject: string }
@@ -119,7 +123,15 @@ export function witness(
     else if (deed.kind === "talk") {
       if (deed.topic) seen.push({ kind: "speech", speaker: person, text: deed.topic });
       seen.push({ kind: "speech", speaker: deed.character, text: deed.reply });
-    } else if (deed.kind === "whisper")
+      if (deed.warned)
+        seen.push({
+          kind: "act",
+          person: deed.character,
+          text: `${deed.character.name} warns you about ${who}.`,
+        });
+    } else if (deed.kind === "shove" && !lit)
+      seen.push({ kind: "heard", text: "Someone stumbles with a cry right here." });
+    else if (deed.kind === "whisper")
       seen.push(
         observer.id === deed.recipient.id
           ? { kind: "speech", speaker: person, text: deed.text, private: true }
@@ -154,6 +166,10 @@ export function witness(
         return `fastened ${deed.subject}`;
       case "brace":
         return `set ${thing(deed.objectId)} against the way ${deed.exit}`;
+      case "shove":
+        return `shoved ${deed.character.name}`;
+      case "hush":
+        return `spoke quietly to ${deed.character.name}`;
       default:
         return undefined;
     }

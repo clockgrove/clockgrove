@@ -112,6 +112,19 @@ import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 import { shortestWalkthrough } from "./walkthrough.js";
+import {
+  type Belief,
+  beliefLines,
+  type Deed,
+  foldWord,
+  type Height,
+  hushAgreed,
+  offeredActs,
+  raining,
+  type Standing,
+  type WordState,
+  type WordTurn,
+} from "./word.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 
@@ -152,6 +165,10 @@ export type GameAction =
       readonly characterId: string;
     }
   | { readonly kind: "wait" }
+  /** In an ordinary game: push a character here, a deed against its person. */
+  | { readonly kind: "shove"; readonly characterId: string }
+  /** In an ordinary game: ask a character here not to tell anyone what it knows of you. */
+  | { readonly kind: "hush"; readonly characterId: string }
   /**
    * Open (`unfasten`) or fasten again what fastens an exit here, by its name, or a thing, by its
    * handle: with a carried key, the `word`, or by hand from its inside.
@@ -235,6 +252,7 @@ type CharacterFact =
       readonly characterId: string;
     }
   | { readonly kind: "waited" }
+  | { readonly kind: "shoved" | "hushed"; readonly characterId: string }
   | {
       readonly kind: "fastening";
       readonly change: "unfastened" | "fastened" | "forced" | "braced";
@@ -551,6 +569,8 @@ export interface GameAnswer extends Guest {
   readonly ruling?: RefereeAnswer;
   /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
   readonly facts?: readonly KnownFact[];
+  /** In an ordinary game's light: a forced fastening here, and prints in soft ground until rain. */
+  readonly traces?: readonly { readonly kind: "forced" | "prints"; readonly text: string }[];
   /** In a world that carries by body and thing: how laden the visitor is, and what it does. */
   readonly load?: {
     readonly band: LoadBand;
@@ -652,6 +672,11 @@ export interface PlayableGameSession extends PrivateGameSession {
   perceptions(after?: number): PrivateGameFeedEntry[];
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
+  /**
+   * For the host only, never a visitor: what one character of an ordinary game believes others
+   * did, and its fear and distrust of each face it knows; undefined for no such character.
+   */
+  beliefsOf?(characterId: string): { beliefs: Belief[]; standings: Standing[] } | undefined;
   /**
    * The game's own active turns, every visitor's together, after any undo or start-over, and
    * whether the game is finished: won, or at the turn limit.
@@ -967,6 +992,114 @@ export function createPrivateGameWorld(
     heard: [],
   };
   const fastenings = policy.game?.fastenings ?? [];
+  /** A plain fact the pack records for `subject`. */
+  const factOf = (subject: string, fact: string) =>
+    policy.facts?.find((record) => record.subject === subject && record.fact === fact)?.value;
+  // Every visitor has the pack's one visitor body, so its height.
+  const height = (factOf("visitor", "height") ?? "ordinary") as Height;
+  const soft = new Set(
+    policy.spaces.flatMap(({ id }) => (factOf(id, "footing") === "soft" ? [id] : [])),
+  );
+  const rain = policy.game?.rain;
+  const ownerOf = (id: string | undefined) =>
+    id === undefined ? undefined : characters.find((character) => character.owns?.includes(id))?.id;
+  interface Word {
+    readonly state: WordState;
+    /** The height of the latest prints at each place they still lie. */
+    readonly prints: ReadonlyMap<string, Height>;
+    /** Each forced fastening's place and what was forced, as the forcer named it. */
+    readonly forced: readonly { readonly place: string; readonly subject: string }[];
+  }
+  const words = new WeakMap<Turn, Word>();
+  /**
+   * What every character believes after the turn at `upTo`, folded from the turns on demand, with
+   * the prints and forced fastenings lying about: nothing of it is stored.
+   */
+  function wordOf(turns: readonly Turn[], journal: readonly GameEvent[], upTo: number): Word {
+    const last = turns[upTo]!;
+    const known = words.get(last);
+    if (known) return known;
+    const prints = new Map<string, Height>();
+    const forced: { place: string; subject: string }[] = [];
+    const steps: WordTurn[] = [];
+    for (let index = 1; index <= upTo; index++) {
+      const turn = turns[index]!;
+      const before = turns[index - 1]!;
+      const from = turn.witnessed?.from;
+      const to = turn.witnessed?.to;
+      // Rain takes every print; a walk through soft ground leaves the walker's.
+      if (raining(rain, index)) prints.clear();
+      else if (from !== undefined && to !== undefined && from !== to)
+        for (const place of [from, to]) if (soft.has(place)) prints.set(place, height);
+      const lying = new Map(prints);
+      const entry = journal[turn.action - 1];
+      const face =
+        turn.actor === undefined
+          ? undefined
+          : personOf({ ordinal: ordinalOf(journal, turn.actor) }).id;
+      let deed: Deed | undefined;
+      let hush: WordTurn["hush"];
+      let act: WordTurn["act"];
+      if (entry?.kind === "action" && face && from !== undefined && to !== undefined) {
+        const { event, action } = entry;
+        const base = { turn: index, face, height };
+        const thing = (id: string) => called(entityOf(id) ?? { name: id });
+        if (event.kind === "pickup" && ownerOf(event.objectId))
+          deed = {
+            ...base,
+            kind: "took",
+            place: from,
+            thing: thing(event.objectId),
+            owner: ownerOf(event.objectId)!,
+          };
+        else if ((event.kind === "drop" || event.kind === "put") && ownerOf(event.objectId))
+          deed = {
+            ...base,
+            kind: "returned",
+            place: to,
+            thing: thing(event.objectId),
+            owner: ownerOf(event.objectId)!,
+          };
+        else if (event.kind === "fastening" && event.change === "forced") {
+          const on = fastenings.find(({ id }) => id === event.fasteningId)?.on;
+          const owner = on && ownerOf("entityId" in on ? on.entityId : on.spaceId);
+          const subject =
+            turn.witnessed?.deed.kind === "force" ? turn.witnessed.deed.subject : "something";
+          forced.push({ place: from, subject });
+          deed = { ...base, kind: "forced", place: from, thing: subject, ...(owner && { owner }) };
+        } else if (event.kind === "shoved")
+          deed = {
+            ...base,
+            kind: "shoved",
+            place: from,
+            thing: thing(event.characterId),
+            owner: event.characterId,
+          };
+        else if (event.kind === "hushed") hush = { face, characterId: event.characterId };
+        else if (action.kind === "talk" && action.reply?.act)
+          act = {
+            face,
+            characterId: action.characterId,
+            act: action.reply.act,
+            ...(action.reply.fetched !== undefined && { fetched: action.reply.fetched }),
+          };
+      }
+      steps.push({
+        lit: (place) =>
+          !visitorDark(policy, place, before.state, before.senses) ||
+          !visitorDark(policy, place, turn.state, turn.senses),
+        heardFrom: (at, place) =>
+          at !== place && forcingHeard(policy.spaces, at, place) !== undefined,
+        prints: (place) => lying.get(place),
+        ...(deed && { deed }),
+        ...(hush && { hush }),
+        ...(act && { act }),
+      });
+    }
+    const word = { state: foldWord(characters, steps), prints, forced };
+    words.set(last, word);
+    return word;
+  }
   /** A fastening's condition at `turn`: as the pack starts it until an act changes it. */
   function conditionOf(turn: Pick<Turn, "latches">, fastening: Fastening): FasteningCondition {
     // Only the turn's own entries: an id such as `constructor` must not read an inherited value.
@@ -1394,6 +1527,36 @@ export function createPrivateGameWorld(
       }
       return seat;
     }
+    /** What the characters believe, and where they stand, at the turn viewed. */
+    const word = () => wordOf(turns, journal, viewing ?? turns.length - 1);
+    const standsAt = (character: PrivateGameCharacter) => word().state.places.get(character.id);
+    /** A character here, or why the visitor cannot reach it from `spaceId`. */
+    function characterHere(characterId: string, spaceId: string) {
+      const character = characters.find(({ id }) => id === characterId);
+      if (!character) return unknownCharacter;
+      if (standsAt(character) !== spaceId)
+        return {
+          ok: false,
+          code: "not-present",
+          reason: `${capitalized(called(entityOf(character.id)!))} is not here.`,
+        } as const;
+      return { ok: true, character } as const;
+    }
+    /** The acts the rules let `character` take on this visitor at `spaceId`. */
+    function actsOffered(
+      character: PrivateGameCharacter,
+      spaceId: string,
+      state: WorldState,
+      senses: VisitorSenses,
+    ) {
+      return offeredActs(
+        characters,
+        word().state,
+        character,
+        { face: self.id, height, othersHere: others(spaceId).length > 0 },
+        !visitorDark(policy, spaceId, state, senses),
+      );
+    }
     /** The other visitors standing at `spaceId` in the turn viewed, with their join index. */
     function others(spaceId: string) {
       const { places } = turns[viewing ?? turns.length - 1]!;
@@ -1559,6 +1722,27 @@ export function createPrivateGameWorld(
       const body = bodyOf(policy, VISITOR_BODY_KIND);
       return carriedLoad(policy, state, body, visitorInventory(possessions, personaId));
     }
+    /** What a visitor in the light can read here of what others did. */
+    function tracesAt(spaceId: string): NonNullable<GameAnswer["traces"]>[number][] {
+      const { prints, forced } = word();
+      const printed = prints.get(spaceId);
+      return [
+        ...forced
+          .filter(({ place }) => place === spaceId)
+          .map(({ subject }) => ({
+            kind: "forced" as const,
+            text: `Someone forced ${subject}: it is broken, the marks fresh.`,
+          })),
+        ...(printed
+          ? [
+              {
+                kind: "prints" as const,
+                text: `Prints cross the soft ground here, of someone ${printed === "ordinary" ? "of ordinary height" : printed}.`,
+              },
+            ]
+          : []),
+      ];
+    }
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
@@ -1594,7 +1778,7 @@ export function createPrivateGameWorld(
           // A visitor who left sees the others as they stood then, never later arrivals.
           ...(departed?.people ?? others(spaceId).map(personOf)),
           ...characters
-            .filter((character) => character.placeId === spaceId)
+            .filter((character) => standsAt(character) === spaceId)
             .map(({ id }) => inhabitant(id)),
         ],
         ...(hasSounds
@@ -1623,10 +1807,12 @@ export function createPrivateGameWorld(
           )
         : [];
       const fastened = fastenings.length ? fasteningView(answer) : [];
+      const traces = answer.light === "dark" ? [] : tracesAt(spaceId);
       return clonePlain({
         ...answer,
         ...(facts.length ? { facts } : {}),
         ...(fastened.length ? { fastenings: fastened } : {}),
+        ...(traces.length ? { traces } : {}),
       });
     }
     // Keep the view at each journal position, including visits later undone or reset.
@@ -2151,6 +2337,20 @@ export function createPrivateGameWorld(
                   ?.containerId
               : undefined;
           // What holds a thing is told only of one here: elsewhere the move refuses as ever.
+          // A character guarding its things, here, lets no one take them.
+          const guard = kind === "pickup" ? ownerOf(objectId) : undefined;
+          const keeper = guard && characters.find(({ id }) => id === guard);
+          if (
+            keeper &&
+            standsAt(keeper) === spaceId &&
+            word().state.minds.get(keeper.id)?.guarding &&
+            !visitorDark(policy, spaceId, state, senses)
+          )
+            return {
+              ok: false,
+              code: "guarded",
+              reason: `${capitalized(called(entityOf(keeper.id)!))} guards ${called(entityOf(objectId) ?? { name: objectId })} and will not let you take it.`,
+            } as const;
           if (kind === "pickup" && within(before, objectId)) {
             // A thing held to another, or holding one, stays; so does one shut in any fastened
             // container around it.
@@ -2300,14 +2500,9 @@ export function createPrivateGameWorld(
           break;
         }
         case "talk": {
-          const character = characters.find(({ id }) => id === input.characterId);
-          if (!character) return unknownCharacter;
-          if (character.placeId !== spaceId)
-            return {
-              ok: false,
-              code: "not-present",
-              reason: `${capitalized(called(entityOf(character.id)!))} is not here.`,
-            } as const;
+          const here = characterHere(input.characterId, spaceId);
+          if (!here.ok) return here;
+          const { character } = here;
           const { topic } = input;
           if (
             topic !== undefined &&
@@ -2318,9 +2513,12 @@ export function createPrivateGameWorld(
               code: "invalid-action",
               reason: `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`,
             } as const;
+          const offered = actsOffered(character, spaceId, state, senses);
           const reply =
             input.reply === undefined
-              ? characterReply(character, input.answer)
+              ? characterReply(character, input.answer, offered, (other) =>
+                  called(entityOf(other)!),
+                )
               : journaledReply(input.reply);
           if (!reply)
             return {
@@ -2341,7 +2539,30 @@ export function createPrivateGameWorld(
             ...(topic !== undefined && { topic }),
             reply: reply.text,
             character: speech[0]!.speaker,
+            ...(reply.act === "warn" && { warned: true }),
           };
+          break;
+        }
+        case "shove":
+        case "hush": {
+          const here = characterHere(input.characterId, spaceId);
+          if (!here.ok) return here;
+          const { character } = here;
+          action = { kind, characterId: character.id };
+          event = { kind: kind === "shove" ? "shoved" : "hushed", characterId: character.id };
+          deed = { kind, character: inhabitant(character.id) };
+          if (kind === "hush") {
+            const who = capitalized(called(entityOf(character.id)!));
+            const mind = word().state.minds.get(character.id)!;
+            speech = [
+              {
+                speaker: inhabitant(character.id),
+                text: hushAgreed(mind, character.id, self.id)
+                  ? `${who} nods: they will keep it to themselves.`
+                  : `${who} will not promise that.`,
+              },
+            ];
+          }
           break;
         }
         case "unfasten":
@@ -3026,13 +3247,15 @@ export function createPrivateGameWorld(
      * action that began or ended in its place, seen where that place was lit then, else heard.
      */
     function memories(character: PrivateGameCharacter) {
-      const place = character.placeId;
+      const { history } = word().state;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
       const names = maximum > 1 ? rememberedNames() : [];
       const lines = turns.slice(1).flatMap((turn, index) => {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
         const before = turns[index]!;
+        // Where the character stood in its day when the visitor acted.
+        const place = history[index]?.get(character.id) ?? character.placeId;
         // The turn's own record of where it began and ended, as a visitor who has since left is
         // gone from the latest turn's places.
         const from = turn.witnessed?.from ?? before.places.get(turn.actor) ?? firstPlace;
@@ -3076,6 +3299,7 @@ export function createPrivateGameWorld(
           recipient,
           undefined,
           exits,
+          place,
         );
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
@@ -3101,6 +3325,17 @@ export function createPrivateGameWorld(
       if (!decided.ok)
         return { ok: false, refusal: { code: decided.code, reason: decided.reason } } as const;
       const character = characters.find(({ id }) => id === characterId)!;
+      const { spaceId, state, senses } = current();
+      const { acts } = actsOffered(character, spaceId, state, senses);
+      const names = maximum > 1 ? rememberedNames() : [];
+      const beliefs = beliefLines(
+        word().state.minds.get(characterId)!,
+        (face) =>
+          maximum > 1
+            ? (names[Number(face.slice("visitor-person-".length)) - 1] ?? "someone")
+            : "the visitor",
+        (other) => called(entityOf(other)!),
+      );
       const request: CharacterTalkRequest = {
         characterId,
         name: inhabitant(characterId).name,
@@ -3109,6 +3344,8 @@ export function createPrivateGameWorld(
         knew: [...(character.knew ?? [])],
         memories: memories(character),
         question: topic ?? "",
+        ...(beliefs.length && { beliefs }),
+        ...(acts.length && { acts }),
         ...(maximum > 1 && {
           // Every visitor in join order, those who left too, as memories still name them.
           visitors: rememberedNames(),
@@ -3270,6 +3507,14 @@ export function createPrivateGameWorld(
             },
           ),
         ),
+      beliefsOf: (characterId) => {
+        const mind = word().state.minds.get(characterId);
+        if (!mind) return undefined;
+        return clonePlain({
+          beliefs: mind.beliefs,
+          standings: [...mind.standings].map(([face, feeling]) => ({ face, ...feeling })),
+        });
+      },
       feedFor: (observer) =>
         clonePlain(
           turns.flatMap((turn, index) =>
