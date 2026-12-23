@@ -114,7 +114,8 @@ Refusals: `not-held` (the tool must be carried), `target-unreachable`, `same-obj
 
 Every change cites the act that caused it: its position in the game's journal, its kind and the
 acting visitor. The change also records:
-- how it happened: `blow`, `fall`, `load`, `wear`, `mend` or `restore`;
+- how it happened: `blow`, `fall`, `load`, `wear`, `mend`, `restore`, or `collapse` for a part of
+  a [structure](structures.md) that fell;
 - the steps it moved between;
 - for a break, the pieces it left and what spilled;
 - for a mend, the thing it used up.

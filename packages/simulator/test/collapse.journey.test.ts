@@ -4,6 +4,7 @@ import {
   decodeResource,
   encodeResource,
   type PlainFactRecord,
+  parseStructure,
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
@@ -266,4 +267,15 @@ it("someone who could not tell is not warned: breaking the gallery floor from ab
     on: full("a"),
     place: hall,
   });
+});
+
+it("refuses a structure whose parts hold themselves up or name a part it lacks", () => {
+  const entities = [{ id: "a" }, { id: "b" }] as never;
+  const part = (id: string, restsOn: string[]) => ({ id, part: "post", bears: 1, restsOn });
+  expect(() =>
+    parseStructure([part("a", ["b"]), part("b", ["a"])], "game.structure", { entities }),
+  ).toThrow(/holds itself up/u);
+  expect(() => parseStructure([part("a", ["c"])], "game.structure", { entities })).toThrow(
+    /unknown part/u,
+  );
 });
