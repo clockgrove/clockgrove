@@ -1055,6 +1055,42 @@ it("license check reads npm's legacy licenses array and verified records for the
   ]);
 });
 
+// #1926: a licence correction covers one reviewed version; any other version of the package fails.
+it("license correction applies to the reviewed version only, whatever another version declares", () => {
+  const corrected = new Map([
+    ["fixed@1.0.0", { declared: "LGPL-3.0", license: "LGPL-3.0-or-later", evidence: "x" }],
+  ]);
+  const verdict = (key, metadata) => {
+    try {
+      checkLicense(componentLicenses(key, metadata, new Map(), corrected)[0]?.expression, key);
+      return "allowed";
+    } catch (error) {
+      return error.message.includes("review this version") ? "unreviewed" : "refused";
+    }
+  };
+  expect([
+    verdict("fixed@1.0.0", { license: "LGPL-3.0" }),
+    verdict("fixed@1.0.1", { license: "LGPL-3.0-or-later" }),
+    verdict("fixed@1.0.1", { license: "LGPL-3.0" }),
+    verdict("fixed@1.0.1", { licenses: [{ type: "LGPL-3.0-or-later" }] }),
+    verdict("fixed@1.0.1", { licenses: [{ type: "MIT" }] }),
+    verdict("fixed@1.0.1", {}),
+    verdict("fixed@1.0.0", { license: "MIT" }),
+    verdict("fixed@1.0.0", {}),
+    verdict("other@1.0.0", { license: "LGPL-3.0" }),
+  ]).toEqual([
+    "allowed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "unreviewed",
+    "refused",
+  ]);
+});
+
 // #367: a fixture password or synthetic token in a failing run's output once withheld the whole log.
 // The log is kept; only the job's own secret values and high-signal material are masked.
 it(
