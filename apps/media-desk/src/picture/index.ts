@@ -9,6 +9,17 @@ export { draw, plainMap } from "./draw.js";
 export type { Look, LookSound } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
 export {
+  AI_LABEL,
+  type Asked,
+  createPaintings,
+  DARK_ALT,
+  DARK_SVG,
+  MAX_PANELS,
+  PAINT_DEADLINE_MS,
+  type Paintings,
+  type Shown,
+} from "./painting.js";
+export {
   CLIP_SECONDS,
   type Clip,
   type ClipLine,

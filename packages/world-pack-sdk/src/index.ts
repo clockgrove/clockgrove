@@ -120,6 +120,14 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
+export {
+  parseRounds,
+  ROUND_ORDER_KINDS,
+  ROUND_ORDERS_CEILING,
+  ROUND_WAIT_CEILING_MINUTES,
+  type RoundOrderKind,
+  type RoundRules,
+} from "./rounds.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {

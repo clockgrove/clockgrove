@@ -422,6 +422,35 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
 
+### Rounds
+
+An ordinary game can be played in [rounds](../../simulator/docs/rounds.md) of secret orders
+settled together. Declare them in `game.rounds`:
+
+```json
+"rounds": {
+  "orderers": "everyone",
+  "orders": { "maximum": 2, "kinds": ["say", "drop", "pickup", "move"] },
+  "sequence": ["say", "drop", "pickup", "move"],
+  "conflicts": "seat",
+  "waitMinutes": 1440,
+  "missing": "hold"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `orderers` | Who gives orders: `everyone` present when a round opens (default), or the `leader` alone |
+| `orders.maximum` | Orders per visitor per round, 1 to 16 |
+| `orders.kinds` | The actions orders may contain, each once: `move`, `pickup`, `drop`, `put`, `use`, `give`, `say`, `whisper`, `wait`, `listen`, `touch`, `light`, `extinguish` |
+| `sequence` | The same kinds in the order a step settles them; defaults to `orders.kinds` |
+| `conflicts` | What happens when orders in a step name the same thing: `none` (none of them happens, the default), `seat` (the earliest-joined visitor's does) or `lot` (a seeded draw picks one) |
+| `waitMinutes` | How long a round waits for orders, 1 to 43,200 (30 days) |
+| `missing` | What happens to an orderer who gave none in time: `hold` (default) or `leave` |
+
+Sixteen orders keep 8 visitors' rounds well within a game's 256 turns. A round that sits
+longer than 30 days is abandoned. Both limits are decisions of #1973.
+
 ### Hints
 
 Omit `game.hints` or use `{ "policy": "off" }` to disable escalating hints.

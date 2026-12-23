@@ -17,10 +17,17 @@ import {
   groveKeeper,
   groveLedger,
   grovePageAnswers,
+  groveShelf,
   groveUsedTokens,
   storesOverlap,
 } from "./keep.js";
-import { createSounds, loadPictures, type Pictures, type Sounds } from "./picture/index.js";
+import {
+  createPaintings,
+  createSounds,
+  loadPictures,
+  type Pictures,
+  type Sounds,
+} from "./picture/index.js";
 import { DEFAULT_READER, type Maker } from "./ports.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
@@ -424,9 +431,15 @@ export async function startDesk(
     budgetMicrousd: config.budgetMicrousd,
     ...(maker === undefined ? {} : { maker }),
   });
+  // Paintings only with making on; without it `/paintings` and `/strips` are not routes.
+  const paintings =
+    maker === undefined
+      ? undefined
+      : createPaintings({ desk, look: pictures.look, shelf: groveShelf(stores.kept) });
   const server = createDeskServer(desk, {
     ownerToken: config.ownerToken,
     pictures,
+    ...(paintings === undefined ? {} : { paintings }),
     ...(sounds === undefined ? {} : { sounds }),
   });
   const tidy = setInterval(() => {
