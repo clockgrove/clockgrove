@@ -58,7 +58,6 @@ Revision and version refusals:
 `decideVisitorMobility` checks [inherited policy](../../world-pack-sdk/docs/visitors.md) for both installed space ancestries, carried descendants and target containers.
 Only inventory roots have holders. The caller commits possessions, physical state and anchor together.
 Crossings clear ended routes and refuse active ones or invalid references.
-A world that opts into [carrying](carrying.md) also weighs each pickup, put, gift and crossing against the body that would carry it.
 
 ## Shelters and location
 
