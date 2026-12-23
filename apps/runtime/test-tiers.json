@@ -1989,5 +1989,15 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A character recalls in Talk only the words it heard said or played, quoted as someone's words and never followed"
+  },
+  "test/place-owner-crash.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "A place's owner killed before its batch write, during it, or after the commit before any answer leaves loses no answered act, runs none twice, and answers each retry with the act's first answer"
+  },
+  "test/place-owner-outage.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 20,
+    "claim": "With PostgreSQL away (5 seconds by default, CLOCKGROVE_PLACE_OUTAGE_SECONDS to change it) a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once"
   }
 }
