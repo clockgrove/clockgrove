@@ -88,7 +88,10 @@ it("reports the shortest route into a well with no way out", async () => {
         ["hives", "cellar", "press", "win"],
       ),
     ],
-    routes: { ...unguarded("hives", "pond", "cellar", "press", "win"), checked: expect.any(Number) },
+    routes: {
+      ...unguarded("hives", "pond", "cellar", "press", "win"),
+      checked: expect.any(Number),
+    },
   });
 });
 
