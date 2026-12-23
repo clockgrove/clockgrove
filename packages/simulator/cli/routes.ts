@@ -1,6 +1,6 @@
 import type { Fastening } from "@clockgrove/world-pack-sdk";
 import type { CaveState } from "../src/cave.js";
-import type { GameAction, PrivateGameDefinition } from "../src/index.js";
+import { type GameAction, type PrivateGameDefinition, SCENARIO_LIMITS } from "../src/index.js";
 import type { Position } from "../src/walkthrough.js";
 
 type Policy = PrivateGameDefinition["policy"];
@@ -17,22 +17,34 @@ export interface Way {
   readonly words: string;
 }
 
-/** A least set of ways past that reaches a goal: no route to it gets by with fewer. */
+/**
+ * A set of ways past that reaches a goal, in the fewest turns it can: no route to the goal gets by
+ * with fewer ways in as few turns. A forced shortcut is listed beside a longer route around it.
+ */
 export interface Route {
   readonly written: boolean;
   readonly ways: readonly Way[];
+  readonly turns: number;
   readonly words: string;
 }
 
+/** A goal: a declared point, by its id, or the win. A point may be named `win` too. */
+export interface Goal {
+  readonly goal: string;
+  readonly kind: "point" | "win";
+}
+
+/** A goal's key in a graph: the win, or a point apart from it whatever its id. */
+export const goalKey = ({ goal, kind }: Goal) => (kind === "win" ? "win" : `point:${goal}`);
+
 export interface RouteReport {
   /** Each goal, declared points first and then `win`, with every route found to it. */
-  readonly goals: readonly { readonly goal: string; readonly routes: readonly Route[] }[];
+  readonly goals: readonly (Goal & { readonly routes: readonly Route[] })[];
   /** Each route that sealed fastenings close, found by searching again with the seals lifted. */
-  readonly closed?: readonly {
-    readonly goal: string;
+  readonly closed?: readonly (Goal & {
     readonly route: Route;
     readonly sealedBy: readonly string[];
-  }[];
+  })[];
   /** False when a search stopped at the position limit: the routes listed are real, but not all. */
   readonly complete: boolean;
   /** The steps the route searches took, counted against the position limit. */
@@ -40,16 +52,20 @@ export interface RouteReport {
   readonly words: string;
 }
 
-/** A searched game: each node's goals and its edges, each with the way past it takes, if any. */
+/**
+ * A searched game: each node's goals by key and its edges, each a turn, with the way past it takes,
+ * if any. A route ends within `budget` turns.
+ */
 export interface Graph<Node, Act = unknown> {
   readonly start: Node;
+  readonly budget?: number;
   goals(node: Node): readonly string[];
   edges(
     node: Node,
   ): Iterable<{ readonly to: Node; readonly act: Act; readonly way?: Way | undefined }>;
 }
 
-const wayKey = (way: Way) => `${way.past}\n${way.by}\n${way.with ?? ""}`;
+const wayKey = (way: Way) => JSON.stringify([way.past, way.by, way.with ?? null]);
 /** Whether every way of sorted `part` is in sorted `whole`. */
 function within(part: readonly string[], whole: readonly string[]) {
   let i = 0;
@@ -57,71 +73,83 @@ function within(part: readonly string[], whole: readonly string[]) {
   return i === part.length;
 }
 
+interface Label {
+  readonly set: readonly string[];
+  readonly turns: number;
+}
+/** Whether `a` gets by with no more ways than `b`, in no more turns. */
+const covers = (a: Label, b: Label) => a.turns <= b.turns && within(a.set, b.set);
+
 /**
- * Every least set of ways that reaches each goal, from the start. Each node keeps only the sets
- * that no smaller set reaching it covers; past `limit` kept sets, the search stops incomplete.
+ * Every set of ways that reaches each goal from the start, each in its fewest turns, but for a set
+ * that a smaller one covers in as few turns. Each node keeps only the sets with turns that no other
+ * kept there covers; past `limit` kept sets, the search stops incomplete.
  */
-export function findRoutes<Node>(graph: Graph<Node>, order: readonly string[], limit: number) {
+export function findRoutes<Node>(graph: Graph<Node>, order: readonly Goal[], limit: number) {
   const ways = new Map<string, Way>();
-  const kept = new Map<Node, (readonly string[])[]>();
-  const found = new Map<string, (readonly string[])[]>(order.map((goal) => [goal, []]));
-  const queue: [Node, readonly string[]][] = [];
+  const kept = new Map<Node, Label[]>();
+  const found = new Map<string, Label[]>(order.map((goal) => [goalKey(goal), []]));
+  const queue: [Node, Label][] = [];
+  const budget = graph.budget ?? Infinity;
   let checked = 0;
   let complete = true;
-  const least = (sets: (readonly string[])[], set: readonly string[]) =>
-    sets.some((other) => within(other, set))
+  const least = (labels: Label[], label: Label) =>
+    labels.some((other) => covers(other, label))
       ? undefined
-      : [...sets.filter((other) => !within(set, other)), set];
+      : [...labels.filter((other) => !covers(label, other)), label];
 
-  function add(node: Node, set: readonly string[]) {
-    const sets = least(kept.get(node) ?? [], set);
-    if (!sets) return true;
+  function add(node: Node, label: Label) {
+    const labels = least(kept.get(node) ?? [], label);
+    if (!labels) return true;
     if (checked >= limit) return (complete = false);
     checked++;
-    kept.set(node, sets);
-    queue.push([node, set]);
+    kept.set(node, labels);
+    queue.push([node, label]);
     for (const goal of graph.goals(node)) {
       const routes = found.get(goal);
-      const next = routes && least(routes, set);
+      const next = routes && least(routes, label);
       if (next) found.set(goal, next);
     }
     return true;
   }
 
-  add(graph.start, []);
-  search: for (const [node, set] of queue) {
-    // A smaller set reached this node since: everything this one finds, that one finds too.
-    if (!kept.get(node)!.includes(set)) continue;
+  add(graph.start, { set: [], turns: 0 });
+  // Each edge is one turn, so the queue holds labels in the order of their turns.
+  search: for (const [node, label] of queue) {
+    // Another label covers this one since: everything this one finds, that one finds as soon.
+    if (!kept.get(node)!.includes(label) || label.turns >= budget) continue;
     for (const { to, way } of graph.edges(node)) {
-      let next = set;
+      let set = label.set;
       if (way) {
         const key = wayKey(way);
         ways.set(key, way);
-        if (!set.includes(key)) next = [...set, key].sort();
+        if (!set.includes(key)) set = [...set, key].sort();
       }
-      if (!add(to, next)) break search;
+      if (!add(to, { set, turns: label.turns + 1 })) break search;
     }
   }
 
-  const route = (keys: readonly string[]): Route => {
-    const used = keys.map((key) => ways.get(key)!);
+  const route = ({ set, turns }: Label): Route => {
+    const used = set.map((key) => ways.get(key)!);
     return {
       written: used.every((way) => way.written),
       ways: used,
+      turns,
       words: used.length
         ? used.map((way) => way.words).join(" ")
         : "Nothing fastened or guarded stands in the way.",
     };
   };
   const goals = order.map((goal) => ({
-    goal,
+    ...goal,
     routes: found
-      .get(goal)!
+      .get(goalKey(goal))!
       .map(route)
       .sort(
         (a, b) =>
           Number(b.written) - Number(a.written) ||
           a.ways.length - b.ways.length ||
+          a.turns - b.turns ||
           a.words.localeCompare(b.words),
       ),
   }));
@@ -146,7 +174,10 @@ export function report(
   };
 }
 
-/** The routes a seal closes: those found with the seals lifted and not with them. */
+/**
+ * The routes a seal closes: those found with the seals lifted and not with them. A seal lets its
+ * fastening open only to its key, so it closes each other way past it the route takes.
+ */
 export function sealedRoutes(
   sealed: ReturnType<typeof findRoutes>,
   unsealed: ReturnType<typeof findRoutes>,
@@ -154,17 +185,21 @@ export function sealedRoutes(
 ): NonNullable<RouteReport["closed"]> {
   const same = (a: Route, b: Route) =>
     a.ways.length === b.ways.length && a.ways.every((way, i) => wayKey(way) === wayKey(b.ways[i]!));
-  return unsealed.goals.flatMap(({ goal, routes }) => {
-    const open = sealed.goals.find((entry) => entry.goal === goal)?.routes ?? [];
+  return unsealed.goals.flatMap(({ routes, ...goal }) => {
+    const open = sealed.goals.find((entry) => goalKey(entry) === goalKey(goal))?.routes ?? [];
     return routes.flatMap((route) =>
       open.some((other) => same(route, other))
         ? []
         : [
             {
-              goal,
+              ...goal,
               route,
               sealedBy: [
-                ...new Set(route.ways.flatMap(({ past }) => (seals.has(past) ? [past] : []))),
+                ...new Set(
+                  route.ways.flatMap(({ past, by }) =>
+                    seals.has(past) && by !== "key" ? [past] : [],
+                  ),
+                ),
               ],
             },
           ],
@@ -189,8 +224,12 @@ function holding(policy: Policy, fastening: Fastening) {
     : `The ${kind} on the ${thingName(policy, on.entityId)}`;
 }
 
-const condition = (facts: readonly string[], id: string) =>
-  facts.find((fact) => fact.startsWith(`fastening\n${id}\n`))?.split("\n")[2];
+/** A fastening's condition among a position's facts, whatever its id holds. */
+function condition(facts: readonly string[], id: string) {
+  const prefix = `${JSON.stringify(["fastening", id]).slice(0, -1)},`;
+  const fact = facts.find((line) => line.startsWith(prefix));
+  return fact && (JSON.parse(fact) as string[])[2];
+}
 
 /** The ordinary search's graph: a way is a fastening opened or broken by the move. */
 export function ordinaryGraph(policy: Policy, start: Position): Graph<Position, GameAction> {
@@ -213,7 +252,7 @@ export function ordinaryGraph(policy: Policy, start: Position): Graph<Position, 
       }
       if (after !== "open" || before !== "fastened" || action.kind !== "unfasten") continue;
       const key = fastening.keyId;
-      if (key && from.facts.includes(`thing\n${key}\nheld`))
+      if (key && from.facts.includes(JSON.stringify(["thing", key, "held"])))
         return {
           past: fastening.id,
           by: "key",
@@ -237,9 +276,12 @@ export function ordinaryGraph(policy: Policy, start: Position): Graph<Position, 
     }
     return undefined;
   }
+  const points = (position: Position) =>
+    position.earned.map((goal) => goalKey({ goal, kind: "point" }));
   return {
     start,
-    goals: (position) => (position.remaining ? position.earned : [...position.earned, "win"]),
+    budget: SCENARIO_LIMITS.steps,
+    goals: (position) => (position.remaining ? points(position) : [...points(position), "win"]),
     edges: (position) =>
       position.moves.map(({ action, target }) => ({
         to: target,
@@ -250,8 +292,11 @@ export function ordinaryGraph(policy: Policy, start: Position): Graph<Position, 
 }
 
 /** The goals of an ordinary game: each declared point, then `win`. */
-export function ordinaryGoals(policy: Policy) {
-  return [...(policy.game?.points ?? []).map(({ id }) => id), "win"];
+export function ordinaryGoals(policy: Policy): Goal[] {
+  return [
+    ...(policy.game?.points ?? []).map(({ id }) => ({ goal: id, kind: "point" as const })),
+    { goal: "win", kind: "win" },
+  ];
 }
 
 /**
@@ -260,7 +305,7 @@ export function ordinaryGoals(policy: Policy) {
  */
 export function trapHow<Node>(
   graph: Graph<Node> & { facts(node: Node): readonly string[] },
-  order: readonly string[],
+  order: readonly Goal[],
   before: Node,
   after: Node,
   words: (fact: string) => string,
@@ -271,7 +316,9 @@ export function trapHow<Node>(
   for (const node of behind) for (const { to } of graph.edges(node)) behind.add(to);
   const reaches = (nodes: Set<Node>, goal: string) =>
     [...nodes].some((node) => graph.goals(node).includes(goal));
-  const lost = order.filter((goal) => reaches(behind, goal) && !reaches(ahead, goal));
+  const lost = order.filter(
+    (goal) => reaches(behind, goalKey(goal)) && !reaches(ahead, goalKey(goal)),
+  );
   const now = new Set(graph.facts(after));
   const lasting = graph
     .facts(before)
@@ -288,16 +335,21 @@ export function trapHow<Node>(
   };
 }
 
-/** `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
-function listed(goals: readonly string[]) {
-  const quoted = goals.map((goal) => `"${goal}"`);
-  return quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}` : quoted[0]!;
+/** `the point "a"`, `the points "a" and "b" and the win`, `the win`. */
+function listed(goals: readonly Goal[]) {
+  const or = (names: readonly string[]) =>
+    names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]!;
+  const points = goals.flatMap(({ goal, kind }) => (kind === "point" ? [`"${goal}"`] : []));
+  return or([
+    ...(points.length ? [`the point${points.length > 1 ? "s" : ""} ${or(points)}`] : []),
+    ...(goals.some(({ kind }) => kind === "win") ? ["the win"] : []),
+  ]);
 }
 
 /** A fact of an ordinary game's position that an act lost for good, in words. */
 export function ordinaryFactWords(policy: Policy) {
   return (fact: string) => {
-    const [kind, id = "", where, at = ""] = fact.split("\n");
+    const [kind, id = "", where, at = ""] = JSON.parse(fact) as string[];
     if (kind === "here") return `You can never get back to ${spaceName(policy, id)}.`;
     if (kind === "fastening") {
       const fastening = policy.game!.fastenings!.find((f) => f.id === id)!;
@@ -379,24 +431,23 @@ export function caveWay(
   };
 }
 
-/** A fact of a cave position, one line each: the place, each item's slot, each opened guard, the light. */
+/** A cave position's facts, each a JSON array: the place, each item's slot, the light. */
 export function caveFacts(policy: Policy, state: CaveState) {
   const cave = policy.game!.cave!;
   const solo = state.visitors.find(({ actor }) => actor === "solo")?.place ?? policy.entrySpaceId;
   return [
-    `here\n${solo}`,
-    ...state.locations.map((slot, i) => `item\n${cave.items[i]!.id}\n${JSON.stringify(slot)}`),
-    ...(state.lit ? ["lit"] : []),
-  ];
+    ["here", solo],
+    ...state.locations.map((slot, i) => ["item", cave.items[i]!.id, slot]),
+    ...(state.lit ? [["lit"]] : []),
+  ].map((fact) => JSON.stringify(fact));
 }
 
 export function caveFactWords(policy: Policy) {
   return (fact: string) => {
-    const [kind, id = "", slot = ""] = fact.split("\n");
+    const [kind, id = "", where] = JSON.parse(fact) as [string, string?, unknown?];
     if (kind === "here") return `You can never get back to ${spaceName(policy, id)}.`;
     if (kind === "lit") return "Your light can never burn again.";
     const thing = thingName(policy, id);
-    const where = JSON.parse(slot) as unknown;
     if (where && typeof where === "object" && "room" in where)
       return `The ${thing} can never be back in ${spaceName(policy, String(where.room))}.`;
     if (where && typeof where === "object" && "holder" in where)

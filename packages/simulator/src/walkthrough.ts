@@ -30,13 +30,15 @@ export function* actions(
   for (const { name } of room.exits) yield { kind: "move", exit: name };
   const fastenings = policy.game?.fastenings ?? [];
   // Each way past a fastening: its key or by hand, its word, force bare-handed and with each
-  // carried prying tool. The game refuses those that do not apply.
+  // carried prying tool; and fastening it again, by the same. The game refuses those that do not apply.
   function* past(target: string, at: Parameters<typeof fasteningOn>[2]): Generator<GameAction> {
     const fastening = fasteningOn(fastenings, policy.spaces, at);
     if (!fastening && !("exit" in at)) return;
     if (fastening) {
-      yield { kind: "unfasten", target };
-      if (fastening.word !== undefined) yield { kind: "unfasten", target, word: fastening.word };
+      for (const kind of ["unfasten", "fasten"] as const) {
+        yield { kind, target };
+        if (fastening.word !== undefined) yield { kind, target, word: fastening.word };
+      }
     }
     yield { kind: "force", target };
     for (const { id } of snapshot.inventory) {
@@ -180,7 +182,7 @@ export interface Position {
   /** The points earned here. */
   earned: readonly string[];
   /**
-   * What a report can tell of this position, one line each: `here` and the place, each declared
+   * What a report can tell of this position, each a JSON array: `here` and the place, each declared
    * thing and where it is (`held`, `in` a container or `at` a place), each fastening's condition
    * and each brace.
    */
@@ -231,18 +233,20 @@ export function explore(
   function facts({ spaceId, state, possessions, latches = {}, braces = [] }: Snapshot) {
     const held = new Set(possessions.map(({ objectId }) => objectId as string));
     return [
-      `here\n${spaceId}`,
+      ["here", spaceId],
       ...state.entities.flatMap(({ objectId, spaceId: at, containment }) => {
         if (!declared.has(objectId)) return [];
-        if (held.has(objectId)) return [`thing\n${objectId}\nheld`];
+        if (held.has(objectId)) return [["thing", objectId, "held"]];
         const container = containment?.containerId;
-        return [`thing\n${objectId}\n${container ? `in\n${container}` : `at\n${at}`}`];
+        return [["thing", objectId, ...(container ? ["in", container] : ["at", at])]];
       }),
-      ...fastenings.map(
-        (f) => `fastening\n${f.id}\n${latches[f.id] ?? (f.fastened ? "fastened" : "open")}`,
-      ),
-      ...braces.map((b) => `brace\n${b.objectId}\n${b.spaceId}\n${b.exit}`),
-    ];
+      ...fastenings.map((f) => [
+        "fastening",
+        f.id,
+        latches[f.id] ?? (f.fastened ? "fastened" : "open"),
+      ]),
+      ...braces.map((b) => ["brace", b.objectId, b.spaceId, b.exit]),
+    ].map((fact) => JSON.stringify(fact));
   }
 
   function visit(snapshot: Snapshot, route: GameAction[]) {

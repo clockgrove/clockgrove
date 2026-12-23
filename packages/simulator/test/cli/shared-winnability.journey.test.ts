@@ -27,7 +27,7 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
     walkthrough: [{ kind: "light", target: "cave.lantern" }],
     visitors: 2,
     positions: 3876,
-    routes: unguarded("quiet", "win"),
+    routes: unguarded("quiet"),
   });
 });
 
@@ -42,7 +42,14 @@ it("names where a departing finder leaves the other visitor trapped, and the rou
       "guest-1 moves ledge, guest-1 moves gallery, guest-1 touches, guest-1 takes stone, " +
       "guest-1 moves ledge, guest-1 leaves.",
   );
+  const lasting =
+    "The stone can never again lie in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2.";
   expect(result).toEqual({
+    how: {
+      lost: [{ goal: "win", kind: "win" }],
+      lasting: [lasting],
+      words: `After it, the win can no longer be reached. ${lasting}`,
+    },
     position: {
       visitors: [{ visitor: "guest-2", spaceId: "cave.hut", holding: [] }],
       things: [{ id: "cave.stone", spaceId: "cave.ledge" }],
@@ -69,7 +76,7 @@ it("passes the same trap for one visitor, who can always drop the stone they fou
       { kind: "pickup", objectId: "visitor-object-0" },
       { kind: "drop", objectId: "visitor-object-0" },
     ],
-    routes: unguarded("home", "win"),
+    routes: unguarded("home"),
   });
 });
 
@@ -87,7 +94,14 @@ it("finds the stone by whatever its found condition allows, the referee too", as
 });
 
 it("finds the visitor trapped by a gift they can neither carry away nor put down", async () => {
-  const { exitCode, refusal } = await check("gift");
+  const { exitCode, refusal, result } = await check("gift");
+  // Only guest-1 could take the lantern back from guest-2 and put it down.
+  const lasting = "The lantern can never again lie in hut, nor be held by guest-1.";
+  expect((result as { how: unknown }).how).toEqual({
+    lost: [{ goal: "win", kind: "win" }],
+    lasting: [lasting],
+    words: `After it, the win can no longer be reached. ${lasting}`,
+  });
   expect(exitCode).toBe(1);
   expect(refusal?.code).toBe("TRAPPED");
   expect(refusal?.message).toBe(

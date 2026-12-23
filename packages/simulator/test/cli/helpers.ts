@@ -13,11 +13,21 @@ import { REPO_ROOT } from "../conformance/pack-source.js";
 export { REPO_ROOT };
 
 /** `pack winnability`'s route report for a world with nothing fastened or guarded. */
-export const unguarded = (...goals: string[]) => ({
-  goals: goals.map((goal) => ({
-    goal,
-    routes: [{ written: true, ways: [], words: "Nothing fastened or guarded stands in the way." }],
-  })),
+/** The route report of a world with nothing in the way: each point named, then the win. */
+export const unguarded = (...points: string[]) => ({
+  goals: [...points.map((goal) => ({ goal, kind: "point" })), { goal: "win", kind: "win" }].map(
+    (goal) => ({
+      ...goal,
+      routes: [
+        {
+          written: true,
+          ways: [],
+          turns: expect.any(Number),
+          words: "Nothing fastened or guarded stands in the way.",
+        },
+      ],
+    }),
+  ),
   complete: true,
   checked: expect.any(Number),
   words: "These are all the routes to each goal.",

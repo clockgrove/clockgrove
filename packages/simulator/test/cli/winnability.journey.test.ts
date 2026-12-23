@@ -24,7 +24,13 @@ const caveKey = {
   words: "The way mouth from hut lets you past with its key, the key.",
 };
 const caveRoutes = {
-  goals: [{ goal: "win", routes: [{ written: true, ways: [caveKey], words: caveKey.words }] }],
+  goals: [
+    {
+      goal: "win",
+      kind: "win",
+      routes: [{ written: true, ways: [caveKey], turns: 5, words: caveKey.words }],
+    },
+  ],
   complete: true,
   checked: 17460,
   words: "These are all the routes to each goal.",
@@ -59,7 +65,7 @@ it("prints a repeatable shortest walkthrough for all required points", async () 
   expect(first.exitCode).toBe(0);
   expect(first.result).toEqual({
     walkthrough: [north, up],
-    routes: unguarded("charts", "light", "win"),
+    routes: unguarded("charts", "light"),
   });
   expect(stableBytes(await check())).toEqual(stableBytes(first));
 
@@ -69,7 +75,7 @@ it("prints a repeatable shortest walkthrough for all required points", async () 
   expect(struck.exitCode).toBe(0);
   expect(struck.result).toEqual({
     walkthrough: [north, up],
-    routes: unguarded("charts", "light", "win"),
+    routes: unguarded("charts", "light"),
   });
 });
 
@@ -85,7 +91,7 @@ it("finds the shortest win in a world the player can walk back through", async (
   expect(run.exitCode).toBe(0);
   expect(run.result).toEqual({
     walkthrough: [pickup, north, up],
-    routes: unguarded("tool", "light", "win"),
+    routes: unguarded("tool", "light"),
   });
 });
 
@@ -100,6 +106,11 @@ it("identifies an unreachable store goal even with a winning route", async () =>
     step: "start",
     route: [],
     goals: [goal],
+    // Nothing is in the way of the win; the store has no route.
+    routes: {
+      ...unguarded("oil"),
+      goals: [{ goal: "oil", kind: "point", routes: [] }, unguarded().goals[0]],
+    },
   });
 });
 
@@ -109,9 +120,9 @@ it("reports the one-way step that strands the player away from the hammer", asyn
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
   const how = {
-    lost: ["win"],
+    lost: [{ goal: "win", kind: "win" }],
     lasting: ["You can never get back to Lighthouse hall."],
-    words: 'After it, "win" can no longer be reached. You can never get back to Lighthouse hall.',
+    words: "After it, the win can no longer be reached. You can never get back to Lighthouse hall.",
   };
   expect(failure.result).toEqual({
     spaceId: "beacon.gallery",
@@ -120,7 +131,7 @@ it("reports the one-way step that strands the player away from the hammer", asyn
     goals: [],
     how,
     traps: [{ spaceId: "beacon.hall", step: north, route: [north], how }],
-    routes: unguarded("win"),
+    routes: unguarded(),
   });
 });
 
@@ -128,7 +139,7 @@ it("finds a sensory win from the installed visitor policy", async () => {
   const check = await lighthouse({ win: { kind: "sensed", sense: "listen" } }, "forward");
   const run = await check();
   expect(run.exitCode).toBe(0);
-  expect(run.result).toEqual({ walkthrough: [{ kind: "listen" }], routes: unguarded("win") });
+  expect(run.result).toEqual({ walkthrough: [{ kind: "listen" }], routes: unguarded() });
 });
 
 it("finds a win from every cave position including every confirmed death recovery", async () => {
@@ -159,7 +170,7 @@ it("finds a win from every cave position including every confirmed death recover
       "go mouth",
       "go hut",
     ],
-    routes: { ...unguarded("win"), checked: 3313 },
+    routes: { ...unguarded(), checked: 3313 },
   });
 });
 
@@ -223,9 +234,9 @@ it("reports a shortest route into a gallery with no return even when victory is 
     "go gallery",
   ];
   const how = {
-    lost: ["win"],
+    lost: [{ goal: "win", kind: "win" }],
     lasting: ["You can never get back to ledge."],
-    words: 'After it, "win" can no longer be reached. You can never get back to ledge.',
+    words: "After it, the win can no longer be reached. You can never get back to ledge.",
   };
   expect(failure.result).toEqual({
     route,

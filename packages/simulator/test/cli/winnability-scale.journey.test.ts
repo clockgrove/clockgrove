@@ -38,7 +38,7 @@ it("finds the shortest win through a nine-room orchard with loops", async () => 
   expect(run.result).toEqual({
     walkthrough: ["east", "east", "south", "west", "west", "south", "east", "east"].map(move),
     // Every route to each of the orchard's goals, all of them checked.
-    routes: { ...unguarded("hives", "pond", "cellar", "press", "win"), checked: 158 },
+    routes: { ...unguarded("hives", "pond", "cellar", "press"), checked: 158 },
   });
 });
 
@@ -60,14 +60,14 @@ it("reports the shortest route into a well with no way out", async () => {
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
   // Every way into the well, once each, and what it loses for good.
-  const all = ["hives", "pond", "cellar", "press", "win"];
-  const into = (from: string, name: string, route: string[], lost = all) => {
-    const quoted = lost.map((goal) => `"${goal}"`);
+  const all = ["hives", "pond", "cellar", "press"];
+  const into = (from: string, name: string, route: string[], points = all) => {
+    const quoted = points.map((goal) => `"${goal}"`);
     const never = `You can never get back to ${name}.`;
     const how = {
-      lost,
+      lost: [...points.map((goal) => ({ goal, kind: "point" })), { goal: "win", kind: "win" }],
       lasting: [never],
-      words: `After it, ${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)} can no longer be reached. ${never}`,
+      words: `After it, the points ${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)} and the win can no longer be reached. ${never}`,
     };
     return { spaceId: from, step: move(route.at(-1)!), route: route.map(move), how };
   };
@@ -85,11 +85,11 @@ it("reports the shortest route into a well with no way out", async () => {
         "orchard.pond",
         "Pond",
         ["east", "south", "south", "west", "north"],
-        ["hives", "cellar", "press", "win"],
+        ["hives", "cellar", "press"],
       ),
     ],
     routes: {
-      ...unguarded("hives", "pond", "cellar", "press", "win"),
+      ...unguarded("hives", "pond", "cellar", "press"),
       checked: expect.any(Number),
     },
   });

@@ -18,6 +18,7 @@ import {
   caveFactWords,
   caveWay,
   findRoutes,
+  type Goal,
   type Graph,
   ordinaryFactWords,
   ordinaryGoals,
@@ -46,6 +47,9 @@ function tooLarge(limit: number) {
     { positions: limit },
   );
 }
+
+/** The one goal of a cave or an expedition. */
+const victory: Goal = { goal: "win", kind: "win" };
 
 const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
 
@@ -119,6 +123,9 @@ export function checkWinnability(
   );
   if (!complete) return tooLarge(positions);
 
+  const { policy } = definition;
+  const order = ordinaryGoals(policy);
+  const graph = { ...ordinaryGraph(policy, start), facts: (p: Position) => p.facts };
   const goals = points.filter(({ id }) => !reached.has(id));
   const first = winning[0];
   if (!first || goals.length) {
@@ -131,14 +138,18 @@ export function checkWinnability(
         path: "game",
         message: "The listed goals or their required combination cannot be reached.",
       },
-      { spaceId: start.spaceId, route: [], step: "start", goals },
+      // The routes there are, and those a seal closes: the last way to a goal may be one sealed.
+      {
+        spaceId: start.spaceId,
+        route: [],
+        step: "start",
+        goals,
+        routes: ordinaryRoutes(definition, graph, order, limit),
+      },
     );
   }
 
   assignDistances(winning);
-  const { policy } = definition;
-  const order = ordinaryGoals(policy);
-  const graph = { ...ordinaryGraph(policy, start), facts: (p: Position) => p.facts };
   const routes = ordinaryRoutes(definition, graph, order, limit);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
@@ -192,7 +203,7 @@ function withRoutes(outcome: Outcome, routes: ReturnType<typeof report>) {
 function ordinaryRoutes(
   definition: PrivateGameDefinition,
   graph: Graph<Position>,
-  order: readonly string[],
+  order: readonly Goal[],
   limit: number,
 ) {
   const found = findRoutes(graph, order, limit);
@@ -309,7 +320,7 @@ function checkExpedition(
       goals: ({ state }) => (state.won ? ["win"] : []),
       edges: ({ next }) => next.map(({ action, target }) => ({ to: target, act: action })),
     },
-    ["win"],
+    [victory],
     limit,
   );
   return succeed({
@@ -387,7 +398,7 @@ function checkCave(
       })),
     facts: ({ state }: CavePosition) => caveFacts(policy, state),
   };
-  const routes = report([findRoutes(graph, ["win"], limit)]);
+  const routes = report([findRoutes(graph, [victory], limit)]);
 
   const first = winning[0];
   if (!first)
@@ -401,7 +412,7 @@ function checkCave(
   const position = [...positions.values()].find(trapped);
   if (position) {
     const how = (before: CavePosition, after: CavePosition) =>
-      trapHow(graph, ["win"], before, after, caveFactWords(policy));
+      trapHow(graph, [victory], before, after, caveFactWords(policy));
     const traps = trapsOf(positions.values(), graph, trapped, how, (before, action) => ({
       key: JSON.stringify([graph.facts(before)[0], action]),
       report: { step: action, route: [...caveRoute(before), action] },

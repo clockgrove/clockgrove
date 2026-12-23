@@ -24,6 +24,8 @@ interface Node {
   from?: { node: Node; step: Step };
   /** Positions one action of a present visitor away. */
   previous: Node[];
+  /** Positions one action of a present visitor on. */
+  next: Node[];
   remaining: number;
   expanded: boolean;
 }
@@ -107,6 +109,7 @@ export function checkSharedPlay(
         order: nodes.size,
         ...(from && { from }),
         previous: [],
+        next: [],
         remaining: won ? 0 : Infinity,
         expanded: false,
       };
@@ -144,6 +147,7 @@ export function checkSharedPlay(
           const target = reach(next, turns + 1, { node, step: { visitor, action } });
           if (!target) return undefined;
           target.previous.push(node);
+          node.next.push(target);
         }
       }
       if (guests.length < maximum) {
@@ -194,8 +198,59 @@ export function checkSharedPlay(
       path: "game.visitors",
       message: `${message} Route: ${route.map((step) => told(policy, step)).join(", ") || "none"}.`,
     },
-    { position, route },
+    { position, route, ...(trapped.from && { how: trapHow(policy, trapped.from.node, trapped) }) },
   );
+}
+
+/** Where each declared thing can be: held by a visitor, or lying in a place. */
+function thingFacts(policy: PrivateGameDefinition["policy"], { position: { turn } }: Node) {
+  const holderOf = new Map(
+    turn.possessions.flatMap(({ objectId, holder }) =>
+      holder.kind === "persona" ? [[objectId as string, String(holder.personaId)] as const] : [],
+    ),
+  );
+  return turn.state.entities.flatMap(({ objectId, spaceId, containment }) => {
+    if (containment?.kind !== "object") return [];
+    if (!policy.entities.some(({ id }) => id === objectId)) return [];
+    const heldBy = holderOf.get(objectId);
+    return [JSON.stringify(heldBy ? [objectId, "held", heldBy] : [objectId, "at", spaceId])];
+  });
+}
+
+/**
+ * Why the act from `before` to `after` loses the shared game: where the things could be by the
+ * actions of the visitors present before it, and never by the actions of those who remain after.
+ */
+function trapHow(policy: PrivateGameDefinition["policy"], before: Node, after: Node) {
+  const reach = (from: Node) => {
+    const nodes = new Set([from]);
+    for (const node of nodes) for (const next of node.next) nodes.add(next);
+    return new Set([...nodes].flatMap((node) => thingFacts(policy, node)));
+  };
+  const ahead = reach(after);
+  const lost = new Map<string, { places: string[]; holders: string[] }>();
+  for (const fact of [...reach(before)].sort()) {
+    if (ahead.has(fact)) continue;
+    const [id, kind, at] = JSON.parse(fact) as [string, string, string];
+    const thing = lost.get(id) ?? { places: [], holders: [] };
+    lost.set(id, thing);
+    if (kind === "held") thing.holders.push(at);
+    else thing.places.push(placeName(policy, at));
+  }
+  const or = (names: string[]) =>
+    names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]!;
+  const lasting = [...lost].map(([id, { places, holders }]) => {
+    const never = [
+      ...(places.length ? [`lie in ${or(places)}`] : []),
+      ...(holders.length ? [`be held by ${or(holders)}`] : []),
+    ];
+    return `The ${thingName(policy, id)} can never again ${never.join(", nor ")}.`;
+  });
+  return {
+    lost: [{ goal: "win", kind: "win" }],
+    lasting,
+    words: `After it, the win can no longer be reached. ${lasting.join(" ")}`.trim(),
+  };
 }
 
 function thingName(policy: PrivateGameDefinition["policy"], id: string) {

@@ -194,7 +194,10 @@ it("finds a win from every reachable Bellwater position including tinker turns",
     goals: [
       {
         goal: "win",
-        routes: [{ written: true, ways, words: ways.map(({ words }) => words).join(" ") }],
+        kind: "win",
+        routes: [
+          { written: true, ways, turns: 28, words: ways.map(({ words }) => words).join(" ") },
+        ],
       },
     ],
     complete: true,
