@@ -210,8 +210,7 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 
 `source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart from replies; unreserved
-usage refused) or `personal_details` (`actorId`, `sessionId`, `runId` `null`; for a private game's
-guest, `principalId` is `system:world:<worldId>` and `personaId` `null`). The hook answers
+usage refused) or `personal_details` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 

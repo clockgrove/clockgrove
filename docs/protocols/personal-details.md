@@ -92,7 +92,8 @@ space is the world's first space. The ticket names the player's game identity, t
 text. In a game with one visitor and no character where they are, that text, and a `referee` action's text in
 every game, is sender-only and judged in the background. The deployed world binds the door for
 its private games, admitting the judge's call as the world's system principal, since a guest is no
-member; its budgets and hook are the space's, as below. The local world binds no personal-details
+member; its budgets and hook are the space's, as below, and its hook payload names that principal with
+`personaId` `null`. The local world binds no personal-details
 door, so nothing is judged there.
 
 A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
