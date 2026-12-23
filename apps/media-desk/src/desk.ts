@@ -31,6 +31,7 @@ import type {
   Making,
   MediaKeep,
   MediaKind,
+  PaintingCount,
   ReadRequest,
   ShadowDecider,
   Transcriber,
@@ -113,7 +114,14 @@ export type AppealView = Pick<Appeal, "id" | "status">;
 export type OwnerCounts = DeskCounts & {
   readonly spentMicrousd: number;
   readonly budgetMicrousd: number;
+  /** Paintings that passed their check and that failed it, per world and painter model. */
+  readonly paintings: readonly PaintingCount[];
 };
+/** The holder of a world's media pass that allows the kind asked for. */
+export interface PassHolder {
+  readonly world: string;
+  readonly holder: string;
+}
 
 /**
  * A verified ticket's place at the desk: opaque, single-use, and holding one of the desk's slots
@@ -184,7 +192,11 @@ export interface Desk {
    * makes anything: `not-allowed` without a valid pass naming the kind, `budget-spent` once the
    * owner's budget is spent.
    */
-  mayMake(passToken: string, kind: "picture"): Promise<"allowed" | "not-allowed" | "budget-spent">;
+  mayMake(passToken: string, kind: "picture"): Promise<PassHolder | "not-allowed" | "budget-spent">;
+  /** The painter and reader when making is on. */
+  makers(): { readonly painter: string; readonly reader: string } | undefined;
+  /** Counts one painting's check for the owner, per world and painter model. */
+  countPainting(world: string, model: string, passed: boolean): void;
 }
 
 /** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
@@ -303,6 +315,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   // The kept copies' digests are saved with the ledger, so a restart forgets none of them.
   const keptMedia = new Set<string>(loaded.playerMedia ?? []);
   const playerMedia = new Set<string>(keptMedia);
+  // One count per world and painter model, updated in place.
+  const paintings = new Map<string, PaintingCount>(
+    (loaded.paintings ?? []).map((count) => [JSON.stringify([count.world, count.model]), count]),
+  );
   const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   const sentByPlayer = (bytes: Uint8Array) => void playerMedia.add(digest(bytes));
   // One loop owns saving the ledger. A change marks the ledger changed; the loop saves again while
@@ -340,6 +356,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       spentMicrousd: spentMicrousd + reservedMicrousd,
       appeals: [...appeals],
       playerMedia: [...keptMedia],
+      paintings: [...paintings.values()],
     };
   }
 
@@ -1149,6 +1166,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         refused: { ...counts.refused },
         spentMicrousd,
         budgetMicrousd: deps.budgetMicrousd,
+        paintings: [...paintings.values()],
       };
     },
 
@@ -1227,9 +1245,23 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     },
 
     async mayMake(passToken, kind) {
-      const media = await verified(() => tickets.verifyPass(passToken));
-      if (media === undefined || !media.includes(kind)) return "not-allowed";
-      return budgetSpent() ? "budget-spent" : "allowed";
+      const pass = await verified(() => tickets.verifyPass(passToken));
+      if (pass === undefined || !pass.media.includes(kind)) return "not-allowed";
+      return budgetSpent() ? "budget-spent" : { world: pass.world, holder: pass.holder };
+    },
+
+    makers() {
+      return maker === undefined ? undefined : { painter: maker.painter, reader: maker.reader };
+    },
+
+    countPainting(world, model, passed) {
+      const key = JSON.stringify([world, model]);
+      const count = paintings.get(key) ?? { world, model, passed: 0, failed: 0 };
+      paintings.set(key, {
+        ...count,
+        ...(passed ? { passed: count.passed + 1 } : { failed: count.failed + 1 }),
+      });
+      markChanged();
     },
   };
 }

@@ -8,6 +8,17 @@ export { altText } from "./alt.js";
 export { draw, plainMap } from "./draw.js";
 export type { Look } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
+export {
+  AI_LABEL,
+  type Asked,
+  createPaintings,
+  DARK_ALT,
+  DARK_SVG,
+  MAX_PANELS,
+  PAINT_DEADLINE_MS,
+  type Paintings,
+  type Shown,
+} from "./painting.js";
 export { buildView, decodeAnswer, type View } from "./view.js";
 
 export interface Picture {

@@ -232,6 +232,24 @@ export interface LedgerState {
    * desk started later still refuses it as a reference. A ledger saved before this field has none.
    */
   readonly playerMedia?: readonly string[];
+  /** Paintings that passed their check and that failed it, per world and painter model. */
+  readonly paintings?: readonly PaintingCount[];
+}
+export interface PaintingCount {
+  readonly world: string;
+  readonly model: string;
+  readonly passed: number;
+  readonly failed: number;
+}
+/** A painting kept for the moment it shows, by that moment's digest. */
+export interface StoredPainting extends MadeMedia {}
+/**
+ * The owner's shelf of paintings: each one that passed its check, under the digest of the moment
+ * it shows, so asking again for that moment returns it without another call.
+ */
+export interface PaintingShelf {
+  read(moment: string): Promise<StoredPainting | undefined>;
+  put(moment: string, painting: StoredPainting): Promise<void>;
 }
 export interface Ledger {
   load(): Promise<LedgerState | undefined>;

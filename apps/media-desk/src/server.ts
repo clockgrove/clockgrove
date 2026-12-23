@@ -2,13 +2,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Desk, MAX_BYTES } from "./desk.js";
-import type { Pictures } from "./picture/index.js";
+import type { Paintings, Pictures } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
 const JSON_LIMIT = 16 * 1024;
 /** Decision: a picture request holds two answers of a busy place, each far under 100 KiB. */
 export const PICTURE_JSON_LIMIT = 256 * 1024;
+/** Decision: a strip request holds up to seven answers (six panels and the one before). */
+export const STRIP_JSON_LIMIT = 1024 * 1024;
 const ID = /^\/appeals\/([0-9a-f-]{36})$/;
 const OWNER_DECIDE = /^\/owner\/appeals\/([0-9a-f-]{36})$/;
 
@@ -121,7 +123,11 @@ export const MIN_OWNER_TOKEN_LENGTH = 16;
 
 export function createDeskServer(
   desk: Desk,
-  options: { readonly ownerToken: string; readonly pictures?: Pictures },
+  options: {
+    readonly ownerToken: string;
+    readonly pictures?: Pictures;
+    readonly paintings?: Paintings;
+  },
 ): Server {
   if (
     typeof options.ownerToken !== "string" ||
@@ -187,16 +193,19 @@ export function createDeskServer(
 
   // Draws only from the answers the caller sends and the world's own look file, and only for the
   // holder of the world's pass allowing a picture while the budget lasts; a refusal reads no body.
+  async function holder(request: IncomingMessage, response: ServerResponse) {
+    const may = await desk.mayMake(bearer(request), "picture");
+    if (typeof may !== "string") return may;
+    response.setHeader("connection", "close");
+    if (may === "budget-spent") send(response, 402, { error: "media-budget-spent" });
+    else send(response, 403, { error: "media-not-allowed" });
+    return undefined;
+  }
+
   async function picture(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const pictures = options.pictures;
     if (pictures === undefined) return send(response, 404, { error: "not-found" });
-    const may = await desk.mayMake(bearer(request), "picture");
-    if (may !== "allowed") {
-      response.setHeader("connection", "close");
-      return may === "budget-spent"
-        ? send(response, 402, { error: "media-budget-spent" })
-        : send(response, 403, { error: "media-not-allowed" });
-    }
+    if ((await holder(request, response)) === undefined) return;
     const body = await readJson(request, PICTURE_JSON_LIMIT);
     if (body === undefined) {
       response.setHeader("connection", "close");
@@ -206,6 +215,32 @@ export function createDeskServer(
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
+  }
+
+  // A painting or a strip: as a picture, and dropped once the caller goes or asks again.
+  async function painting(request: IncomingMessage, response: ServerResponse, strip: boolean) {
+    const paintings = options.paintings;
+    if (paintings === undefined) return send(response, 404, { error: "not-found" });
+    const passHolder = await holder(request, response);
+    if (passHolder === undefined) return;
+    const body = await readJson(request, strip ? STRIP_JSON_LIMIT : PICTURE_JSON_LIMIT);
+    if (body === undefined) {
+      response.setHeader("connection", "close");
+      return send(response, 400, { error: "invalid-answer" });
+    }
+    const gone = new AbortController();
+    response.on("close", () => gone.abort());
+    const made = strip
+      ? await paintings.strip(passHolder, { panels: body.panels, before: body.before }, gone.signal)
+      : await paintings.paint(
+          passHolder,
+          { answer: body.answer, before: body.before, asked: body.asked },
+          gone.signal,
+        );
+    if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
+    if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    if (made === "superseded") return send(response, 409, { error: "superseded" });
+    send(response, 200, made);
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -245,6 +280,8 @@ export function createDeskServer(
         : send(response, 200, link);
     }
     if (method === "POST" && path === "/pictures") return picture(request, response);
+    if (method === "POST" && path === "/paintings") return painting(request, response, false);
+    if (method === "POST" && path === "/strips") return painting(request, response, true);
     if (method === "POST" && path === "/budget") {
       const budget = await desk.budget(bearer(request));
       return budget === undefined

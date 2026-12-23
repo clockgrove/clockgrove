@@ -80,6 +80,13 @@ export function memoryUsedTokens(): UsedTokens {
   };
 }
 
+/** A world's media pass: the world (`iss`), its holder (`sub`) and the kinds it allows. */
+export interface MediaPass {
+  readonly world: string;
+  readonly holder: string;
+  readonly media: readonly string[];
+}
+
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
   verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
@@ -88,7 +95,7 @@ export interface TicketBook {
    * The media kinds a world's Settings read allowed its sender. Reused for every picture while it
    * lives, so it is not accepted once only.
    */
-  verifyPass(token: string): Promise<readonly string[]>;
+  verifyPass(token: string): Promise<MediaPass>;
   /** The world asking whether the budget is spent; it learns one boolean, so it may come again. */
   verifyBudgetRequest(token: string): Promise<void>;
   signReceipt(receipt: {
@@ -281,7 +288,11 @@ export function createTicketBook(options: {
         "exp",
         "jti",
       ]);
-      return text(payload.media, "media").split(" ");
+      return {
+        world: text(payload.iss, "iss"),
+        holder: text(payload.sub, "sub"),
+        media: text(payload.media, "media").split(" "),
+      };
     },
 
     async verifyBudgetRequest(token) {
