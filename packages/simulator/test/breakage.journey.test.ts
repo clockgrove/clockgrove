@@ -60,6 +60,7 @@ async function world(
   edit = (entity: Entity) => entity,
   carrying = false,
   place = (entity: WorldEntity) => entity,
+  open: readonly string[] = [],
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
@@ -69,7 +70,9 @@ async function world(
     mobility: {
       ...policy.mobility!,
       archetypes: [
-        ...policy.mobility!.archetypes,
+        ...policy.mobility!.archetypes.map((kind) =>
+          open.includes(kind.id) ? { ...kind, container: { open: true } } : kind,
+        ),
         { id: "beacon.glass-kind", mobility: "world" as const },
       ],
     },
@@ -834,4 +837,104 @@ it("names no grouped thing seen cracking in the light", () => {
   );
   expect(JSON.stringify(seen.map(({ perception }) => perception))).toContain("coins");
   expect(seen.flatMap(({ named }) => named ?? [])).toEqual(["hammer"]);
+});
+
+it("repairs a pack's mark when mending, so the next strike marks it again", async () => {
+  const { world: game, issuer } = await world({}, [fact("beacon.desk", "condition", "whole")]);
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, desk, chair] = ["beacon.hammer", "beacon.desk", "beacon.chair"].map(id);
+  const strike = { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" } as const;
+  play(ada, { kind: "pickup", objectId: hammer! });
+  play(ada, strike);
+  play(ada, { kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! });
+  const desk_ = ordinarySnapshot(ada.snapshot()).state.entities.find(
+    ({ objectId }) => objectId === desk,
+  );
+  expect(desk_?.useCondition?.mark).toBeUndefined();
+  expect(desk_?.useCondition?.damageEventId).toBeUndefined();
+  const again = play(ada, strike);
+  expect(told(again, "beacon.desk", "condition")?.words).not.toBe("It is mended.");
+  expect(ada.thingHistory!("beacon.desk").changes.map(({ from, to }) => `${from} ${to}`)).toEqual([
+    "whole marked",
+    "marked whole",
+    "whole marked",
+  ]);
+  expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
+it("never names an undiscovered holder when refusing a mend", async () => {
+  const { world: game, issuer } = await world(
+    {},
+    [
+      fact("beacon.chair", "condition", "cracked"),
+      fact("beacon.chair", "size", "hand"),
+      fact("beacon.chest", "bears", 6000),
+    ],
+    (entity) => (entity.id === "beacon.chest" ? { ...entity, discoverBy: "touch" } : entity),
+    true,
+    (entity) =>
+      entity.objectId === "beacon.chair"
+        ? {
+            ...entity,
+            containment: {
+              ...(entity.containment ?? { kind: "object" as const, capacity: 1 }),
+              containerId: id("beacon.chest"),
+            },
+          }
+        : entity,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  const mended = ada.act({ kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  expect(mended.refusal?.code).toBe("does-not-fit");
+  expect(mended.refusal?.reason.toLowerCase()).not.toContain("chest");
+});
+
+it("restores a broken thing loose when anything around what held it is carried", async () => {
+  const inside = (entity: WorldEntity, containerId?: string) => ({
+    ...entity,
+    containment: {
+      kind: "object" as const,
+      capacity: 2,
+      ...(containerId && { containerId: id(containerId) }),
+    },
+  });
+  // The glass lies in the axe's box, and the box in the chair, both open.
+  const { world: game, issuer } = await world(
+    {},
+    [
+      fact("beacon.axe-01", "mass", 1000),
+      fact("beacon.axe-01", "bears", 100000),
+      fact("beacon.chair", "bears", 100000),
+      fact("beacon.chair", "size", "hand"),
+    ],
+    undefined,
+    true,
+    (entity) =>
+      entity.objectId === "beacon.glass"
+        ? inside(entity, "beacon.axe-01")
+        : entity.objectId === "beacon.axe-01"
+          ? inside(entity, "beacon.chair")
+          : entity.objectId === "beacon.chair"
+            ? inside(entity)
+            : entity,
+    ["beacon.chair-kind", "beacon.axe-01-kind"],
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chair, glass] = ["beacon.hammer", "beacon.chair", "beacon.glass"].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  const present = (thing: string) =>
+    ordinarySnapshot(ada.snapshot()).state.entities.some(({ objectId }) => objectId === thing);
+  for (let blow = 0; blow < 4 && present("beacon.glass"); blow += 1)
+    play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.glass" });
+  expect(present("beacon.glass")).toBe(false);
+  // Ada carries the chair, and the box in it; put back, the glass lies loose.
+  play(ada, { kind: "pickup", objectId: chair! });
+  play(ada, { kind: "restore", objectId: "beacon.glass" });
+  const restored = ordinarySnapshot(ada.snapshot()).state.entities.find(
+    ({ objectId }) => objectId === glass,
+  );
+  expect(restored).toBeDefined();
+  expect(restored?.containment?.containerId).toBeUndefined();
 });

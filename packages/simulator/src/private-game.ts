@@ -1216,13 +1216,20 @@ export function createPrivateGameWorld(
     const gone = new Set([id, ...piecesFrom(book, id)]);
     const container = wreck.entity.containment?.containerId;
     const kept = world.state.entities.filter(({ objectId }) => !gone.has(objectId));
-    // It goes back into what held it only if that is still there, where it was, and has room;
-    // otherwise it lies loose where it broke.
+    // It goes back into what held it only if that is still there, where it was, has room and is
+    // not carried, nor anything around it; otherwise it lies loose where it broke.
     const holder = kept.find(({ objectId }) => objectId === container);
+    const around: string[] = [];
+    for (
+      let at = holder;
+      at && !around.includes(at.objectId);
+      at = kept.find(({ objectId }) => objectId === at!.containment?.containerId)
+    )
+      around.push(at.objectId);
     const room =
       holder?.containment &&
       holder.spaceId === wreck.entity.spaceId &&
-      !world.possessions.some(({ objectId }) => objectId === container) &&
+      around.every((at) => !world.possessions.some(({ objectId }) => objectId === at)) &&
       kept.filter((item) => item.containment?.containerId === container).length <
         holder.containment.capacity;
     const loose = (() => {
@@ -2247,7 +2254,19 @@ export function createPrivateGameWorld(
         for (let at = holderOf(id); at && !passed.has(at); at = holderOf(at)) {
           passed.add(at);
           const bar = barOf(before, at);
-          if (bar) return barred(at, bar);
+          if (!bar) continue;
+          // A holder the visitor has not discovered is never named to them.
+          const item = entityOf(at);
+          if (
+            item?.discoverBy &&
+            !visitorItem(policy, { personaId, senses: before.senses }, item, true)
+          )
+            return {
+              ok: false,
+              code: "barred",
+              reason: `What holds ${theThing(id)} is barred shut.`,
+            } as const;
+          return barred(at, bar);
         }
         return undefined;
       };
@@ -2643,10 +2662,17 @@ export function createPrivateGameWorld(
               code: "not-empty",
               reason: `Empty ${theThing(stuff.objectId)} first.`,
             } as const;
-          // What mends a thing becomes part of it: it leaves the world and its mass joins.
+          // What mends a thing becomes part of it: it leaves the world and its mass joins. The
+          // mend repairs a pack's mark and its cause; whether it was opened or used up stays.
           state = {
             ...state,
-            entities: state.entities.filter(({ objectId }) => objectId !== stuff.objectId),
+            entities: state.entities.flatMap((item) => {
+              if (item.objectId === stuff.objectId) return [];
+              if (item.objectId !== target.objectId || !item.useCondition?.mark) return [item];
+              const { useCondition: _condition, ...rest } = item;
+              const { mark: _mark, damageEventId: _cause, ...kept } = item.useCondition;
+              return [{ ...rest, ...(Object.keys(kept).length && { useCondition: kept }) }];
+            }),
           };
           possessions = possessions.filter(({ objectId }) => objectId !== stuff.objectId);
           book = {
@@ -2699,7 +2725,7 @@ export function createPrivateGameWorld(
                 return {
                   ok: false,
                   code: "does-not-fit",
-                  reason: `Mended, ${theThing(target.objectId)} would weigh too much: ${misfit}`,
+                  reason: `Mended, ${theThing(target.objectId)} would weigh too much for what holds it.`,
                 } as const;
             }
             if (

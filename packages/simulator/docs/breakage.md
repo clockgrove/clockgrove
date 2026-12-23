@@ -87,12 +87,16 @@ Mending takes three things:
 - **Tool:** a carried tool that is not loose or cloth.
 - **Know-how:** the body fact `mends` must list the kind.
 
+A mend also repairs a pack's own mark and its cause: the thing no longer bears it, and the next
+strike marks it again. Whether it was opened or used up stays.
+
 A thing whose `condition` or `mass` fact is `sealed` is never mended (`sealed`). Sealed means final
 for a pack's own `use` or a referee's mark too: one that would change the mark or break of a thing
 whose `condition` is `sealed` is refused `sealed` for everyone, before any claim is checked, and
 nothing changes. A `use` that changes neither still works. In a world that carries, a mend that
 would make the thing too heavy for its carrier (`too-much`) or for what holds it (`does-not-fit`)
-is refused.
+is refused, without naming what holds it. A `barred` refusal names an enclosing holder only to a
+visitor who has discovered it.
 
 While a barring thing lies loose where it was laid, the barred thing refuses `put`, taking things
 out and `use … open` with `barred`. What it holds, at any depth, refuses `hit`, `mend`, `bar` and
@@ -140,8 +144,8 @@ claimer `allow`s them. Damage means hitting it, hitting with it, dropping it, lo
 with it, or a `use` that marks or breaks it, and anything else is refused `not-yours`. The visitor who started the game, the world's
 owner, may `restore` any broken thing. It returns where it broke, in the condition it had just
 before, with its claim and its claimer's allowances, and every remaining piece of it goes,
-wherever it is. It goes back into what held it only if that is still in the same place, not
-carried, and has room, and, in a world that carries, still bears its weight; otherwise it lies
+wherever it is. It goes back into what held it only if that is still in the same place, neither
+it nor anything around it carried, and has room, and, in a world that carries, still bears its weight; otherwise it lies
 loose. A piece already used in a mend
 stays in that mend. No game rule turns the record, the guard or restore off.
 
