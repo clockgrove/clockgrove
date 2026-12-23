@@ -70,13 +70,13 @@ async function threeVisitors(onTestFinished: (cleanup: () => Promise<void>) => v
   };
   const ada = (await call("", undefined, { name: "Ada" })).body;
   const id = `/${ada.answer.gameId}`;
-  const enter = async (name: string, inviter: string = ada.token) => {
-    const { invitation } = (await call(`${id}/invitations`, inviter, {})).body;
+  const enter = async (name: string) => {
+    const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
     return (await call("/join", undefined, { invitation, name })).body;
   };
   const bo = await enter("Bo");
   const cal = await enter("Cal");
-  return { call, id, ada, bo, cal, enter };
+  return { call, id, ada, bo, cal };
 }
 
 const hammer = { kind: "pickup", objectId: "beacon.hammer" };
@@ -97,7 +97,7 @@ const things = (answer: { look: { entities: { name: string }[] } }) =>
 it("lets a visitor leave: what they held lies where they stood, the game goes on and whoever joined first leads", async ({
   onTestFinished,
 }) => {
-  const { call, id, ada, bo, cal, enter } = await threeVisitors(onTestFinished);
+  const { call, id, ada, bo, cal } = await threeVisitors(onTestFinished);
   // The starter is the only one who invites and removes while present.
   expect(await call(`${id}/invitations`, bo.token, {})).toEqual(notLeading);
   expect(await call(`${id}/remove`, bo.token, { personId: "visitor-person-3" })).toEqual(
