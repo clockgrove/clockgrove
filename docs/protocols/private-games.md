@@ -505,6 +505,11 @@ Use public handles for objects. All operands are strings.
 | learn | knowHow, from (a character id here) |
 | read | objectId (a thing in reach that holds know-how) |
 | rest | none (a game with tiredness only) |
+| lift, hold | objectId, personId ([together](#together)) |
+| leg-up, steady | exit, personId |
+| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
+| decline | personId (the visitor who asked) |
+| let-go | none |
 | hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
 | mend | targetId, materialId, toolId |
 | bar | objectId, targetId |
@@ -524,11 +529,6 @@ the deed; a sound by its kind only). In a game with tiredness, it carries `tired
 
 In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
-| lift, hold | objectId, personId ([together](#together)) |
-| leg-up, steady | exit, personId |
-| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
-| decline | personId (the visitor who asked) |
-| let-go | none |
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422

@@ -40,7 +40,8 @@ async function lighthouse(
   characters: readonly object[] = [],
   /**
    * `cal`: a third visitor joins; `closed`: the oil store keeps its denyEntry; `edit`: more;
-   * `armful`: the hammer takes both hands; `moved`: things set in other places at the start.
+   * `armful`: the hammer takes both hands; `moved`: things set in other places at the start;
+   * `weights`: a thing's mass and size in place of the ones here.
    */
   options: {
     cal?: true;
@@ -48,6 +49,7 @@ async function lighthouse(
     armful?: true;
     edit?: (policy: Policy) => Policy;
     moved?: Record<string, string>;
+    weights?: Record<string, readonly [number, string]>;
   } = {},
 ) {
   const { edit = (policy) => policy } = options;
@@ -76,12 +78,23 @@ async function lighthouse(
         },
       }),
   );
-  source.manifest.facts = [
-    ["beacon.chest", "mass", 20000],
-    ["beacon.chest", "size", "two-person"],
-    ["beacon.hammer", "mass", 1000],
-    ["beacon.hammer", "size", options.armful ? "armful" : "hand"],
-  ].map(([subject, fact, value]) => ({ subject, fact, status: "confirmed", value }));
+  const weights: Record<string, readonly [number, string]> = {
+    "beacon.chest": [20000, "two-person"],
+    "beacon.hammer": [1000, options.armful ? "armful" : "hand"],
+    ...options.weights,
+  };
+  source.manifest.facts = Object.entries(weights)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .flatMap(([subject, [mass, size]]) => [
+      [subject, "mass", mass],
+      [subject, "size", size],
+    ])
+    .map(([subject, fact, value]) => ({
+      subject,
+      fact,
+      status: "confirmed",
+      value,
+    }));
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -106,11 +119,18 @@ async function lighthouse(
     spaceDefinitions: validated.value.spaces,
     facts: [
       ...validated.value.facts!,
-      { subject: kind, fact: "hands" as const, status: "confirmed" as const, value: 1 },
+      {
+        subject: kind,
+        fact: "hands" as const,
+        status: "confirmed" as const,
+        value: 1,
+      },
     ],
   };
   let serial = 0;
-  const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  const issuer = {
+    issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }),
+  };
   const world = createPrivateGameWorld({ state, policy }, issuer);
   const first = world.start(issuer, { name: "Ada" });
   const joined = world.join(issuer, first, { name: "Bo" });
@@ -118,7 +138,14 @@ async function lighthouse(
   const third = options.cal ? world.join(issuer, first, { name: "Cal" }) : undefined;
   if (third && !third.ok) throw new Error(third.refusal.reason);
   const cal = third?.ok ? player(third.session) : undefined;
-  return { ada: player(first), bo: player(joined.session), cal: cal!, world, issuer, policy };
+  return {
+    ada: player(first),
+    bo: player(joined.session),
+    cal: cal!,
+    world,
+    issuer,
+    policy,
+  };
 }
 
 function player(session: PlayableGameSession) {
@@ -139,7 +166,9 @@ function player(session: PlayableGameSession) {
 }
 
 it("a lift too heavy for one is offered to another; on their yes they carry it as one until either lets go", async () => {
-  const { ada, bo, world, issuer } = await lighthouse({ "beacon.gallery up": { climb: true } });
+  const { ada, bo, world, issuer } = await lighthouse({
+    "beacon.gallery up": { climb: true },
+  });
   // Alone the chest is too much, and the refusal names who is there to help.
   expect(ada.act({ kind: "pickup", objectId: chest }).refusal).toEqual({
     code: "too-much",
@@ -172,7 +201,12 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   ]);
 
   // Bo says yes: they lift it between them, each bearing half, and it is easy for both.
-  const accepted = bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: chest });
+  const accepted = bo.act({
+    kind: "accept",
+    personId: ADA,
+    help: "lift",
+    objectId: chest,
+  });
   expect(accepted.refusal).toBeUndefined();
   expect(accepted.together?.map(({ text }) => text)).toEqual(["You carry the Chest with Ada."]);
   expect(accepted.load?.band).toBe("easy");
@@ -181,10 +215,14 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(ada.feed().at(-1)).toBe("Bo said yes to your ask.");
 
   // They move as one: Ada through the door north, then Bo up the stair, each taking the other.
-  expect(ada.act({ kind: "move", exit: "north" }).look).toMatchObject({ name: "Chart gallery" });
+  expect(ada.act({ kind: "move", exit: "north" }).look).toMatchObject({
+    name: "Chart gallery",
+  });
   expect(bo.where()).toBe("Chart gallery");
   expect(bo.feed().at(-1)).toBe("Ada carried the Chest through the way north with you.");
-  expect(bo.act({ kind: "move", exit: "up" }).look).toMatchObject({ name: "Lantern room" });
+  expect(bo.act({ kind: "move", exit: "up" }).look).toMatchObject({
+    name: "Lantern room",
+  });
   expect(ada.where()).toBe("Lantern room");
   expect(ada.holds()).toEqual(["Chest"]);
   expect(ada.feed().at(-1)).toBe("Bo carried the Chest through the way up with you.");
@@ -275,8 +313,12 @@ it("a leg up adds one person's reach to another's, and a steadied way holds stil
   expect(steady.ada.act({ kind: "move", exit: "east" }).refusal?.code).toBe("unsteady");
   expect(steady.ada.act({ kind: "steady", exit: "east", personId: BO }).refusal).toBeUndefined();
   expect(
-    steady.bo.act({ kind: "accept", personId: ADA, help: "steady", exit: "east" }).together?.[0]
-      ?.text,
+    steady.bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "steady",
+      exit: "east",
+    }).together?.[0]?.text,
   ).toBe("You steady the way east for Ada.");
   expect(steady.ada.act({ kind: "move", exit: "east" }).look).toMatchObject({
     name: "Oil store",
@@ -319,7 +361,9 @@ it("a character helps by the same rules, and refuses for its own reason", async 
   const steadied = ada.act({ kind: "steady", exit: "up", personId: pilot });
   expect(steadied.refusal).toBeUndefined();
   expect(steadied.together?.[0]?.text).toBe("The Pilot steadies the way up for you.");
-  expect(ada.act({ kind: "move", exit: "up" }).look).toMatchObject({ name: "Lantern room" });
+  expect(ada.act({ kind: "move", exit: "up" }).look).toMatchObject({
+    name: "Lantern room",
+  });
   // Its one hand stays on the stair while it steadies it: it takes nothing more until Ada lets go.
   const busy = {
     code: "cannot-help",
@@ -368,7 +412,12 @@ it("a friend leaving or removed mid-lift leaves the chest set down and nobody st
   }
 });
 
-const liftChest = { kind: "accept", personId: ADA, help: "lift", objectId: chest } as const;
+const liftChest = {
+  kind: "accept",
+  personId: ADA,
+  help: "lift",
+  objectId: chest,
+} as const;
 
 it("what two carry stays theirs: no one calls it back, and no gift lands in full hands", async () => {
   const { ada, bo, cal } = await lighthouse({}, [], { cal: true });
@@ -391,7 +440,9 @@ it("what two carry stays theirs: no one calls it back, and no gift lands in full
 });
 
 it("a yes binds to the ask Bo was shown: a changed ask is not agreed to", async () => {
-  const { ada, bo } = await lighthouse({ "beacon.hall east": { steady: true } });
+  const { ada, bo } = await lighthouse({
+    "beacon.hall east": { steady: true },
+  });
   expect(ada.act({ kind: "steady", exit: "east", personId: BO }).refusal).toBeUndefined();
   // Before Bo answers, Ada asks for a lift instead; Bo's yes to the steadied way moves nothing.
   expect(ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal).toBeUndefined();
@@ -401,19 +452,33 @@ it("a yes binds to the ask Bo was shown: a changed ask is not agreed to", async 
       "Ada asks you to help lift the Chest now. You could answer that. Since you last looked, Ada changed something here.",
   });
   expect(ada.holds()).toEqual([]);
-  expect(bo.look().together?.[0]).toMatchObject({ kind: "asked", help: "lift", objectId: chest });
+  expect(bo.look().together?.[0]).toMatchObject({
+    kind: "asked",
+    help: "lift",
+    objectId: chest,
+  });
 });
 
 it("whoever goes through a way cannot stay to steady it, and a way bears all that crosses", async () => {
   const steady = await lighthouse({ "beacon.hall east": { steady: true } });
   expect(steady.ada.act({ kind: "steady", exit: "east", personId: BO }).refusal).toBeUndefined();
   expect(
-    steady.bo.act({ kind: "accept", personId: ADA, help: "steady", exit: "east" }).refusal,
+    steady.bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "steady",
+      exit: "east",
+    }).refusal,
   ).toBeUndefined();
   // Bo steadies with one hand and lifts the hammer with Ada with the other.
   expect(steady.ada.act({ kind: "lift", objectId: hammer, personId: BO }).refusal).toBeUndefined();
   expect(
-    steady.bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: hammer }).refusal,
+    steady.bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "lift",
+      objectId: hammer,
+    }).refusal,
   ).toBeUndefined();
   expect(steady.ada.act({ kind: "move", exit: "east" }).refusal?.code).toBe("unsteady");
   expect(steady.ada.where()).toBe("Lighthouse hall");
@@ -499,7 +564,12 @@ it("a thing an onlooker never found is something in their feed", async () => {
   const [asked] = bo.look().together ?? [];
   expect(asked?.objectId).toBe(handle(bo));
   expect(
-    bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: handle(bo) }).refusal,
+    bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "lift",
+      objectId: handle(bo),
+    }).refusal,
   ).toBeUndefined();
   expect(cal.feed().at(-1)).toBe("Bo said yes to Ada.");
   // Cal, asked in turn, is told of something, by the ask's own handle, and agrees to it so.
@@ -527,9 +597,16 @@ it("a thing an onlooker never found is something in their feed", async () => {
 });
 
 it("a gift to another visitor waits for their yes, and is declined or lapses without one", async () => {
-  const { ada, bo, cal, world, issuer } = await lighthouse({}, [], { cal: true });
+  const { ada, bo, cal, world, issuer } = await lighthouse({}, [], {
+    cal: true,
+  });
   const give = { kind: "give", objectId: hammer, characterId: BO } as const;
-  const yes = { kind: "accept", personId: CAL, help: "give", objectId: hammer } as const;
+  const yes = {
+    kind: "accept",
+    personId: CAL,
+    help: "give",
+    objectId: hammer,
+  } as const;
   expect(cal.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
   // Until Bo accepts, Cal holds the hammer and Bo's hands are as they were.
   expect(cal.act(give).refusal).toBeUndefined();
@@ -625,7 +702,12 @@ it("a gift of a thing the other never found binds to that offer, names nothing, 
 
 it("a thing borne together is not given away while it is borne", async () => {
   const { ada, bo } = await lighthouse();
-  const lift = { kind: "accept", personId: ADA, help: "lift", objectId: chest } as const;
+  const lift = {
+    kind: "accept",
+    personId: ADA,
+    help: "lift",
+    objectId: chest,
+  } as const;
   expect(ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal).toBeUndefined();
   expect(bo.act(lift).refusal).toBeUndefined();
   expect(ada.act({ kind: "give", objectId: chest, characterId: BO }).refusal).toEqual({
@@ -648,7 +730,12 @@ it("a leg up from another visitor scores the crossing for the one who crossed", 
     }),
   });
   expect(ada.act({ kind: "leg-up", exit: "north", personId: BO }).refusal).toBeUndefined();
-  const helped = bo.act({ kind: "accept", personId: ADA, help: "leg-up", exit: "north" });
+  const helped = bo.act({
+    kind: "accept",
+    personId: ADA,
+    help: "leg-up",
+    exit: "north",
+  });
   expect(helped.refusal).toBeUndefined();
   expect(ada.where()).toBe("Chart gallery");
   const { earned, outcome } = ada.session.snapshot();
@@ -658,8 +745,16 @@ it("a leg up from another visitor scores the crossing for the one who crossed", 
 
 it("letting go returns a held thing only to free hands, and tells a partner anywhere", async () => {
   const steady = { "beacon.hall east": { steady: true } } as const;
-  const { ada, bo, cal } = await lighthouse(steady, [], { cal: true, armful: true });
-  const holdHammer = { kind: "accept", personId: ADA, help: "hold", objectId: hammer } as const;
+  const { ada, bo, cal } = await lighthouse(steady, [], {
+    cal: true,
+    armful: true,
+  });
+  const holdHammer = {
+    kind: "accept",
+    personId: ADA,
+    help: "hold",
+    objectId: hammer,
+  } as const;
   expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
   expect(ada.act({ kind: "hold", objectId: hammer, personId: BO }).refusal).toBeUndefined();
   expect(bo.act(holdHammer).refusal).toBeUndefined();
@@ -788,13 +883,107 @@ it("what holds a thing or a way holds against help too, at the ask and again at 
     "fastened",
   );
   // A chain fastened between the ask and the yes holds at the yes.
-  const loose = await lighthouse({}, [], { edit: fastened([{ ...chain, fastened: false }]) });
+  const loose = await lighthouse({}, [], {
+    edit: fastened([{ ...chain, fastened: false }]),
+  });
   expect(loose.ada.act({ kind: "lift", objectId: chest, personId: BO }).refusal).toBeUndefined();
   expect(
     loose.ada.act({ kind: "fasten", target: "beacon.chest", word: "anchor" }).refusal,
   ).toBeUndefined();
   expect(
-    loose.bo.act({ kind: "accept", personId: ADA, help: "lift", objectId: chest }).refusal?.code,
+    loose.bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "lift",
+      objectId: chest,
+    }).refusal?.code,
   ).toBe("fastened");
   expect(loose.ada.holds()).toEqual([]);
+});
+
+it("a yes refused after another's change names nothing the one refused never found", async () => {
+  // Ada holds a 15 kg chest and a 5 kg chair; Bo holds an 8 kg hammer. The chest alone Bo can
+  // bear (23 kg); with the chair put in it, it is too much (28 kg).
+  const offerAndLoad = async (hidden: boolean) => {
+    const { ada, bo } = await lighthouse({}, [], {
+      weights: {
+        "beacon.chest": [15000, "hand"],
+        "beacon.chair": [5000, "palm"],
+        "beacon.hammer": [8000, "hand"],
+      },
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map((item) =>
+          hidden && item.id === "beacon.chest" ? { ...item, discoverBy: "touch" as const } : item,
+        ),
+      }),
+    });
+    if (hidden) expect(ada.act({ kind: "touch" }).refusal).toBeUndefined();
+    const { look } = ada.look();
+    const mine = decodeOpaqueId(
+      (look.ok ? look.entities.find(({ name }) => name === "Chest")?.id : undefined) ?? "",
+      "ObjectId",
+    );
+    expect(bo.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+    expect(ada.act({ kind: "pickup", objectId: mine }).refusal).toBeUndefined();
+    expect(ada.act({ kind: "pickup", objectId: chair }).refusal).toBeUndefined();
+    expect(ada.act({ kind: "give", objectId: mine, characterId: BO }).refusal).toBeUndefined();
+    expect(ada.act({ kind: "put", objectId: chair, containerId: mine }).refusal).toBeUndefined();
+    const handle = bo.look().together?.[0]?.objectId ?? "";
+    return bo.act({
+      kind: "accept",
+      personId: ADA,
+      help: "give",
+      objectId: decodeOpaqueId(handle, "ObjectId"),
+    }).refusal;
+  };
+  expect(await offerAndLoad(true)).toEqual({
+    code: "too-much",
+    reason: "You cannot take it from Ada now. Since you last looked, Ada changed something here.",
+  });
+  // Bo found this one, and the explanation stays as it was: it names the chest.
+  expect(await offerAndLoad(false)).toEqual({
+    code: "too-much",
+    reason:
+      "You cannot take it from Ada now. They cannot carry the chest as well. You could keep it instead. Since you last looked, Ada moved the Chest.",
+  });
+});
+
+it("a thing held for one is not lent on to a third until that hold ends", async () => {
+  const { ada, bo, cal } = await lighthouse({}, [], { cal: true });
+  const holdFor = (personId: string) =>
+    ({ kind: "accept", personId, help: "hold", objectId: hammer }) as const;
+  expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "hold", objectId: hammer, personId: BO }).refusal).toBeUndefined();
+  expect(bo.act(holdFor(ADA)).refusal).toBeUndefined();
+  expect(bo.act({ kind: "hold", objectId: hammer, personId: CAL }).refusal).toEqual({
+    code: "busy",
+    reason: "That is borne with another or held for one. It cannot change hands until they let go.",
+  });
+  expect([ada.holds(), bo.holds(), cal.holds()]).toEqual([[], ["Hammer"], []]);
+  // Ada's hold still ends with the hammer back in her hands.
+  expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(ada.holds()).toEqual(["Hammer"]);
+});
+
+it("help with a way in the dark is asked and given only for a way one can find", async () => {
+  const dark = (policy: Policy): Policy => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({
+      ...space,
+      dark: space.id === "beacon.hall",
+    })),
+  });
+  const { ada, bo } = await lighthouse({ "beacon.hall east": { steady: true } }, [], {
+    edit: dark,
+  });
+  const tooDark = {
+    code: "too-dark",
+    reason: "It is too dark to find that way.",
+  };
+  // A steady way, an ordinary one and none at all are told apart by nothing.
+  for (const exit of ["east", "north", "nowhere"])
+    for (const kind of ["steady", "leg-up"] as const)
+      expect(ada.act({ kind, exit, personId: BO }).refusal, `${kind} ${exit}`).toEqual(tooDark);
+  expect(bo.look().together).toBeUndefined();
 });

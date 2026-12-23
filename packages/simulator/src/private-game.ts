@@ -2547,9 +2547,11 @@ export function createPrivateGameWorld(
      * rules name the thing, and one they never found stays unnamed.
      */
     function unseen(said: string, objectId: string | undefined, reason: string) {
-      return objectId === undefined || known(objectId).id !== undefined
-        ? `${said} ${reason}`
-        : said;
+      return objectId === undefined || found(objectId) ? `${said} ${reason}` : said;
+    }
+    /** Whether this visitor knows `objectId` now: one they never found a refusal never names. */
+    function found(objectId: string) {
+      return known(objectId).id !== undefined;
     }
     /** The rules a carrying world weighs by: things as `book` has them now, broken or mended. */
     function carrierOf(book: Book) {
@@ -2684,6 +2686,8 @@ export function createPrivateGameWorld(
           const objectId = operand.objectId!;
           if (shared.includes(objectId))
             return fail("busy", "You carry that with someone. You could let go first.");
+          // A thing held for another changes hands again only once that hold ends.
+          if (inHelp(helping, objectId)) return sharedGift;
           if (!visitorInventory(possessions, mover.personaId).includes(objectId))
             return fail("not-held", "You are not carrying that object.");
           const holder =
@@ -4676,6 +4680,11 @@ export function createPrivateGameWorld(
           } else {
             operand = { exit: asking.exit };
             action = { kind: asking.kind, exit: asking.exit, personId: asking.personId };
+            // A way is asked about only as a move would find it: in the dark, unlit and unknown,
+            // it is too dark, before anything about the way or what holds it is told.
+            const way = exitHere(before, asking.exit);
+            if (way === "dark") return tooDark;
+            if (!way) return unchanged("no-exit", "There is no such exit here.");
           }
           // Others read the thing as they know it ([feed](private-game-feed.ts)).
           const words = askWords(input.kind, operand.objectId, operand.exit, () => THING_MARK);
@@ -4819,6 +4828,12 @@ export function createPrivateGameWorld(
             };
             break;
           }
+          // The one who helps must find the way as a move would, at the yes too.
+          if (ask.exit !== undefined) {
+            const way = exitHere(before, ask.exit);
+            if (way === "dark") return tooDark;
+            if (!way) return unchanged("no-exit", "There is no such exit here.");
+          }
           const fast = heldFast(before, ask.help as HelpKind, ask);
           if (fast) return holdRefusal(before, fast);
           const done = assist(ask.help as HelpKind, ask.by, { guestId }, ask, {
@@ -4892,7 +4907,7 @@ export function createPrivateGameWorld(
               where === turnPlaces().get(hold.for) &&
               (!policy.carrying ||
                 carriedLoad(
-                  policy,
+                  carrierOf(book),
                   state,
                   freeHands(
                     bodyOf(policy, VISITOR_BODY_KIND),
@@ -5047,7 +5062,9 @@ export function createPrivateGameWorld(
           if (thing?.ok) mine.add(thing.objectId);
         }
       const id = [...touched(entry.event, entry.facts)].find((id) => mine.has(id));
-      const item = policy.entities.find((item) => item.id === id);
+      // A thing this visitor never found is "something" they are told changed, never its name.
+      const item =
+        id === undefined || !found(id) ? undefined : policy.entities.find((item) => item.id === id);
       return told(didTo(item, entry.event, entry.facts));
     }
     function act(input: GameAction) {
