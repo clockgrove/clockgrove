@@ -364,10 +364,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         (act.fence !== undefined &&
           (act.fence.routingEpoch !== memory.routingEpoch ||
             act.fence.authorityEpoch !== memory.routingEpoch)) ||
-        // A caller's clock-policy version is met only by a policy the place has committed.
-        (clockPolicyVersion !== undefined &&
-          (clockPolicyVersion !== memory.clockPolicy.version ||
-            memory.clockPolicyText !== memory.written.clockPolicyText))
+        // A caller's clock-policy version is met by the policy once every stepped act is written:
+        // if a write before this act's fails, this act fails with it, and nothing of it is seen.
+        (clockPolicyVersion !== undefined && clockPolicyVersion !== memory.clockPolicy.version)
       )
         return alone();
       if (learning !== undefined && dueLearners(memory.locked, learning.actorIds).length > 0)
@@ -511,21 +510,26 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
   /**
    * The clock facts an alarm plan covers: the committed place's, with the earliest deadline and any
-   * open continuation of the acts still waiting for their write. Whether those writes commit or fail,
-   * the alarm wakes no later than the place it leaves behind needs. `undefined` as for `clockFacts`.
+   * open continuation of the acts still waiting for their write, under the committed clock policy
+   * and, while a clock control waits for its write, under the policy it sets too. Whether those
+   * writes commit or fail, the earliest of their plans wakes no later than the place left behind
+   * needs. `undefined` as for `clockFacts`.
    */
   alarmFacts(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
-  ): PlaceClockFacts | undefined {
+  ): readonly PlaceClockFacts[] | undefined {
     const stepped = this.clockFacts(scope);
     const memory = this.#memory;
     if (stepped === undefined || memory === undefined) return undefined;
     const committed = factsOf(memory, memory.written.clock, memory.written.clockPolicy);
-    return {
+    const covered = {
       ...committed,
       continuation: committed.continuation || stepped.continuation,
       nextDueAt: leastDue([committed.nextDueAt, stepped.nextDueAt]),
     };
+    return memory.clockPolicyText === memory.written.clockPolicyText
+      ? [covered]
+      : [covered, { ...covered, policy: memory.clockPolicy }];
   }
 
   /**

@@ -317,9 +317,29 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           const all: Promise<unknown>[] = [submit(provisioned, journal, first!)];
           // An act run alone starts no write: the batches below then show it.
           await Promise.race([started.promise, all[0]]);
-          // The rest arrive while the first write is held open: every one steps on the memory.
-          for (const command of rest) all.push(submit(provisioned, journal, command));
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          // The rest arrive while the first write is held open: every one steps on the memory. The
+          // take after the unwritten pause and resume names the policy they set, and still batches;
+          // the alarm meanwhile plans under the committed policy and the stepped one.
+          const scope = {
+            ...provisioned.partition.target,
+            spaceId: provisioned.partition.route.spaceId,
+          };
+          const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+          for (const command of rest) {
+            if (command.commandId !== rest[3]!.commandId) {
+              all.push(submit(provisioned, journal, command));
+              continue;
+            }
+            await settle();
+            const { version } = journal.clockFacts(scope)!.policy;
+            expect(journal.alarmFacts(scope)!.map((facts) => facts.policy.version)).toEqual([
+              version - 2n,
+              version,
+            ]);
+            all.push(submit(provisioned, journal.forAct({}, version), command));
+            await settle();
+          }
+          await settle();
           gate.resolve();
           const settled = await Promise.all(all);
           expect(journal.batches).toEqual([1, rest.length]);
@@ -763,7 +783,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
 
         // While acts wait for their write, the alarm covers what is committed: memory is ahead.
         const stepped = journal.clockFacts(scope)!;
-        const alarm = journal.alarmFacts(scope)!;
+        const alarm = journal.alarmFacts(scope)![0]!;
         expect(alarm.revision).toBe(await revision());
         expect(stepped.revision).toBeGreaterThan(alarm.revision);
         for (const due of [stepped.nextDueAt, alarm.nextDueAt])
