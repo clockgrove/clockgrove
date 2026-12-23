@@ -873,6 +873,43 @@ export class PrivateGameClient {
       name === undefined ? undefined : { name: string(name, "name") },
     );
   }
+  /**
+   * Start a guest's game as a program the world trusts, proven by `hostCredential`. Keep only
+   * `answer.gameId`; the returned guest token is for this process only, never store it.
+   */
+  startHosted(
+    hostCredential: string,
+    options?: PrivateGameStartOptions,
+  ): PlayerResult<PrivateGameStart> {
+    const name = options?.name;
+    return this.request(
+      options,
+      "/hosted",
+      string(hostCredential, "hostCredential"),
+      decodePrivateGameStart,
+      "POST",
+      name === undefined ? {} : { name: string(name, "name") },
+    );
+  }
+  /**
+   * Resume a game this host started with `startHosted`, after a restart, as the same guest with a
+   * fresh guest token for this process only. Refusals: 401 `untrusted-host`, 403 `not-host`,
+   * 409 `game-finished`.
+   */
+  resume(
+    gameId: string,
+    hostCredential: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameStart> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/resume`,
+      string(hostCredential, "hostCredential"),
+      decodePrivateGameStart,
+      "POST",
+      {},
+    );
+  }
   /** Join through an invitation; without `token` the answer carries a new guest token. */
   join(
     invitation: string,

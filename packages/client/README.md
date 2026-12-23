@@ -46,7 +46,7 @@ client.disconnect();
 
 Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
 
-To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a `sceneSocket` factory using world credentials. Call `connect()` to exchange a ticket and open `webSocketTransport`. Local state stays local.
+To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
 
 ## Receive the feed
 
@@ -63,7 +63,7 @@ The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)`
 
 ## Recover after a dropped connection
 
-- A close, back-pressure, a lost server ledger or a rejoin reconnects on a fresh socket with jittered exponential backoff (`SCENE_RECONNECT`: 1 s first delay, doubling over 5 attempts, each cut by up to half at random). The new socket resumes from the last applied revision. An applied projection resets the count; the sixth loss in a row is `unavailable`.
+- A close, back-pressure, a lost server ledger or a rejoin reconnects on a fresh socket with jittered exponential backoff (`SCENE_RECONNECT`: 1 s first delay, doubling over 5 attempts, each randomly cut by up to half). The new socket resumes from the last applied revision. An applied projection resets the count; the sixth loss in a row is `unavailable`.
 - A socket is replaced without backoff, using a fresh token, 5 s before its token's authentication expires (the ticket answer's `authenticationExpiresInMs`), and at once on `disconnect/authentication_expired`. The scene stays `recovering` until the new socket delivers.
 - A patch gap is repaired on the current socket (`SCENE_RECOVERY`: at most 4 buffered patches and a 64-revision gap, 1 s to wait for reordered predecessors). The client requests a backfill; 30 s without progress escalates to a snapshot request, and a stalled one to a reconnect.
 - A server older than the client (a deployment swap) is waited out: the scene is discarded and the client reconnects without an attempt cap, the delay capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16 s).
@@ -77,7 +77,7 @@ The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)`
 
 `ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
 
-HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` yields `undefined` for the ID.
+HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` leaves the ID `undefined`.
 
 ## Send a command
 
@@ -141,7 +141,7 @@ const world = spawn("node", [`${engine}/scripts/dev-world.mjs`, "--port", "0", "
 });
 const [line] = await once(createInterface({ input: world.stdout }), "line");
 const { origin, scope, owner, player } = JSON.parse(line);
-// The ready line's token lasts as long as the world, so the provider returns it each time.
+// The ready-line token lasts as long as the world.
 const credential = async () => player.credential;
 const scene = new SceneProjectionClient(scope, () => sceneSocket(scope, credential, origin), changed);
 await scene.connect();
@@ -151,7 +151,7 @@ scene.disconnect();
 world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next world
 ```
 
-- **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). This package exports their request and answer shapes and decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest, from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
+- **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). Their request and answer shapes and decoders are exported (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer`, etc., from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
@@ -166,6 +166,8 @@ if (!token) throw new Error("Missing guest token");
 const next = await games.act(answer.gameId, token, { kind: "move", exit: "north" });
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
+
+[Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. After a restart, `resume(gameId, hostCredential)` returns a fresh `token` for `act`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
 
 Trusted visitors: `start(token)`. Starters `invite`/`withdrawInvitation`; `join(invitation)` mirrors `start`; both take `{name}`.
 
@@ -185,7 +187,7 @@ Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-l
 
 ## Plain-text client
 
-`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and the client keeps reading. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the continuation for the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly (for example, `journal "rain  storm:event:0"`). The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
+`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and the client keeps reading. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the continuation for the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly. The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
 
 ## Published package
 

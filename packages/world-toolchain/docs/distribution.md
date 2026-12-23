@@ -128,6 +128,12 @@ action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/a
 The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
+A program that hosts guests, such as an agent reached by text message, can
+[resume a guest's game after a restart](../../../docs/protocols/private-games.md#hosted-guests).
+The local world trusts the ready line's `owner.credential`, so pass it as the host credential:
+`startHosted(credential)` starts the game and the program keeps only `answer.gameId`. After a
+restart, `resume(gameId, credential)` returns the same guest with a fresh token to use in memory.
+No guest token is stored. A program without a trusted credential keeps using the guest token.
 The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`.
 
 ### Agent playtests
