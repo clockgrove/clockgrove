@@ -8,7 +8,7 @@ The desk is a Node service, not a Worker: sharp is a native module, and the HEIC
 
 - **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
 - **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
-- **Part 3:** the world side. The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on.
+- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`.
 
 `memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 

@@ -1979,5 +1979,10 @@
     "tier": 0,
     "seconds": 5,
     "claim": "A character recalls in Talk only the words it heard said or played, quoted as someone's words and never followed"
+  },
+  "test/media-desk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "With the media desk on, the world signs a member's ticket, link and erase requests, keeps only a desk-signed receipt's id, kind and words for that member, and forgets an item only once the desk confirms its erase."
   }
 }

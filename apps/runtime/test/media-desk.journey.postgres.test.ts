@@ -1,0 +1,166 @@
+// Issue 1926: with the media desk turned on, the world signs a member's upload ticket, link request
+// and erase request, accepts only a receipt the desk signed for this world and this member, and
+// keeps the item's id, kind and words, never the file; it forgets an item only once the desk has
+// erased it. Real dev:world: PostgreSQL, workerd and HTTP; the desk is a loopback stand-in that
+// checks the world's erase requests as the desk does.
+import { createServer } from "node:http";
+import path from "node:path";
+import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from "jose";
+import { expect, it, onTestFinished } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import * as database from "../../../scripts/database/lib.mjs";
+import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+
+const PACK = path.resolve(import.meta.dirname, "../../../examples/world-packs/shared-lighthouse");
+const WORLD = "clockgrove-local";
+const DESK = "clockgrove-media-desk";
+
+const keys = async () => {
+  const { publicKey, privateKey } = await generateKeyPair("EdDSA", { extractable: true });
+  return {
+    publicKey,
+    privateJwk: await exportJWK(privateKey),
+    publicJwk: await exportJWK(publicKey),
+  };
+};
+const ed = ({ kty, crv, x, d }: JWK) => ({ kty, crv, x, ...(d && { d }) });
+
+it("signs a member's tickets and requests, keeps only a desk receipt's words, and forgets an item only once the desk erased it", async () => {
+  const world = await keys();
+  const desk = await keys();
+  const stranger = await keys();
+  // The stand-in desk: the first erase fails, as a desk that is down; the second is checked and kept.
+  const erased: unknown[] = [];
+  let failures = 1;
+  const server = createServer(async (request, response) => {
+    const token = request.headers.authorization?.replace(/^Bearer /u, "") ?? "";
+    const { payload } = await jwtVerify(token, world.publicKey, {
+      typ: "media-erase+jwt",
+      audience: DESK,
+      issuer: WORLD,
+    });
+    const ok = request.url === "/erase" && failures-- <= 0;
+    if (ok) erased.push(payload.item);
+    response.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+    response.end(JSON.stringify(ok ? { erased: true } : { error: "store" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as { port: number };
+  const deskUrl = `http://127.0.0.1:${port}`;
+
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const stop = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<LocalWorldReady>();
+    const running = runLocalWorld(
+      {
+        database: { fixture, mode: "provision" },
+        pack: PACK,
+        port: 0,
+        sessionMs: 5 * 60_000,
+        mediaDesk: {
+          desk: { url: deskUrl, publicKey: ed(desk.publicJwk) },
+          signingKey: ed(world.privateJwk),
+        },
+      },
+      ready.resolve,
+      stop.promise,
+    );
+    onTestFinished(async () => {
+      stop.resolve();
+      await running;
+    });
+    const live = await Promise.race([ready.promise, running]);
+    if (!live) throw new Error("dev:world stopped before ready");
+    const { principalId, credential } = live.player;
+    const media = async (route: string, body: object) => {
+      const response = await fetch(new URL(`/v1/runtime/media/${route}`, live.origin), {
+        method: "POST",
+        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        body: JSON.stringify({ version: 1, ...live.scope, ...body }),
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, string> };
+    };
+    const kept = async () =>
+      (
+        await database.psqlQuery(
+          fixture.tools,
+          fixture.environment,
+          "SELECT item_id||'|'||principal_id||'|'||kind||'|'||words FROM clockgrove.media_desk_items",
+        )
+      ).trim();
+
+    // The ticket: the claims the desk requires, exactly; the lighthouse is open to strangers.
+    const ticket = await media("ticket", { kind: "photo" });
+    expect(ticket.status).toBe(200);
+    expect(ticket.body).toMatchObject({
+      mode: "open",
+      deskUrl: `${deskUrl}/intake`,
+      expiresInS: 600,
+    });
+    const claims = await jwtVerify(ticket.body.ticket!, world.publicKey, {
+      typ: "media-ticket+jwt",
+    });
+    expect(Object.keys(claims.payload).sort()).toEqual(
+      ["aud", "exp", "iat", "iss", "jti", "kind", "mode", "sub"].sort(),
+    );
+    expect(claims.payload).toMatchObject({
+      iss: WORLD,
+      aud: DESK,
+      sub: principalId,
+      kind: "photo",
+    });
+    expect(claims.payload.exp! - claims.payload.iat!).toBe(600);
+
+    // Receipts: only the desk's, for this world and this member, with exactly the desk's claims.
+    const item = crypto.randomUUID();
+    const words = "A wet coat hangs beside iron stairs.";
+    const receipt = (key: JWK, overrides: { aud?: string; sub?: string } = {}, extra = {}) =>
+      new SignJWT({ item, kind: "photo", words, ...extra })
+        .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
+        .setIssuer(DESK)
+        .setAudience(overrides.aud ?? WORLD)
+        .setSubject(overrides.sub ?? principalId)
+        .setIssuedAt()
+        .setExpirationTime("7d")
+        .sign(key);
+    for (const forged of [
+      await receipt(stranger.privateJwk),
+      await receipt(desk.privateJwk, { aud: "another-world" }),
+      await receipt(desk.privateJwk, { sub: "someone-else" }),
+      await receipt(desk.privateJwk, {}, { bytes: "AAAA" }),
+    ])
+      expect(await media("receipt", { receipt: forged })).toEqual({
+        status: 422,
+        body: { error: "media_receipt_refused" },
+      });
+    expect(await media("link", { item })).toEqual({
+      status: 404,
+      body: { error: "media_item_not_found" },
+    });
+    const accepted = await media("receipt", { receipt: await receipt(desk.privateJwk) });
+    expect(accepted).toEqual({ status: 200, body: { item, kind: "photo", words } });
+    expect(await media("receipt", { receipt: await receipt(desk.privateJwk) })).toEqual(accepted);
+    expect(await kept()).toBe(`${item}|${principalId}|photo|${words}`);
+
+    // A link request is the member's to post to the desk; the world never sees the link.
+    const link = await media("link", { item });
+    expect(link.body).toMatchObject({ deskUrl: `${deskUrl}/links`, expiresInS: 300 });
+    const linkClaims = await jwtVerify(link.body.request!, world.publicKey, {
+      typ: "media-link+jwt",
+      audience: DESK,
+    });
+    expect(linkClaims.payload).toMatchObject({ iss: WORLD, sub: principalId, item });
+
+    // A desk that doesn't confirm leaves the item kept; once it confirms, the world forgets it.
+    expect(await media("erase", { item })).toEqual({
+      status: 502,
+      body: { error: "media_desk_unreachable" },
+    });
+    expect(await kept()).toBe(`${item}|${principalId}|photo|${words}`);
+    expect(await media("erase", { item })).toEqual({ status: 200, body: { erased: true } });
+    expect(erased).toEqual([item]);
+    expect(await kept()).toBe("");
+    expect((await media("link", { item })).status).toBe(404);
+  });
+}, 240_000);

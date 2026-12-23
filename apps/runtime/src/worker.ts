@@ -287,6 +287,13 @@ import {
   type McpRuntimeAction,
   type McpRuntimePort,
 } from "./mcp.js";
+import {
+  answerMedia,
+  decodeMediaRequest,
+  MEDIA_ROUTES,
+  type MediaDeskPort,
+  type MediaRoute,
+} from "./media-desk.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
 import {
@@ -375,6 +382,7 @@ import {
   type WorldCommandInput,
   WorldOwnerFailedError,
   WorldOwnerUnavailableError,
+  worldAuthorization,
   worldCommandGrant,
 } from "./world-commands.js";
 
@@ -420,6 +428,8 @@ export interface RuntimeOwnerBindings {
   ) => Promise<BringingPolicy | undefined>;
   /** The deployment's bringing cap (`BRING_MEDIA`); `invalid` reports level off. */
   readonly bringingCap?: BringingCap | "invalid" | undefined;
+  /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
+  readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
@@ -1181,6 +1191,10 @@ export class RuntimeWorker {
     )
       return this.answer("scene_observation_answered", (note) =>
         this.settings(request, note, url.pathname),
+      );
+    if (request.method === "POST" && Object.hasOwn(MEDIA_ROUTES, url.pathname))
+      return this.answer("scene_observation_answered", (note) =>
+        this.media(request, note, MEDIA_ROUTES[url.pathname] as MediaRoute),
       );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
@@ -2849,6 +2863,30 @@ export class RuntimeWorker {
    * explicit action made it speak. Distinct from Talk: it needs no `conversation` category and is
    * never stored in a session.
    */
+  /** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
+  private async media(request: Request, note: RequestNote, route: MediaRoute): Promise<Response> {
+    const desk = this.bindings.mediaDesk;
+    if (desk === undefined || desk === "invalid") {
+      note.outcome = "unavailable";
+      return jsonResponse({ error: "media_desk_off" }, 503);
+    }
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const input = decodeMediaRequest(route, await request.json());
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...input.scope, ...metadata };
+      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      assertContextScope(context, input.scope);
+      if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
+      note.authorization = "authorized";
+      const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
+      note.outcome = answer.status < 400 ? "read" : "refused";
+      return jsonResponse(answer.body, answer.status);
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
+  }
+
   private async say(request: Request, note: RequestNote): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());

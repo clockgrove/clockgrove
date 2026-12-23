@@ -69,7 +69,8 @@ COMMIT;
 --   insert_update   SELECT, INSERT and UPDATE (provisioning cases, partition states and schedules)
 --   journal_append  SELECT and INSERT (committed events, dispatch intent, authority decisions)
 --   journal_receipt SELECT, INSERT and UPDATE along the receipt state machine (command receipts)
---   insert_delete   SELECT, INSERT and DELETE (clock admission receipts, retired when unreachable)
+--   insert_delete   SELECT, INSERT and DELETE (clock admission receipts, retired when unreachable;
+--                   media desk items, each row only of its sender)
 --   participant     SELECT and INSERT, sessions also UPDATE of state, title and count, each row
 --                   only of a session the installed principal participates in (conversations,
 --                   0034; actor documents and context manifests, 0037; turn fibers, 0038)
@@ -158,6 +159,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'snapshots', 'journal_append'),
   ('clockgrove', 'partition_states', 'insert_update'),
   ('clockgrove', 'clock_admissions', 'insert_delete'),
+  ('clockgrove', 'media_desk_items', 'insert_delete'),
   ('clockgrove', 'partition_schedules', 'insert_update'),
   ('clockgrove', 'world_memberships', 'none'),
   ('clockgrove', 'inspector_accesses', 'none'),
@@ -412,7 +414,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.member_feed_cursors'
+        'clockgrove.member_feed_cursors', 'clockgrove.media_desk_items'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -709,6 +711,8 @@ BEGIN
     $q$UPDATE clockgrove.artifact_data_keys SET kek_id = 'kek-forged' WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id <> 'tenant-a'$q$,
+    $q$DELETE FROM clockgrove.media_desk_items WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.media_desk_items WHERE principal_id <> 'principal-a'$q$,
     $q$DELETE FROM clockgrove.streams WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.timeline_partitions WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.timelines WHERE tenant_id = 'tenant-b'$q$,
@@ -7636,6 +7640,67 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 SET ROLE clockgrove_runtime;
+
+-- A media desk item belongs to its sender: another principal of the tenant, or the same principal in
+-- another tenant, reads, inserts and deletes none of it, and no one rewrites an item.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$
+DECLARE
+  statement text;
+  affected bigint;
+BEGIN
+  IF (SELECT array_agg(item_id) FROM clockgrove.media_desk_items)
+     IS DISTINCT FROM ARRAY['00000000-0000-4000-8000-00000000000a'] THEN
+    RAISE EXCEPTION 'sender read media desk items not their own';
+  END IF;
+  DELETE FROM clockgrove.media_desk_items WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN RAISE EXCEPTION 'sender deleted % foreign media desk items', affected; END IF;
+  FOREACH statement IN ARRAY ARRAY[
+    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'forged')$q$,
+    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'forged')$q$,
+    $q$UPDATE clockgrove.media_desk_items SET words = 'rewritten'$q$,
+    $q$UPDATE clockgrove.media_desk_items SET principal_id = 'cursor-peer'$q$,
+    $q$TRUNCATE clockgrove.media_desk_items$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'media desk statement was allowed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, words)
+    VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000a3', 'principal-a', 'sound', 'mine');
+  DELETE FROM clockgrove.media_desk_items;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 2 THEN RAISE EXCEPTION 'sender deleted % of their 2 media desk items', affected; END IF;
+END $$;
+SELECT pg_temp.act_as('tenant-b', 'principal-a');
+DO $$
+DECLARE
+  affected bigint;
+BEGIN
+  IF EXISTS (SELECT FROM clockgrove.media_desk_items) THEN
+    RAISE EXCEPTION 'a principal read media desk items across tenants';
+  END IF;
+  DELETE FROM clockgrove.media_desk_items;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN RAISE EXCEPTION 'a principal deleted media desk items across tenants'; END IF;
+END $$;
+SELECT pg_temp.act_as('tenant-a', 'cursor-peer');
+DO $$ BEGIN
+  IF (SELECT count(*) FROM clockgrove.media_desk_items) <> 1 THEN
+    RAISE EXCEPTION 'peer media desk item changed';
+  END IF;
+END $$;
+SELECT pg_temp.act_as('tenant-b', 'principal-b');
+DO $$ BEGIN
+  IF (SELECT count(*) FROM clockgrove.media_desk_items) <> 1 THEN
+    RAISE EXCEPTION 'another tenant''s media desk item changed';
+  END IF;
+END $$;
+ROLLBACK;
 
 -- Ecology reuses caller-RLS partition hydration and installed resources, following the scoped
 -- observation guard. Tenant isolation must hold even when a caller supplies a foreign world.
