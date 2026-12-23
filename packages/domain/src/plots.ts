@@ -409,6 +409,8 @@ export function describePlotRefusal(
       return `${owned}; it already has a crop, so clear it before planting.`;
     case "plot.seed@1":
       return `${owned}; it has no seed left to plant.`;
+    case "plot.crop@1":
+      return `${owned}; only its crop puts food on it.`;
     default:
       return `${owned}; you cannot tend it now.`;
   }

@@ -35,21 +35,27 @@ async function build(source: Source) {
 const artifact = await build(pack.source);
 
 /** Wickerfold where Bettany's plot starts with no seed and Tamsin stands beside the well. */
-async function variant() {
+const variant = () =>
+  altered((text) =>
+    text.replace('"plantId":"wick.crop-bettany","seeds":1', '"plantId":"wick.crop-bettany"'),
+  );
+
+/** Wickerfold with its behaviour policy changed, Tamsin beside the well and a bare transfer bound. */
+async function altered(change: (policy: string) => string) {
   const source = structuredClone(pack.source);
   const manifest = source.manifest as {
     policies: Rec[];
     actors: Rec[];
+    capabilities: { commands: Rec[] }[];
     expectedSeedProjectionHash: string;
   };
+  manifest.capabilities[0]!.commands.push({ type: "resource.transfer", version: 1 });
   const edit = async (path: string, entries: Rec[], change: (text: string) => string) => {
     const text = change(new TextDecoder().decode(source.resources[path]));
     source.resources[path] = new TextEncoder().encode(text);
     entries.find((entry) => entry.path === path)!.sha256 = await sha256Hex(source.resources[path]!);
   };
-  await edit(POLICY, manifest.policies, (text) =>
-    text.replace('"plantId":"wick.crop-bettany","seeds":1', '"plantId":"wick.crop-bettany"'),
-  );
+  await edit(POLICY, manifest.policies, change);
   await edit(TAMSIN, manifest.actors, (text) =>
     text.replace(
       '[{"$bigint":"20000"},{"$bigint":"16000"}]',
@@ -282,6 +288,102 @@ it("fills a carried can from a barrel or the well, refusing an empty source, a f
   );
   expect(outcomes(well)).toEqual(["waters accepted", "draws accepted"]);
   expect(held(well, ["well", "can-tamsin"])).toEqual([1190, 10]);
+});
+
+it("gathers seed only from food its crop grew, within the store, and draws to the lower capacity", async () => {
+  const pick = (key: string, quantity: number) =>
+    tend(key, "plot.harvest", "bettany", {
+      ...PLOT,
+      toObjectId: "wick.basket-bettany",
+      quantity,
+    });
+  const RIPE = until("ripe", 50_500_000n);
+  // Food put back on a plot's plant is refused, and so is a harvest of a cleared plot: seed comes
+  // only from what the crop grew.
+  const bound = await altered((text) => text);
+  const putBack = await execute(
+    [
+      water("waters", "bettany"),
+      RIPE,
+      pick("picks", 3),
+      {
+        key: "puts-back",
+        kind: "command",
+        type: "resource.transfer",
+        version: 1,
+        payload: {
+          fromObjectId: "wick.basket-bettany",
+          toObjectId: "wick.crop-bettany",
+          kind: "food",
+          quantity: 1,
+        },
+        via: { actor: "wick.bettany", capability: "wick.tend@1" },
+      },
+      clear("clears", "bettany"),
+      pick("picks-cleared", 1),
+    ],
+    bound.source,
+    bound.artifact,
+  );
+  expect(outcomes(putBack)).toEqual([
+    "waters accepted",
+    "picks accepted",
+    "puts-back plot.crop@1",
+    "clears accepted",
+    "picks-cleared plot.fallow@1",
+  ]);
+  expect(plotOf(putBack).seeds).toBe(4);
+  expect(held(putBack, ["basket-bettany", "crop-bettany"])).toEqual([3, 0]);
+  expect(
+    ["puts-back", "picks-cleared"].map((step) =>
+      describePlotRefusal(policy, PLOT, refusal(putBack, step)),
+    ),
+  ).toEqual([`${OWNED}; only its crop puts food on it.`, `${OWNED}; it is already clear.`]);
+
+  // A harvest whose seed would overflow the store is refused and leaves the crop as it was.
+  const brimming = await altered((text) =>
+    text.replace(
+      '"plantId":"wick.crop-bettany","seeds":1',
+      `"plantId":"wick.crop-bettany","seeds":${Number.MAX_SAFE_INTEGER}`,
+    ),
+  );
+  const full = await execute(
+    [water("waters", "bettany"), RIPE, pick("picks", 1)],
+    brimming.source,
+    brimming.artifact,
+  );
+  expect(outcomes(full)).toEqual(["waters accepted", "picks plot.quantity@1"]);
+  expect(held(full, ["basket-bettany", "crop-bettany"])).toEqual([0, 3]);
+  expect(plotOf(full).seeds).toBe(Number.MAX_SAFE_INTEGER);
+
+  // A can that is also a smaller ecology water holder fills only to that holder's capacity.
+  const holder = await altered((text) =>
+    text
+      .replace(
+        '{"capacity":10,"objectId":"wick.can-merrow"}',
+        '{"capacity":15,"objectId":"wick.can-merrow"}',
+      )
+      .replace(
+        '"objectId":"wick.barrel-row"}]',
+        '"objectId":"wick.barrel-row"},{"capacity":10,"catchment":0,"evaporationPerHour":0,"objectId":"wick.can-merrow"}]',
+      ),
+  );
+  const capped = await execute(
+    [
+      water("waters-4", "merrow", 4),
+      until("after-rain", 432_100_000n),
+      draw("tops-up", "merrow", "barrel-lane"),
+      draw("draws-full", "merrow", "barrel-lane"),
+    ],
+    holder.source,
+    holder.artifact,
+  );
+  expect(outcomes(capped)).toEqual([
+    "waters-4 accepted",
+    "tops-up accepted",
+    "draws-full water.full@1",
+  ]);
+  expect(held(capped, ["can-merrow"])).toEqual([10]);
 });
 
 let helped: Promise<Run> | undefined;

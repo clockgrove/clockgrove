@@ -68,7 +68,11 @@ that is not walking.
   settled plant at its first stage with no growing time. Its later food is that stage's yield.
   A fallow plant keeps its growth bookkeeping and has no yield left to give.
 - Any `resource.transfer` or `object.give` out of a plot's plant is refused unless the effective
-  actor is the owner or granted `harvest`. A declared process never is.
+  actor is the owner or granted `harvest`. A declared process never is. One into a plot's plant is
+  always refused (`plot.crop@1`): only its crop's growth puts food there, so harvested seed is
+  always grown.
+- Harvesting a `fallow` plot is refused (`plot.fallow@1`), and so is a harvest whose gathered seed
+  would take the store past the largest safe integer (`plot.quantity@1`).
 
 ## Refusals
 
@@ -82,11 +86,12 @@ Refusals are returned `precondition-failed` values with a distinct check:
 | `plot.permission@1` | `uses.water` or `uses.harvest` | the owner has not allowed this use |
 | `plot.reach@1` | `payload.actorId` | not in the plot's space |
 | `plot.holder@1` | `payload.fromObjectId`, `payload.toObjectId` | not the actor's own holder of that kind, or a full perishable |
-| `plot.quantity@1` | `payload.quantity` | not enough water or food, or no headroom |
+| `plot.quantity@1` | `payload.quantity` | not enough water or food, or no headroom (in the holder or the seed store) |
 | `plot.spent@1` | `payload.plotId` | clearing a crop that still holds food or has yield to come |
-| `plot.fallow@1` | `payload.plotId` | clearing a plot already clear |
+| `plot.fallow@1` | `payload.plotId` | clearing or harvesting a plot already clear |
 | `plot.occupied@1` | `payload.plotId` | planting a plot that has a crop |
 | `plot.seed@1` | `payload.plotId` | planting with an empty seed store |
+| `plot.crop@1` | `payload.toObjectId` | a transfer or give into a plot's plant |
 
 `describePlotRefusal(policy, context, refusal)` turns a `plot.*` refusal into one English sentence
 naming the plot, its owner and what is missing, for example "Plot Hazel Row belongs to actor.x, who
@@ -101,8 +106,9 @@ units; `sources`, at most 64 unique object ids (wells, barrels); `vessels`, at m
 holder that is not an actor (`plotOwnerDisagreement`).
 
 `water.draw` moves `min(source quantity, capacity − vessel quantity)` water from the source to the
-vessel as one `resource.transferred@1`, so the source goes down by what the vessel gains. Capacity
-limits only the draw; other water may still reach the vessel. Checks, in order:
+vessel as one `resource.transferred@1`, so the source goes down by what the vessel gains. A vessel
+that is also an ecology water holder draws to the lower of its two capacities. Capacity limits only
+the draw; other water may still reach the vessel. Checks, in order:
 
 | Check | Path | Meaning |
 | --- | --- | --- |
@@ -111,7 +117,7 @@ limits only the draw; other water may still reach the vessel. Checks, in order:
 | `water.vessel@1` | `payload.vesselObjectId` | not a declared vessel the actor carries |
 | `water.reach@1` | `payload.actorId` | contained, in another space or frame, or farther than `reach` (floor distance) |
 | `water.empty@1` | `payload.sourceObjectId` | the source holds no water |
-| `water.full@1` | `payload.vesselObjectId` | the vessel is at or over its capacity |
+| `water.full@1` | `payload.vesselObjectId` | the vessel is at or over its (lower) capacity |
 
 `describeWaterRefusal(payload, refusal)` gives one English sentence for each, for example
 "wick.barrel-lane is empty."; other refusals give `undefined`.
