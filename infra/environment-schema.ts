@@ -67,6 +67,14 @@ const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
 const bringCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
 const bringLimits = z.strictObject({ perVisitor: bringCount, worldTotal: bringCount });
+// The desk's public Ed25519 key; a private `d` is refused.
+const ed25519PublicKey = z.strictObject({
+  kty: z.literal("OKP"),
+  crv: z.literal("Ed25519"),
+  x: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/, {
+    message: "a 32-byte key in base64url (43 characters)",
+  }),
+});
 const manifestShape = z.strictObject({
     environment: environmentName,
     resources: z.strictObject({
@@ -76,7 +84,13 @@ const manifestShape = z.strictObject({
         cognitiveIndexing: queue,
         externalEffects: queue,
       }),
-      buckets: z.strictObject({ artifacts: name, assets: name, backups: name }),
+      buckets: z.strictObject({
+        artifacts: name,
+        assets: name,
+        backups: name,
+        // The media desk's bucket (apps/media-desk/docs/media-desk.md); only with `mediaDesk`.
+        mediaDesk: name.optional(),
+      }),
       hyperdrive: name,
       // Workers Analytics Engine dataset; Wrangler binds it and the first write creates it.
       analytics: name,
@@ -207,6 +221,10 @@ const manifestShape = z.strictObject({
         maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       })
       .optional(),
+    // The optional media desk the world talks to, published as MEDIA_DESK; absent deploys nothing for it.
+    mediaDesk: z
+      .strictObject({ url: safe.pipe(z.url({ protocol: /^https$/ })), publicKey: ed25519PublicKey })
+      .optional(),
   });
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {
@@ -238,6 +256,12 @@ const schemaFor = (world: string | undefined) =>
           world === undefined
             ? `${manifest.environment} is a world's environment; validate it with its world`
             : `${manifest.environment} is Clockgrove's environment, not a world's`,
+      });
+    if ((manifest.mediaDesk === undefined) !== (manifest.resources.buckets.mediaDesk === undefined))
+      context.addIssue({
+        code: "custom",
+        path: ["mediaDesk"],
+        message: "mediaDesk and resources.buckets.mediaDesk come together",
       });
     const { mcpSecrets, researchExecutor } = manifest.resources.database.roles;
     if (Boolean(mcpSecrets) !== Boolean(researchExecutor))
@@ -330,6 +354,7 @@ export const secretSchema = z.strictObject({
           "SENTRY_OTLP_TOKEN",
           "ARTIFACT_KEYRING",
           ...Object.values(modelGatewayCredentials),
+          "MEDIA_DESK_SIGNING_JWK",
         ]),
         consumer: z.enum([
           "opentofu/cloudflare",
@@ -348,6 +373,7 @@ export const secretSchema = z.strictObject({
           "observability/sentry",
           "runtime/artifact-encryption",
           "runtime/model-gateway",
+          "runtime/media-desk",
         ]),
       }),
     )
