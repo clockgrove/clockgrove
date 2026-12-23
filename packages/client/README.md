@@ -169,7 +169,7 @@ if (next.refusal) console.log(await games.why(answer.gameId, token));
 
 [Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. After a restart, `resume(gameId, hostCredential)` returns a fresh `token` for `act`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
 
-Trusted visitors: `start(token)`. Starters `invite`/`withdrawInvitation`; `join(invitation)` mirrors `start`; both take `{name}`.
+Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`.
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 

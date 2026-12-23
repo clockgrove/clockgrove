@@ -9,7 +9,7 @@ defineGuestTool({
       "invite",
       {
         description:
-          "Invite one more player into the private game you started. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
+          "Invite one more player into the private game you lead: its starter leads, and once the starter leaves, whoever joined first among those still in it. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
         inputSchema: fromJsonSchema(object(game)),
         annotations: { readOnlyHint: false },
       },
