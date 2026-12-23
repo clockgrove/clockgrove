@@ -117,8 +117,9 @@ export interface GroveStores {
  *   `erase` removes it first, so nothing under the id is a kept item from then on.
  *
  * An item is kept when its `items/<id>` entry and its kept key are present and its hold token is
- * gone. Before an erase removes any entry it records the blobs those entries name under
- * `erasing/<id>`, and drops the record only once each blob is confirmed gone, so a blob whose
+ * gone. Every kept file's bytes are its own (the cleaner adds fresh random bytes), so no other
+ * item names its blob. Before an erase removes any entry it records the blobs those entries name
+ * under `erasing/<id>`, and drops the record only once each blob is confirmed gone, so a blob whose
  * delete failed is found again after a restart. `tidy` also looks through the kept store: it
  * finishes every recorded erase, erases each `items/<id>` that isn't a kept item, and deletes every
  * blob no entry uses (a write that landed without its name, a replaced ledger) and every marker no
@@ -151,35 +152,27 @@ export function groveKeeper(stores: GroveStores): Keeper {
     return entry;
   }
 
-  /**
-   * Makes sure the blob an entry names is there. Identical bytes share one blob, and an erase of
-   * another item can delete it between this write of the blob and of its entry; once the entry is
-   * there no erase deletes the blob, so writing it again settles it.
-   */
-  async function ensureBlob(hash: string, bytes: Uint8Array): Promise<void> {
-    for (let tries = 0; tries < 3; tries += 1) {
-      if (await kept.has(hash, limit())) return;
-      await kept.put(bytes, limit());
-    }
-    if (!(await kept.has(hash, limit()))) throw new Error("The kept file's bytes are missing");
-  }
-
-  type Recorded = { hold: string[]; kept: string[] };
-  async function recorded(id: string): Promise<{ hashes: Recorded; ids: string[] }> {
-    const hashes: Recorded = { hold: [], kept: [] };
+  /** The hashes earlier erases of `id` recorded, and the ids of their records. */
+  async function recorded(id: string): Promise<{ hashes: string[]; ids: string[] }> {
+    const hashes: string[] = [];
     const ids: string[] = [];
     for (const entry of await collect(keptFiles.byName(erasingName(id), limit()))) {
       ids.push(entry.id);
       const saved = JSON.parse(
         new TextDecoder().decode(await readAll(await keptFiles.read(entry, limit()))),
-      ) as Partial<Recorded>;
-      for (const place of ["hold", "kept"] as const)
-        for (const hash of saved[place] ?? [])
-          if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) hashes[place].push(hash);
+      ) as { hashes?: unknown };
+      for (const hash of Array.isArray(saved.hashes) ? saved.hashes : [])
+        if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) hashes.push(hash);
     }
     return { hashes, ids };
   }
 
+  /**
+   * The held file and its kept copy have the same bytes, so the same hash, and every kept file's
+   * bytes are its own. The held entries are read first and the kept ones second; a finish drops its
+   * held entry only after its kept one is published, so one of the two reads sees the hash. The
+   * union is recorded before any entry goes, and confirmed gone in both stores.
+   */
   async function eraseAll(id: string): Promise<void> {
     // The kept key goes first: from here on nothing under this id is ever a kept item.
     await removeMarker(key(id));
@@ -187,14 +180,12 @@ export function groveKeeper(stores: GroveStores): Keeper {
     const named = async (files: FileStore, name: string) =>
       (await collect(files.byName(name, limit()))).map((entry) => entry.hash);
     const before = await recorded(id);
-    const holdHashes = new Set([...before.hashes.hold, ...(await named(holdFiles, heldName(id)))]);
-    const keptHashes = new Set([...before.hashes.kept, ...(await named(keptFiles, keptName(id)))]);
-    const known = (have: string[], all: Set<string>) =>
-      [...all].every((hash) => have.includes(hash));
-    if (!known(before.hashes.hold, holdHashes) || !known(before.hashes.kept, keptHashes)) {
+    const heldHashes = await named(holdFiles, heldName(id));
+    const keptHashes = await named(keptFiles, keptName(id));
+    const hashes = new Set([...before.hashes, ...heldHashes, ...keptHashes]);
+    if ([...hashes].some((hash) => !before.hashes.includes(hash))) {
       // Recorded before any entry goes, so a blob left by a failed delete is found again later.
-      const record = { hold: [...holdHashes], kept: [...keptHashes] };
-      const entry = await keptFiles.put(JSON.stringify(record), {
+      const entry = await keptFiles.put(JSON.stringify({ hashes: [...hashes] }), {
         name: erasingName(id),
         contentType: "application/json",
         ...limit(),
@@ -203,8 +194,8 @@ export function groveKeeper(stores: GroveStores): Keeper {
     }
     await eraseName(holdFiles, heldName(id));
     await eraseName(keptFiles, keptName(id));
-    await confirmGone(holdFiles, hold, heldName(id), holdHashes);
-    await confirmGone(keptFiles, kept, keptName(id), keptHashes);
+    await confirmGone(holdFiles, hold, heldName(id), hashes);
+    await confirmGone(keptFiles, kept, keptName(id), hashes);
     if ((await kept.has(token(id), limit())) || (await kept.has(key(id), limit())))
       throw new Error("The store still holds this item's markers");
     // Every blob is confirmed gone, so the record of them can go too.
@@ -270,13 +261,12 @@ export function groveKeeper(stores: GroveStores): Keeper {
       const kind = held.metadata?.kind;
       if (kind !== "photo" && kind !== "sound") throw new Error("The held file has no kind");
       const bytes = await readAll(await holdFiles.read(held, limit()));
-      const copy = await keptFiles.put(bytes, {
+      await keptFiles.put(bytes, {
         name: keptName(id),
         contentType: CONTENT_TYPE[kind],
         metadata: { kind },
         ...limit(),
       });
-      await ensureBlob(copy.hash, bytes);
       // The one step that decides: only a finish that removes the hold token makes a kept item.
       const decided = await removeMarker(token(id));
       if (decided.status !== "removed") {
@@ -289,7 +279,6 @@ export function groveKeeper(stores: GroveStores): Keeper {
         await eraseAll(id);
         throw new Error("The item was erased while it finished");
       }
-      await ensureBlob(copy.hash, bytes);
       // The held copy is no longer needed; should this fail, the sweep erases it.
       await eraseName(holdFiles, heldName(id)).catch(() => undefined);
     },
@@ -361,7 +350,10 @@ function isCount(value: unknown): value is number {
 }
 
 function parseLedger(bytes: Uint8Array): LedgerState {
-  const state = JSON.parse(new TextDecoder().decode(bytes)) as LedgerState;
+  // `snapshot` is the random value that keeps two snapshots from sharing a blob.
+  const { snapshot: _, ...state } = JSON.parse(new TextDecoder().decode(bytes)) as LedgerState & {
+    snapshot?: string;
+  };
   const counts = state?.counts;
   const ok =
     counts !== undefined &&
@@ -403,18 +395,37 @@ export class LedgerFenced extends Error {}
 
 /**
  * Counts, spend and appeals in the kept store, fenced by epoch. `load` claims the next epoch and
- * reads the newest epoch that saved; `save` writes under its own epoch, then lists the claims and
- * fails, for good, once a higher epoch is claimed. A later desk writes its claim before it reads
- * the ledger, and a save lists the claims after it wrote, so either the later desk reads that save
- * or the save sees the later claim: two desks never both spend against one balance. Two desks that
- * claim the same epoch at once both refuse to start.
+ * reads the newest earlier epoch that saved; `save` writes a new snapshot under its own epoch, then
+ * lists the claims and fails, for good, once a higher epoch is claimed. A later desk writes its
+ * claim before it reads the ledger, and a save lists the claims after it wrote, so either the later
+ * desk reads that save or the save sees the later claim: two desks never both spend against one
+ * balance. Two desks that claim the same epoch at once both refuse to start. Only a save that saw no
+ * later claim tidies, so a fenced desk erases nothing a later desk may still read.
  */
 export function groveLedger(store: BlobStore): Ledger {
   const files = openFiles(store);
+  const ledgerName = (epoch: number) => `desk/ledger/${epochName(epoch)}`;
   let epoch: number | undefined;
-  let last: string | undefined;
   let tidied = false;
   let fenced = false;
+
+  /**
+   * Erases each entry, its blob first: every snapshot and claim holds a random value, so no other
+   * entry shares its blob. An erase that fails leaves the entry, which the next save lists and
+   * erases again.
+   */
+  const eraseEach = async (entries: Iterable<FileEntry>) => {
+    for (const old of entries)
+      await (async () => {
+        await store.removeIf?.(old.hash, { notWrittenAfter: ANY_TIME }, limit());
+        await files.erase(old.id, { keepWrittenWithinMs: 0, ...limit() });
+      })().catch(() => undefined);
+  };
+  const older = async (mine: number) =>
+    [
+      ...(await epochsUnder(files, "desk/ledger/")),
+      ...(await epochsUnder(files, "desk/epochs/")),
+    ].flatMap(([at, entries]) => (at < mine ? entries : []));
 
   return {
     async load() {
@@ -427,8 +438,10 @@ export function groveLedger(store: BlobStore): Ledger {
       epoch = mine;
       for (const saved of (await epochsUnder(files, "desk/ledger/")).keys()) {
         if (saved >= mine) continue;
-        const latest = await files.latest(`desk/ledger/${epochName(saved)}`);
-        if (latest !== undefined) return parseLedger(await readAll(await files.read(latest)));
+        // Fails closed: an earlier desk saved, so its snapshot must be read, or the desk won't start.
+        const latest = await files.latest(ledgerName(saved));
+        if (latest === undefined) throw new Error("An earlier desk's ledger can't be read");
+        return parseLedger(await readAll(await files.read(latest)));
       }
       return undefined;
     },
@@ -436,28 +449,23 @@ export function groveLedger(store: BlobStore): Ledger {
     async save(state) {
       if (epoch === undefined) throw new Error("Load the ledger before saving it");
       if (fenced) throw new LedgerFenced("A later desk holds the ledger");
-      const entry = await files.put(JSON.stringify(state), {
-        name: `desk/ledger/${epochName(epoch)}`,
+      const entry = await files.put(JSON.stringify({ ...state, snapshot: randomUUID() }), {
+        name: ledgerName(epoch),
         contentType: "application/json",
         ...limit(),
       });
-      const previous = last;
-      last = entry.id;
-      // The superseded snapshot goes with its blob, unless this save wrote the same bytes.
-      if (previous !== undefined && previous !== entry.id)
-        await files.erase(previous, { keepWrittenWithinMs: 0, ...limit() }).catch(() => undefined);
       const claims = await epochsUnder(files, "desk/epochs/");
       if ((claims.keys().next().value ?? 0) > epoch) {
         fenced = true;
         throw new LedgerFenced("A later desk holds the ledger");
       }
+      // Every other snapshot under this epoch, found by listing: one an earlier tidy missed too.
+      const mine = await collect(files.byName(ledgerName(epoch), limit()));
+      await eraseEach(mine.filter((old) => old.id !== entry.id));
       if (!tidied) {
         // Older epochs are read no more once this one has saved.
-        for (const prefix of ["desk/ledger/", "desk/epochs/"])
-          for (const [older, entries] of await epochsUnder(files, prefix))
-            if (older < epoch)
-              for (const old of entries) await files.erase(old.id, { keepWrittenWithinMs: 0 });
-        tidied = true;
+        await eraseEach(await older(epoch));
+        tidied = (await older(epoch)).length === 0;
       }
     },
   };

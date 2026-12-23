@@ -384,6 +384,24 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     await expect(cleanSound(twoTracks)).rejects.toBeInstanceOf(CleanError);
   });
 
+  it("makes every clean copy's bytes its own, and each still decodes with no metadata", async () => {
+    const photo = await smallPhoto();
+    const [a, b] = [await cleanPhoto(photo), await cleanPhoto(photo)];
+    expect(Buffer.from(a.jpeg).equals(Buffer.from(b.jpeg))).toBe(false);
+    for (const out of [a, b]) {
+      expect(await pixel(out.jpeg, 200, 150)).toEqual(await pixel(a.jpeg, 200, 150));
+      expect(await exifr.parse(out.jpeg)).toBeUndefined();
+    }
+    const m4a = fixture("voice-memo.m4a");
+    const [x, y] = [await cleanSound(m4a), await cleanSound(m4a)];
+    expect(Buffer.from(x.m4a).equals(Buffer.from(y.m4a))).toBe(false);
+    for (const out of [x, y]) {
+      expect(out.durationS).toBe(x.durationS);
+      expect((await parseBuffer(out.m4a)).common.title).toBeUndefined();
+      expect(text(out.m4a)).not.toContain("iPhone");
+    }
+  });
+
   it("refuses input it cannot decode", async () => {
     const junk = new TextEncoder().encode("not a picture or a sound at all");
     expect(sniffType(junk)).toBeUndefined();

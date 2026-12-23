@@ -45,6 +45,7 @@ async function folderStore(
   gates: Gate[] = [],
   failDelete: Set<string> = new Set(),
   at = join(tmpdir(), "media-desk-store-"),
+  beforeRead?: () => Promise<void>,
 ): Promise<{ store: BlobStore; dir: string }> {
   const dir = at.endsWith("-") ? await mkdtemp(at) : at;
   const late = async (key: string, write: () => Promise<unknown>) => {
@@ -77,6 +78,10 @@ async function folderStore(
               expiresInS: options.expiresInS,
               expiresAt: new Date(Date.now() + options.expiresInS * 1000),
             });
+          if (beforeRead && ["get", "getStream", "getRange"].includes(property as string)) {
+            const read = Reflect.get(target, property, target) as (...a: unknown[]) => unknown;
+            return async (...args: unknown[]) => (await beforeRead(), read.apply(target, args));
+          }
           if (property === "put")
             return (hash: string, ...rest: unknown[]) =>
               late(`sha256/${hash}`, () =>
@@ -347,6 +352,47 @@ describe("what the desk remembers survives a restart and a second desk", () => {
     expect((await scan(dir)).length).toBe(once);
   });
 
+  it("a fenced desk's save between the successor's listing and its read leaves the successor the reservation", async () => {
+    const { store, dir } = await folderStore();
+    const spent = (spentMicrousd: number, held: number) => ({
+      ...emptyLedgerState(),
+      counts: { held, passed: 0, matched: 0, refused: {} },
+      spentMicrousd,
+    });
+    const first = groveLedger(store);
+    await first.load();
+    await first.save(spent(800, 1));
+    let late: Promise<unknown> | undefined;
+    const successorStore = (
+      await folderStore([], new Set(), dir, async () => {
+        late ??= first.save(spent(800, 2)).catch((error: unknown) => error);
+        await late;
+      })
+    ).store;
+    expect((await groveLedger(successorStore).load())?.spentMicrousd).toBe(800);
+    expect(await late).toBeInstanceOf(LedgerFenced);
+  });
+
+  it("a failed cleanup is finished by the next save: one snapshot is left, blob included", async () => {
+    const failDelete = new Set<string>();
+    const { store, dir } = await folderStore([], failDelete);
+    const ledger = groveLedger(store);
+    await ledger.load();
+    const state = (passed: number) => ({
+      ...emptyLedgerState(),
+      counts: { held: passed, passed, matched: 0, refused: {} },
+    });
+    await ledger.save(state(1));
+    const once = (await scan(dir)).length;
+    const firstHash = (await openFiles(store).latest("desk/ledger/000000000001"))?.hash ?? "";
+    failDelete.add(firstHash);
+    await ledger.save(state(2));
+    expect(failDelete.size).toBe(0);
+    await ledger.save(state(3));
+    expect(await store.has(firstHash)).toBe(false);
+    expect((await scan(dir)).length).toBe(once);
+  });
+
   it("a desk started while another runs fences it off: one budget is never spent twice", async () => {
     const { store } = await folderStore();
     const desks = [];
@@ -441,24 +487,60 @@ describe("what the review found the store can leave behind", () => {
     expect(await place.keeper.link(finished)).toMatchObject({ expiresInS: 300 });
   });
 
-  it("an identical upload finishing while an older one is erased keeps its file", async () => {
-    const second = randomUUID();
-    const naming = gate((key) => key.includes(`items/${second}`), true);
-    const place = await stores({ kept: [naming] });
-    const first = randomUUID();
-    await place.keeper.keep(first, "sound", sound);
-    await place.keeper.finish(first);
-    await place.keeper.keep(second, "sound", sound);
-    const finishing = place.keeper.finish(second);
+  it("two identical uploads get different blobs, and erasing one while the other finishes leaves the other whole", async () => {
+    const keptGates: Gate[] = [];
+    const place = await stores({ kept: keptGates });
+    const set = await recordedDeps("clear", {
+      keeper: place.keeper,
+      ledger: groveLedger(place.books.store),
+      sweepEveryMs: 0,
+    });
+    const desk = await createDesk(set.deps);
+    const send = async () =>
+      desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice());
+    const first = await send();
+    if (!("status" in first)) throw new Error("the recording passes");
+    const firstLink = await place.keeper.link(first.item);
     // The second copy's bytes are written; its name isn't yet when the first is erased.
+    const naming = gate((key) => key.startsWith("names/items/"), true);
+    keptGates.push(naming);
+    const finishing = send();
     await naming.waiting;
-    await place.keeper.erase(first);
+    expect(await desk.erase(await set.worldRequest("erase", first.item))).toBe(true);
     naming.open();
-    await finishing;
-    const entry = await openFiles(place.kept.store).latest(`items/${second}`);
-    expect(await place.kept.store.has(entry?.hash ?? "")).toBe(true);
-    expect(await place.keeper.link(second)).toMatchObject({ expiresInS: 300 });
-    await place.keeper.erase(second);
+    const second = await finishing;
+    if (!("status" in second)) throw new Error("the second recording passes");
+    const secondLink = await place.keeper.link(second.item);
+    const hashOf = (url = "") => /sha256\/([0-9a-f]{64})/.exec(url)?.[1] ?? "";
+    expect(hashOf(secondLink?.url)).not.toBe("");
+    expect(hashOf(secondLink?.url)).not.toBe(hashOf(firstLink?.url));
+    expect(await place.kept.store.has(hashOf(secondLink?.url))).toBe(true);
+    await desk.erase(await set.worldRequest("erase", second.item));
+    await desk.close();
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("a kept entry published between the erase's scan and its removal, with a failed blob delete, leaves nothing after a restarted desk's erase", async () => {
+    const id = randomUUID();
+    const failDelete = new Set<string>();
+    // The finish's kept entry lands when the test says, and the finish never hears back.
+    const naming = gate((key) => key.startsWith(`names/items/${id}/`));
+    // The erase stops once it has scanned both places, before it removes anything.
+    const recording = gate((key) => key.includes(`erasing/${id}`), true);
+    const place = await stores({ kept: [naming, recording], failDelete });
+    await place.keeper.keep(id, "sound", sound);
+    const held = await openFiles(place.hold.store).latest(`held/${id}`);
+    void place.keeper.finish(id);
+    await naming.waiting;
+    const erasing = place.keeper.erase(id).catch(() => undefined);
+    await recording.waiting;
+    naming.open();
+    await naming.landed;
+    failDelete.add(held?.hash ?? "");
+    recording.open();
+    await erasing;
+    await groveKeeper({ hold: place.hold.store, kept: place.kept.store }).erase(id);
+    expect(failDelete.size).toBe(0);
     expect(await place.scanItems()).toEqual([]);
   });
 
