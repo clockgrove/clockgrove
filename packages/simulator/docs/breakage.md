@@ -2,8 +2,13 @@
 
 In an ordinary private game, a thing whose pack declares both a `mass` and a `material`
 [plain fact](../../world-pack-sdk/docs/facts.md) wears, cracks and breaks. Its pieces stay in the
-world. Packs without both facts play exactly as before, and the authored marks of `use` are
-unchanged. Caves and expeditions take none of these acts.
+world. Packs without both facts play exactly as before. A game's characters are bodies, never things:
+they have no pieces, and a `hit` on one is refused `no-harm`. Caves and expeditions take none of
+these acts.
+
+A pack's own `use` (or a referee's mark) that marks or breaks a thing is damage too. It is guarded
+like a blow and on record (`how: "blow"`). A thing it broke stays in place, broken, and the
+world's owner can put it back.
 
 ## Condition
 
@@ -20,7 +25,7 @@ The material's kind (`materialKind`: `loose`, `cloth`, `wood`, `bone`, `clay`, `
 | --- | --- | --- |
 | Blow | `hit` with a carried tool | the tool's mass band (under 1 kg 0, under 5 kg 1, under 25 kg 2, else 3), plus 1 if its kind is harder than the target's and minus 1 if softer, plus the target's brittleness |
 | Fall | `drop` | the brittleness, plus 1 at 25 kg or more |
-| Load | `put` into a container | contents over its bearing (its own mass times 1 for loose, 2 for glass, 4 for clay and cloth, 6 for bone, 8 for other, 10 for wood, 20 for stone and metal) move it 1, 2 or 3 steps at over 1, 2 and 4 times the bearing |
+| Load | `put` into a container | contents (each its mass, whether or not it can break) over its bearing (its own mass times 1 for loose, 2 for glass, 4 for clay and cloth, 6 for bone, 8 for other, 10 for wood, 20 for stone and metal) move it 1, 2 or 3 steps at over 1, 2 and 4 times the bearing |
 | Wear | each `hit` or `mend` with a tool | 1 step every 1 (loose), 3 (cloth), 4 (glass, clay), 6 (bone), 8 (wood), 10 (other) or 20 (stone, metal) uses |
 
 Brittleness is 3 for glass and loose matter, 2 for clay, 1 for bone, else 0. Hardness ranks
@@ -45,10 +50,17 @@ there. Its bars go, and its claim passes to the pieces. By kind:
 | loose | none | all of it, in one heap |
 
 Masses are whole grams, and the remainder goes to the first piece, so the pieces' masses add up
-to the whole (`piecesOf`). Each piece has the whole's material and one size smaller (`fixed` and
-`two-person` give `armful`). Pieces are derived when the world is created, two levels deep, with
-ids `<thing>.piece-<n>` and `<thing>.heap`. A piece of a piece, or one under 1 kg, breaks into a
-heap, and a heap never breaks.
+to the whole (`piecesOf`). A thing whose mass changed in play, by a mend, breaks into pieces that
+share the mass it has then, in the same proportions (`shares`). Each piece has the whole's
+material and one size smaller (`fixed` and `two-person` give `armful`), and keeps any of the
+whole's facts the author made `secret`. Pieces are derived when the world is created, two levels
+deep, with ids `<thing>.piece-<n>` and `<thing>.heap`. Where the pack already uses one of those
+ids, they are `<thing>.broken-<k>.piece-<n>` and `<thing>.broken-<k>.heap`, with the first `k`
+from 2 that is free. A piece of a piece, or one under 1 kg, breaks into a heap, and a heap never
+breaks.
+
+A piece is built anew where the thing lay: it takes none of the thing's physics or state. The
+thing's stores, food or water, pass whole to the first piece.
 
 Pieces are ordinary things: they are seen, carried, dropped, put, hit with and hit like any
 other, under the archetype `clockgrove.piece`, which goes anywhere.
@@ -65,15 +77,19 @@ other, under the archetype `clockgrove.piece`, which goes anywhere.
 | `restore` | `objectId` (pack id or name) | the starter puts a broken thing back |
 
 Mending takes three things:
-- **Material:** a thing of the same kind in reach, not loose matter. It is used up, and its mass joins the mended thing.
+- **Material:** a thing of the same kind in reach, not loose matter, holding nothing (else `not-empty`). It is used up, and its mass joins the mended thing.
 - **Tool:** a carried tool that is not loose or cloth.
 - **Know-how:** the body fact `mends` must list the kind.
 
+A thing whose `condition` or `mass` fact is `sealed` is never mended (`sealed`).
+
 While a barring thing lies loose where it was laid, the barred thing refuses `put`, taking things
-out and `use … open` with `barred`. Taking the bar up frees it.
+out and `use … open` with `barred`. What it holds, at any depth, refuses `hit`, `mend`, `bar` and
+`claim` with `barred` too. Taking the bar up frees it.
 
 Refusals: `not-held` (the tool must be carried), `target-unreachable`, `same-object`,
 `no-matter` (no mass and material), `not-damaged`, `wrong-material`, `no-tool`, `no-know-how`,
+`sealed`, `not-empty`,
 `cannot-bar`, `nothing-to-bar`, `barred`, `claimed`, `not-yours`, `not-owner`, `not-broken`,
 `no-harm`.
 
@@ -93,8 +109,11 @@ for a piece, those of the thing whose break left it, and so on back. `thingHisto
 change in the game.
 
 - **Who reads every change:** the visitor who started the game, and a thing's claimer for that
-  thing.
-- **Any other visitor:** only the changes their own acts made or their feed perceived, plus
+  thing. A claimer keeps the claim while the thing lies broken. Their `cause` is the position in
+  `snapshot().journal`.
+- **Any other visitor:** only the changes their own acts made or their feed perceived, on a thing
+  they can name (one not hidden from them). `cause` is the position in their own journal
+  (`history()`), and `pieces`, `spilled` and `used` name only things they can name. They also get
   `shows`, the condition words the thing shows them now.
 
 Onlookers who can see the act read it in their feed: "Bo hit the Chair with the Hammer. The Chair
@@ -103,10 +122,12 @@ cracked."
 ## Shared games
 
 In a game someone joined, a visitor damages a thing another visitor claimed only after the
-claimer `allow`s them. Damage means hitting it, hitting with it, dropping it, loading it or mending
-with it, and anything else is refused `not-yours`. The visitor who started the game, the world's
+claimer `allow`s them. Damage means hitting it, hitting with it, dropping it, loading it, mending
+with it, or a `use` that marks or breaks it, and anything else is refused `not-yours`. The visitor who started the game, the world's
 owner, may `restore` any broken thing. It returns where it broke, in the condition it had just
-before, and every remaining piece of it goes, wherever it is. A piece already used in a mend
+before, with its claim and its claimer's allowances, and every remaining piece of it goes,
+wherever it is. It goes back into what held it only if that is still in the same place, not
+carried, and has room; otherwise it lies loose. A piece already used in a mend
 stays in that mend. No game rule turns the record, the guard or restore off.
 
 ## Bodies

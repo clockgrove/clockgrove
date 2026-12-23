@@ -187,11 +187,25 @@ export const PIECE_DEPTH = 2;
 /**
  * The pieces `thing` breaks into, by its material: so many pieces and a heap of the rest, or one
  * heap of loose matter. Masses are whole grams; the remainder goes to the first piece, so they
- * add up to the whole exactly.
+ * add up to the whole exactly. Ids are `<thing>.piece-<n>` and `<thing>.heap`, or, when one of
+ * those is in `taken`, `<thing>.broken-<k>.piece-<n>` with the first `k` that frees them all.
  */
 export function piecesOf(
   thing: Matter & { readonly id: string; readonly name: string; readonly size?: Size },
   depth: number,
+  taken: ReadonlySet<string> = new Set(),
+): PieceSpec[] {
+  for (let k = 1; ; k += 1) {
+    const stem = k === 1 ? thing.id : `${thing.id}.broken-${k}`;
+    const pieces = piecesAt(thing, depth, stem);
+    if (!pieces.some(({ id }) => taken.has(id))) return pieces;
+  }
+}
+
+function piecesAt(
+  thing: Matter & { readonly id: string; readonly name: string; readonly size?: Size },
+  depth: number,
+  stem: string,
 ): PieceSpec[] {
   const kind = materialKind(thing.material);
   const rules = KINDS[kind];
@@ -202,7 +216,7 @@ export function piecesOf(
     (depth > 0 && (thing.mass < PIECE_MASS || depth >= PIECE_DEPTH));
   const from = `from the ${thing.name.toLowerCase()}`;
   const heap = (mass: number): PieceSpec => ({
-    id: `${thing.id}.heap`,
+    id: `${stem}.heap`,
     name: rules.heap,
     description: `A heap of ${rules.heap} ${from}.`,
     mass,
@@ -218,7 +232,7 @@ export function piecesOf(
     const mass = n === 1 ? thing.mass - heapMass - each * (rules.pieces - 1) : each;
     if (mass > 0)
       pieces.push({
-        id: `${thing.id}.piece-${n}`,
+        id: `${stem}.piece-${n}`,
         name: rules.piece!,
         description: `A ${rules.piece} ${from}.`,
         mass,
@@ -229,6 +243,18 @@ export function piecesOf(
   }
   if (heapMass > 0) pieces.push(heap(heapMass));
   return pieces;
+}
+
+/**
+ * `total` grams shared in proportion to `weights`, in whole grams that add up to `total` exactly:
+ * the remainder goes to the first share. Equal totals give the weights back.
+ */
+export function shares(total: number, weights: readonly number[]): number[] {
+  const sum = weights.reduce((all, weight) => all + weight, 0);
+  if (sum === total || sum === 0) return [...weights];
+  const parts = weights.map((weight) => Math.floor((total * weight) / sum));
+  if (parts.length) parts[0] = parts[0]! + total - parts.reduce((all, part) => all + part, 0);
+  return parts;
 }
 
 /** Why `mend` cannot mend `target` with `material` and `tool`, or undefined when it can. */
@@ -288,11 +314,16 @@ export interface DamageChange {
   readonly used?: string;
 }
 
-/** A broken thing as it was just before it broke, so the world's owner can put it back. */
+/**
+ * A broken thing as it was just before it broke, so the world's owner can put it back: with its
+ * claim and the visitors its claimer allowed, which it keeps while broken and gets back.
+ */
 export interface Wreck<Entity> {
   readonly entity: Entity;
   readonly live?: LiveThing;
   readonly pieces: readonly string[];
+  readonly claim?: string;
+  readonly allowed?: readonly string[];
 }
 
 /** What play has done to things: kept on each turn, rebuilt from the journal. */
@@ -337,39 +368,60 @@ interface FactEntry {
 export function derivePieces<F extends FactEntry>(
   entities: readonly { readonly id: string; readonly name: string }[],
   facts: readonly F[],
+  /** Things that never break, such as the game's characters, whose ids are still taken. */
+  skip: ReadonlySet<string> = new Set(),
 ) {
-  const value = (subject: string, fact: string) =>
-    facts.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
+  const entry = (subject: string, fact: string) =>
+    facts.find((entry) => entry.subject === subject && entry.fact === fact);
+  const value = (subject: string, fact: string) => entry(subject, fact)?.value;
   const pieces = new Map<string, PieceSpec[]>();
   const added: PieceSpec[] = [];
+  const taken = new Set(entities.map(({ id }) => id));
+  // A piece keeps its whole's secrets: what was hidden of the whole is hidden of its pieces.
+  const secret = new Map<string, ReadonlySet<string>>();
   const split = (
     thing: Matter & { readonly id: string; readonly name: string; readonly size?: Size },
     depth: number,
   ) => {
-    const made = piecesOf(thing, depth);
+    const made = piecesOf(thing, depth, taken);
     pieces.set(thing.id, made);
+    for (const piece of made) {
+      taken.add(piece.id);
+      secret.set(piece.id, secret.get(thing.id)!);
+    }
     for (const piece of made) {
       added.push(piece);
       if (!piece.heap) split(piece, depth + 1);
     }
   };
   for (const { id, name } of entities) {
+    if (skip.has(id)) continue;
     const mass = value(id, "mass");
     const material = value(id, "material");
     if (typeof mass !== "number" || typeof material !== "string") continue;
     const size = value(id, "size");
+    secret.set(
+      id,
+      new Set(["condition", "mass", "material", "size"].filter((fact) => entry(id, fact)?.secret)),
+    );
     split({ id, name, mass, material, ...(isSize(size) && { size }) }, 0);
   }
-  const records = added.flatMap((piece): FactEntry[] => [
-    ...(piece.heap
-      ? []
-      : [{ subject: piece.id, fact: "condition", status: "confirmed" as const, value: "whole" }]),
-    { subject: piece.id, fact: "mass", status: "confirmed", value: piece.mass },
-    { subject: piece.id, fact: "material", status: "confirmed", value: piece.material },
-    ...(piece.size
-      ? [{ subject: piece.id, fact: "size", status: "confirmed" as const, value: piece.size }]
-      : []),
-  ]);
+  const records = added.flatMap((piece): FactEntry[] => {
+    const hidden = secret.get(piece.id)!;
+    const record = (fact: string, value: number | string): FactEntry => ({
+      subject: piece.id,
+      fact,
+      status: "confirmed",
+      value,
+      ...(hidden.has(fact) && { secret: true as const }),
+    });
+    return [
+      ...(piece.heap ? [] : [record("condition", "whole")]),
+      record("mass", piece.mass),
+      record("material", piece.material),
+      ...(piece.size ? [record("size", piece.size)] : []),
+    ];
+  });
   return { pieces, added, records };
 }
 

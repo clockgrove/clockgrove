@@ -7,6 +7,7 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { derivePieces, shares } from "../src/breakage.js";
 import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
@@ -15,6 +16,7 @@ import {
   type PlayableGameSession,
   seedGenesis,
 } from "../src/index.js";
+import { type GameSnapshot, ordinarySnapshot } from "../src/private-game.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -45,9 +47,17 @@ const FACTS: PlainFactRecord[] = [
   fact("visitor", "mends", ["wood"]),
 ];
 
-async function world(game: Record<string, unknown>) {
+type Entity = Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
+
+/** The lighthouse with FACTS, each `facts` entry in place of FACTS' own for that subject and fact. */
+async function world(
+  game: Record<string, unknown>,
+  facts: readonly PlainFactRecord[] = [],
+  edit = (entity: Entity) => entity,
+) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
+    entities: policy.entities.map(edit),
     game,
     mobility: {
       ...policy.mobility!,
@@ -57,7 +67,12 @@ async function world(game: Record<string, unknown>) {
       ],
     },
   }));
-  source.manifest.facts = FACTS;
+  const replaced = (entry: PlainFactRecord) =>
+    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
+  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
+  source.manifest.facts = [...FACTS.filter((entry) => !replaced(entry)), ...facts]
+    .filter((entry) => entry.value !== undefined)
+    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -265,6 +280,30 @@ it("keeps masses whole and splits by material", async () => {
   expect(loadSteps({ mass: 2000, material: "wicker" }, 20000)).toBe(0);
   expect(loadSteps({ mass: 2000, material: "wicker" }, 20001)).toBe(1);
   expect(loadSteps({ mass: 2000, material: "wicker" }, 80001)).toBe(3);
+  // A mended thing's pieces share its live mass in the same proportions.
+  expect(shares(36000, [2400, 2400, 1200])).toEqual([14400, 14400, 7200]);
+  expect(shares(1001, [1, 1])).toEqual([501, 500]);
+  // A pack's own id never collides with a piece, and a piece keeps its whole's secrets.
+  const { added, records } = derivePieces(
+    [
+      { id: "jar", name: "Jar" },
+      { id: "jar.piece-1", name: "Lid" },
+    ],
+    [
+      fact("jar", "mass", 600),
+      { ...fact("jar", "material", "glass"), secret: true },
+    ] as PlainFactRecord[],
+  );
+  expect(
+    added.map((piece) => piece.id).filter((piece) => !piece.startsWith("jar.broken-2.")),
+  ).toEqual([]);
+  expect(added.map((piece) => piece.id)).toEqual(
+    expect.arrayContaining(["jar.broken-2.piece-1", "jar.broken-2.piece-2", "jar.broken-2.heap"]),
+  );
+  expect(records.filter((record) => record.fact === "material")).toEqual(
+    added.map(({ id }) => expect.objectContaining({ subject: id, secret: true })),
+  );
+  expect(records.filter((record) => record.fact === "mass" && "secret" in record)).toEqual([]);
 });
 
 it("guards claimed things in a shared game, keeps every break on record and lets the starter put it back", async () => {
@@ -370,4 +409,174 @@ it("harms a body only where the author declared it and every player agreed on jo
     expect.objectContaining({ kind: "joined", agreed: ["harm"] }),
   ]);
   expect(game.replay(journal)).toEqual(first.snapshot());
+});
+
+const KEEPER = {
+  id: "beacon.master",
+  placeId: "beacon.hall",
+  persona: "The lighthouse keeper.",
+  speech: "Plain.",
+  unavailable: "The Keeper only nods.",
+};
+
+it("weighs a mend into the pieces, loads any mass, keeps seals, secrets and contents, bars what a chest holds and spares characters", async () => {
+  const { world: game, issuer } = await world({ characters: [KEEPER] }, [
+    { ...fact("beacon.chair", "condition", "cracked"), secret: true },
+    { ...fact("beacon.desk", "condition", "cracked"), status: "sealed" },
+    { subject: "beacon.axe-01", fact: "material" } as PlainFactRecord,
+    fact("beacon.master", "mass", 70000),
+    fact("beacon.master", "material", "bone"),
+  ]);
+  const session = game.start(issuer);
+  const [hammer, chest, glass, chair, desk, axe] = [
+    "beacon.hammer",
+    "beacon.chest",
+    "beacon.glass",
+    "beacon.chair",
+    "beacon.desk",
+    "beacon.axe-01",
+  ].map(id);
+  play(session, { kind: "pickup", objectId: hammer! });
+
+  // A character is a body, never a thing: no blow breaks it into pieces.
+  const keeper = session.act({ kind: "hit", toolId: hammer!, targetId: "beacon.master" });
+  expect(keeper.refusal?.code).toBe("no-harm");
+  expect(here(session.read())).toContain("beacon.master");
+
+  // A load is its mass, though nothing says what the axe is made of: 21 kg strains the chest.
+  play(session, { kind: "pickup", objectId: axe! });
+  const loaded = play(session, { kind: "put", objectId: axe!, containerId: chest! });
+  expect(told(loaded, "beacon.chest", "condition")?.words).toBe("It is marked.");
+
+  // What holds things is emptied before it is used up in a mend.
+  play(session, { kind: "pickup", objectId: glass! });
+  play(session, { kind: "put", objectId: glass!, containerId: chest! });
+  expect(
+    session.act({ kind: "mend", targetId: chair!, materialId: chest!, toolId: hammer! }).refusal
+      ?.code,
+  ).toBe("not-empty");
+
+  // Barred, the chest keeps the glass from every blow, claim and mend.
+  play(session, { kind: "bar", objectId: chair!, targetId: chest! });
+  const reaching: GameAction[] = [
+    { kind: "hit", toolId: hammer!, targetId: "beacon.glass" },
+    { kind: "claim", objectId: glass! },
+    { kind: "mend", targetId: desk!, materialId: glass!, toolId: hammer! },
+  ];
+  for (const action of reaching) expect(session.act(action).refusal?.code).toBe("barred");
+
+  // The author sealed the desk's condition: no mend changes it.
+  expect(
+    session.act({ kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! }).refusal
+      ?.code,
+  ).toBe("sealed");
+
+  // The 30 kg desk mends the 6 kg chair; lifted, it tells its secret condition as it is now.
+  play(session, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  const lifted = play(session, { kind: "pickup", objectId: chair! });
+  expect(told(lifted, "beacon.chair", "condition")?.words).toBe("It is mended.");
+  const fell = play(session, { kind: "drop", objectId: chair! });
+  // Its condition stays secret until it is lifted again.
+  expect(told(fell, "beacon.chair", "condition")).toBeUndefined();
+
+  // At 36 kg the fall marks it, and a blow breaks it. Its pieces share the 36 kg: two 14.4 kg
+  // boards and 7.2 kg of splinters.
+  const broke = play(session, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  expect(
+    ["beacon.chair.piece-1", "beacon.chair.piece-2", "beacon.chair.heap"].map(
+      (piece) => told(broke, piece, "mass")?.words,
+    ),
+  ).toEqual(["It is heavy.", "It is heavy.", "It is heavy."]);
+  expect(game.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});
+
+it("guards a pack's own strikes, keeps a claim through a break and back, and puts a thing back only where there is room", async () => {
+  const { world: game, issuer } = await world({ visitors: { maximum: 3 } });
+  const ada = game.start(issuer, { name: "Ada" });
+  const [bo, cy] = ["Bo", "Cy"].map((name) => {
+    const joined = game.join(issuer, ada, { name });
+    if (!joined.ok) throw new Error(joined.refusal.reason);
+    return joined.session;
+  });
+  const [hammer, chest, glass, chair] = [
+    "beacon.hammer",
+    "beacon.chest",
+    "beacon.glass",
+    "beacon.chair",
+  ].map(id);
+  const strike = { kind: "use", toolId: hammer!, targetId: glass!, use: "strike" } as const;
+
+  // A pack's own strike on a thing another claimed needs their yes, like a blow.
+  play(ada, { kind: "claim", objectId: glass! });
+  play(bo!, { kind: "pickup", objectId: hammer! });
+  expect(bo!.act(strike).refusal?.code).toBe("not-yours");
+
+  // Bo claims the chair and lets Cy break it, then steps away; Bo still reads its whole record.
+  play(bo!, { kind: "claim", objectId: chair! });
+  play(bo!, { kind: "allow", objectId: chair!, personId: "visitor-person-3" });
+  play(bo!, { kind: "drop", objectId: hammer! });
+  play(cy!, { kind: "pickup", objectId: hammer! });
+  play(bo!, { kind: "move", exit: "north" });
+  play(cy!, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  play(cy!, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  expect(bo!.thingHistory!("beacon.chair").changes.map(({ to }) => to)).toEqual([
+    "cracked",
+    "broken",
+  ]);
+
+  // The chair's three pieces and the glass fill the chest's four places; Cy breaks the glass
+  // there, and the hammer takes its place.
+  for (const piece of ["beacon.chair.piece-1", "beacon.chair.piece-2", "beacon.chair.heap"]) {
+    play(cy!, { kind: "pickup", objectId: id(piece) });
+    play(cy!, { kind: "put", objectId: id(piece), containerId: chest! });
+  }
+  play(ada, { kind: "pickup", objectId: glass! });
+  play(ada, { kind: "put", objectId: glass!, containerId: chest! });
+  play(ada, { kind: "allow", objectId: glass!, personId: "visitor-person-3" });
+  play(cy!, { kind: "hit", toolId: hammer!, targetId: "beacon.glass" });
+  play(cy!, { kind: "put", objectId: hammer!, containerId: chest! });
+
+  // Put back, the glass finds the chest full and lies loose.
+  play(ada, { kind: "restore", objectId: "beacon.glass" });
+  const inside = (snapshot: GameSnapshot) =>
+    snapshot.state.entities.filter((entity) => entity.containment?.containerId === chest);
+  expect(inside(ordinarySnapshot(ada.snapshot())).map(({ objectId }) => objectId)).not.toContain(
+    glass,
+  );
+  expect(inside(ordinarySnapshot(ada.snapshot()))).toHaveLength(4);
+
+  // Put back, the chair is Bo's again: Ada, whom Bo never allowed, may not damage it.
+  play(ada, { kind: "restore", objectId: "beacon.chair" });
+  play(ada, { kind: "pickup", objectId: hammer! });
+  expect(ada.act({ kind: "hit", toolId: hammer!, targetId: "beacon.chair" }).refusal?.code).toBe(
+    "not-yours",
+  );
+
+  // Ada's own strike breaks her glass: it is on record, and she puts it back.
+  play(ada, strike);
+  play(ada, { kind: "restore", objectId: "beacon.glass" });
+  expect(
+    ada.thingHistory!("beacon.glass")
+      .changes.map(({ act, how, to }) => `${act} ${how} ${to}`)
+      .slice(-2),
+  ).toEqual(["use blow broken", "restore restore whole"]);
+  expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
+it("tells a visitor of a change only on a thing they can name", async () => {
+  const { world: game, issuer } = await world({ visitors: { maximum: 2 } }, [], (entity) =>
+    entity.id === "beacon.chair" ? { ...entity, discoverBy: "touch" } : entity,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const hammer = id("beacon.hammer");
+  const found = play(ada, { kind: "touch" }).found?.[0]?.id;
+  play(ada, { kind: "pickup", objectId: hammer });
+  play(ada, { kind: "hit", toolId: hammer, targetId: found! });
+  expect(JSON.stringify(bo.perceptions())).toContain("Something cracked.");
+  expect(bo.thingHistory!().changes).toEqual([]);
+  expect(bo.thingHistory!("beacon.chair").changes).toEqual([]);
+  expect(ada.thingHistory!("beacon.chair").changes.map(({ to }) => to)).toEqual(["cracked"]);
 });
