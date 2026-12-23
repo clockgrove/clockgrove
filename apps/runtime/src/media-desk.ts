@@ -33,6 +33,9 @@ const MAX_RECEIPT_LENGTH = 4 * MAX_WORDS * 2;
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 // The desk answers an erase within its own deadline; the world gives up a little after.
 const ERASE_TIMEOUT_MS = 30_000;
+// Decision: a Settings read waits on the optional desk no longer than this; the desk checks its
+// budget again before it makes anything, so a read that could not ask lets nothing past it.
+const BUDGET_TIMEOUT_MS = 2_000;
 
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
@@ -141,6 +144,10 @@ export interface MediaDeskSigner {
     sender: string,
     item: string,
   ): Promise<string>;
+  /** The kinds a Settings read allowed the sender, for the desk to check before it makes any. */
+  pass(world: MediaWorld, sender: string, media: readonly string[]): Promise<string>;
+  /** Asks the desk whether the owner's budget is spent. */
+  budget(world: MediaWorld, sender: string): Promise<string>;
   /**
    * The desk's receipt for this world and sender. `anyAge` accepts one past its `exp`, for an
    * erase only: the receipt still proves whose item it is.
@@ -192,6 +199,10 @@ export function mediaDeskSigner(
       ),
     request: (world, purpose, sender, item) =>
       sign(world, `media-${purpose}+jwt`, { item }, sender, REQUEST_LIFETIME_S),
+    // A pass lives as long as an upload ticket: a client reads its settings again within it.
+    pass: (world, sender, media) =>
+      sign(world, "media-pass+jwt", { media: media.join(" ") }, sender, UPLOAD_LIFETIME_S),
+    budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
     async receipt(world, token, sender, options = {}) {
       if (token.length > MAX_RECEIPT_LENGTH) throw new MediaReceiptRefusedError("too long");
       let payload: Record<string, unknown>;
@@ -1021,6 +1032,28 @@ async function deskErase(
       signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
     });
     return answer.status === 200 && ((await answer.json()) as { erased?: unknown }).erased === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the desk says the owner's budget is spent, waiting at most 2 s. A desk that does not
+ * answer `200 { spent: boolean }` in time is read as not spent: it checks again itself.
+ */
+export async function deskBudgetSpent(
+  port: MediaDeskPort,
+  world: MediaWorld,
+  sender: string,
+): Promise<boolean> {
+  const request = await port.signer.budget(world, sender);
+  try {
+    const answer = await port.fetch(`${port.url}/budget`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${request}` },
+      signal: AbortSignal.timeout(BUDGET_TIMEOUT_MS),
+    });
+    return answer.status === 200 && ((await answer.json()) as { spent?: unknown }).spent === true;
   } catch {
     return false;
   }

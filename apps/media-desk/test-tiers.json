@@ -53,5 +53,10 @@
     "tier": 0,
     "seconds": 1.5,
     "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
+  },
+  "test/media-allowed.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
   }
 }
