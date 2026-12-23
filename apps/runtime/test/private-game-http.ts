@@ -9,6 +9,8 @@ export async function serve<T>(
   play: (line: LocalWorldReady) => Promise<T>,
   privateGameNow = Date.now,
   gateway?: { gatewayOrigin: string; spendCapMicrousd: number },
+  /** Empty: the world runs with models off. */
+  gatewayKey = "fixture-gateway-key",
 ) {
   const stop = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<LocalWorldReady>();
@@ -25,7 +27,7 @@ export async function serve<T>(
     },
     ready.resolve,
     stop.promise,
-    "fixture-gateway-key",
+    gatewayKey,
   );
   try {
     return await play(

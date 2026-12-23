@@ -941,6 +941,11 @@
     "seconds": 11,
     "claim": "The packed client gets AI referee rulings from a recorded gateway stand-in, refuses them with the referee off or out of budget, and replays them without a model."
   },
+  "test/private-game-talk.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 12,
+    "claim": "Over /mcp a private game's character answers from what it perceived and remembers it across a restart, never sends a fact only the player saw, and answers the pack's line with models off, a failed call or a spent cap; each answer is journaled and scores nothing."
+  },
   "test/private-game-copy.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 5,
