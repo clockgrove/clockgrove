@@ -1383,6 +1383,11 @@
     "claim": "Decodes WORLD_APPROVER as the id contract does and refuses any other value",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/place-journal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, and leaving preconditions, retries, reused IDs and whatever stepping on memory throws to committed rows"
+  },
   "test/world-command.postgres.test.ts": {
     "tier": 0,
     "seconds": 5.6,
