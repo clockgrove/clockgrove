@@ -16,6 +16,7 @@ import {
   type LiveWorldSteps,
   lookAsVisitor,
   lookAsVisitorOnLiveWorld,
+  openLiveWorld,
   type Possession,
   RowStore,
   type VisitorMap,
@@ -23,7 +24,9 @@ import {
   worldRows,
 } from "../src/index.js";
 import { containmentFixture, containmentInput } from "./containment.scenario.js";
+import { SCRIPTED_SPEC, utilityWorld } from "./decisions.scenario.js";
 import { BATCH_SPEC, CEDAR_SPEC, ecologyWorld } from "./ecology.scenario.js";
+import type { EnvironmentWorld } from "./environment.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
 
 const SIZES = [128, 1_280, 12_800, 50_000] as const;
@@ -384,11 +387,12 @@ it("a collection a policy orders keeps its order on a place", async () => {
   place.release();
 });
 
-it("a pack that declares ecology runs an act elsewhere on its place, checking only the place's records", async () => {
-  const world = await ecologyWorld(CEDAR_SPEC);
-  const sample = world.state.entities.find(
-    (entity) => entity.needs === undefined && entity.resource === undefined,
-  )!;
+/** A movable stone added in a space of its own, and a visitor's move of it there. */
+function elsewhereMove(world: EnvironmentWorld) {
+  const plain = (entity: WorldState["entities"][number]) => entity.needs === undefined;
+  const { resource: _resource, ...sample } =
+    world.state.entities.find((entity) => plain(entity) && entity.resource === undefined) ??
+    world.state.entities.find(plain)!;
   const stone = {
     ...sample,
     objectId: "stone",
@@ -399,7 +403,6 @@ it("a pack that declares ecology runs an act elsewhere on its place, checking on
     ...world.state,
     entities: [...world.state.entities, stone],
   } as WorldState);
-  const live = LiveWorld.from(state);
   const attribution = decodeAttributionEnvelope({
     ...world.template.attribution,
     principalId: "visitor",
@@ -412,8 +415,8 @@ it("a pack that declares ecology runs an act elsewhere on its place, checking on
       ...world.template,
       attribution,
       authorizedSpaceId: "elsewhere" as SpaceId,
-      partition: { ...world.template.partition, revision: live.state.revision, state: live.state },
-      simulationTime: live.state.simulationTime,
+      partition: { ...world.template.partition, revision: state.revision, state },
+      simulationTime: state.simulationTime,
     },
     "object.move_within_space",
     {
@@ -432,19 +435,33 @@ it("a pack that declares ecology runs an act elsewhere on its place, checking on
     ...input,
     input: { ...input.input, command: { ...input.input.command, attribution: intent } },
   };
+  return { state, move };
+}
+
+/** `move` naming `live`'s state, for an act on that live world. */
+const naming = <T extends { readonly partition: object }>(move: T, live: LiveWorld): T => ({
+  ...move,
+  partition: { ...move.partition, state: live.current },
+});
+
+it("a pack that declares ecology runs an act elsewhere on its place, checking only the place's records", async () => {
+  const world = await ecologyWorld(CEDAR_SPEC);
+  const { state, move } = elsewhereMove(world);
+  const live = LiveWorld.from(state);
   const whole = executeWorldKernel(move, { mode: "production" });
   if (!whole.ok) throw new Error(`${whole.error.path}`);
   const declared = world.template.pack.pack.policy.ecology!;
   expect(declared.plants.length + declared.perishables.length).toBeGreaterThan(0);
-  const onLive = executeWorldKernel(move, { mode: "production", live });
+  const onLive = executeWorldKernel(naming(move, live), { mode: "production", live });
   if (!onLive.ok) throw new Error(`${onLive.error.path}`);
   expect(live.steps().materialized).toBe(0);
   const { access, ...kept } = onLive.result;
   same(kept, whole.result);
   // Test mode runs the act on the whole state too and refuses it if the two differ.
   const checked = LiveWorld.from(state);
-  const named = { ...move, partition: { ...move.partition, state: checked.current } };
-  expect(executeWorldKernel(named, { mode: "test", live: checked })).toMatchObject({ ok: true });
+  expect(executeWorldKernel(naming(move, checked), { mode: "test", live: checked })).toMatchObject({
+    ok: true,
+  });
   // It ran on its place: the only ecology rows read are those of the place's own things, and no
   // declared plant, perishable or water holder elsewhere is read.
   const ecologyTables = ["plant", "perishable", "water"];
@@ -454,6 +471,71 @@ it("a pack that declares ecology runs an act elsewhere on its place, checking on
   expect(records.filter(([, key]) => !things.includes(key))).toEqual([]);
   const elsewhere = [...declared.plants, ...declared.perishables, ...(declared.waterHolders ?? [])];
   expect(elsewhere.filter((item) => things.includes(item.objectId))).toEqual([]);
+});
+
+it("an unrelated move reads no ecology declaration, from the first act on, with 1 or 64 cedars elsewhere", async () => {
+  const reads: number[] = [];
+  for (const cedars of [1, 64]) {
+    const cedar = CEDAR_SPEC.plants[0]!;
+    const world = await ecologyWorld({
+      ...CEDAR_SPEC,
+      plants: Array.from({ length: cedars }, (_, index) => ({
+        ...cedar,
+        objectId: `cedar-${String(index).padStart(2, "0")}`,
+      })),
+    });
+    const { state, move } = elsewhereMove(world);
+    // Each read of a declared list's item is counted.
+    let read = 0;
+    const counted = <T extends readonly unknown[]>(items: T): T =>
+      new Proxy(items, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/u.test(key)) read += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const pack = move.pack.pack;
+    const ecology = pack.policy.ecology!;
+    const watched = {
+      ...pack,
+      policy: {
+        ...pack.policy,
+        ecology: {
+          ...ecology,
+          plants: counted(ecology.plants),
+          perishables: counted(ecology.perishables),
+          ...(ecology.waterHolders === undefined
+            ? {}
+            : { waterHolders: counted(ecology.waterHolders) }),
+        },
+      },
+    };
+    // The world is opened as on a restart: every check runs whole, and the policy is prepared.
+    const live = openLiveWorld(state, watched, world.schedules as readonly unknown[]);
+    read = 0;
+    const outcome = executeWorldKernel(
+      { ...naming(move, live), pack: { ...move.pack, pack: watched } },
+      { mode: "production", live },
+    );
+    if (!outcome.ok) throw new Error(`${outcome.error.path}`);
+    expect(live.steps().materialized).toBe(0);
+    reads.push(read);
+  }
+  expect(reads).toEqual([0, 0]);
+});
+
+it("an act on a place reads the things the scripted record names, and agrees with the whole kernel", async () => {
+  const world = await utilityWorld({ ...SCRIPTED_SPEC, perishables: [["far-bin", 100_000, 0]] });
+  expect(world.state.scriptedCognition?.entries.length).toBeGreaterThan(0);
+  const { state, move } = elsewhereMove(world);
+  const whole = executeWorldKernel(move, { mode: "production" });
+  if (!whole.ok) throw new Error(`${whole.error.path}`);
+  const live = openLiveWorld(state, move.pack.pack, world.schedules as readonly unknown[]);
+  const onLive = executeWorldKernel(naming(move, live), { mode: "production", live });
+  if (!onLive.ok) throw new Error(`${onLive.error.path}`);
+  expect(live.steps().materialized).toBe(0);
+  const { access: _access, ...kept } = onLive.result;
+  same(kept, whole.result);
 });
 
 it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {

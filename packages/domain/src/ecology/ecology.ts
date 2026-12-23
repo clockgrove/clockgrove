@@ -513,11 +513,16 @@ type Declarations = Readonly<{
   waterHolders: ReadonlyMap<string, number>;
   perishables: ReadonlyMap<string, number>;
   plants: ReadonlyMap<string, number>;
+  /** Whether a declared plant has a stage that spoils. */
+  spoiling: boolean;
 }>;
 
 const declarationIndexes = new WeakMap<EcologyPolicy, Declarations>();
 
-/** Each declared object id's index in its list, built once per policy. */
+/**
+ * Each declared object id's index in its list, and whether any plant spoils, built once per
+ * policy. `prepareEcologyPolicy` builds them when a world is born or opened, so no act pays for it.
+ */
 function declarationsOf(declared: EcologyPolicy): Declarations {
   let found = declarationIndexes.get(declared);
   if (found === undefined) {
@@ -527,10 +532,27 @@ function declarationsOf(declared: EcologyPolicy): Declarations {
       waterHolders: indexOf(declared.waterHolders),
       perishables: indexOf(declared.perishables),
       plants: indexOf(declared.plants),
+      spoiling: declared.plants.some((plant) =>
+        plant.stages.some((stage) => stage.spoils === true),
+      ),
     });
     declarationIndexes.set(declared, found);
   }
   return found;
+}
+
+/**
+ * Prepares what an act on a place reads of an ecology policy (its declarations by id, whether a
+ * plant spoils) once, from the whole policy, so an act never traverses the declarations (#1964).
+ * The policy is immutable once validated.
+ */
+export function prepareEcologyPolicy(declared: EcologyPolicy | undefined): void {
+  if (declared !== undefined) declarationsOf(declared);
+}
+
+/** Whether a declared plant has a stage that spoils, from the prepared policy. */
+export function ecologySpoils(declared: EcologyPolicy | undefined): boolean {
+  return declared === undefined ? false : declarationsOf(declared).spoiling;
 }
 
 /**

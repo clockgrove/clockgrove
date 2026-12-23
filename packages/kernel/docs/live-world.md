@@ -157,7 +157,12 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - The world kernel runs on a place the acts that read only the things they name and those things'
   place: `object.move_within_space`, unless the pack declares processes, which may react anywhere.
   Every check runs on the place, and the decision queue is checked whole: the place holds every
-  actor and every thing a scheduled item names. On a place, `ecology.state-matches-policy@1`
+  actor and every thing a scheduled item names. The confrontations and the scripted cognition record
+  are checked whole too, so the place also holds each confrontation's origin with its space, each
+  place an outcome sends someone to, and each target and attribution a scripted entry names. A pack
+  is validated, and what an act reads of its ecology (each declaration's index, whether a plant
+  spoils) prepared, once per pack, when a world is born or opened, so an act never traverses what
+  the pack declares. On a place, `ecology.state-matches-policy@1`
   compares only the plant, perishable and water records the place holds with their declarations,
   in declared order, and asks each declared thing in the place to have its record
   (`ecologyPlaceDisagreement`); it does not read the declarations of things elsewhere. Outside production, `executeWorldKernel` also runs each act on a place on
@@ -186,13 +191,18 @@ schedules, `input.decision-queue`), then every registered precondition and invar
 particular commands. A check tied to a command checks that act and runs with it.
 
 - `checkWholeWorld(state, pack, schedules?)` runs each of them over the whole state, invariants with
-  no events (the state compared with itself), and returns the first refusal.
+  no events (the state compared with itself), and returns the first refusal. Given a pack with no
+  behaviour policy (`PolicyFreePack`, its pinned archetypes only), it runs those that read no policy,
+  `worldStateChecks({ policyFree: true })`: the state's validity and the entity budget with its
+  pinned archetypes.
 - When a pack's seed world is built, the seed run (`seedGenesis`, `previewSeedProjection`) runs it on
-  the seeded world and its schedules, and refuses with `INVALID_INITIAL_STATE` at `manifest`. A
-  world's birth runs the same seed run.
+  the seeded world and its schedules, and refuses with `INVALID_INITIAL_STATE` at `manifest`. The
+  simulator's `pack build` runs that seed run before it writes the artifact, and a world's birth runs
+  it too.
 - On a restart, an owner opens its live world with `openLiveWorld(stateOrRows, pack, schedules?)`,
   which builds it and runs the checks, throwing `WholeWorldRefused` with the refusal. The
-  simulator's scenario runner opens every live world it builds this way. `LiveWorld.from` stays for
+  simulator's scenario runner opens every live world it builds this way, with its decision queue,
+  and opens the restored world at a `restart` step before it reports it restored. `LiveWorld.from` stays for
   tests and tools without a pack.
 - `observeWholeWorldChecks(listener)` reports each check run and the number of things it ran over,
   for tests and measurements. `test/whole-state-checks.journey.test.ts` in the simulator shows each

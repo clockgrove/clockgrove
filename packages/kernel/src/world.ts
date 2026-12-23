@@ -69,6 +69,7 @@ import {
   EnvironmentValidationError,
   ecologyDisagreement,
   ecologyPlaceDisagreement,
+  ecologySpoils,
   entityIsActive,
   environmentDisagreement,
   expectedCrossings,
@@ -113,6 +114,7 @@ import {
   plotDisagreement,
   portalIsOpen,
   positionAt,
+  prepareEcologyPolicy,
   purchaseCommandId,
   RESOURCE_KINDS,
   ROUTINE_REPERTOIRE_KINDS,
@@ -745,6 +747,20 @@ export function createWorldSchedules(
   );
 }
 
+/**
+ * The packs validated whole already, each with what an act reads of its ecology prepared. A pack is
+ * immutable once validated, so an act validates and prepares each pack once, not once per act, and
+ * its cost never grows with what the pack declares (#1964). `checkWholeWorld` validates whole again.
+ */
+const validatedPacks = new WeakSet<WorldBehaviorPack>();
+
+function validatePackOnce(pack: WorldBehaviorPack): void {
+  if (validatedPacks.has(pack)) return;
+  validateWorldBehaviorPack(pack);
+  prepareEcologyPolicy(pack.policy.ecology);
+  validatedPacks.add(pack);
+}
+
 /** Full-input validation that precedes the registry-driven checks; refusals are `invalid-input`. */
 let decisionRegistry: CatchUpRegistry | undefined;
 
@@ -813,7 +829,15 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
         : undefined;
     if (typeof payload?.objectId === "string") named.push(payload.objectId);
   }
-  return { things: [objectId], named };
+  // Confrontations are checked whole with each act: each origin is read with its space, and each
+  // place an outcome sends someone to is read too. Their actors are read with every actor.
+  const things = [objectId];
+  for (const declaration of policy.confrontations ?? []) {
+    things.push(declaration.at);
+    for (const outcome of Object.values(declaration.outcomes))
+      named.push(outcome.playerTo, outcome.residentTo);
+  }
+  return { things, named };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
@@ -829,7 +853,7 @@ function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefin
   const pack = input.pack.pack;
   const policy = pack.policy;
   try {
-    validateWorldBehaviorPack(pack);
+    validatePackOnce(pack);
   } catch (error) {
     return error instanceof EnvironmentValidationError
       ? invalid(`pack.pack.${error.path}`, error.check)
@@ -944,7 +968,7 @@ function decodeWorldInput(input: WorldKernelInput, live: LiveState | undefined):
   const pack = input.pack.pack;
   const policy = pack.policy;
   try {
-    validateWorldBehaviorPack(pack);
+    validatePackOnce(pack);
   } catch (error) {
     return error instanceof EnvironmentValidationError
       ? invalid(`pack.pack.${error.path}`, error.check)
@@ -3996,9 +4020,7 @@ function registerWorldChecks(
         const stages = new Map(
           initial.ecology?.plants.map((plant) => [plant.objectId, plant.stage]),
         );
-        const spoiling = activePolicy.ecology?.plants.some((plant) =>
-          plant.stages.some((stage) => stage.spoils === true),
-        );
+        const spoiling = ecologySpoils(activePolicy.ecology);
         // The reducer pins a spoiled quantity to the food held; this catches an omitted one.
         let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
@@ -5622,20 +5644,38 @@ export function observeWholeWorldChecks(
 }
 
 /**
+ * A pack with no behaviour policy: only its pinned archetypes (`name@version`). Its world runs no
+ * acts, so the state checks that apply to it are those that read no policy (`POLICY_FREE_CHECKS`).
+ */
+export type PolicyFreePack = Readonly<{ archetypes: readonly string[]; policy?: undefined }>;
+
+/** The registered state checks that read no policy, which a policy-free world passes too. */
+const POLICY_FREE_CHECKS: ReadonlySet<string> = new Set([
+  "world.entity-budget-and-pinned-archetypes@1",
+  "world.state-valid@1",
+]);
+
+const policyFree = (pack: WorldBehaviorPack | PolicyFreePack): pack is PolicyFreePack =>
+  pack.policy === undefined;
+
+/**
  * Every check that reads a world's state, by name: the input checks on a decoded state, then each
  * registered precondition and invariant not tied to particular commands (`name@version`). A check
- * tied to a command checks that act, not the world, and runs with each act.
+ * tied to a command checks that act, not the world, and runs with each act. For a world with no
+ * behaviour policy (`policyFree`), those of them that read no policy.
  */
-export function worldStateChecks(): readonly string[] {
+export function worldStateChecks(options?: { readonly policyFree?: boolean }): readonly string[] {
   if (!WORLD_KERNEL.ok) return [];
   const definition = WORLD_KERNEL.kernel.definition;
-  return Object.freeze([
-    ...INPUT_STATE_CHECKS,
-    ...[
-      ...definition.preconditions.ordered(EVERY_COMMAND),
-      ...definition.invariants.ordered(EVERY_COMMAND),
-    ].map((check) => `${check.name}@${check.version}`),
-  ]);
+  const registered = [
+    ...definition.preconditions.ordered(EVERY_COMMAND),
+    ...definition.invariants.ordered(EVERY_COMMAND),
+  ].map((check) => `${check.name}@${check.version}`);
+  return Object.freeze(
+    options?.policyFree === true
+      ? ["input.state-valid", ...registered.filter((name) => POLICY_FREE_CHECKS.has(name))]
+      : [...INPUT_STATE_CHECKS, ...registered],
+  );
 }
 
 /**
@@ -5643,16 +5683,16 @@ export function worldStateChecks(): readonly string[] {
  * checked and as its result would be, with no events. An act on a place checks only its place, so
  * this runs where the whole world is in hand: when a pack's seed world is built (genesis, which a
  * world's birth runs too) and when an owner opens a live world on a restart (`openLiveWorld`).
- * `schedules`, when given, is the world's decision queue, checked against its actors. Total: the
- * first refusal is returned, never thrown.
+ * `schedules`, when given, is the world's decision queue, checked against its actors. A pack with no
+ * behaviour policy (`PolicyFreePack`) runs the checks that read no policy. Total: the first refusal
+ * is returned, never thrown.
  */
 export function checkWholeWorld(
   state: WorldState,
-  pack: WorldBehaviorPack,
+  pack: WorldBehaviorPack | PolicyFreePack,
   schedules?: readonly unknown[],
 ): Refusal | undefined {
   if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
-  const definition = WORLD_KERNEL.kernel.definition;
   let things = 0;
   const ran = (check: string): void => {
     for (const listener of wholeWorldListeners) listener(check, things);
@@ -5668,8 +5708,11 @@ export function checkWholeWorld(
   }
   things = whole.entities.length;
   ran("input.state-valid");
+  if (policyFree(pack)) return checkRegistered(whole, pack, [], POLICY_FREE_CHECKS, ran);
   try {
     validateWorldBehaviorPack(pack);
+    prepareEcologyPolicy(pack.policy.ecology);
+    validatedPacks.add(pack);
   } catch (error) {
     return error instanceof EnvironmentValidationError
       ? refusal("invalid-input", `pack.pack.${error.path}`, error.check)
@@ -5697,6 +5740,23 @@ export function checkWholeWorld(
     }
     ran("input.decision-queue");
   }
+  return checkRegistered(whole, pack, schedules ?? [], undefined, ran);
+}
+
+/**
+ * Runs the registered state checks (those of `only`, when given) over `whole` as an act's input
+ * and its result would be checked, with no events; the first refusal is returned.
+ */
+function checkRegistered(
+  whole: WorldState,
+  pack: WorldBehaviorPack | PolicyFreePack,
+  schedules: readonly unknown[],
+  only: ReadonlySet<string> | undefined,
+  ran: (check: string) => void,
+): Refusal | undefined {
+  if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
+  const definition = WORLD_KERNEL.kernel.definition;
+  const policy = pack.policy;
   const command = Object.freeze({
     commandId: "whole-world" as CommandId,
     type: EVERY_COMMAND,
@@ -5704,7 +5764,7 @@ export function checkWholeWorld(
   }) as unknown as WorldPrecondition["command"];
   const input = Object.freeze({
     pack: Object.freeze({ pack }),
-    schedules: schedules ?? [],
+    schedules,
   }) as unknown as WorldKernelInput;
   const context: WorldPrecondition = Object.freeze({
     input,
@@ -5723,6 +5783,7 @@ export function checkWholeWorld(
       withActivePolicy(policy, () => {
         for (const precondition of definition.preconditions.ordered(EVERY_COMMAND)) {
           const name = `${precondition.name}@${precondition.version}`;
+          if (only !== undefined && !only.has(name)) continue;
           let offending: string | undefined;
           try {
             offending = precondition.check(context);
@@ -5734,6 +5795,7 @@ export function checkWholeWorld(
         }
         for (const invariant of definition.invariants.ordered(EVERY_COMMAND)) {
           const name = `${invariant.name}@${invariant.version}`;
+          if (only !== undefined && !only.has(name)) continue;
           let offending: string | undefined;
           try {
             offending = invariant.check(subject);
@@ -5767,7 +5829,7 @@ export class WholeWorldRefused extends Error {
  */
 export function openLiveWorld(
   source: WorldState | Parameters<typeof LiveWorld.fromRows>[0],
-  pack: WorldBehaviorPack,
+  pack: WorldBehaviorPack | PolicyFreePack,
   schedules?: readonly unknown[],
 ): LiveWorld {
   let live: LiveWorld;

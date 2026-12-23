@@ -158,9 +158,14 @@ export function behaviorPackOf(
     packId: pack.id,
     packVersion: pack.version,
     contentHash: artifact.contentHash,
-    archetypes: pack.archetypes.map((entry) => `${entry.id}@${entry.version}`),
+    archetypes: pinnedArchetypes(pack),
     policy,
   };
+}
+
+/** The pack's pinned archetypes, `id@version`, as the kernel names them. */
+export function pinnedArchetypes(pack: ValidatedWorldPack): readonly string[] {
+  return pack.archetypes.map((entry) => `${entry.id}@${entry.version}`);
 }
 
 class Refusal extends Error {
@@ -868,16 +873,18 @@ async function execute(
   }
 
   // Acts check only their place, so the seeded world, which a born world starts from, passes every
-  // state check over the whole of it here.
-  if (behaviorPack !== null) {
-    const refused = checkWholeWorld(state, behaviorPack, schedules as readonly unknown[]);
-    if (refused !== undefined)
-      refuse(
-        "INVALID_INITIAL_STATE",
-        "manifest",
-        `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
-      );
-  }
+  // state check over the whole of it here. A world with no behaviour policy runs no acts; it passes
+  // the checks that read no policy.
+  const refused =
+    behaviorPack === null
+      ? checkWholeWorld(state, { archetypes: pinnedArchetypes(pack) })
+      : checkWholeWorld(state, behaviorPack, schedules as readonly unknown[]);
+  if (refused !== undefined)
+    refuse(
+      "INVALID_INITIAL_STATE",
+      "manifest",
+      `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
+    );
 
   const serializedRandom = serializeNamedRandomState(randomState);
   const projection = await ports.sha256(

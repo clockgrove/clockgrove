@@ -1,3 +1,5 @@
+import { cp } from "node:fs/promises";
+import { join } from "node:path";
 import type { WorldState } from "@clockgrove/domain";
 import {
   LiveWorld,
@@ -8,8 +10,12 @@ import {
 } from "@clockgrove/kernel";
 import { buildWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { packBuildCommand } from "../cli/commands/pack.js";
+import { packPorts } from "../cli/ports.js";
 import { behaviorPackOf, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { REPO_ROOT, temporaryDirectory } from "./cli/helpers.js";
 import { buildLampHallSource, sha256Hex } from "./fixtures/lamp-hall.js";
+import { hall, rain, runOk, scenario } from "./scenario/harness.js";
 
 // An act on a place checks only its place (#1964). Every check that reads a world's state still runs
 // over the whole of it: when a pack's seed world is built, which is the seed run a world's birth
@@ -35,6 +41,18 @@ function observed(run: () => unknown): Map<string, number> {
   const stop = observeWholeWorldChecks((check, things) => seen.set(check, things));
   try {
     run();
+  } finally {
+    stop();
+  }
+  return seen;
+}
+
+/** Each check run while `run` runs and settles, with the number of things it ran over. */
+async function observedAsync(run: () => Promise<unknown>): Promise<Map<string, number>> {
+  const seen = new Map<string, number>();
+  const stop = observeWholeWorldChecks((check, things) => seen.set(check, things));
+  try {
+    await run();
   } finally {
     stop();
   }
@@ -103,4 +121,77 @@ it("a restart opens its live world only once every state check passed over the w
     path: `state.entities[${at}].archetypeId`,
     check: "world.entity-budget-and-pinned-archetypes@1",
   });
+});
+
+it("pack build runs every state check over the whole seed world before it writes the artifact", async () => {
+  const scratch = await temporaryDirectory();
+  try {
+    const directory = join(scratch.path, "fixture");
+    await cp(join(REPO_ROOT, "worlds/fixture"), directory, { recursive: true });
+    let refusal: unknown = "not run";
+    const seen = await observedAsync(async () => {
+      const built = await packBuildCommand(packPorts).run({
+        "--pack": directory,
+        "--out": join(scratch.path, "fixture.artifact"),
+      });
+      refusal = built.refusal;
+    });
+    expect(refusal).toBeNull();
+    expect([...seen.keys()].sort()).toEqual([...new Set(worldStateChecks())].sort());
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+it("a world with no behaviour policy is born only once the checks that read no policy pass whole", async () => {
+  const { source, artifact } = await hall({
+    edit: ({ docs, manifest }) => {
+      delete docs["policies/behavior.json"];
+      for (const path of Object.keys(docs)) if (path.startsWith("cognition/")) delete docs[path];
+      manifest.cognitiveSeeds = [];
+      manifest.policies = (manifest.policies as { id: string }[]).filter(
+        (entry) => entry.id !== "sec.behavior",
+      );
+    },
+  });
+  let result: Awaited<ReturnType<typeof seedGenesis>> | undefined;
+  const seen = await observedAsync(async () => {
+    result = await seedGenesis({ artifact, source }, ports);
+  });
+  if (!result?.ok) throw new Error(JSON.stringify(result?.error));
+  const things = (result.value.bundle.state as WorldState).entities.length;
+  expect(things).toBeGreaterThan(0);
+  const checks = worldStateChecks({ policyFree: true });
+  expect(checks).toEqual(
+    expect.arrayContaining(["input.state-valid", "world.entity-budget-and-pinned-archetypes@1"]),
+  );
+  expect(seen).toEqual(new Map(checks.map((check) => [check, things])));
+});
+
+it("a scenario's restart, its last step, opens the restored world with every check and its decision queue", async () => {
+  const { artifact, source } = await hall({ rules: true });
+  /** How many times each check runs over a run of `steps`. */
+  const counted = async (steps: readonly unknown[]): Promise<Map<string, number>> => {
+    const counts = new Map<string, number>();
+    const stop = observeWholeWorldChecks((check) =>
+      counts.set(check, (counts.get(check) ?? 0) + 1),
+    );
+    try {
+      await runOk({ artifact, source, scenario: scenario({ steps }) });
+    } finally {
+      stop();
+    }
+    return counts;
+  };
+  const without = await counted([rain("rain", 3000)]);
+  const withRestart = await counted([rain("rain", 3000), { kind: "restart", key: "restart" }]);
+  const checks = worldStateChecks();
+  expect(checks).toContain("input.decision-queue");
+  // The restart runs each check once more, the decision queue's included, before it reports.
+  const once = new Map<string, number>();
+  for (const check of checks) once.set(check, (once.get(check) ?? 0) + 1);
+  const added = new Map(
+    [...withRestart].map(([check, count]) => [check, count - (without.get(check) ?? 0)]),
+  );
+  expect(added).toEqual(once);
 });

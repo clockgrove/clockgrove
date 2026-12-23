@@ -745,6 +745,15 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
+    // The scripted cognition record is checked whole with each act, so each thing an entry names
+    // is read too: its actor (read above), its target and whoever it is attributed to.
+    const scripted = (header.state as { readonly scriptedCognition?: unknown }).scriptedCognition;
+    if (isRecord(scripted) && Array.isArray(scripted.entries))
+      for (const entry of scripted.entries as readonly unknown[])
+        if (isRecord(entry)) {
+          want(entry.targetObjectId);
+          want(entry.attributedTo);
+        }
     for (let next = 0; next < queue.length; next += 1) {
       const id = queue[next]!;
       const thing = things.get(id)!;

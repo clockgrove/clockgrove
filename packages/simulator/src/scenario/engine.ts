@@ -72,7 +72,7 @@ import {
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
-import type { GenesisBundle } from "../genesis.js";
+import { type GenesisBundle, pinnedArchetypes } from "../genesis.js";
 import type { RandomStreamRecord, RecordList, ScenarioAnswer, ScenarioRun } from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
@@ -429,9 +429,11 @@ export function createPlanExecution(
     if (live !== undefined && lineage.has(state)) live.adopt(state);
     else {
       // The run's state came from elsewhere (a restart, a seed): keep it live from here, once every
-      // state check has run over the whole of it.
+      // state check has run over the whole of it and its decision queue.
       live =
-        behavior === null ? LiveWorld.from(state) : openLiveWorld(state, behavior.behaviorPack);
+        behavior === null
+          ? openLiveWorld(state, { archetypes: pinnedArchetypes(pack) })
+          : openLiveWorld(state, behavior.behaviorPack, schedules as readonly unknown[]);
       state = live.state;
     }
     lineage.add(state);
@@ -2015,6 +2017,10 @@ export function createPlanExecution(
             : undefined;
       }
       await driver?.restart?.();
+      // The restored world is opened now, every state check run over the whole of it and its
+      // decision queue, before it is reported restored; `WholeWorldRefused` ends the run.
+      live = undefined;
+      liveAtState();
       const hashAfter = await hashOf(state);
       entry(step, "restart", 0, null, null, null, null, null, {
         status: "restored",
