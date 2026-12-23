@@ -1589,29 +1589,42 @@ export class SpaceDO extends OwnerAdapter {
   private admit<T>(
     request: OwnerMailboxRequest,
     scope: RuntimeScope | undefined,
-    work: (activation: OwnerActivation, entry: OwnerMailboxEntry) => Promise<T>,
+    work: (
+      activation: OwnerActivation,
+      entry: OwnerMailboxEntry,
+      /** Lets the next entry start while this one waits for its batch's commit. */
+      release: () => void,
+    ) => Promise<T>,
     /** A client act stepped into the place's memory; any other entry waits for its writes. */
     batched = false,
   ): Promise<T> {
     // A queue drain can run under the previous command's context. Capture this entry at admission.
     const trace = currentTrace() ?? { traceId: freshTraceId() };
-    return this.mailbox.admit(request, async (entry) => {
-      const activation = new OwnerActivation(this.metrics, scope);
-      this.activation = activation;
-      try {
-        const run = () =>
-          withTrace(request.commandId ? { ...trace, commandId: request.commandId } : trace, () =>
-            work(activation, entry),
-          );
-        // Work beside the batches (an alarm, catch-up, a preview) runs once every queued act is
-        // written, and the place's memory is read afresh after it.
-        const place = this.place;
-        return await (batched || place === undefined ? run() : place.journal.exclusive(run));
-      } finally {
-        this.activation = undefined;
-        activation.settle(entry);
-      }
-    });
+    return this.mailbox.admit(
+      request,
+      async (entry, releaseLane) => {
+        const activation = new OwnerActivation(this.metrics, scope);
+        this.activation = activation;
+        const release = () => {
+          if (this.activation === activation) this.activation = undefined;
+          releaseLane();
+        };
+        try {
+          const run = () =>
+            withTrace(request.commandId ? { ...trace, commandId: request.commandId } : trace, () =>
+              work(activation, entry, release),
+            );
+          // Work beside the batches (an alarm, catch-up, a preview) runs once every queued act is
+          // written, and the place's memory is read afresh after it.
+          const place = this.place;
+          return await (batched || place === undefined ? run() : place.journal.exclusive(run));
+        } finally {
+          if (this.activation === activation) this.activation = undefined;
+          activation.settle(entry);
+        }
+      },
+      batched,
+    );
   }
   /**
    * The partition owner over one connection, whose statements count toward the active entry. With
@@ -1652,11 +1665,14 @@ export class SpaceDO extends OwnerAdapter {
     const place = this.place;
     if (place?.key === key && place.generation === generation) return place.journal;
     const hooks = this.placeJournalHooks();
-    const journal = new PostgreSqlPlaceJournal(runtimeConnection(this.environment), {
-      ownerGeneration: generation,
-      metrics: this.metrics,
-      ...(hooks === undefined ? {} : { testHooks: hooks }),
-    });
+    const journal = new PostgreSqlPlaceJournal(
+      (work) => runtimeConnection(this.environment)(work),
+      {
+        ownerGeneration: generation,
+        metrics: this.metrics,
+        ...(hooks === undefined ? {} : { testHooks: hooks }),
+      },
+    );
     this.place = { key, generation, journal };
     return journal;
   }
@@ -2069,51 +2085,35 @@ export class SpaceDO extends OwnerAdapter {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
         const entry = requestEntry("command", input.scope, context, input);
-        // A live place's client act goes into a batch: its entry ends once the act is stepped into
-        // the place's memory, so the next act steps while the write is in flight. Its answer, and
-        // everything that shows it, waits for the commit.
-        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
-          const placed = await this.admit(
+        // A live place's client act goes into a batch: once the act is stepped into the place's
+        // memory its entry lets the next start, so the next act steps while the write is in flight.
+        // It keeps its client slot and deadline, and its answer, and everything that shows it,
+        // waits for the commit.
+        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:"))
+          return this.admit(
             entry,
             input.scope,
-            async () => {
+            async (_activation, _entry, release) => {
               const generation = await this.claimAlarmGeneration(input.scope);
               await this.retainAlarm(input.scope, generation);
               const journal = this.placeJournal(input.scope, generation);
-              const stepped = Promise.withResolvers<void>();
-              const answer = this.withOwner(
+              const result = await this.withOwner(
                 (owner) =>
                   owner.submit(input, context, () => this.now(), generation, {
                     journal,
-                    stepped: stepped.resolve,
+                    stepped: release,
                   }),
                 input,
               );
-              await Promise.race([
-                answer.then(
-                  () => undefined,
-                  () => undefined,
-                ),
-                stepped.promise,
-              ]);
-              return { generation, journal, answer };
+              const plan = await this.withOwner((owner) =>
+                owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+              );
+              this.hydrated([result]);
+              await this.reconcile(input.scope, generation, plan);
+              return result;
             },
             true,
           );
-          let result: WorldCommandResult;
-          try {
-            result = await placed.answer;
-          } catch (error) {
-            this.resetIfSuperseded(error);
-            throw error;
-          }
-          const plan = await this.withOwner((owner) =>
-            owner.clockAlarmPlan(input.scope, this.now(), placed.generation, placed.journal),
-          );
-          this.hydrated([result]);
-          await this.reconcile(input.scope, placed.generation, plan);
-          return result;
-        }
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);
