@@ -7710,6 +7710,9 @@ function tradeRefusal(
     return refuse("payload.receiveObjectId", "holder");
   if (transferAvailablePath(state, give) !== undefined)
     return refuse(`${at}.give.quantity`, "quantity");
+  // Each side pays from what it holds before the trade, never from what the trade brings it.
+  if (transferAvailablePath(state, want) !== undefined)
+    return refuse(`${at}.want.quantity`, "quantity");
   const moved = afterTransfer(state, give);
   if (transferBatchPath(moved, want) !== undefined)
     return refuse(`${at}.receiveObjectId`, "holder");

@@ -131,8 +131,9 @@ whose crop grows in a space of the installed visitor policy and whose crop, can 
 entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food}, report: {since, lines}}`.
 `report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
-`since` (simulation milliseconds; default the claim). It reads at most 4,096 events and keeps the
-last 64 lines. The answer also carries `offers`: each open trade offer the caller made or was made,
+`since` (simulation milliseconds; default the claim), a settled trade as its two transfers and who
+traded. A holder or grower the visitor policy does not show is named neutrally. It reads at most
+4,096 events and keeps the last 64 lines. The answer also carries `offers`: each open trade offer the caller made or was made,
 as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
 `{kind, quantity}`. It names no holder.
 

@@ -218,6 +218,16 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       ).command;
       expect(accepted).toMatchObject({ status: "committed" });
       expect(await holdings(call, before.a)).toEqual({ water: 5, food: 1 });
+      // A reads the trade on its return, naming no holder of Bettany's that visitors are not shown.
+      const lines = async () =>
+        (await call("shared_plot", { token: before.a })).value.report.lines as string[];
+      const told = await lines();
+      expect(told.join("\n")).not.toMatch(/basket-bettany|can-bettany/u);
+      expect(told.slice(-3).map((line) => line.replace(/^Day \d+ \d\d:\d\d /u, ""))).toEqual([
+        "2 food moved from the Stile bed basket to a store out of sight.",
+        "3 water moved from a store out of sight to the Stile bed watering can.",
+        "Bettany Crake traded with you.",
+      ]);
 
       expect(await commons(call, before.b, { kind: "trade-accept", tradeId: toB })).toEqual({
         status: "refused",
@@ -244,6 +254,14 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       expect(await commons(call, before.b, { kind: "trade-accept", tradeId: last!.id })).toEqual(
         done,
       );
+      // A, away while B accepted, reads what moved and who traded.
+      expect(
+        (await lines()).slice(-3).map((line) => line.replace(/^Day \d+ \d\d:\d\d /u, "")),
+      ).toEqual([
+        "1 food moved from the Stile bed basket to the Hawthorn bed basket.",
+        "1 water moved from the Hawthorn bed watering can to the Stile bed watering can.",
+        `${visitor(before.bPersona).name} traded with you.`,
+      ]);
       const settled = {
         a: await holdings(call, before.a),
         b: await holdings(call, before.b),

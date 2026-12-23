@@ -310,6 +310,31 @@ it("settles a trade and pays a sale from the Exchange's finite purse, never from
   ]);
   expect(held(short, ["basket-bettany", "can-bettany"])).toEqual([1, 12]);
 });
+it("settles no trade the answering grower could pay only from what the trade brings it", async () => {
+  const steps = day.steps as Rec[];
+  const harvested = steps.findIndex((step) => step.key === "owner-harvests");
+  const run = await execute([
+    ...steps.slice(0, harvested + 1),
+    tend("food-for-food", "trade.offer", "bettany", {
+      tradeId: "wick.trade-food",
+      toActorId: "wick.corwin",
+      give: { objectId: "wick.basket-bettany", kind: "food", quantity: 2 },
+      want: { objectId: "wick.basket-corwin", kind: "food", quantity: 2 },
+      receiveObjectId: "wick.basket-bettany",
+    }),
+    tend("corwin-accepts", "trade.accept", "corwin", {
+      tradeId: "wick.trade-food",
+      receiveObjectId: "wick.basket-corwin",
+    }),
+  ]);
+  // Corwin holds 1 food: he cannot pay 2, though Bettany's 2 would have reached him first.
+  expect(outcomes(run).slice(-2)).toEqual([
+    "food-for-food accepted",
+    "corwin-accepts trade.quantity@1",
+  ]);
+  expect(held(run, ["basket-corwin", "basket-bettany"])).toEqual([1, 2]);
+});
+
 it("tells Bettany what happened on her plot during a day away", async () => {
   const run = await tradingDay();
   const report = plotAwayReport({

@@ -31,8 +31,8 @@ that is not walking.
   never a plant, so trading cannot bypass a [plot](plots.md)'s harvest gate.
 - Only `toActorId` accepts, in the offerer's space. Acceptance revalidates every holder, then runs
   `give` into the acceptor's `receiveObjectId` and `want` into the offerer's `receiveObjectId`
-  under ordinary transfer rules (quantity, headroom, perishable single batch). Either both move or
-  the command is refused.
+  under ordinary transfer rules (quantity, headroom, perishable single batch). Each side pays from
+  what it held before the trade. Either both move or the command is refused.
 - `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId}`; settling or
   withdrawing removes the offer. Only the offerer withdraws.
 
@@ -72,7 +72,8 @@ replays a `VisitorTradeFact` without policy.
 - Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines; acceptance checks
   both sides again (holders still the parties' and in place, quantity, headroom) and moves both,
   as two `resource.transferred` reductions, or nothing.
-- A grower answers an offer made to it only with its own `trade.accept`. The kernel checks the
+- A grower answers an offer made to it only with its own `trade.accept`, proposed through its Talk:
+  the world command route refuses `trade.accept` and `trade.withdraw`. The kernel checks the
   visitor's holders as above, and `trade.settled@1` then names `offererPersonaId` instead of
   `offererActorId`. A grower cannot withdraw a visitor's offer.
 
