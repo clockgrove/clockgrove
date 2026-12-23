@@ -673,8 +673,10 @@ Worker's crons, the fixture world and the run's own readings.
 
 **Limits.** The run ends by itself. It sends at most 7,000 acts and ends, clean-up included, 100
 minutes after it first reads the world, below the hosted command's 110. Every act passes both limits
-first. Acts stop 15 minutes early; reading the meters gets 10 of those and the clean-up 5. A meter
-read past its time is left out. A run that reaches a limit ends `limit`.
+first. Acts stop 15 minutes early; the meter reads get 10 and the clean-up 5, which it always
+keeps: every reading and wait is bounded by the time left. A late meter read is left out. An hour
+asleep that no longer fits, or whose reading is late, is never shortened: it is recorded as not
+measured, with the reason, and the run ends `incomplete`. A run that reaches a limit ends `limit`.
 
 **Refusal and clean-up.** Before any act, the run reads the world's ready provisioning case back
 from PostgreSQL. It refuses, sending nothing and cleaning nothing, unless the pack id starts with

@@ -74,7 +74,8 @@ async function readMeter(read) {
 
 /**
  * Measures the busy place of `world`; returns the `clockgrove.busy-place` record, whose `status` is
- * `passed`, `incomplete` (the 1,000-act window committed fewer within its attempts), `refused` (the
+ * `passed`, `incomplete` (the 1,000-act window committed fewer within its attempts, or the hour asleep was
+ * not measured whole), `refused` (the
  * world is not marked disposable: nothing was sent and nothing cleaned), `limit` (a hard limit ended
  * it) or `failed`. `clock` is { now(): ms, sleep(ms, signal?) }; an aborted sleep never resolves.
  */
@@ -165,9 +166,16 @@ export async function measureBusyPlace({
   };
   // A meter read past its reserve is left out with that reason, like any meter that throws.
   const readWithin = (read) => readMeter(() => within(readsBy, read, "reading the meters"));
+  // Waits `ms`, worked out again right before the wait, never past `at`.
+  const waitUntil = async (ms, at) => {
+    const wait = Math.min(ms, at - clock.now());
+    if (wait > 0) await clock.sleep(wait);
+  };
+  // The meter reads start by `readsFrom`, so they and the clean-up keep their reserves.
+  const readsFrom = readsBy - limits.readsMs;
 
   try {
-    const marker = await world.marker();
+    const marker = await within(readsBy, () => world.marker(), "reading the mark");
     if (!isDisposable(marker?.packId)) {
       refused = true;
       throw new Refused(
@@ -175,12 +183,12 @@ export async function measureBusyPlace({
       );
     }
     record.world = marker;
-    record.placement = await world.placement();
+    record.placement = await within(readsBy, () => world.placement(), "reading the placement");
 
     const probes = [];
     for (let probe = 0; probe < limits.probes; probe++) {
       const sentAt = clock.now();
-      await world.probe();
+      await within(readsBy, () => world.probe(), "the round trip");
       probes.push(clock.now() - sentAt);
     }
     record.roundTrip = { samples: probes.length, ...quantiles(probes) };
@@ -192,7 +200,11 @@ export async function measureBusyPlace({
     for (const [index, clients] of curve.entries()) {
       const end = clock.now() + limits.pointMs;
       const share = Math.floor(curveActs / (curve.length - index));
-      const window = await drive(clients, ({ started }) => started < share && clock.now() < end);
+      const window = await within(
+        readsBy,
+        () => drive(clients, ({ started }) => started < share && clock.now() < end),
+        "the curve",
+      );
       curveActs -= window.started;
       points.push({ clients, window: { ...window, capped: window.started >= share } });
     }
@@ -202,23 +214,44 @@ export async function measureBusyPlace({
     // and closes; the 1,000-act window closes as the hour asleep opens.
     const mark = () =>
       Promise.all(providers.map((meter) => readMeter(async () => (await meter.mark?.()) ?? null)));
-    const opened = await readWithin(mark);
+    // A reading not done by `at` is `{ late: reason }`; a provider's own failure is left out.
+    const markWithin = (at) =>
+      within(at, mark, "a meter reading").catch((error) => {
+        if (error instanceof LimitReached) return { late: reason(error) };
+        throw error;
+      });
+    const opened = await markWithin(readsBy);
     // Until `meteredActs` commit: an act refused or throttled is sent again, up to the attempts.
-    const metered = await drive(
-      limits.meteredClients,
-      ({ started, committed, inFlight }) =>
-        committed + inFlight < limits.meteredActs && started < limits.meteredAttempts,
+    const metered = await within(
+      readsBy,
+      () =>
+        drive(
+          limits.meteredClients,
+          ({ started, committed, inFlight }) =>
+            committed + inFlight < limits.meteredActs && started < limits.meteredAttempts,
+        ),
+      "the 1,000-act window",
     );
     const meteredCommitted = metered.answers.committed ?? 0;
-    // The quiet window, the providers' ingestion, the reads and the clean-up all end by the deadline.
-    if (clock.now() + limits.asleepMs + limits.settleMs > readsBy - limits.readsMs)
-      throw new LimitReached(`time limit ${limits.wallMs} ms leaves no hour asleep`);
-    const asleepOpened = await readWithin(mark);
-    const asleepFrom = clock.now();
-    await clock.sleep(limits.asleepMs);
-    const asleep = { from: asleepFrom, to: clock.now() };
-    const closed = await readWithin(mark);
-    await clock.sleep(limits.settleMs);
+    // The hour asleep ends early enough for the providers' ingestion before the reads; it is
+    // measured whole or not at all, never shortened. The time left is worked out after each
+    // reading, right before each wait.
+    const quietBy = readsFrom - limits.settleMs;
+    const asleepOpened = await markWithin(quietBy);
+    let asleep;
+    let closed;
+    let notMeasured;
+    if (asleepOpened.late) notMeasured = `the reading that opens it was late: ${asleepOpened.late}`;
+    else if (clock.now() + limits.asleepMs > quietBy)
+      notMeasured = `it no longer fits within the time limit ${limits.wallMs} ms`;
+    else {
+      const asleepFrom = clock.now();
+      await clock.sleep(limits.asleepMs);
+      asleep = { from: asleepFrom, to: clock.now() };
+      closed = await markWithin(readsFrom);
+      if (closed.late) notMeasured = `the reading that closes it was late: ${closed.late}`;
+    }
+    await waitUntil(limits.settleMs, readsFrom);
 
     for (const { clients, window } of points) {
       const seconds = (window.to - window.from) / 1000;
@@ -264,20 +297,24 @@ export async function measureBusyPlace({
       lane: await readWithin(() => meters.lane.read(span(metered))),
       providers: await readProviders(metered, opened, asleepOpened),
     };
-    record.windows.asleep = {
-      ...span(asleep),
-      providers: await readProviders(asleep, asleepOpened, closed),
-    };
-    if (meteredCommitted >= limits.meteredActs) record.status = "passed";
-    else {
-      record.status = "incomplete";
-      record.reason = `the 1,000-act window committed ${meteredCommitted} of ${limits.meteredActs} in ${metered.waits.length} acts`;
-    }
+    record.windows.asleep =
+      notMeasured === undefined
+        ? { ...span(asleep), providers: await readProviders(asleep, asleepOpened, closed) }
+        : { measured: false, reason: notMeasured };
+    const short = [];
+    if (meteredCommitted < limits.meteredActs)
+      short.push(
+        `the 1,000-act window committed ${meteredCommitted} of ${limits.meteredActs} in ${metered.waits.length} acts`,
+      );
+    if (notMeasured !== undefined) short.push(`the hour asleep was not measured: ${notMeasured}`);
+    record.status = short.length === 0 ? "passed" : "incomplete";
+    if (short.length > 0) record.reason = short.join("; ");
   } catch (error) {
     record.status =
       error instanceof Refused ? "refused" : error instanceof LimitReached ? "limit" : "failed";
     record.reason = reason(error);
   } finally {
+    // Every step above ends by `readsBy`, so the clean-up keeps its own `cleanUpMs`.
     // Also when marker() failed: the port's clean-up checks the mark itself before changing anything.
     if (!refused) {
       try {

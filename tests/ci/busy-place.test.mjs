@@ -405,6 +405,36 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
     expect(record).toMatchObject({ status: "passed", cleanedUp: true });
     expect(clock.now() - started).toBeLessThanOrEqual(tight.wallMs);
     expect(JSON.stringify(record.windows)).toMatch(/time limit/u);
+
+    // The reading that opens the hour asleep takes four minutes: the hour no longer fits.
+    const late = virtualClock();
+    const delayed = memoryWorld(late);
+    const lateMeters = providers().meters;
+    let marks = 0;
+    const postgres = lateMeters.providers[2];
+    lateMeters.providers[2] = {
+      ...postgres,
+      mark: async () => {
+        if (++marks === 2) await late.sleep(4 * 60_000);
+        return postgres.mark();
+      },
+    };
+    const lateStart = late.now();
+    const skipped = await measureBusyPlace({
+      world: delayed.port,
+      meters: lateMeters,
+      clock: late,
+      limits: tight,
+    });
+    expect(late.now() - lateStart).toBeLessThanOrEqual(tight.wallMs);
+    expect(skipped).toMatchObject({ status: "incomplete", cleanedUp: true });
+    expect(delayed.calls.cleanUps).toBe(1);
+    expect(skipped.windows.asleep).toEqual({
+      measured: false,
+      reason: `it no longer fits within the time limit ${tight.wallMs} ms`,
+    });
+    expect(skipped.reason).toMatch(/hour asleep was not measured/u);
+    expect(skipped.windows.thousandActs.committed).toBe(1000);
   });
 
   it("keeps every curve point within the act limit when the world answers fast", async () => {
