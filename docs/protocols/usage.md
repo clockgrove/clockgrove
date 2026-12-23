@@ -270,6 +270,9 @@ It answers `200`
 - **Refund:** `"action": "refund"` with the grant's fields journals `resource.purchase-refunded@1`
   under `purchase-refund:<purchaseId>`, once. It removes what is left of the grant, never below zero.
   Without a matching grant: `409 purchase_not_granted`. Why shows `"cause": "refund"`.
+- **Only things:** a purchase grants a thing, never an attribute or know-how. A request with any other
+  field or resource kind is refused before anything is granted. People grow only by know-how they are taught, read or work out
+  ([know-how](../../packages/world-pack-sdk/docs/visitors.md#know-how)).
 - **Authority:** `runtime:world-purchase`, else `403` before anything is disclosed.
   `POST /v1/runtime/commands` refuses both types (`400 invalid_world_command`).
 
