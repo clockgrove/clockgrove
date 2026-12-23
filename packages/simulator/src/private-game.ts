@@ -2287,6 +2287,17 @@ export function createPrivateGameWorld(
           if (member(table, guestId).session.act(action).refusal) return undefined;
           return { turn: table.turns.at(-1)!, guests: position.guests };
         },
+        /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
+        rulings(position: Position, guestId: string): GameAction[] {
+          const action = "search";
+          const menu = member(seat(position), guestId).session.referee({ action });
+          if (!menu.ok) return [];
+          return menu.request.offers.map(({ tool: _tool, target: _target, ...ruling }) => ({
+            kind: "referee",
+            action,
+            ruling,
+          }));
+        },
         join: ({ turn, guests }: Position, guestId: string): Position => ({
           turn: { ...turn, places: new Map(turn.places).set(guestId, firstPlace) },
           guests: [...guests, guestId],

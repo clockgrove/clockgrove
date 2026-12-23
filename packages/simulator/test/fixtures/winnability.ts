@@ -41,10 +41,16 @@ async function writePack(path: string, { manifest, resources }: FixtureSource) {
 /**
  * The expedition's map as an ordinary game for `maximum` visitors who can carry the lantern and the
  * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there.
- * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark; dropping
- * it wins.
+ * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark, or by
+ * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
+ * names a persona a binding forbids to pick anything up.
  */
-export async function writeSharedCave(path: string, variant: "cave" | "trap", maximum = 2) {
+export async function writeSharedCave(
+  path: string,
+  variant: "cave" | "trap" | "carry",
+  maximum = 2,
+  { found = ["touch"], deny }: { found?: string[]; deny?: string } = {},
+) {
   const source = (await loadPack(join(import.meta.dirname, "expedition")))
     .source as unknown as FixtureSource;
   // A thing a visitor carries is an object in the world's containment.
@@ -59,7 +65,8 @@ export async function writeSharedCave(path: string, variant: "cave" | "trap", ma
   source.manifest.archetypes.find((a: Json) => a.path === archetypePath).sha256 = await sha256Hex(
     source.resources[archetypePath],
   );
-  const trap = variant === "trap";
+  const trap = variant !== "cave";
+  const hidden = variant === "trap";
   const edited = await editVisitorPolicy(
     source,
     ({ game: _expedition, ...policy }) => ({
@@ -83,26 +90,39 @@ export async function writeSharedCave(path: string, variant: "cave" | "trap", ma
               removeFromContainer: "allow",
             },
           },
+          ...(deny
+            ? [
+                {
+                  policyId: "cave-hands",
+                  policyVersion: "1",
+                  scopeType: "persona",
+                  scopeId: deny,
+                  rules: { pickup: "deny" },
+                },
+              ]
+            : []),
         ],
       },
       ...(trap
         ? {
             // Without the lantern the visitors cannot light the gallery, and the search stays small.
             entities: policy.entities.flatMap((item) =>
-              item.id === "cave.stone" ? [{ ...item, discoverBy: "touch" }] : [],
+              item.id === "cave.stone" ? [hidden ? { ...item, discoverBy: "touch" } : item] : [],
             ),
-            spaces: policy.spaces.map((space) =>
-              space.id === "cave.gallery" ? { ...space, dark: true } : space,
-            ),
-            stateConditions: [
-              {
-                entityId: "cave.stone",
-                state: "found",
-                actions: ["touch"],
-                dark: true,
-                reason: "Feel for it in the dark.",
-              },
-            ],
+            ...(hidden && {
+              spaces: policy.spaces.map((space) =>
+                space.id === "cave.gallery" ? { ...space, dark: true } : space,
+              ),
+              stateConditions: [
+                {
+                  entityId: "cave.stone",
+                  state: "found",
+                  actions: found,
+                  dark: true,
+                  reason: "Feel for it in the dark.",
+                },
+              ],
+            }),
             game: {
               visitors: { maximum },
               points: [{ id: "home", when: { kind: "drop", objectId: "cave.stone" } }],

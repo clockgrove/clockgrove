@@ -11,6 +11,7 @@ import {
   type GameAction,
   type GameSnapshot,
   ordinarySnapshot,
+  type PlayableGameSession,
   type PrivateGameDefinition,
   type PrivateGameSession,
 } from "./private-game.js";
@@ -31,6 +32,10 @@ export function* actions(
   for (const kind of ["listen", "touch"] as const) {
     if (
       policy.entities.some((item) => item.discoverBy === kind) ||
+      // A found condition's own actions replace the thing's discoverBy.
+      policy.stateConditions?.some(
+        (rule) => rule.state === "found" && rule.actions?.includes(kind),
+      ) ||
       facts.some((fact) => fact.kind === "sensed" && fact.sense === kind)
     )
       yield { kind };
@@ -144,7 +149,20 @@ export interface Position {
   remaining: number;
 }
 
-type Fork = () => Pick<PrivateGameSession, "act" | "undo" | "snapshot">;
+type Fork = () => Pick<PrivateGameSession, "act" | "undo" | "snapshot"> &
+  Partial<Pick<PlayableGameSession, "referee">>;
+
+/** The discoveries the referee could rule for `game`'s visitor where they stand, as actions. */
+export function refereeFinds(game: Partial<Pick<PlayableGameSession, "referee">>): GameAction[] {
+  const action = "search";
+  const menu = game.referee?.({ action });
+  if (!menu?.ok) return [];
+  return menu.request.offers.flatMap((offer) =>
+    offer.kind === "found"
+      ? [{ kind: "referee", action, ruling: { kind: "found", thing: offer.thing } }]
+      : [],
+  );
+}
 
 export function shortestWalkthrough(
   policy: PrivateGameDefinition["policy"],
@@ -205,7 +223,10 @@ export function explore(
       continue;
     const game = fork();
     for (const action of position.route) game.act(action);
-    for (const action of actions(policy, ordinarySnapshot(game.snapshot()))) {
+    for (const action of [
+      ...actions(policy, ordinarySnapshot(game.snapshot())),
+      ...refereeFinds(game),
+    ]) {
       if (game.act(action).refusal) continue;
       const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
       if (!target) break search;

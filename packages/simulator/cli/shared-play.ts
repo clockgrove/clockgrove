@@ -14,7 +14,8 @@ type Shared = ReturnType<Play["initial"]>;
 type Step =
   | { visitor: string; action: GameAction }
   | { visitor: string; join: true }
-  | { visitor: string; leave: true };
+  | { visitor: string; leave: true }
+  | { visitor: string; start: true };
 
 interface Node {
   position: Shared;
@@ -42,7 +43,19 @@ export function checkSharedPlay(
   const maximum = policy.game?.visitors?.maximum ?? 1;
   const play = world.sharedPlay(issuer);
   const senses = sensesKey(policy);
-  const names = Array.from({ length: maximum }, (_, index) => `guest-${index + 1}`);
+  // A persona a mobility binding names acts under its own rules, so it keeps its identity and
+  // may be any visitor; the others are interchangeable.
+  const named = [
+    ...new Set(
+      (policy.mobility?.bindings ?? []).flatMap(({ scopeType, scopeId }) =>
+        scopeType === "persona" ? [scopeId] : [],
+      ),
+    ),
+  ];
+  const names: string[] = [];
+  for (let index = 1; names.length < maximum; index++)
+    if (!named.includes(`guest-${index}`)) names.push(`guest-${index}`);
+  const identity = (guest: string) => (named.includes(guest) ? guest : null);
   // Turns share unchanged entities, so each is serialized once.
   const entities = new WeakMap<object, string>();
   const entityKey = (entity: object) => {
@@ -50,13 +63,14 @@ export function checkSharedPlay(
     if (found === undefined) entities.set(entity, (found = canonicalSerialize(entity)));
     return found;
   };
-  // Visitors' names cannot change a turn, so positions that differ only by who is who are one.
+  // Other visitors' names cannot change a turn, so positions that differ only by who is who are one.
   const key = ({ turn, guests }: Shared) => {
     const loose = turn.possessions.flatMap((held) =>
       held.holder.kind === "persona" ? [] : [canonicalSerialize(held)],
     );
     const visitors = guests.map((guest) =>
       canonicalSerialize([
+        identity(guest),
         turn.places.get(guest)!,
         turn.possessions
           .flatMap(({ objectId, holder }) =>
@@ -102,7 +116,7 @@ export function checkSharedPlay(
     return node;
   }
 
-  reach(play.initial(names[0]!), 0);
+  for (const starter of [names[0]!, ...named]) reach(play.initial(starter), 0);
   for (let turns = 0; turns < buckets.length; turns++) {
     const bucket = buckets[turns] ?? [];
     for (let index = 0; index < bucket.length; index++) {
@@ -115,7 +129,7 @@ export function checkSharedPlay(
       const snapshots = play.snapshots(position);
       for (const [seat, visitor] of guests.entries()) {
         const snapshot = snapshots[seat]!;
-        const candidates = [...actions(policy, snapshot)];
+        const candidates = [...actions(policy, snapshot), ...play.rulings(position, visitor)];
         if (snapshot.spaceId === play.entry)
           for (const { objectId, holder } of turn.possessions)
             if (holder.kind === "persona" && holder.personaId !== visitor)
@@ -128,12 +142,18 @@ export function checkSharedPlay(
           target.previous.push(node);
         }
       }
-      const joiner = names.find((name) => !guests.includes(name));
-      if (
-        joiner &&
-        !reach(play.join(position, joiner), turns, { node, step: { visitor: joiner, join: true } })
-      )
-        return undefined;
+      if (guests.length < maximum) {
+        const joiners = [names.find((name) => !guests.includes(name))!, ...named];
+        for (const joiner of joiners)
+          if (
+            !guests.includes(joiner) &&
+            !reach(play.join(position, joiner), turns, {
+              node,
+              step: { visitor: joiner, join: true },
+            })
+          )
+            return undefined;
+      }
       if (guests.length > 1)
         for (const visitor of guests)
           if (
@@ -157,7 +177,11 @@ export function checkSharedPlay(
   if (!trapped) return succeed({ walkthrough, visitors: maximum, positions: nodes.size });
 
   const route: Step[] = [];
-  for (let at: Node | undefined = trapped; at?.from; at = at.from.node) route.push(at.from.step);
+  let root = trapped;
+  for (; root.from; root = root.from.node) route.push(root.from.step);
+  // A persona a binding names may start the game; others start as the first visitor.
+  const [starter] = root.position.guests;
+  if (starter !== names[0]) route.push({ visitor: starter!, start: true });
   route.reverse();
   const { position, message } = describe(policy, trapped);
   return failed(
@@ -219,6 +243,7 @@ function describe(policy: PrivateGameDefinition["policy"], { position, turns }: 
 function told(policy: PrivateGameDefinition["policy"], step: Step) {
   if ("join" in step) return `${step.visitor} joins`;
   if ("leave" in step) return `${step.visitor} leaves`;
+  if ("start" in step) return `${step.visitor} starts`;
   const { action } = step;
   const name = (id: string) => thingName(policy, id);
   const deed = (() => {
@@ -237,6 +262,10 @@ function told(policy: PrivateGameDefinition["policy"], step: Step) {
         return `lights ${name(action.target)}`;
       case "extinguish":
         return `puts out ${name(action.target)}`;
+      case "referee":
+        return action.ruling && "kind" in action.ruling && action.ruling.kind === "found"
+          ? "asks the referee and finds"
+          : `asks the referee to ${action.action}`;
       case "recall":
         return `recalls ${name(action.objectId)}`;
       case "put":

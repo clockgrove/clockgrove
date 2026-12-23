@@ -2,10 +2,14 @@ import { expect, it, onTestFinished } from "vitest";
 import { writeSharedCave } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
-async function check(variant: "cave" | "trap", maximum?: number) {
+async function check(
+  variant: "cave" | "trap" | "carry",
+  maximum?: number,
+  options?: Parameters<typeof writeSharedCave>[3],
+) {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
-  await writeSharedCave(path, variant, maximum);
+  await writeSharedCave(path, variant, maximum, options);
   const run = await runExecutable(["pack", "winnability", "--pack", path]);
   expect(run.stderr).toBe("");
   const envelope = readEnvelope(run.stdout);
@@ -65,4 +69,27 @@ it("passes the same trap for one visitor, who can always drop the stone they fou
       { kind: "drop", objectId: "visitor-object-0" },
     ],
   });
+});
+
+it("finds the stone by whatever its found condition allows, the referee too", async () => {
+  for (const [found, deed] of [
+    ["listen", "listens"],
+    ["referee", "asks the referee and finds"],
+  ]) {
+    const { exitCode, refusal } = await check("trap", 2, { found: [found!] });
+    expect(exitCode).toBe(1);
+    expect(refusal?.message).toContain(
+      `guest-1 moves gallery, guest-1 ${deed}, guest-1 takes stone`,
+    );
+  }
+});
+
+it("keeps apart a visitor whom a binding forbids to pick things up", async () => {
+  expect((await check("carry")).exitCode).toBe(0);
+  const { exitCode, refusal } = await check("carry", 2, { deny: "guest-2" });
+  expect(exitCode).toBe(1);
+  expect(refusal?.message).toBe(
+    "The visitors who remain cannot win: guest-2 in hut holding nothing; stone in gallery. " +
+      "Route: guest-2 starts.",
+  );
 });

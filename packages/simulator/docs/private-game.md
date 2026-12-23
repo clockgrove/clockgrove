@@ -91,7 +91,8 @@ value for `game`.
 ```
 
 The check seeds the pack and explores moves, pickups, drops, placements, uses, light changes
-and senses relevant to discovery, scoring or winning from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
+and senses relevant to discovery, scoring or winning, a found condition's own `actions`
+included, and every discovery the referee could rule, from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
@@ -135,9 +136,11 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
-remain and take every action, recall included. Joining and leaving take no turn. From every
-position reached by its cheapest arrival, the visitors present must still win by their own
-actions within the turn limit. Positions that differ only by who is who count as one. The search
+remain and take every action, recall, every discovery a found condition allows and every
+referee ruling included. Joining and leaving take no turn. From every position reached by its
+cheapest arrival, the visitors present must still win by their own actions within the turn limit.
+Positions that differ only by who is who count as one. A persona a mobility binding names keeps
+its identity: it may start or join, and a route it starts begins with `{ visitor, start: true }`. The search
 may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
 Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
 at `game.visitors`, a `message` that names the position and route, and a `result` like this
@@ -261,11 +264,13 @@ the Hammer and dropped it and Cal then took it, the refusal names Cal. An action
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
 To call back a thing another present visitor holds, send `{ kind: "recall", objectId }` with its
-pack id or name at the entry. It takes a turn. Before anyone joins it is refused
+pack id or name at the entry; a pack id wins over a name. It takes a turn. Before anyone joins it is refused
 `policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
 nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
-to its seed place, into its seed container when that still lies there unheld with room, and its
-contents go with it. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
+to its seed place, into its seed container when that container, and every one around it, still
+lies there unheld with room, and its contents go with it. A return that would carry anything
+whose archetype is not `world`-mobile, or that a binding denies `crossSpace`, out of its room is
+`unavailable`. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
 feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."
 
 From the first join, `undo()` and `startOver()` return the current answer with
