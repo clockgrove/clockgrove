@@ -762,6 +762,11 @@
     "seconds": 0.2,
     "claim": "Heard text waits for the personal-details judge, asks once among invited players, is refused in an open space or for a password or id, and a correction ticket from its own sender lets it through"
   },
+  "test/private-game-personal-details.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2.1,
+    "claim": "A private-game act others will hear waits for the personal-details door and goes ahead with its confirmation or correction ticket, over HTTP and MCP, while words only its sender hears are judged in the background"
+  },
   "test/presence.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 4,

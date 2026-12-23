@@ -221,7 +221,8 @@ import {
   recordCommittedPerceptions,
   recoverDeathPages,
 } from "./perceptions.js";
-import { type PersonalDetailsPort, personalDetailsDecider } from "./personal-details.js";
+import type { PersonalDetailsPort } from "./personal-details.js";
+import { personalDetailsDecider } from "./personal-details-decider.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
