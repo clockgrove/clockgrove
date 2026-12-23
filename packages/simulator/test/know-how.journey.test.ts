@@ -115,6 +115,8 @@ it("holds know-how as a named fact with its cause, which opens a lock, and never
   // Taught by a character who knows it; one who does not cannot teach.
   game.startOver();
   game.act(north);
+  // Only a thing in reach is read.
+  expect(game.act(readChest).refusal?.code).toBe("unknown-target");
   expect(
     game.act({ kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" }).refusal,
   ).toEqual({ code: "not-known", reason: "The Pilot does not know that." });
@@ -208,6 +210,63 @@ it("finds the shortest win, reading the lock's know-how and eating off tiredness
     strike,
     { ...tool, targetId: id("beacon.glass"), use: "consume" },
     readChest,
+    pick,
+  ]);
+});
+
+it("takes every know-how that opens a use, and the same for a referee's mark", async () => {
+  const keys = {
+    id: "desk-keys",
+    name: "the desk's keys",
+    opens: [{ use: "open", targetId: "beacon.desk" }],
+  };
+  const { issuer, world } = await lighthouse({ knowHow: [locks, glass, keys] });
+  const game = world.start(issuer);
+  game.act(hammer);
+  game.act(readChest);
+  expect(game.act(pick).refusal).toEqual({
+    code: "know-how",
+    reason: "That takes know-how you lack: the desk's keys.",
+  });
+  const mark = {
+    action: "crack the glass",
+    toolId: id("beacon.hammer"),
+    targetId: id("beacon.glass"),
+  };
+  expect(game.referee(mark)).toEqual({
+    ok: false,
+    refusal: { code: "know-how", reason: "That takes know-how you lack: breaking glass cleanly." },
+  });
+  expect(
+    game.act({ kind: "referee", ...mark, ruling: { kind: "mark", grade: "scratch" } } as never)
+      .refusal?.code,
+  ).toBe("know-how");
+});
+
+it("seats whoever takes a freed seat fresh, without the departed visitor's know-how or tiredness", async () => {
+  const { issuer, world } = await lighthouse({
+    knowHow: [locks],
+    tiredness: { limit: 1 },
+    visitors: { maximum: 2 },
+  });
+  const play = world.sharedPlay(issuer);
+  let position = play.join(play.initial("a"), "b");
+  for (const action of [readChest, strike]) position = play.act(position, "a", action)!;
+  expect(play.act(position, "a", readChest)).toBeUndefined();
+  position = play.join(play.leave(position, "a"), "a");
+  expect(play.act(position, "a", strike)).toBeDefined();
+  expect(play.act(position, "a", readChest)).toBeDefined();
+});
+
+it("tries the senses that work know-how out when searching for a win", async () => {
+  const { readIn: _readIn, ...unread } = locks;
+  const { issuer, definition, world } = await lighthouse({
+    knowHow: [{ ...unread, workedOutBy: { kind: "sensed", sense: "touch" } }],
+    points: [{ id: "open", when: { kind: "use", use: "open", targetId: "beacon.desk" } }],
+    win: { points: ["open"] },
+  });
+  expect(shortestWalkthrough(definition.policy, () => world.start(issuer))).toEqual([
+    { kind: "touch" },
     pick,
   ]);
 });

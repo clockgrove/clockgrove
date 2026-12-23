@@ -250,6 +250,7 @@ The first present visitor leads, so after the starter leaves, the earliest remai
 
 `session.leave()` takes no turn. What the visitor held lies where they stood, their finds and
 remembered passages go, their seat frees and the journal records `{ kind: "left", guestId }`.
+Whoever takes a freed seat starts with no know-how and no tiredness.
 The last visitor is refused `last-visitor`. The leading visitor's `remove(guestId)` does the same
 to another visitor and records `{ kind: "left", guestId, by }`. Anyone else is refused
 `not-starter`, and an id that is not another present visitor gets `unknown-visitor`. A departed

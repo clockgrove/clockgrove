@@ -30,6 +30,9 @@ export function* actions(
   const { points = [], win } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
+  // An act that works out know-how is worth trying as much as one that scores.
+  for (const { workedOutBy } of policy.game?.knowHow ?? [])
+    if (workedOutBy) facts.push(workedOutBy);
   for (const kind of ["listen", "touch"] as const) {
     if (
       policy.entities.some((item) => item.discoverBy === kind) ||

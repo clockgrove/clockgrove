@@ -452,7 +452,8 @@ to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
 characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
 use of a thing that only someone with this know-how can perform. The pack's
 `toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
-at all. Optional `readIn` lists the things a visitor can read it in, and
+at all. A use two kinds open takes both, and a referee's mark takes what a
+strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
 it to whoever does it.
 

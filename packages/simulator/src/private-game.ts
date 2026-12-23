@@ -31,6 +31,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   visitorDark,
+  visitorInView,
   visitorInventory,
   visitorItem,
   visitorRefereeChoices,
@@ -1058,11 +1059,8 @@ export function createPrivateGameWorld(
           table.journal[index] = { ...entry, by: starter };
       });
     }
-    const top = table.turns.pop()!;
-    table.turns.push({
-      ...top,
-      places: new Map(top.places).set(guestId, firstPlace),
-    });
+    const top = seated(table.turns.pop()!, guestId);
+    table.turns.push(top);
     const position = table.journal.push({
       kind: "joined",
       guestId,
@@ -1176,6 +1174,17 @@ export function createPrivateGameWorld(
     return next;
   }
 
+  /**
+   * `turn` with `guestId` newly at the first place. A seat freed by a departure starts fresh: the
+   * departed visitor's know-how and tiredness stay on their last view, never on whoever takes it.
+   */
+  function seated(turn: Turn, guestId: string): Turn {
+    const knows = new Map(turn.knows);
+    knows.delete(holderOf({ guestId }));
+    const tired = new Map(turn.tired);
+    tired.delete(guestId);
+    return { ...turn, places: new Map(turn.places).set(guestId, firstPlace), knows, tired };
+  }
   /**
    * The present visitor `guestId` leaves without taking a turn: what they held lies where they
    * stood, their finds and remembered passages go, and their seat frees.
@@ -1654,6 +1663,18 @@ export function createPrivateGameWorld(
         return { ok: true as const, objectId: issued ?? objectId };
       };
     }
+    /** The first know-how a use of a thing takes that the holder lacks: it takes every kind that opens it. */
+    function lacking(before: Seat, holder: string, use: string, targetId: ObjectId) {
+      return knowHow.find(
+        ({ id, opens }) =>
+          opens.some((open) => open.use === use && open.targetId === targetId) &&
+          !(before.knows.get(holder)?.some((known) => known.id === id) ?? false),
+      );
+    }
+    const lacks = (rule: { readonly name: string }) => ({
+      code: "know-how",
+      reason: `That takes know-how you lack: ${rule.name}.`,
+    });
     function refereeMenu(input: RefereeInput) {
       const { action, toolId, targetId } = input;
       // The HTTP layer validates first, so a bad text here is a caller bug.
@@ -1688,6 +1709,8 @@ export function createPrivateGameWorld(
         // Private games have no confirmation step for irreversible strikes.
         const rule = policy.entities.find((item) => item.id === pair.targetId);
         if (rule?.irreversible || rule?.irreversibleUses?.includes("strike")) return;
+        // A mark is a strike, so it takes the know-how a strike on the target takes.
+        if (lacking(before, holderOf({ guestId }), "strike", pair.targetId)) return;
         for (const choice of choices.offers) {
           if (choice.kind !== "mark") continue;
           const offer = { ...choice, ...details };
@@ -1708,6 +1731,8 @@ export function createPrivateGameWorld(
         const pair = { toolId: tool.objectId, targetId: target.objectId };
         const choices = visitorRefereeChoices(policy, before, visitor, pair);
         if (!choices.ok) return refused(choices);
+        const unknown = lacking(before, holderOf({ guestId }), "strike", pair.targetId);
+        if (unknown) return refused(lacks(unknown));
         menu = choices;
         marks(pair, choices);
         descriptions = {
@@ -1900,15 +1925,8 @@ export function createPrivateGameWorld(
             targetId: target.objectId,
           });
           if (!result.ok) return result;
-          const needed = knowHow.filter(({ opens }) =>
-            opens.some(({ use, targetId }) => use === input.use && targetId === target.objectId),
-          );
-          if (needed.length && !needed.some(({ id }) => knows(own, id)))
-            return {
-              ok: false,
-              code: "know-how",
-              reason: `That takes know-how you lack: ${needed[0]!.name}.`,
-            } as const;
+          const unknown = lacking(before, own, input.use, target.objectId);
+          if (unknown) return { ok: false, ...lacks(unknown) } as const;
           state = result.state;
           used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
@@ -2112,6 +2130,13 @@ export function createPrivateGameWorld(
         case "read": {
           const thing = resolve(input.objectId);
           if (!thing.ok) return thing;
+          // Only a thing in reach is read: one here, or one the reader holds.
+          if (!visitorInView(policy, before, visitor, spaceId)?.has(thing.objectId))
+            return {
+              ok: false,
+              code: "unknown-target",
+              reason: "Try listening or feeling around here.",
+            } as const;
           const taught = knowHow.filter(({ readIn }) => readIn?.includes(thing.objectId));
           if (!taught.length)
             return {
@@ -3204,10 +3229,7 @@ export function createPrivateGameWorld(
           }));
         },
         join: ({ turn, guests }: Position, guestId: string): Position => ({
-          turn: {
-            ...turn,
-            places: new Map(turn.places).set(guestId, firstPlace),
-          },
+          turn: seated(turn, guestId),
           guests: [...guests, guestId],
         }),
         leave(position: Position, guestId: string): Position {
