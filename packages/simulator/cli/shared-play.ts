@@ -6,6 +6,7 @@ import {
   type PrivateGameDefinition,
   SCENARIO_LIMITS,
 } from "../src/index.js";
+import { holderOf } from "../src/private-game.js";
 import { actions, sensesKey } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
@@ -78,7 +79,13 @@ export function checkSharedPlay(
           )
           .sort(),
         senses.of(turn.senses, guest),
+        (turn.knows.get(holderOf({ guestId: guest })) ?? []).map(({ id }) => id).sort(),
+        turn.tired.get(guest) ?? 0,
       ]),
+    );
+    // A character's know-how matters as what it can still teach, whoever taught it.
+    const taught = (policy.game?.characters ?? []).map(({ id }) =>
+      (turn.knows.get(holderOf({ characterId: id })) ?? []).map((known) => known.id).sort(),
     );
     return canonicalSerialize([
       turn.state.entities.map(entityKey),
@@ -87,6 +94,7 @@ export function checkSharedPlay(
       turn.earned.map(({ id }) => id).sort(),
       turn.outcome,
       visitors.sort(),
+      taught,
     ]);
   };
 

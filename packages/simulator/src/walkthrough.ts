@@ -92,6 +92,21 @@ export function* actions(
       }
     }
   }
+  const knowHow = policy.game?.knowHow ?? [];
+  for (const { item, objectId } of local)
+    if (knowHow.some(({ readIn }) => readIn?.includes(item.id))) yield { kind: "read", objectId };
+  // Teaching a character only matters when another visitor could learn it from them.
+  const shared = (policy.game?.visitors?.maximum ?? 1) > 1;
+  for (const { id: knowHowId } of knowHow) {
+    for (const character of policy.game?.characters ?? [])
+      if (character.placeId === snapshot.spaceId) {
+        yield { kind: "learn", knowHow: knowHowId, from: character.id };
+        if (shared) yield { kind: "teach", knowHow: knowHowId, to: character.id };
+      }
+    for (const person of snapshot.people)
+      if (person.kind === "visitor") yield { kind: "teach", knowHow: knowHowId, to: person.id };
+  }
+  if (snapshot.tiredness?.level) yield { kind: "rest" };
 }
 
 /**
@@ -200,7 +215,7 @@ export function explore(
   const normal = sensesKey(policy).all;
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
-    const { spaceId, state, inventory, earned, outcome } = snapshot;
+    const { spaceId, state, inventory, earned, outcome, knowHow = [], tiredness } = snapshot;
     // Journal offsets and point order cannot affect a turn: the kernel asks only whether each is there.
     const key = canonicalSerialize([
       spaceId,
@@ -209,6 +224,9 @@ export function explore(
       inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
+      // How a person came by know-how cannot affect a turn, only whether they hold it.
+      knowHow.map(({ id }) => id).sort(),
+      tiredness?.level ?? 0,
     ]);
     const known = positions.get(key);
     if (known) return known;
