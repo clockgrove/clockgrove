@@ -2024,5 +2024,10 @@
     "tier": 0,
     "seconds": 12,
     "claim": "Before a player's first photo the world shows who will see it, which services check it and how to delete it, and gives no ticket until they say yes, which they can take back; refuses a ticket for a kind its rules don't allow, a muted player, or a full player's or world's limit, each by name; binds a ticket to one player, kind and world, answers it once and lets it run out; shows only that player, over HTTP and /mcp, that it is being checked, passed, refused with the desk's reason or couldn't be checked, while play goes on; and never lets the file into a world route, /mcp, its database or its log."
+  },
+  "test/guest-lift.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Two guests over /mcp carry a chest too heavy for one through a door and up a stair: the lift is offered, nothing moves until the other accepts, each move takes both, and letting go sets it down"
   }
 }

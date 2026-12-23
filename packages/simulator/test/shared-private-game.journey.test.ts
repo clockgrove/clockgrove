@@ -445,7 +445,7 @@ it("lets visitors in one place see and hear each other, whisper, give and share 
     { kind: "arrived", person: cal3 },
   ]);
 
-  // In the lit hall Ada sees each of Bo's acts; Cal is the one given the hammer.
+  // In the lit hall Ada sees each of Bo's acts; Cal is the one offered the hammer, and takes it.
   const pickup = { kind: "pickup", objectId: hammer } as const;
   const chest = decodeOpaqueId("beacon.chest", "ObjectId");
   const desk = decodeOpaqueId("beacon.desk", "ObjectId");
@@ -461,10 +461,20 @@ it("lets visitors in one place see and hear each other, whisper, give and share 
       ...["Bo took the Hammer.", "Bo dropped the Hammer.", "Bo took the Hammer."],
       ...["Bo put the Hammer in the Chest.", "Bo took the Hammer."],
       ...["Bo used the Hammer on the Desk.", "Bo lit the Hammer.", "Bo put out the Hammer."],
-      "Bo gave the Hammer to Cal.",
+      "Bo offered the Hammer to Cal.",
     ].map((text) => ({ kind: "act", person: bo2, text })),
   );
-  expect(told().at(-1)).toEqual({ kind: "act", person: bo2, text: "Bo gave you the Hammer." });
+  expect(told().at(-1)).toEqual({
+    kind: "act",
+    person: bo2,
+    text: "Bo offers you the Hammer. You can accept or decline.",
+  });
+  expect(cal.read().inventory).toEqual([]);
+  seen = since(ada);
+  play(cal, { kind: "accept", personId: "visitor-person-2", help: "give", objectId: hammer });
+  expect(seen()).toEqual([
+    { kind: "act", person: cal3, text: "Cal said yes to Bo, and took the Hammer." },
+  ]);
   expect(cal.read().inventory.map(({ id }) => id)).toEqual([hammer]);
 
   // Words said aloud reach everyone there; a whisper's words only the one it names.

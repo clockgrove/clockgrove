@@ -407,7 +407,8 @@ changes: taking or being given it there finds nothing. A thing inside a carried 
 carried by whoever carries the container. Resume and replay rebuild who
 last carried each thing and what is shown from the journal. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
-Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
+Its entry and `why()` carry `by`: the visitor who acted, a sound point too. One carried along
+or given a leg up by another's turn crossed too: a `moved` point or win counts for them. A sound point's
 cause is that visitor's own hearing of the change, or their action when they did not hear it. Every visitor in range of a sound change gets a `hearing` entry in the
 pack's words.
 
@@ -442,7 +443,8 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 - At a lit place (lit before or after the act), another's arrival and leaving give
   `{ kind: "arrived" | "left", person }`. Taking, dropping, putting, giving, lighting,
   putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
-  in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
+  in the Chest.", "Bo offered the Hammer to Cal." or, to Cal, "Bo offers you the Hammer. You can
+  accept or decline.". Words told to the person a together act concerns reach them anywhere. Things
   are named as the viewer knows them, or "something". In the dark none of these come.
 - `say { text }` (refused `policy-denied` with no one else in the game now) reaches everyone at
   the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
@@ -450,8 +452,16 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
   that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
 - `give { objectId, characterId }` naming a character is refused `unknown-character`.
-- `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
-  the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
+- `give { objectId, characterId }` with a visitor's handle offers them a carried thing: an ask
+  ([together](#together)) with `help: "give"`, which the giver keeps holding. What is not held, the
+  pack's `give` binding denies or is too much for them is refused at once, and so is a thing
+  borne with another or held for one (`busy`), at the offer and at the yes. Only their `accept`
+  with `help: "give"` and the `objectId` hands it over, decided again then: both there, the giver
+  holding it, the binding and their body. That event is `{ kind: "received", objectId, from }`.
+  A thing taken in the light that they never found, they find by taking it, so they can set it
+  down; taken in the dark, it stays unfound.
+  The ask lapses when either moves away or leaves, or the giver no longer holds it. Not waiting for
+  a yes: drop it, and the other can pick it up.
 - When another's act changes the light where the visitor stands, the act's entry is followed
   by `{ kind: "light", light, text }`: "Light reaches you now." or "It is dark here now.". A
   burning light lights its place for everyone there, whoever carries it.
@@ -491,6 +501,59 @@ From the first join, `undo()` and `startOver()` return the current answer with
 leave. After a win, actions are refused `won` with "The game is over: it was won." `resume`
 and `replay` rebuild every visitor from the journal. Resuming returns the starter's session,
 which only reads if the starter has left; reach present visitors with `visitor(guestId)`.
+
+### Together
+
+Visitors in one place can do what one cannot, by the rules of
+[together](../../kernel/docs/together.md). Each act names a person by their id in `people`:
+another visitor's handle, or a character's id.
+
+- `{ kind: "lift", objectId, personId }`: lift a loose thing with them.
+- `{ kind: "hold", objectId, personId }`: have them hold a thing you carry.
+- `{ kind: "leg-up", exit, personId }`: have them give you a leg up through a `high` way.
+- `{ kind: "steady", exit, personId }`: have them steady a `steady` way.
+
+Asking another visitor changes nothing of theirs. It records your one open ask, which replaces
+any earlier one, and their feed gets an `act` such as "Ada asks you to help lift the Chest. You
+can accept or decline." They answer `{ kind: "decline", personId }`, or `{ kind: "accept",
+personId, help }` with the ask's `objectId` or `exit`, as their `together` lists it. A thing they
+never found is listed by the ask's own handle, `ask-` and the turn it was put, so a yes binds to that
+ask alone; a refused yes then gives only its first sentence, never the thing's name. A yes to an
+ask since changed is refused `not-asked`. Only a yes does what was asked: it is their own turn, so the
+journal replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
+the way. A failing ask or yes is refused, for example `cannot-help` ("Bo needs both hands free to
+give a leg up.") or `busy`. An ask lapses when either of you moves away or leaves.
+
+A character answers at once. It refuses `declined` with its pack's `declines` line for the help
+that line names ("The Pilot will not: My back is not what it was."). Otherwise it helps when its
+kind's body can. A character never leaves its place, so a move while you lift with one is refused
+`stays`.
+
+A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
+way must take each bearer's load and bear all they carry, and no one crossing steadies it. The
+partner's feed says "Ada carried the Chest through the
+way north with you." Others see both arrive and leave. A held thing is in the helper's hands. A leg up
+takes the asker through the way while the helper stays. A steadied way holds while the helper
+stands at it, with one hand that takes nothing else. A hold changes hands under the pack's `give`
+rule. A gift counts what the recipient bears and steadies. No one can `recall` a thing borne together
+or held for another: it is refused `unavailable`. Others read a thing in a together act as they
+know it, or "something".
+
+`{ kind: "let-go" }` ends everything you are part of and withdraws your ask, and the others are
+told. A lifted thing is set down where you stand, even where the policy denies `drop`. A held
+thing goes back to its owner when they stand there and can carry it with the hands they keep
+free, and is set down otherwise.
+With nothing to let go of, it is refused `not-together`. A visitor leaving, or removed by the
+leading visitor, sets down what they bore or held, and what others held for them. A partner left behind reads "Bo left: the
+Chest is set down."
+
+Each answer lists the visitor's part in `together`, as `{ kind, person, help, objectId?, exit?,
+text }`, the thing by this visitor's handle, or "something" with no `objectId` when they never
+found it. `asked` is
+an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
+with Ada."). A pickup that is too much, where nothing else would work, names someone there who
+could lift it with them: "You could ask Bo to help lift it." The win search tries a leg up, a
+steadied way, a lift of what is too much for one, a yes and letting go, with whoever is there.
 
 ## Find a way back or list actions
 

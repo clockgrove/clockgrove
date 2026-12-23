@@ -52,6 +52,13 @@ const actions = [
   "claim",
   "allow",
   "restore",
+  "lift",
+  "hold",
+  "leg-up",
+  "steady",
+  "accept",
+  "decline",
+  "let-go",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -108,6 +115,7 @@ function normalizedAction(value: unknown, path: string) {
     // Speech only the named visitor or inhabitant hears.
     case "whisper":
       return fields({ kind: choice(kind), personId: string, text })(value, path);
+    // To a character at once; to another visitor an offer they take with accept, help give.
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
     // What fastens an exit here, by its name, or a thing, by its handle.
@@ -149,6 +157,28 @@ function normalizedAction(value: unknown, path: string) {
     // The game's starter puts a broken thing back, by its pack id or name.
     case "restore":
       return fields({ kind: choice(kind), objectId: text })(value, path);
+    // Ask a person here to lift or hold a thing with you, or for a leg up or a steadied way.
+    case "lift":
+    case "hold":
+      return fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    case "leg-up":
+    case "steady":
+      return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
+    // Answer the ask of the person `personId`.
+    // A yes names the ask it agrees to, as the answer's together lists it.
+    case "accept":
+      return fields(
+        {
+          kind: choice(kind),
+          personId: string,
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
+        },
+        { objectId: string, exit: string },
+      )(value, path);
+    case "decline":
+      return fields({ kind: choice(kind), personId: string })(value, path);
+    case "let-go":
+      return fields({ kind: choice(kind) })(value, path);
   }
 }
 
@@ -288,6 +318,18 @@ const refusalCodes = [
   "not-owner",
   "not-broken",
   "no-harm",
+  "too-laden",
+  "too-wide",
+  "no-footing",
+  "too-heavy-for-way",
+  "out-of-reach",
+  "unsteady",
+  "cannot-help",
+  "busy",
+  "no-need",
+  "not-asked",
+  "not-together",
+  "stays",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -528,6 +570,18 @@ export const decodePrivateGameAnswer = fields(
       words: string,
       effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
     }),
+    /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
+    together: list(
+      fields(
+        {
+          kind: choice("asked", "asking", "with"),
+          person: decodePrivateGamePerson,
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
+          text: string,
+        },
+        { objectId: string, exit: string },
+      ),
+    ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
     /** In a lit place of a game with fastenings: what fastens each exit or thing in view. */

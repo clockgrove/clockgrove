@@ -62,7 +62,14 @@ export interface PrivateGameCharacter {
   /** The know-how the character has from before the game, each with how they came by it. */
   readonly knows?: readonly { readonly knowHow: string; readonly cause: KnowHowCause }[];
   readonly unavailable: string;
+  /** The help this character will not give when asked, and the words it refuses with. */
+  readonly declines?: {
+    readonly help: readonly ("lift" | "leg-up" | "hold" | "steady")[];
+    readonly line: string;
+  };
 }
+
+const HELP = ["lift", "leg-up", "hold", "steady"] as const;
 
 // One character per possible visitor; the text bounds keep one talk request small.
 const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
@@ -287,7 +294,7 @@ function parseCharacters(
     const character = exact(
       entry,
       ["id", "placeId", "persona", "speech", "unavailable"],
-      ["knew", "knows"],
+      ["knew", "knows", "declines"],
       at,
       code,
     );
@@ -320,6 +327,20 @@ function parseCharacters(
       : undefined;
     if (knows && new Set(knows.map((known) => known.knowHow)).size !== knows.length)
       fail(code, `${at}.knows`, "duplicate know-how");
+    let declines: PrivateGameCharacter["declines"];
+    if (Object.hasOwn(character, "declines")) {
+      const raw = exact(character.declines, ["help", "line"], [], `${at}.declines`, code);
+      const help = list(raw.help, `${at}.declines.help`);
+      if (
+        !help.length ||
+        help.some((kind, j) => !HELP.includes(kind as never) || help.indexOf(kind) !== j)
+      )
+        fail(code, `${at}.declines.help`, `expected distinct help kinds of ${HELP.join(", ")}`);
+      declines = {
+        help: help as (typeof HELP)[number][],
+        line: bounded(raw.line, `${at}.declines.line`, LINE_LIMIT),
+      };
+    }
     return {
       id,
       placeId,
@@ -328,6 +349,7 @@ function parseCharacters(
       ...(knew && { knew }),
       ...(knows && { knows }),
       unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
+      ...(declines && { declines }),
     };
   });
 }
