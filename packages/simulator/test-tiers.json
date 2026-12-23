@@ -9,6 +9,11 @@
     "seconds": 2,
     "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
   },
+  "test/breakage.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -43,6 +48,11 @@
     "tier": 0,
     "seconds": 4,
     "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater's shared boards included, past its position limit"
+  },
+  "test/cli/winnability-routes.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early"
   },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
@@ -191,6 +201,11 @@
     "seconds": 5,
     "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
   },
+  "test/fastenings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why"
+  },
   "test/genesis.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -220,7 +235,7 @@
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
     "seconds": 9.1,
-    "claim": "Actors form attributed, asymmetric relationships, and the companion\u2019s independent belief decay retains its consolidation receipt",
+    "claim": "Actors form attributed, asymmetric relationships, and the companion’s independent belief decay retains its consolidation receipt",
     "reason": "Measured 9.1 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scenario/rule-firing.journey.test.ts": {
@@ -339,5 +354,10 @@
     "tier": 0,
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
+  },
+  "test/know-how.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike"
   }
 }

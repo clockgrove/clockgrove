@@ -194,6 +194,11 @@ several visitors share one game. A start may send `{"name": "Ada"}`: how other v
 you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
 and a name in a cave or expedition 409 `single-visitor`.
 
+Where the pack declares `"harm": true`, a start (hosted too), join or copy must also send
+`"agree": ["harm"]`; without it the answer is 400 `harm-not-agreed`, before any game is read.
+`agree` holds nothing but `"harm"`. The journal's `started` and `joined` entries keep `agreed`.
+The client's `start`, `startHosted`, `join` and `copy` take `{agree}`.
+
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
   and anyone else 404 `unknown-game` with a reason. A full, won or one-visitor game answers 409 `game-full`,
@@ -297,7 +302,7 @@ win, and renewed play preserves earlier idle crossings. Records expire with the 
 ## Copy a recorded game
 
 With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
-only `{"position":1}` in the JSON body, replacing `1` with the desired journal position.
+only `{"position":1}` in the JSON body (with `agree`, under [Play together](#play-together)), replacing `1` with the desired journal position.
 The response has the same `answer`, `identity` and `token` as a guest start, with a fresh
 game ID and guest identity. Use the returned token and `answer.gameId` to play the copy.
 `@clockgrove/client`'s `PrivateGameClient.copy(gameId, ownerToken, position)` sends it and
@@ -356,6 +361,7 @@ and a new value needs an owner decision.
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
+| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
@@ -457,6 +463,22 @@ Use public handles for objects. All operands are strings.
 | wait | none |
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
+| unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
+| force | target, optional toolId (a carried tool; one that pries doubles the push) |
+| brace | objectId (a carried thing), exit (here) |
+| hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
+| mend | targetId, materialId, toolId |
+| bar | objectId, targetId |
+| claim | objectId |
+| allow | objectId, personId (the visitor the claimer lets damage it) |
+| restore | objectId (a broken thing's pack id or name; the starter only) |
+
+The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
+simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
+`hurt`) once the player's body is harmed.
+
+In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
+answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422

@@ -27,16 +27,30 @@ export function refereeWord(code: unknown) {
     : undefined;
 }
 
+// Know-how and tiredness reach hosted players with the acts that change them (#1960, part 2).
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling" | "facts" | "load"
+    | "look"
+    | "speech"
+    | "credit"
+    | "burningLanterns"
+    | "lightLeft"
+    | "ruling"
+    | "facts"
+    | "knowHow"
+    | "tiredness"
+    | "hurt"
+    | "fastenings"
+    | "load"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
+  hurt?: NonNullable<GameAnswer["hurt"]>;
+  fastenings?: NonNullable<GameAnswer["fastenings"]>;
   load?: NonNullable<GameAnswer["load"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
@@ -114,6 +128,8 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
+    ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
+    ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     look: look.ok
       ? {

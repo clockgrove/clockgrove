@@ -113,7 +113,8 @@ usage refusal.
 
 On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
 only available actions are to go north to the gallery and then up to the tower, the
-command returns this shortest solution.
+command returns this shortest solution. `result.routes` lists every route to each goal
+([below](#routes-traps-and-seals)).
 
 ```json
 { "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }
@@ -124,15 +125,68 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 - `UNREACHABLE_GOAL` identifies the entry in `result.spaceId`, with `step: "start"` and
   `route: []`. Each missing goal in `goals` gives its `id` and `when` event. A direct
   winning event has ID `win`. If required points are individually reachable but cannot be
-  combined, the list contains the whole required set.
+  combined, the list contains the whole required set. `routes` lists the routes there are, and
+  the routes seals close ([below](#routes-traps-and-seals)), even when a seal closed the last one.
 - `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
   `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
+  `how` says what that step did, `traps` lists every act that loses the game, and `routes` lists
+  the routes ([below](#routes-traps-and-seals)).
 - `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
   `result.positions` gives the number of positions checked. Such a world is never reported as
   winnable. Raise `--max-positions` or make the world smaller.
 - `TRAPPED` at path `game.visitors` comes from the shared search below.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+### Routes, traps and seals
+
+`result.routes` shows the author every way the rules let a player win. `goals` has one entry
+per declared point (`kind: "point"`, `goal` its id), then the win (`kind: "win"`, `goal: "win"`).
+A point named `win` is still a point. Caves and expeditions have only the win. Each goal lists
+its `routes`. A route is a set of `ways` past what holds the player back, with `turns`, the
+fewest turns it takes to reach the goal. A route is not listed when another route of the same
+goal takes only some of its ways in no more turns. So a forced shortcut is listed beside a
+longer way round that needs nothing. Every route listed ends within the turn limit. Each way
+gives:
+
+- `past`: a fastening's id, or a cave guard as `place/exit`.
+- `by`: `key`, `word`, `hand` or `force` for a [fastening](#fastenings). In a cave, `key`,
+  `tool` or `load`.
+- `with`: the key or tool, if one is used.
+- `written` and `words`.
+
+A way is `written` when it is a way the pack wrote: the fastening's key, its word, or a hand from
+its inside. Forcing comes from the general rules, so the author never wrote it. A route is
+written only when every one of its ways is. With the lock on the way north opening to the
+Hammer, and an Axe that pries, the gallery has two routes:
+
+```json
+[
+  { "written": true, "words": "The lock on the way north from Lighthouse hall opens with its key, the Hammer." },
+  { "written": false, "words": "The lock on the way north from Lighthouse hall can be forced with the Axe." }
+]
+```
+
+To close a route you did not write, give its fastening `sealed: true`. When a pack seals
+fastenings, the check searches the same world again with every seal lifted. `routes.closed`
+then lists each route found only without the seals, as `{ goal, kind, route, sealedBy }`.
+`sealedBy` names each sealed fastening the route passes other than by its key. That is the way
+the seal refuses.
+
+On `TRAPPED`, `how` describes the step's effect. `lost` names the goals the step puts out of
+reach; the ones it leaves within reach are not listed. `lasting` gives, in words, what the step
+changed that no later play changes back, such as "You can never get back to Gate.". `words`
+joins them. The search tries every action on a fastening, fastening it again too, so a door
+fastened behind the player is found. A step that loses only on the turn limit says "After it, too few turns remain to
+win.". `traps` lists each such act once per place, with its `spaceId` (an ordinary game
+only), `step`, a `route` that takes it and `how`.
+
+The route search counts against `--max-positions`, and so does the second search for seals.
+If either one reaches the limit, `routes.complete` is `false` and `words` says so. Every route
+it lists is real, but there may be others it never reached, and `closed` stays empty when the
+first search stopped. `routes.checked` gives the number of steps both searches took. The
+check always finishes on the cave, on Bellwater and on the nine-room orchard, the largest
+ordinary sample.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
@@ -144,7 +198,10 @@ its identity: it may start or join, and a route it starts begins with `{ visitor
 may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
 Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
 at `game.visitors`, a `message` that names the position and route, and a `result` like this
-one, its route shortened.
+one, its route shortened. `how` says what the last act lost: the win, and in `lasting` the rooms
+each thing could be in (held or loose), how it could lie or be held, and the rooms each remaining
+visitor could reach, by the actions of the visitors present before it, and never after. A visitor
+left holding the gift lantern gets "guest-2 can never reach mouth.".
 
 ```json
 {
@@ -152,6 +209,11 @@ one, its route shortened.
     "visitors": [{ "visitor": "guest-2", "spaceId": "cave.hut", "holding": [] }],
     "things": [{ "id": "cave.stone", "spaceId": "cave.ledge" }],
     "turns": 8
+  },
+  "how": {
+    "lost": [{ "goal": "win", "kind": "win" }],
+    "lasting": ["The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."],
+    "words": "After it, the win can no longer be reached. The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."
   },
   "route": [
     { "visitor": "guest-2", "join": true },
@@ -201,7 +263,7 @@ carry none.
 | --- | --- | --- | --- | --- |
 | thing | size, material, condition, heldBy, restsOn, bears, moves | mass, size, material, condition | material, condition | none |
 | visitor body | hands, reach, strength | none | none | none |
-| place | light, weather, ground, passages, footing | ground, footing | weather | weather, passages |
+| place | light, weather, ground, grip, passages, footing | ground, grip, footing | weather | weather, passages |
 
 Sight reaches nothing in a place dark to the visitor. Things in view and carried things
 reach sight, touch and smell; other visitors' bodies reach sight. A group tells nothing.
@@ -218,6 +280,58 @@ afterwards adds its secret mass, size, material and condition to that answer onl
 starts with the thing's or the place's description, and `touch`, `smell` and `listen` say
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
+
+## Fastenings
+
+A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitors.md#fastenings) hold doors,
+passages, lids and things in an ordinary game. While one is fastened, or a thing is set against a
+door, a `move` through it, a `pickup` of a thing held to another (or of the thing it is held to,
+or of a container holding either) or out of any fastened container around it, a `put` into
+one, and a `put` of a tied thing into something carried or a `give` of one are refused
+`fastened`. A container's fastening also decides whether it stands open, and so whether a
+carrying refusal offers it. In a dark place an exit not lit or remembered is refused `too-dark`,
+in the same words whether or not a way is there, before anything of its fastening is told, as a
+`move` is; so is a target there that is neither such an exit nor a thing in reach.
+The refusal says what holds it and one way past the visitor could sense, by sight in the light,
+else by touch, each only when the body's `senses` fact has it:
+
+> The way north will not give: a lock holds it. You see a keyhole. It does not give at all when
+> you lean on it.
+
+It names a key the visitor carries ("Your Hammer might fit it."), letters for a word, the side a
+fastening with neither opens from, a thing set against it, and whether a push would break it.
+
+- `{ kind: "unfasten" | "fasten", target, word? }` names an exit here or a thing's handle, in
+  view here or carried (else `unavailable`). It takes the carried key, the `word`, or a hand from
+  the inside. It is quiet: only visitors and characters who see the place notice ("Ada opened
+  what fastened the way north."). A thing is fastened to another only where both lie here, out of anyone's
+  hands and in nothing anyone holds, else `apart`. It works again and again;
+  it is refused `fastening-unchanged` when nothing would change and `broken` once forced.
+- `{ kind: "force", target, toolId? }` pushes with the body's strength: `weak` 20, `ordinary`
+  40 (the default), `strong` 80 kilogram-force, twice that with a carried tool whose
+  `toolUses` include `pry`. It succeeds when the push exceeds what holds: the fastening's
+  `withstands` while fastened, plus each thing set against the far side. A forced fastening
+  stays `broken` and the things are pushed aside. A sealed one is refused `sealed`, a push too
+  weak `fastened`, nothing holding `not-fastened`; a refused force takes no turn.
+- `{ kind: "brace", objectId, exit }` sets a carried thing down against an exit here. It holds
+  the door shut from both sides while it lies there: on its own side, take it away first; on the far
+  side it holds `mass` in kilograms times the place's `grip` (`slick` 0.2, `loose` 0.5, `firm`
+  0.8, the default), summed over the things there before any rounding; a thing without `mass`
+  holds nothing.
+
+Forcing is loud. Another visitor where it happens sees it in the light ("Ada forced the way up
+open.") and hears "Something crashes open right here." in the dark. One passage away they hear
+"A crash comes from the way north.", by the first exit toward it, two away "A distant crash comes
+from the way west.", and nothing farther. `feedFor` gives a character the same, and its talk
+memories hold "I heard a crash from the way north.".
+
+While the place is lit, answers carry `fastenings`: each fastening on an exit here or a thing
+shown, and each thing set against an exit here, as `{ target, kind, condition, words }`, `condition`
+being `fastened`, `open`, `broken` or `braced`, for example "The lock on the Chest is broken.".
+Snapshots keep `latches` (each changed condition by fastening id) and `braces`, and undo, replay
+and the winnability search follow them. Fastening events earn no points.
+
+A cave's key guard is the same rule's sealed lock: only its key passes it.
 
 ## Carrying
 
@@ -237,6 +351,9 @@ A heavily laden visitor is loud. Other visitors who cannot see the move hear it:
 a dark room the mover enters or leaves, and a visitor in a room next to where the mover
 arrives. Each gets a `heard` perception: "You hear someone heavily laden come in.", "... leave."
 or "... moving nearby.".
+
+A thing with a `mass` and a `material` cracks, breaks into pieces and is mended through
+`hit`, `drop`, `put` and `mend`; see [breakage](breakage.md).
 
 ## Placement and resume
 
@@ -270,6 +387,7 @@ The first present visitor leads, so after the starter leaves, the earliest remai
 
 `session.leave()` takes no turn. What the visitor held lies where they stood, their finds and
 remembered passages go, their seat frees and the journal records `{ kind: "left", guestId }`.
+Whoever takes a freed seat starts with no know-how and no tiredness.
 The last visitor is refused `last-visitor`. The leading visitor's `remove(guestId)` does the same
 to another visitor and records `{ kind: "left", guestId, by }`. Anyone else is refused
 `not-starter`, and an id that is not another present visitor gets `unknown-visitor`. A departed
@@ -493,6 +611,47 @@ know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, 
 the question (when there is one) and the reply; visitors elsewhere hear neither. Things
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
+
+## Know-how and tiredness
+
+In a game whose pack lists [know-how](../../world-pack-sdk/docs/visitors.md#know-how), every
+answer carries `knowHow`: what the visitor knows, in the order they came by it. Each entry is
+`{ id, name, cause }`, and `cause` is one of these.
+
+- `{ kind: "taught", by }`: `by` is the teacher, a visitor's person id or a character's id. A
+  character's know-how from before the game has no `by`.
+- `{ kind: "read", thing }`: the thing read, by the id the reader saw it under.
+- `{ kind: "worked-out", by }`: the pack's `workedOutBy` event the visitor's act matched.
+
+A visitor starts knowing nothing, so every visitor's body is the same. Know-how is held or not:
+nothing counts up with repetition. A `use` the know-how `opens` is refused with `know-how` to
+anyone who lacks it, naming it: `That takes know-how you lack: picking a simple lock.`
+
+| Act | Does |
+| --- | --- |
+| `{ kind: "teach", knowHow, to }` | Teaches what the visitor knows to `to`, a visitor's person id or a character's id, in the same place |
+| `{ kind: "learn", knowHow, from }` | A character in the same place who knows it teaches the visitor |
+| `{ kind: "read", objectId }` | Reads a thing within reach that the pack's `readIn` names, in light, and learns the first of its know-how the visitor lacks |
+
+Characters follow the same rules. A character holds know-how with a cause, learns only by being
+taught, and teaches only what it holds to a visitor where it stands. Each act takes a turn and
+earns no point. The first accepted act that matches a `workedOutBy` event teaches the actor that
+know-how. Refusals: `not-known` (the teacher lacks it), `already-known`, `not-present`,
+`unknown-character`, `nothing-to-read` and `dark`. Undo, start over and replay keep know-how with
+the turns that gave it.
+
+A pack's `tiredness` gives every answer `tiredness: { level, limit }`. Work (`pickup`, `put`, `hit`,
+`mend`, `force`, `brace`, `bar`, and `use` other than `consume`) adds one, up to the limit. At the limit, work is refused with `tired`.
+Moving, talking, saying, whispering, giving, listening, touching, lighting, examining, reading,
+learning and teaching are never refused for tiredness. Tiredness passes three ways:
+
+- `{ kind: "rest" }` takes a turn and takes one away, refused with `not-tired` at zero.
+- Rest in a place the pack lists as `warm` takes all of it away.
+- Eating (`use` with `consume`) takes one away.
+
+Characters do no work in a private game, so they never tire. Winnability and hints try reading,
+learning, teaching and rest. They tell positions apart by who knows what and how tired each
+visitor is, never by how anyone came by it.
 
 ## Play the humming stone cave
 

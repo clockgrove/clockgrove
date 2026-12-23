@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished } from "vitest";
 import { writeSharedCave } from "../fixtures/winnability.js";
-import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
 
 async function check(
   variant: Parameters<typeof writeSharedCave>[1],
@@ -27,6 +27,7 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
     walkthrough: [{ kind: "light", target: "cave.lantern" }],
     visitors: 2,
     positions: 910,
+    routes: unguarded("quiet"),
   });
 });
 
@@ -46,6 +47,7 @@ it("passes the same trap for one visitor, who can always drop the stone they fou
       { kind: "pickup", objectId: "visitor-object-0" },
       { kind: "drop", objectId: "visitor-object-0" },
     ],
+    routes: unguarded("home"),
   });
 });
 
@@ -60,6 +62,12 @@ it("finds the stone by whatever its found condition allows, the referee too", as
 
 it("finds the visitor trapped by a gift they can neither carry away nor put down", async () => {
   const { exitCode, refusal, result } = await check("gift");
+  // Only guest-1 could take the lantern back from guest-2 and put it down, leaving guest-2 free
+  // to walk out to the mouth; the lantern itself never leaves the hut.
+  const lasting = [
+    "The lantern can never again lie in hut, nor be held by guest-1.",
+    "guest-2 can never reach mouth.",
+  ];
   expect(exitCode).toBe(1);
   expect(refusal?.code).toBe("TRAPPED");
   expect(refusal?.message).toBe(
@@ -68,6 +76,11 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
       "guest-1 leaves.",
   );
   expect(result).toEqual({
+    how: {
+      lost: [{ goal: "win", kind: "win" }],
+      lasting,
+      words: `After it, the win can no longer be reached. ${lasting.join(" ")}`,
+    },
     position: {
       visitors: [{ visitor: "guest-2", spaceId: "cave.hut", holding: ["cave.lantern"] }],
       things: [{ id: "cave.lantern", spaceId: "cave.hut", heldBy: "guest-2" }],
@@ -83,6 +96,15 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
       { visitor: "guest-1", leave: true },
     ],
   });
+});
+
+it("keeps apart two rooms of one name in what the gift trap loses", async () => {
+  const { exitCode, result } = await check("gift", 2, { alike: true });
+  expect(exitCode).toBe(1);
+  expect((result as { how: { lasting: unknown } }).how.lasting).toEqual([
+    "The lantern can never again be in hut (cave.mouth), nor lie in hut (cave.hut), nor be held by guest-1.",
+    "guest-2 can never reach hut (cave.mouth).",
+  ]);
 });
 
 it("finds the gift trap when a group named as the lantern's id makes visitors name it", async () => {

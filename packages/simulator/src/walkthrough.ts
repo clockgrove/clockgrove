@@ -9,6 +9,7 @@ import {
   visitorHandle,
   visitorItem,
 } from "@clockgrove/kernel";
+import { fasteningOn } from "./fastenings.js";
 import {
   type GameAction,
   type GameSnapshot,
@@ -28,9 +29,32 @@ export function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
+  const fastenings = policy.game?.fastenings ?? [];
+  // Each way past a fastening: its key or by hand, its word, force bare-handed and with each
+  // carried prying tool; and fastening it again, by the same. The game refuses those that do not apply.
+  function* past(target: string, at: Parameters<typeof fasteningOn>[2]): Generator<GameAction> {
+    const fastening = fasteningOn(fastenings, policy.spaces, at);
+    if (!fastening && !("exit" in at)) return;
+    if (fastening) {
+      for (const kind of ["unfasten", "fasten"] as const) {
+        yield { kind, target };
+        if (fastening.word !== undefined) yield { kind, target, word: fastening.word };
+      }
+    }
+    yield { kind: "force", target };
+    for (const { id } of snapshot.inventory) {
+      const tool = policy.entities.find((item) => item.id === id);
+      if (tool?.toolUses?.includes("pry")) yield { kind: "force", target, toolId: id };
+    }
+  }
+  if (fastenings.length)
+    for (const { name } of room.exits) yield* past(name, { spaceId: snapshot.spaceId, exit: name });
   const { points = [], win } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
+  // An act that works out know-how is worth trying as much as one that scores.
+  for (const { workedOutBy } of policy.game?.knowHow ?? [])
+    if (workedOutBy) facts.push(workedOutBy);
   for (const kind of ["listen", "touch"] as const) {
     if (
       policy.entities.some((item) => item.discoverBy === kind) ||
@@ -84,6 +108,7 @@ export function* actions(
           yield { kind, target: objectId };
       }
     }
+    if (fastenings.length) yield* past(objectId, { entityId: entity.objectId });
     if (held) {
       for (const { objectId: containerId } of local) {
         if (objectId !== containerId) yield { kind: "put", objectId, containerId };
@@ -96,6 +121,21 @@ export function* actions(
       }
     }
   }
+  const knowHow = policy.game?.knowHow ?? [];
+  for (const { item, objectId } of local)
+    if (knowHow.some(({ readIn }) => readIn?.includes(item.id))) yield { kind: "read", objectId };
+  // Teaching a character only matters when another visitor could learn it from them.
+  const shared = (policy.game?.visitors?.maximum ?? 1) > 1;
+  for (const { id: knowHowId } of knowHow) {
+    for (const character of policy.game?.characters ?? [])
+      if (character.placeId === snapshot.spaceId) {
+        yield { kind: "learn", knowHow: knowHowId, from: character.id };
+        if (shared) yield { kind: "teach", knowHow: knowHowId, to: character.id };
+      }
+    for (const person of snapshot.people)
+      if (person.kind === "visitor") yield { kind: "teach", knowHow: knowHowId, to: person.id };
+  }
+  if (snapshot.tiredness?.level) yield { kind: "rest" };
 }
 
 /**
@@ -161,6 +201,14 @@ export function sensesKey(policy: PrivateGameDefinition["policy"]) {
 
 export interface Position {
   spaceId: string;
+  /** The points earned here. */
+  earned: readonly string[];
+  /**
+   * What a report can tell of this position, each a JSON array: `here` and the place, each declared
+   * thing and where it is (`held`, `in` a container or `at` a place), each fastening's condition
+   * and each brace.
+   */
+  facts: readonly string[];
   route: GameAction[];
   previous: Position[];
   moves: { action: GameAction; target: Position }[];
@@ -202,9 +250,29 @@ export function explore(
   let complete = true;
 
   const normal = sensesKey(policy).all;
+  const declared = new Set(policy.entities.map(({ id }) => id));
+  const fastenings = policy.game?.fastenings ?? [];
+  function facts({ spaceId, state, possessions, latches = {}, braces = [] }: Snapshot) {
+    const held = new Set(possessions.map(({ objectId }) => objectId as string));
+    return [
+      ["here", spaceId],
+      ...state.entities.flatMap(({ objectId, spaceId: at, containment }) => {
+        if (!declared.has(objectId)) return [];
+        if (held.has(objectId)) return [["thing", objectId, "held"]];
+        const container = containment?.containerId;
+        return [["thing", objectId, ...(container ? ["in", container] : ["at", at])]];
+      }),
+      ...fastenings.map((f) => [
+        "fastening",
+        f.id,
+        latches[f.id] ?? (f.fastened ? "fastened" : "open"),
+      ]),
+      ...braces.map((b) => ["brace", b.objectId, b.spaceId, b.exit]),
+    ].map((fact) => JSON.stringify(fact));
+  }
 
   function visit(snapshot: Snapshot, route: GameAction[]) {
-    const { spaceId, state, inventory, earned, outcome } = snapshot;
+    const { spaceId, state, inventory, earned, outcome, knowHow = [], tiredness } = snapshot;
     // Journal offsets and point order cannot affect a turn: the kernel asks only whether each is there.
     const key = canonicalSerialize([
       spaceId,
@@ -213,6 +281,11 @@ export function explore(
       inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
+      snapshot.latches ?? {},
+      snapshot.braces ?? [],
+      // How a person came by know-how cannot affect a turn, only whether they hold it.
+      knowHow.map(({ id }) => id).sort(),
+      tiredness?.level ?? 0,
     ]);
     const known = positions.get(key);
     if (known) return known;
@@ -223,6 +296,9 @@ export function explore(
     for (const point of earned) reached.add(point.id);
     const position: Position = {
       spaceId,
+      earned: earned.map(({ id }) => id),
+      // Only a complete search reports; the shortest walkthrough tells nothing of a position.
+      facts: mode === "complete" ? facts(snapshot) : [],
       route,
       previous: [],
       moves: [],

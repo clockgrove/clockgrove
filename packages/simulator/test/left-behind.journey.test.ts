@@ -17,7 +17,21 @@ type Policy = ReturnType<typeof parseVisitorPolicy>;
 /** The humming cave for three visitors: a lantern in the daylit hut, the stone hidden in the dark seep. */
 async function humming(edit?: (policy: Policy) => Policy) {
   const source = await hummingCaveSource();
-  if (edit) await editVisitorPolicy(source, edit);
+  // These journeys drop and hand over the stone: lift the rule that keeps the cave's search small
+  // by letting the stone be put down only by leaving with it.
+  await editVisitorPolicy(source, (policy) => {
+    const { mobility } = policy;
+    const free = mobility
+      ? {
+          ...policy,
+          mobility: {
+            ...mobility,
+            bindings: mobility.bindings.filter(({ policyId }) => policyId !== "cave-stone"),
+          },
+        }
+      : policy;
+    return edit ? edit(free) : free;
+  });
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
