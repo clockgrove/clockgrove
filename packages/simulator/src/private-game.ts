@@ -4,7 +4,7 @@ import {
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
   audibleStandingSounds,
   burningSpaces,
@@ -84,7 +84,11 @@ type SenseAction = Parameters<typeof decideVisitorSense>[3];
 export type GameAction =
   | SenseAction
   | { readonly kind: "move"; readonly exit: string }
-  | { readonly kind: "put"; readonly objectId: ObjectId; readonly containerId: ObjectId }
+  | {
+      readonly kind: "put";
+      readonly objectId: ObjectId;
+      readonly containerId: ObjectId;
+    }
   | { readonly kind: "pickup" | "drop"; readonly objectId: ObjectId }
   | {
       readonly kind: "use";
@@ -103,15 +107,27 @@ export type GameAction =
     }
   | { readonly kind: "say"; readonly text: string }
   /** In a shared game, words only the visitor `personId` names hears. */
-  | { readonly kind: "whisper"; readonly personId: string; readonly text: string }
-  | { readonly kind: "give"; readonly objectId: ObjectId; readonly characterId: string }
+  | {
+      readonly kind: "whisper";
+      readonly personId: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "give";
+      readonly objectId: ObjectId;
+      readonly characterId: string;
+    }
   | { readonly kind: "wait" }
   /** On a shared cave board, call back a thing another visitor carries, from home. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
   | { readonly kind: "deposit"; readonly objectId: ObjectId }
   /** In an expedition, refill a carried light from the fuel of the place named `from`. */
-  | { readonly kind: "refill"; readonly target: ObjectId; readonly from: string }
+  | {
+      readonly kind: "refill";
+      readonly target: ObjectId;
+      readonly from: string;
+    }
   | {
       readonly kind: "referee";
       readonly action: string;
@@ -138,7 +154,11 @@ export interface PrivateGameSpeech {
 export type PrivateGamePerception =
   | ({ readonly kind: "speech" } & PrivateGameSpeech)
   | { readonly kind: "arrived" | "left"; readonly person: PrivateGamePerson }
-  | { readonly kind: "act"; readonly person: PrivateGamePerson; readonly text: string };
+  | {
+      readonly kind: "act";
+      readonly person: PrivateGamePerson;
+      readonly text: string;
+    };
 
 /** Another's act changed the light where the visitor stands. */
 export interface PrivateGameLightChange {
@@ -151,7 +171,7 @@ export interface PrivateGameLightChange {
 export type PrivateGameFeedPerception =
   | PrivateGamePerception
   | PrivateGameLightChange
-  | { readonly kind: "heard" | "won"; readonly text: string };
+  | { readonly kind: "heard" | "won" | "recalled"; readonly text: string };
 
 /** One entry of a visitor's feed, at their own journal position. */
 export interface PrivateGameFeedEntry {
@@ -164,7 +184,11 @@ type CharacterFact =
   | { readonly kind: "talked"; readonly characterId: string }
   | { readonly kind: "said" }
   | { readonly kind: "whispered" }
-  | { readonly kind: "gave"; readonly objectId: string; readonly characterId: string }
+  | {
+      readonly kind: "gave";
+      readonly objectId: string;
+      readonly characterId: string;
+    }
   | { readonly kind: "waited" }
   | { readonly kind: "recalled"; readonly objectId: string }
   /** The expedition command a structured action played. */
@@ -187,7 +211,9 @@ export type RefereeProposal =
 
 export type RefereeRuling =
   | RefereeProposal
-  | { readonly refused: "referee-off" | "referee-budget" | "referee-unavailable" };
+  | {
+      readonly refused: "referee-off" | "referee-budget" | "referee-unavailable";
+    };
 
 /** What the referee may decide for one described action; the model picks `none` or one offer. */
 export interface RefereeMenu {
@@ -207,6 +233,12 @@ type RefereeInput = Pick<
 >;
 
 type RefereeEvent = { readonly kind: "referee" };
+/** A recall's fact: the pack id of the thing called back and the visitor who held it. */
+type RecallEvent = {
+  readonly kind: "recalled";
+  readonly objectId: string;
+  readonly from: string;
+};
 
 interface RefereeAnswer {
   readonly changed: boolean;
@@ -216,6 +248,8 @@ interface RefereeAnswer {
   readonly targetId?: string;
 }
 
+const lastVisitor = "You are the only visitor here; the game stays yours.";
+const unknownVisitor = "No other visitor here has that id.";
 const noEffect = "That action has no supported effect here.";
 const refereeRefusals = {
   "referee-off": "The referee is off for this game.",
@@ -264,7 +298,11 @@ export type JoinResult =
  * starter's.
  */
 export type GameEvent =
-  | { readonly kind: "hint-request"; readonly screen?: HintVerdict; readonly by?: string }
+  | {
+      readonly kind: "hint-request";
+      readonly screen?: HintVerdict;
+      readonly by?: string;
+    }
   | ({ readonly kind: "hint"; readonly cause: number } & Hint)
   | ({ readonly kind: "started"; readonly name?: string } & Guest)
   | ({ readonly kind: "joined" } & GameVisitor)
@@ -272,7 +310,7 @@ export type GameEvent =
       readonly kind: "action";
       readonly by?: string;
       readonly action: GameAction;
-      readonly event: GameFact | CharacterFact | RefereeEvent;
+      readonly event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
       readonly ruling?: RefereeAnswer;
       readonly facts?: readonly VisitorSenseFact[];
       /** A cave's live character choices for this action, replayed on resume. */
@@ -286,9 +324,32 @@ export type GameEvent =
       readonly perception: PrivateGameFeedPerception;
     }
   /** Another visitor's win, told to the visitor `for`. */
-  | { readonly kind: "won"; readonly cause: number; readonly for: string; readonly text: string }
-  | { readonly kind: "hearing"; readonly cause: number; readonly hearing: SoundHearing }
-  | { readonly kind: "point"; readonly id: string; readonly cause: number; readonly by?: string }
+  | {
+      readonly kind: "won";
+      readonly cause: number;
+      readonly for: string;
+      readonly text: string;
+    }
+  /** The visitor `guestId` left the game, or was removed by the leading visitor `by`. */
+  | { readonly kind: "left"; readonly guestId: string; readonly by?: string }
+  /** A thing the visitor `for` held was called back by the action at `cause`; `text` tells them. */
+  | {
+      readonly kind: "recalled";
+      readonly cause: number;
+      readonly for: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "hearing";
+      readonly cause: number;
+      readonly hearing: SoundHearing;
+    }
+  | {
+      readonly kind: "point";
+      readonly id: string;
+      readonly cause: number;
+      readonly by?: string;
+    }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
@@ -305,7 +366,10 @@ export interface SoundExplanation {
 interface Turn extends MobilityState {
   readonly senses: VisitorSenses;
   /** Each hearing of the turn, by the visitor who heard it. */
-  readonly heard: readonly { readonly guestId: string; readonly change: SoundExplanation }[];
+  readonly heard: readonly {
+    readonly guestId: string;
+    readonly change: SoundExplanation;
+  }[];
   readonly places: ReadonlyMap<string, SpaceId>;
   readonly earned: readonly EarnedPoint[];
   readonly outcome: "playing" | "won";
@@ -326,13 +390,17 @@ interface Table {
   readonly costs: { cause: number; cost: number }[];
   /** Keyed by hint text and discovery state, so undo and start over keep them. */
   readonly verdicts: Map<string, boolean>;
-  /** In join order, the starter first. */
+  /** The visitors still present, in join order; the first leads the game. */
   readonly members: Member[];
+  /** Someone has joined, so the game stays shared after others leave. */
+  shared: boolean;
   charges: number;
 }
 
 interface Member extends GameVisitor {
   readonly personaId: WorldPersonaId;
+  /** The visitor's place in join order, counting those who left: their handle never passes on. */
+  readonly ordinal: number;
   readonly session: PlayableGameSession;
   /** Drop the visitor's walkthrough once the shared world has changed. */
   forget(): void;
@@ -340,6 +408,8 @@ interface Member extends GameVisitor {
   observe(): void;
   /** The ids this visitor's own answers showed, and, in a contested replay, their view after each turn. */
   views(): ReadonlySet<string>;
+  /** Mark the visitor gone, keeping their view of `turn` from the place they stood. */
+  depart(turn: Turn, spaceId: SpaceId): void;
 }
 
 /** A turn as one visitor stands in it. */
@@ -369,7 +439,9 @@ export interface GameAnswer extends Guest {
   readonly look:
     | Exclude<VisitorLook, { ok: true }>
     | (SeenLook & {
-        readonly entities: readonly (SeenLook["entities"][number] & { readonly lit?: boolean })[];
+        readonly entities: readonly (SeenLook["entities"][number] & {
+          readonly lit?: boolean;
+        })[];
       });
   readonly light: PrivateGameLight;
   readonly inventory: readonly {
@@ -419,9 +491,9 @@ export interface GameSnapshot extends GameAnswer, MobilityState {
 }
 
 /** A cave snapshot is its answer and journal; only an ordinary game adds its world state. */
-export type PrivateGameSnapshot = GameAnswer & { readonly journal: GameEvent[] } & Partial<
-    Omit<GameSnapshot, keyof GameAnswer | "journal">
-  >;
+export type PrivateGameSnapshot = GameAnswer & {
+  readonly journal: GameEvent[];
+} & Partial<Omit<GameSnapshot, keyof GameAnswer | "journal">>;
 
 /** Ordinary and cave games share one session interface. */
 export interface PrivateGameSession {
@@ -484,10 +556,14 @@ export interface PlayableGameSession extends PrivateGameSession {
   availableActions(): ReturnType<typeof availableActions>;
   /** The place, exits, things and actions a look shows, each by a public handle. */
   scene(): PrivateGameScene;
-  /** The game's visitors in join order, the starter first. */
+  /** The game's present visitors in join order, the leading one first. */
   visitors(): GameVisitor[];
-  /** A visitor's own session in this game. */
+  /** A present visitor's own session in this game. */
   visitor(guestId: string): PlayableGameSession | undefined;
+  /** Leave a shared game; what the visitor held lies where they stood. It takes no turn. */
+  leave(): GameAnswer;
+  /** The leading visitor removes another, as if that visitor left. */
+  remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
   perceptions(after?: number): PrivateGameFeedEntry[];
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
@@ -512,7 +588,11 @@ function finishedGame(turns: number, outcome: Turn["outcome"]) {
 
 /** What a look shows: a place, exits and things by public handles, and the actions open now. */
 export interface PrivateGameScene {
-  readonly place?: { readonly id: string; readonly name: string; readonly description: string };
+  readonly place?: {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+  };
   readonly exits: readonly {
     readonly id: string;
     readonly name: string;
@@ -532,7 +612,10 @@ function caveSession(
   cave: PrivateGameSession,
   placeId: (spaceId: string) => string,
 ): PlayableGameSession {
-  const off: Refusal = { code: "referee-off", reason: refereeRefusals["referee-off"] };
+  const off: Refusal = {
+    code: "referee-off",
+    reason: refereeRefusals["referee-off"],
+  };
   const { decide } = cave;
   const session: PlayableGameSession = {
     ...cave,
@@ -556,18 +639,30 @@ function caveSession(
     scene: () => playedScene(cave, placeId),
     visitors: () => [{ guestId: cave.read().guestId }],
     visitor: (guestId) => (guestId === cave.read().guestId ? session : undefined),
+    leave: () => ({
+      ...cave.read(),
+      refusal: { code: "last-visitor", reason: lastVisitor },
+    }),
+    remove: () => ({
+      ...cave.read(),
+      refusal: { code: "unknown-visitor", reason: unknownVisitor },
+    }),
     standing: () => {
       const { turn, outcome } = cave.read();
       return { turns: turn, finished: finishedGame(turn, outcome) };
     },
     perceptions: (after = 0) =>
-      cave
-        .history()
-        .flatMap(({ entry }, index) =>
-          entry.kind === "perception" && index + 1 > after
-            ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
-            : [],
-        ),
+      cave.history().flatMap(({ entry }, index) =>
+        entry.kind === "perception" && index + 1 > after
+          ? [
+              {
+                position: index + 1,
+                cause: entry.cause,
+                perception: entry.perception,
+              },
+            ]
+          : [],
+      ),
   };
   return session;
 }
@@ -582,8 +677,9 @@ function playedScene(
 ): PrivateGameScene {
   const { look, inventory, people } = game.read();
   if (!look.ok) return { exits: [], things: [], actions: [] };
-  const seen: readonly ((typeof look.entities)[number] & { readonly lit?: boolean })[] =
-    look.entities;
+  const seen: readonly ((typeof look.entities)[number] & {
+    readonly lit?: boolean;
+  })[] = look.entities;
   const things: SceneThing[] = [
     ...seen.map(({ id, name, description, lit }) => ({
       id,
@@ -606,7 +702,10 @@ function playedScene(
     { kind: "listen" },
     { kind: "touch" },
     { kind: "wait" },
-    ...inhabitants.map(({ id }) => ({ kind: "talk" as const, characterId: id })),
+    ...inhabitants.map(({ id }) => ({
+      kind: "talk" as const,
+      characterId: id,
+    })),
   ];
   for (const { id, carried } of things) {
     const objectId = decodeOpaqueId(id, "ObjectId");
@@ -633,9 +732,17 @@ function playedScene(
   }
   const accepts = game.accepts?.bind(game);
   return {
-    place: { id: placeId(look.spaceId), name: look.name, description: look.description },
+    place: {
+      id: placeId(look.spaceId),
+      name: look.name,
+      description: look.description,
+    },
     // An exit by the name `move` takes; where it leads stays the player's to find.
-    exits: look.exits.map(({ name }) => ({ id: name, name, description: `The way ${name}.` })),
+    exits: look.exits.map(({ name }) => ({
+      id: name,
+      name,
+      description: `The way ${name}.`,
+    })),
     things,
     people: inhabitants.map(({ id, name }) => ({ id, name })),
     actions: accepts ? candidates.filter((action) => accepts(action)) : [],
@@ -649,7 +756,7 @@ export function ordinarySnapshot(snapshot: PrivateGameSnapshot): GameSnapshot {
   return snapshot as GameSnapshot;
 }
 
-function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEvent) {
+function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEvent | RecallEvent) {
   switch (pattern.kind) {
     case "moved":
       return event.kind === "moved" && pattern.spaceId === event.spaceId;
@@ -671,6 +778,7 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
     default:
       return (
         event.kind !== "referee" &&
+        event.kind !== "recalled" &&
         event.kind !== "talked" &&
         pattern.kind === event.kind &&
         "objectId" in event &&
@@ -680,17 +788,31 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
 }
 
 const characterFacts = new Set(["talked", "said", "whispered", "gave", "waited", "recalled"]);
-function isGameFact(event: GameFact | CharacterFact | RefereeEvent): event is GameFact {
+function isGameFact(
+  event: GameFact | CharacterFact | RefereeEvent | RecallEvent,
+): event is GameFact {
   return event.kind !== "referee" && !characterFacts.has(event.kind);
 }
 
-/** A visitor as the others know them: a handle by join order, never their guest id. */
-function personOf(members: readonly GameVisitor[], index: number): PrivateGamePerson {
+/**
+ * A visitor as the others know them: a handle by join order, counting visitors who left, so a
+ * handle is never reused; never their guest id.
+ */
+function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
   return {
-    id: `visitor-person-${index + 1}`,
-    name: members[index]?.name ?? `Visitor ${index + 1}`,
+    id: `visitor-person-${ordinal}`,
+    name: name ?? `Visitor ${ordinal}`,
     kind: "visitor",
-  };
+  } satisfies PrivateGamePerson;
+}
+
+/** `guestId`'s place in the journal's join order, from 1, counting visitors who left. */
+function ordinalOf(journal: readonly GameEvent[], guestId: string) {
+  return (
+    journal
+      .filter((entry) => entry.kind === "started" || entry.kind === "joined")
+      .findIndex((entry) => entry.guestId === guestId) + 1
+  );
 }
 
 /** Bind a validated pack and its seeded state once. Only the embedding game holds the issuer. */
@@ -749,8 +871,16 @@ export function createPrivateGameWorld(
     "game-full": "This game has no room for another visitor.",
     "game-finished": "This game is over.",
     "shared-game": "Undo and starting over end once someone joins the game.",
+    "last-visitor": lastVisitor,
+    left: "You have left this game.",
+    "not-starter": "Only the visitor who leads this game can do that.",
+    "unknown-visitor": unknownVisitor,
+    "not-held": "No other visitor holds that.",
   } as const;
-  const refuse = (code: keyof typeof refusals): Refusal => ({ code, reason: refusals[code] });
+  const refuse = (code: keyof typeof refusals): Refusal => ({
+    code,
+    reason: refusals[code],
+  });
   // A place, a thing, or the collective name grouped things show under.
   const taken = [
     ...[...policy.spaces, ...policy.entities].map(({ name }) => name),
@@ -785,10 +915,18 @@ export function createPrivateGameWorld(
     const table: Table = {
       gameId,
       turns: turns ?? [{ ...origin, places: new Map([[guestId, firstPlace]]) }],
-      journal: [{ kind: "started", gameId, guestId, ...(name !== undefined && { name }) }],
+      journal: [
+        {
+          kind: "started",
+          gameId,
+          guestId,
+          ...(name !== undefined && { name }),
+        },
+      ],
       costs: [],
       verdicts: new Map(),
       members: [],
+      shared: false,
       charges: 0,
     };
     session(table, guestId, name, 1);
@@ -798,7 +936,10 @@ export function createPrivateGameWorld(
   /** The table's active turns (its first is the origin) and whether the game is finished. */
   function standing({ turns }: Table): GameStanding {
     const active = turns.length - 1;
-    return { turns: active, finished: finishedGame(active, turns[active]!.outcome) };
+    return {
+      turns: active,
+      finished: finishedGame(active, turns[active]!.outcome),
+    };
   }
 
   function admission(table: Table, name: string | undefined): Refusal | undefined {
@@ -811,12 +952,18 @@ export function createPrivateGameWorld(
 
   /** The joiner stands at the entry with nothing carried, found or remembered. */
   function enter(table: Table, guestId: string, name: string | undefined) {
-    if (table.members.some((member) => member.guestId === guestId))
+    if (
+      table.journal.some(
+        (entry) =>
+          (entry.kind === "started" || entry.kind === "joined") && entry.guestId === guestId,
+      )
+    )
       throw new Error("Guest already in this game");
     // Check the issued id before the shared record or turn changes.
     decodeOpaqueId(guestId, "WorldPersonaId");
     // From the first join on, every action names who did it, the starter's earlier ones too.
-    if (table.members.length === 1) {
+    if (!table.shared) {
+      table.shared = true;
       const starter = table.members[0]!.guestId;
       table.journal.forEach((entry, index) => {
         if (
@@ -827,14 +974,19 @@ export function createPrivateGameWorld(
       });
     }
     const top = table.turns.pop()!;
-    table.turns.push({ ...top, places: new Map(top.places).set(guestId, firstPlace) });
+    table.turns.push({
+      ...top,
+      places: new Map(top.places).set(guestId, firstPlace),
+    });
     const position = table.journal.push({
       kind: "joined",
       guestId,
       ...(name !== undefined && { name }),
     });
-    const visitors = [...table.members, { guestId, ...(name !== undefined && { name }) }];
-    const person = personOf(visitors, table.members.length);
+    const person = personOf({
+      ...(name !== undefined && { name }),
+      ordinal: ordinalOf(table.journal, guestId),
+    });
     if (placeLight(policy, firstPlace, top) !== "dark")
       for (const member of table.members)
         if (top.places.get(member.guestId) === firstPlace)
@@ -847,6 +999,135 @@ export function createPrivateGameWorld(
     return session(table, guestId, name, position);
   }
 
+  /** A place's or thing's name as a sentence reads it: "the Hammer", or a proper name bare. */
+  function reading(named: {
+    readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
+  }) {
+    const { proper, article } = nameReading(named);
+    return proper ? named.name : `${article ?? "the"} ${named.name}`;
+  }
+
+  /**
+   * `now` with the thing `objectId`, and everything inside it, back where the seed had it: in its
+   * seed container when that still lies there, unheld, with room, and loose otherwise.
+   */
+  function recalled(
+    now: WorldState,
+    possessions: MobilityState["possessions"],
+    objectId: string,
+  ): WorldState | undefined {
+    const seed = state.entities.find((entity) => entity.objectId === objectId);
+    if (!seed) return undefined;
+    const moving = new Set([objectId]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const entity of now.entities) {
+        const parent = entity.containment?.containerId;
+        if (parent && moving.has(parent) && !moving.has(entity.objectId)) {
+          moving.add(entity.objectId);
+          grew = true;
+        }
+      }
+    }
+    // A thing that must stay in its room, or a binding that keeps it there, holds the whole call.
+    const archetypes = policy.mobility?.archetypes ?? [];
+    const bindings = policy.mobility?.bindings ?? [];
+    const stays = (entity: WorldState["entities"][number]) => {
+      const kind = entity.archetypeId.split("@")[0]!;
+      return (
+        archetypes.find(({ id }) => id === kind)?.mobility !== "world" ||
+        bindings.some(
+          ({ scopeType, scopeId, rules }) =>
+            ((scopeType === "archetype" && scopeId === kind) ||
+              (scopeType === "object" && scopeId === entity.objectId)) &&
+            rules.crossSpace === "deny",
+        )
+      );
+    };
+    if (
+      now.entities.some(
+        (entity) => moving.has(entity.objectId) && entity.spaceId !== seed.spaceId && stays(entity),
+      )
+    )
+      return undefined;
+    const home = seed.containment?.containerId;
+    const container = now.entities.find((entity) => entity.objectId === home);
+    // The seed container and every container around it lie loose, not carried or moving.
+    const around: string[] = [];
+    for (
+      let at = container;
+      at && !around.includes(at.objectId);
+      at = now.entities.find(({ objectId }) => objectId === at!.containment?.containerId)
+    )
+      around.push(at.objectId);
+    const fits =
+      home !== undefined &&
+      container?.containment !== undefined &&
+      container.spaceId === seed.spaceId &&
+      around.every((id) => !moving.has(id) && !possessions.some((held) => held.objectId === id)) &&
+      now.entities.filter((entity) => entity.containment?.containerId === home).length <
+        container.containment.capacity;
+    const entities = now.entities.map((entity) => {
+      if (!moving.has(entity.objectId)) return entity;
+      const { locationId: _location, movement: _route, ...item } = entity;
+      if (entity.objectId !== objectId) return { ...item, spaceId: seed.spaceId, pose: seed.pose };
+      const placed = { ...item, spaceId: seed.spaceId, pose: seed.pose };
+      if (seed.locationId !== undefined) Object.assign(placed, { locationId: seed.locationId });
+      if (!entity.containment) return placed;
+      const { containerId: _container, ...loose } = entity.containment;
+      return {
+        ...placed,
+        containment: fits ? { ...loose, containerId: home } : loose,
+      };
+    });
+    const next = { ...now, entities };
+    try {
+      validateWorldState(next);
+    } catch {
+      return undefined;
+    }
+    return next;
+  }
+
+  /**
+   * The present visitor `guestId` leaves without taking a turn: what they held lies where they
+   * stood, their finds and remembered passages go, and their seat frees.
+   */
+  function depart(table: Table, guestId: string, by?: string) {
+    const index = table.members.findIndex((member) => member.guestId === guestId);
+    const { personaId } = table.members[index]!;
+    const top = table.turns.pop()!;
+    const spaceId = top.places.get(guestId)!;
+    const places = new Map(top.places);
+    places.delete(guestId);
+    const turn: Turn = {
+      ...top,
+      places,
+      possessions: top.possessions.filter(
+        ({ holder }) => holder.kind !== "persona" || holder.personaId !== personaId,
+      ),
+      senses: {
+        ...top.senses,
+        discoveries: top.senses.discoveries.filter((found) => found.personaId !== personaId),
+        crossings: top.senses.crossings.filter((crossing) => crossing.personaId !== personaId),
+      },
+    };
+    table.turns.push(turn);
+    table.journal.push({
+      kind: "left",
+      guestId,
+      ...(by !== undefined && { by }),
+    });
+    const [member] = table.members.splice(index, 1);
+    member!.depart(turn, spaceId);
+    for (const other of table.members) {
+      other.forget();
+      other.observe();
+    }
+  }
+
   function session(
     table: Table,
     guestId: string,
@@ -855,6 +1136,8 @@ export function createPrivateGameWorld(
   ): Member {
     const { gameId, turns, journal, costs, verdicts, members } = table;
     const personaId = decodeOpaqueId(guestId, "WorldPersonaId");
+    const ordinal = ordinalOf(journal, guestId);
+    const self = personOf({ ...(name !== undefined && { name }), ordinal });
     let seen = observations();
     let rooms = visitedRooms(policy);
     let level: Hint["level"] = "nudge";
@@ -864,8 +1147,19 @@ export function createPrivateGameWorld(
       pending = undefined;
       level = "nudge";
     }
-    const together = () => members.length > 1;
+    const together = () => table.shared;
+    // Once the visitor has left: the turn they left at, the place they stood and who stood there.
+    let departed:
+      | {
+          readonly turn: Turn;
+          readonly spaceId: SpaceId;
+          readonly people: readonly PrivateGamePerson[];
+        }
+      | undefined;
+    const gone = () => ({ code: "left", reason: refusals.left });
     function hint(verdict?: HintVerdict): HintResult {
+      // A hint refusal has no code for this; its reason says why.
+      if (departed) return { refusal: { code: "no-hint", reason: refusals.left } };
       const asked: { used?: HintVerdict } = {};
       const judge = (screen: HintScreen) => {
         const known = verdicts.get(screen.key);
@@ -894,7 +1188,12 @@ export function createPrivateGameWorld(
       if ("refusal" in result) return result;
       const { cost } = result.hint;
       if (!Number.isSafeInteger(table.charges + cost))
-        return { refusal: { code: "no-hint", reason: "The hint cost exceeds the score range." } };
+        return {
+          refusal: {
+            code: "no-hint",
+            reason: "The hint cost exceeds the score range.",
+          },
+        };
       const { used } = asked;
       if (used) verdicts.set(used.key, used.reveals);
       const cause = journal.push({
@@ -915,11 +1214,12 @@ export function createPrivateGameWorld(
     let lastSeen = turns.length - 1;
     let viewing: number | undefined;
     function current(): Seat {
-      const turn = turns[viewing ?? turns.length - 1]!;
+      const turn =
+        viewing !== undefined ? turns[viewing]! : (departed?.turn ?? turns[turns.length - 1]!);
       let seat = seats.get(turn);
       if (!seat) {
         const { places, ...shared } = turn;
-        seat = { ...shared, spaceId: places.get(guestId)! };
+        seat = { ...shared, spaceId: places.get(guestId) ?? departed!.spaceId };
         seats.set(turn, seat);
       }
       return seat;
@@ -927,30 +1227,32 @@ export function createPrivateGameWorld(
     /** The other visitors standing at `spaceId` in the turn viewed, with their join index. */
     function others(spaceId: string) {
       const { places } = turns[viewing ?? turns.length - 1]!;
-      return members.flatMap((member, index) =>
-        member.guestId !== guestId && places.get(member.guestId) === spaceId
-          ? [{ member, index }]
-          : [],
+      return members.filter(
+        (member) => member.guestId !== guestId && places.get(member.guestId) === spaceId,
       );
     }
     /** Another visitor by handle, or why they cannot be addressed from `spaceId`. */
     function addressee(handle: string, spaceId: string) {
-      const index = members.findIndex(
-        (member, index) => member.guestId !== guestId && personOf(members, index).id === handle,
+      const member = members.find(
+        (member) => member.guestId !== guestId && personOf(member).id === handle,
       );
-      if (index < 0)
+      if (!member)
         return {
           ok: false,
           code: "unknown-character",
           reason: "No one here answers to that name.",
         } as const;
-      if (!others(spaceId).some((other) => other.index === index))
+      if (!others(spaceId).includes(member))
         return {
           ok: false,
           code: "not-present",
           reason: "Choose another visitor in this room.",
         } as const;
-      return { ok: true, member: members[index]!, person: personOf(members, index) } as const;
+      return {
+        ok: true,
+        member,
+        person: personOf(member),
+      } as const;
     }
     function publicId(id: string) {
       const { spaceId, state, senses } = current();
@@ -997,7 +1299,9 @@ export function createPrivateGameWorld(
         entries.push({
           ...view,
           description,
-          ...(item.light && { lit: senses.burning.some((id) => id === item.id) }),
+          ...(item.light && {
+            lit: senses.burning.some((id) => id === item.id),
+          }),
         });
       }
       return entries;
@@ -1100,7 +1404,10 @@ export function createPrivateGameWorld(
         ...(rank && { rank }),
         outcome,
         look: seenLook(
-          lookAsVisitor(policy, spaceId, state, possessions, { personaId, senses }),
+          lookAsVisitor(policy, spaceId, state, possessions, {
+            personaId,
+            senses,
+          }),
           spaceId,
           state,
           possessions,
@@ -1109,7 +1416,8 @@ export function createPrivateGameWorld(
         light: placeLight(policy, spaceId, { state, senses }),
         inventory: carried(),
         people: [
-          ...others(spaceId).map(({ index }) => personOf(members, index)),
+          // A visitor who left sees the others as they stood then, never later arrivals.
+          ...(departed?.people ?? others(spaceId).map(personOf)),
           ...characters
             .filter((character) => character.placeId === spaceId)
             .map(({ id }) => inhabitant(id)),
@@ -1181,7 +1489,10 @@ export function createPrivateGameWorld(
     }
     const handles = new WeakMap<
       Seat,
-      { readonly issued: ReadonlyMap<string, ObjectId>; readonly lost: ReadonlySet<string> }
+      {
+        readonly issued: ReadonlyMap<string, ObjectId>;
+        readonly lost: ReadonlySet<string>;
+      }
     >();
     /**
      * The handle the world issues each thing here that the visitor's resolution reaches (in a world
@@ -1192,7 +1503,11 @@ export function createPrivateGameWorld(
     function handlesOf(before: Seat) {
       const known = handles.get(before);
       if (known) return known;
-      const visitor = { personaId, senses: before.senses, spaceId: before.spaceId };
+      const visitor = {
+        personaId,
+        senses: before.senses,
+        spaceId: before.spaceId,
+      };
       const lit = !visitorDark(policy, before.spaceId, before.state, before.senses);
       const here = new Set<string>(
         before.state.entities
@@ -1264,7 +1579,12 @@ export function createPrivateGameWorld(
       function marks(
         pair: Pair,
         choices: Extract<ReturnType<typeof visitorRefereeChoices>, { ok: true }>,
-        details?: { toolId: string; targetId: string; tool: string; target: string },
+        details?: {
+          toolId: string;
+          targetId: string;
+          tool: string;
+          target: string;
+        },
       ) {
         // Private games have no confirmation step for irreversible strikes.
         const rule = policy.entities.find((item) => item.id === pair.targetId);
@@ -1334,15 +1654,22 @@ export function createPrivateGameWorld(
       }
       for (const offer of menu.offers) if (offer.kind === "found") offers.push(offer);
       if (!offers.length) return refused({ code: "no-effect", reason: noEffect });
-      const request: RefereeMenu = { action, ...descriptions, conditions: menu.conditions, offers };
+      const request: RefereeMenu = {
+        action,
+        ...descriptions,
+        conditions: menu.conditions,
+        offers,
+      };
       return { ok: true, request, pairs } as const;
     }
     function referee(input: RefereeInput) {
+      if (departed) return { ok: false, refusal: gone() } as const;
       const menu = refereeMenu(input);
       if (!menu.ok) return clonePlain({ ok: false, refusal: menu.refusal } as const);
       return clonePlain({ ok: true, request: menu.request } as const);
     }
     function decide(input: GameAction) {
+      if (departed) return { ok: false, ...gone() } as const;
       const before = current();
       const stop = blocked();
       if (stop) return { ok: false, ...stop } as const;
@@ -1351,7 +1678,7 @@ export function createPrivateGameWorld(
       const visitor = visitorOf(before);
       let { spaceId, state, possessions } = before;
       const resolve = resolverOf(before);
-      let event: GameFact | CharacterFact | RefereeEvent;
+      let event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
       let deed: WitnessedDeed = { kind: "other" };
       let ruling: RefereeAnswer | undefined;
       let speech: PrivateGameSpeech[] | undefined;
@@ -1362,7 +1689,10 @@ export function createPrivateGameWorld(
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
-          const route = decideVisitorAction(policy, spaceId, action, { ...visitor, state });
+          const route = decideVisitorAction(policy, spaceId, action, {
+            ...visitor,
+            state,
+          });
           if (!route.ok) return route;
           spaceId = route.spaceId;
           if (visitorInventory(possessions, personaId).length) {
@@ -1377,7 +1707,10 @@ export function createPrivateGameWorld(
             ({ state, possessions } = crossing);
           }
           if (route.transition?.kind === "moved")
-            senses = replayVisitorSense(senses, { ...route.transition, personaId });
+            senses = replayVisitorSense(senses, {
+              ...route.transition,
+              personaId,
+            });
           event = { kind: "moved", spaceId };
           deed = { kind: "move" };
           break;
@@ -1394,7 +1727,11 @@ export function createPrivateGameWorld(
           });
           if (!result.ok) return result;
           ({ state, possessions } = result);
-          action = { kind, objectId: input.objectId, containerId: input.containerId };
+          action = {
+            kind,
+            objectId: input.objectId,
+            containerId: input.containerId,
+          };
           event = {
             kind,
             objectId: object.objectId,
@@ -1429,7 +1766,12 @@ export function createPrivateGameWorld(
           break;
         }
         case "use": {
-          action = { kind, toolId: input.toolId, targetId: input.targetId, use: input.use };
+          action = {
+            kind,
+            toolId: input.toolId,
+            targetId: input.targetId,
+            use: input.use,
+          };
           const tool = resolve(action.toolId);
           const target = resolve(action.targetId);
           if (!target.ok && target.code === "group") return target;
@@ -1444,7 +1786,11 @@ export function createPrivateGameWorld(
           state = result.state;
           used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
-          deed = { kind: "use", toolId: tool.objectId, targetId: target.objectId };
+          deed = {
+            kind: "use",
+            toolId: tool.objectId,
+            targetId: target.objectId,
+          };
           break;
         }
         case "listen":
@@ -1486,7 +1832,7 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
-          const present = others(spaceId).map(({ member }) => member.personaId);
+          const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
             policy,
             before,
@@ -1494,18 +1840,34 @@ export function createPrivateGameWorld(
             {
               kind: "give",
               objectId: object.objectId,
-              recipient: { kind: "persona", personaId: recipient.member.personaId },
+              recipient: {
+                kind: "persona",
+                personaId: recipient.member.personaId,
+              },
             },
           );
           if (!result.ok) return result;
           ({ state, possessions } = result);
-          action = { kind, objectId: input.objectId, characterId: input.characterId };
-          event = { kind: "gave", objectId: object.objectId, characterId: input.characterId };
-          deed = { kind: "give", objectId: object.objectId, recipient: recipient.person };
+          action = {
+            kind,
+            objectId: input.objectId,
+            characterId: input.characterId,
+          };
+          event = {
+            kind: "gave",
+            objectId: object.objectId,
+            characterId: input.characterId,
+          };
+          deed = {
+            kind: "give",
+            objectId: object.objectId,
+            recipient: recipient.person,
+          };
           break;
         }
         case "say":
-          if (!together())
+          // Who is in the game now, not whether anyone ever joined: the last one left speaks to no one.
+          if (turns[viewing ?? turns.length - 1]!.places.size <= 1)
             return {
               ok: false,
               code: "policy-denied",
@@ -1520,7 +1882,11 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           action = { kind, personId: input.personId, text: input.text };
           event = { kind: "whispered" };
-          deed = { kind: "whisper", text: input.text, recipient: recipient.person };
+          deed = {
+            kind: "whisper",
+            text: input.text,
+            recipient: recipient.person,
+          };
           break;
         }
         case "talk": {
@@ -1580,8 +1946,55 @@ export function createPrivateGameWorld(
             code: "policy-denied",
             reason: "Nothing here is refilled.",
           } as const;
+        case "recall": {
+          if (!together())
+            return {
+              ok: false,
+              code: "policy-denied",
+              reason: "Nothing here listens or moves on its own.",
+            } as const;
+          if (spaceId !== firstPlace) {
+            const entry = policy.spaces.find(({ id }) => id === firstPlace)!;
+            return {
+              ok: false,
+              code: "not-at-entry",
+              reason: `You can call things back only at ${reading(entry)}.`,
+            } as const;
+          }
+          action = { kind, objectId: input.objectId };
+          const wanted = String(input.objectId).trim().toLowerCase();
+          const holders = new Map(members.map((member) => [member.personaId, member.guestId]));
+          const others = possessions.filter(
+            ({ holder }) =>
+              holder.kind === "persona" &&
+              holder.personaId !== personaId &&
+              holders.has(holder.personaId),
+          );
+          // An exact pack id wins over a name, whichever was taken first.
+          const held =
+            others.find(({ objectId }) => objectId === input.objectId) ??
+            others.find(({ objectId }) => {
+              const item = policy.entities.find(({ id }) => id === objectId);
+              return item !== undefined && item.name.trim().toLowerCase() === wanted;
+            });
+          if (held?.holder.kind !== "persona") return { ok: false, ...refuse("not-held") } as const;
+          possessions = possessions.filter((possession) => possession !== held);
+          const returned = recalled(state, possessions, held.objectId);
+          if (!returned)
+            return {
+              ok: false,
+              code: "unavailable",
+              reason: "That cannot be called back now.",
+            } as const;
+          state = returned;
+          event = {
+            kind: "recalled",
+            objectId: held.objectId,
+            from: holders.get(held.holder.personaId)!,
+          };
+          break;
+        }
         case "wait":
-        case "recall":
           return {
             ok: false,
             code: "policy-denied",
@@ -1661,7 +2074,10 @@ export function createPrivateGameWorld(
               senses = replayVisitorSense(senses, result.fact);
               facts = [result.fact];
               found = [result.found];
-              ruling = { changed: true, reason: `You discovered ${result.found.name}.` };
+              ruling = {
+                changed: true,
+                reason: `You discovered ${result.found.name}.`,
+              };
             } else ruling = { changed: false, reason: result.reason };
           }
           break;
@@ -1738,6 +2154,7 @@ export function createPrivateGameWorld(
       return told(didTo(item, entry.event, entry.facts));
     }
     function act(input: GameAction) {
+      if (departed) return read(gone());
       const result = decide(input);
       if (!result.ok) return read(explained(input, result));
       const {
@@ -1768,9 +2185,19 @@ export function createPrivateGameWorld(
       });
       const causes: {
         cause: number;
-        event: GameFact | CharacterFact | RefereeEvent;
+        event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
         by: string;
       }[] = [{ cause, event, by: guestId }];
+      if (event.kind === "recalled") {
+        const item = policy.entities.find(({ id }) => id === event.objectId)!;
+        const thing = reading(item);
+        journal.push({
+          kind: "recalled",
+          cause,
+          for: event.from,
+          text: `${thing[0]!.toUpperCase()}${thing.slice(1)} left you: ${name ?? "another visitor"} called it back.`,
+        });
+      }
       const top = turns[turns.length - 1]!;
       const changes: SoundExplanation[] = [];
       const heard: Turn["heard"][number][] = [];
@@ -1790,7 +2217,13 @@ export function createPrivateGameWorld(
         );
         for (const hearing of hearings) {
           const position = journal.push({ kind: "hearing", cause, hearing });
-          const change = { kind: hearing.kind, text: hearing.text, cause, act: kind, position };
+          const change = {
+            kind: hearing.kind,
+            text: hearing.text,
+            cause,
+            act: kind,
+            position,
+          };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
           if (listener.guestId === guestId) changes.push(change);
@@ -1821,7 +2254,12 @@ export function createPrivateGameWorld(
         if (match && isGameFact(match.event) && !earned.some((point) => point.id === id)) {
           const credit = together() ? { by: match.by } : {};
           journal.push({ kind: "point", id, cause: match.cause, ...credit });
-          earned.push({ id, cause: match.cause, event: publicEvent(match.event), ...credit });
+          earned.push({
+            id,
+            cause: match.cause,
+            event: publicEvent(match.event),
+            ...credit,
+          });
         }
       }
       const won =
@@ -1868,23 +2306,31 @@ export function createPrivateGameWorld(
             return false;
         }
       }
-      const index = members.findIndex((member) => member.guestId === guestId);
       const witnessed = {
-        person: personOf(members, index),
+        person: self,
         from: before.spaceId,
         to: spaceId,
         deed,
       };
-      members.forEach((member, index) => {
+      members.forEach((member) => {
         if (member.guestId === guestId) return;
         const observer = {
           personaId: member.personaId,
           spaceId: top.places.get(member.guestId)!,
-          id: personOf(members, index).id,
+          id: personOf(member).id,
         };
         const after = { state, senses };
-        for (const perception of witness(policy, observer, { ...witnessed, before, after }))
-          journal.push({ kind: "perception", cause, for: member.guestId, perception });
+        for (const perception of witness(policy, observer, {
+          ...witnessed,
+          before,
+          after,
+        }))
+          journal.push({
+            kind: "perception",
+            cause,
+            for: member.guestId,
+            perception,
+          });
       });
       if (won && together()) {
         const text = name === undefined ? "Another visitor won the game." : `${name} won the game.`;
@@ -1923,6 +2369,7 @@ export function createPrivateGameWorld(
       return remember(cause, read(undefined, found, own, ruling, speech));
     }
     function undo() {
+      if (departed) return read(gone());
       if (together()) return read(refuse("shared-game"));
       route = undefined;
       const removed = turns.length > 1 ? turns.pop() : undefined;
@@ -1931,6 +2378,7 @@ export function createPrivateGameWorld(
       return remember(journal.length, read());
     }
     function startOver() {
+      if (departed) return read(gone());
       if (together()) return read(refuse("shared-game"));
       progress();
       seen = observations();
@@ -1987,12 +2435,16 @@ export function createPrivateGameWorld(
     function memories(character: PrivateGameCharacter) {
       const place = character.placeId;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
+      const names = maximum > 1 ? rememberedNames() : [];
       const lines = turns.slice(1).flatMap((turn, index) => {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
         const before = turns[index]!;
-        const from = before.places.get(turn.actor) ?? firstPlace;
-        if (from !== place && turn.places.get(turn.actor) !== place) return [];
+        // The turn's own record of where it began and ended, as a visitor who has since left is
+        // gone from the latest turn's places.
+        const from = turn.witnessed?.from ?? before.places.get(turn.actor) ?? firstPlace;
+        const to = turn.witnessed?.to ?? turn.places.get(turn.actor);
+        if (from !== place && to !== place) return [];
         const then = from === place ? before : turn;
         const sight = !visitorDark(policy, place, then.state, then.senses);
         // A thing as the character itself could tell it, by the feed's reading: one it never
@@ -2004,21 +2456,33 @@ export function createPrivateGameWorld(
           return view ? called(view) : "something";
         };
         // In a shared game a character knows each visitor by the name the others know them by,
-        // kept to one quoted line, as a visitor chose it.
-        const who =
-          maximum > 1
-            ? visitorName(
-                personOf(
-                  members,
-                  members.findIndex((member) => member.guestId === turn.actor),
-                ).name,
-              )
-            : undefined;
+        // kept to one quoted line, as a visitor chose it, and by their own join order, so a
+        // newcomer who took a departed visitor's name is never them.
+        const who = maximum > 1 ? names[ordinalOf(journal, turn.actor) - 1] : undefined;
         const deed = turn.witnessed?.deed;
-        const recipient = deed?.kind === "give" ? visitorName(deed.recipient.name) : undefined;
+        const recipient =
+          deed?.kind === "give"
+            ? (names[Number(deed.recipient.id.slice("visitor-person-".length)) - 1] ??
+              visitorName(deed.recipient.name))
+            : undefined;
         return remembered(entry, character, sight, reading, turn.tool, who, recipient);
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    /**
+     * Each visitor's name as a character's memories hold it, in join order from 1, those who
+     * left too (`visitorName`). A name an earlier visitor already had is followed by the
+     * visitor's join number, so each line, and each alias the prompt gives it, is one visitor's.
+     */
+    function rememberedNames(): readonly string[] {
+      const names: string[] = [];
+      for (const entry of journal) {
+        if (entry.kind !== "started" && entry.kind !== "joined") continue;
+        const ordinal = names.length + 1;
+        const name = visitorName(personOf({ ...entry, ordinal }).name);
+        names.push(names.includes(name) ? `${name} (${ordinal})` : name);
+      }
+      return names;
     }
     function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
       const { characterId, topic } = input;
@@ -2035,7 +2499,8 @@ export function createPrivateGameWorld(
         memories: memories(character),
         question: topic ?? "",
         ...(maximum > 1 && {
-          visitors: members.map((_, index) => visitorName(personOf(members, index).name)),
+          // Every visitor in join order, those who left too, as memories still name them.
+          visitors: rememberedNames(),
         }),
       };
       return clonePlain({ ok: true, request } as const);
@@ -2052,7 +2517,15 @@ export function createPrivateGameWorld(
     }
     function snapshot(): GameSnapshot {
       const { state, possessions, spaceId, earned, senses } = current();
-      return clonePlain({ ...read(), state, possessions, spaceId, earned, senses, journal });
+      return clonePlain({
+        ...read(),
+        state,
+        possessions,
+        spaceId,
+        earned,
+        senses,
+        journal,
+      });
     }
     const game: PlayableGameSession = {
       read: () => read(),
@@ -2149,12 +2622,22 @@ export function createPrivateGameWorld(
                     perception: { kind: "heard", text: entry.hearing.text },
                   },
                 ];
-              if (entry.kind === "won")
+              if (entry.kind === "won" || entry.kind === "recalled")
                 return [
-                  { position, cause: entry.cause, perception: { kind: "won", text: entry.text } },
+                  {
+                    position,
+                    cause: entry.cause,
+                    perception: { kind: entry.kind, text: entry.text },
+                  },
                 ];
               if (entry.kind === "perception")
-                return [{ position, cause: entry.cause, perception: entry.perception }];
+                return [
+                  {
+                    position,
+                    cause: entry.cause,
+                    perception: entry.perception,
+                  },
+                ];
               return [];
             },
           ),
@@ -2197,11 +2680,26 @@ export function createPrivateGameWorld(
           ...(member.name !== undefined && { name: member.name }),
         })),
       visitor: (id) => members.find((member) => member.guestId === id)?.session,
+      leave() {
+        if (departed) return read(gone());
+        if (members.length <= 1) return read(refuse("last-visitor"));
+        depart(table, guestId);
+        return read();
+      },
+      remove(other) {
+        if (departed) return read(gone());
+        if (members[0]!.guestId !== guestId) return read(refuse("not-starter"));
+        if (other === guestId || !members.some((member) => member.guestId === other))
+          return read(refuse("unknown-visitor"));
+        depart(table, other, guestId);
+        return read();
+      },
     };
     const member: Member = {
       guestId,
       ...(name !== undefined && { name }),
       personaId,
+      ordinal,
       session: game,
       forget: () => {
         route = undefined;
@@ -2212,6 +2710,14 @@ export function createPrivateGameWorld(
         notice(answer);
       },
       views: () => show(read(), new Set(shown)),
+      depart: (turn, spaceId) => {
+        // Called once the visitor is out of `members`, so those listed are the ones who stay.
+        const people = members
+          .filter((other) => turn.places.get(other.guestId) === spaceId)
+          .map(personOf);
+        departed = { turn, spaceId, people };
+        route = undefined;
+      },
     };
     members.push(member);
     tables.set(game, table);
@@ -2256,6 +2762,18 @@ export function createPrivateGameWorld(
         case "action":
           by(entry.by).act(entry.action);
           break;
+        case "left": {
+          const { members } = table;
+          if (
+            members.length <= 1 ||
+            !members.some((member) => member.guestId === entry.guestId) ||
+            (entry.by !== undefined &&
+              (entry.by === entry.guestId || members[0]!.guestId !== entry.by))
+          )
+            throw new Error("Inconsistent game journal");
+          depart(table, entry.guestId, entry.by);
+          break;
+        }
         case "hint-request":
           by(entry.by).hint(entry.screen);
           break;
@@ -2298,7 +2816,10 @@ export function createPrivateGameWorld(
             const visitor = board.visitor(subject);
             const off = (): GameAnswer => ({
               ...visitor.read(),
-              refusal: { code: "referee-off", reason: refereeRefusals["referee-off"] },
+              refusal: {
+                code: "referee-off",
+                reason: refereeRefusals["referee-off"],
+              },
             });
             return {
               ...visitor,
@@ -2313,6 +2834,93 @@ export function createPrivateGameWorld(
     expedition(issuer: GameIssuer) {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       return expeditionGames(bindExpedition({ policy, state }, firstPlace), issuer);
+    },
+    /**
+     * Serves the winnability check of a game for several visitors. A position is a shared turn and
+     * the present visitors in join order; every step seats a fresh table holding only that turn and
+     * plays through the game's own rules, so the search, not the table, counts turns to the limit.
+     */
+    sharedPlay(issuer: GameIssuer) {
+      if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      const { gameId } = issuer.issue();
+      type Position = {
+        readonly turn: Turn;
+        readonly guests: readonly string[];
+      };
+      function seat({ turn, guests }: Position) {
+        const table: Table = {
+          gameId,
+          turns: [turn],
+          journal: guests.map((guestId, index) =>
+            index ? { kind: "joined", guestId } : { kind: "started", gameId, guestId },
+          ),
+          costs: [],
+          verdicts: new Map(),
+          members: [],
+          shared: guests.length > 1,
+          charges: 0,
+        };
+        for (const [index, guestId] of guests.entries())
+          session(table, guestId, undefined, index + 1);
+        return table;
+      }
+      const member = (table: Table, guestId: string) =>
+        table.members.find((seated) => seated.guestId === guestId)!;
+      return {
+        entry: firstPlace,
+        initial: (guestId: string): Position => ({
+          turn: { ...origin, places: new Map([[guestId, firstPlace]]) },
+          guests: [guestId],
+        }),
+        /** Each present visitor's snapshot, in join order. */
+        snapshots: (position: Position) =>
+          seat(position).members.map(({ session }) => ordinarySnapshot(session.snapshot())),
+        /** The position after `guestId`'s accepted action, or undefined when the game refuses it. */
+        act(position: Position, guestId: string, action: GameAction): Position | undefined {
+          const table = seat(position);
+          if (member(table, guestId).session.act(action).refusal) return undefined;
+          return { turn: table.turns.at(-1)!, guests: position.guests };
+        },
+        /** Each gift `guestId` could offer: every thing they carry to every visitor beside them. */
+        gifts(position: Position, guestId: string): GameAction[] {
+          const { inventory, people } = member(seat(position), guestId).session.read();
+          return people.flatMap(({ id: characterId }) =>
+            inventory.map(({ id: objectId }) => ({
+              kind: "give" as const,
+              objectId,
+              characterId,
+            })),
+          );
+        },
+        /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
+        rulings(position: Position, guestId: string): GameAction[] {
+          const action = "search";
+          const menu = member(seat(position), guestId).session.referee({
+            action,
+          });
+          if (!menu.ok) return [];
+          return menu.request.offers.map(({ tool: _tool, target: _target, ...ruling }) => ({
+            kind: "referee",
+            action,
+            ruling,
+          }));
+        },
+        join: ({ turn, guests }: Position, guestId: string): Position => ({
+          turn: {
+            ...turn,
+            places: new Map(turn.places).set(guestId, firstPlace),
+          },
+          guests: [...guests, guestId],
+        }),
+        leave(position: Position, guestId: string): Position {
+          const table = seat(position);
+          depart(table, guestId);
+          return {
+            turn: table.turns.at(-1)!,
+            guests: position.guests.filter((guest) => guest !== guestId),
+          };
+        },
+      };
     },
     /** Why `name` cannot be a visitor's in a new game, or in `game` when given. */
     nameRefusal(name: string, game?: PrivateGameSession): Refusal | undefined {
@@ -2337,8 +2945,11 @@ export function createPrivateGameWorld(
         return caveSession(expeditions.start(issuer.issue()), placeId);
       }
       const { gameId, guestId } = issuer.issue();
-      return open({ gameId, guestId, ...(name !== undefined && { name: name.trim() }) }).members[0]!
-        .session;
+      return open({
+        gameId,
+        guestId,
+        ...(name !== undefined && { name: name.trim() }),
+      }).members[0]!.session;
     },
     /** Bring a new visitor, issued a guest id, into `game` at its entry. */
     join(
@@ -2352,7 +2963,10 @@ export function createPrivateGameWorld(
       const refusal = admission(table, options?.name);
       if (refusal) return { ok: false, refusal };
       const { guestId } = issuer.issue();
-      return { ok: true, session: enter(table, guestId, options?.name?.trim()).session };
+      return {
+        ok: true,
+        session: enter(table, guestId, options?.name?.trim()).session,
+      };
     },
     resume(issuer: GameIssuer, history: readonly GameEvent[]): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
