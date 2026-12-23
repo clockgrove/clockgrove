@@ -570,7 +570,7 @@ async function main() {
       : `${goldens.size} reference(s) rewritten (${rewritten.conformance} conformance, ${rewritten["long runs"]} long-run, ${rewritten.fixtures} fixture); their diff shows which parts changed, and the failures above name both full outputs.`,
   );
   log(
-    `${chosen.length} unit(s) replayed, ${all.length - chosen.length} skipped, ${seconds(started)} in all.`,
+    `${chosen.length} unit(s) replayed, ${all.length - chosen.length} ${SELECTED.size > 0 ? "not named" : "skipped"}, ${seconds(started)} in all.`,
   );
 }
 
