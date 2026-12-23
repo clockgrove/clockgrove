@@ -34,9 +34,14 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/humming-cave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
+  },
   "test/cli/shared-winnability.journey.test.ts": {
     "tier": 0,
-    "seconds": 4,
+    "seconds": 11,
     "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
   },
   "test/cli/winnability-scale.journey.test.ts": {
@@ -288,6 +293,11 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots"
+  },
+  "test/left-behind.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included"
   },
   "test/loopback.journey.test.ts": {
     "tier": 0,
