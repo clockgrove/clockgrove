@@ -1,1 +1,7 @@
-{}
+{
+  "test/words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5.0,
+    "claim": "A photo's description and a recording's transcript are kept only when they pass the engine's card-number check, without a judge call on a hit, and its personal-details judge, asked with evidence withheld."
+  }
+}
