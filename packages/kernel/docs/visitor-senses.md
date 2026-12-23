@@ -46,6 +46,21 @@ causing command ID. The result gives one fact per change and listener in policy 
 persona order. The command owner must journal these facts and deliver only each
 listener's own text. Walking into range alone does not change the sound.
 
+## What is in view
+
+`visitorInView` is the one rule for what a visitor could perceive in a room: active
+things there not held by someone else, loose or inside open installed containers at
+any depth, never inside a closed one. It returns nothing for an unknown or `denyEntry`
+room and leaves darkness and discovery to the caller. Looking shows its loose, unheld
+things; public operands, discovery and found media reach through it.
+
+`visibleVisitorMedia` lists, in pack order, the media in view in one room, or with
+scope `"world"` in every room the visitor may enter, each judged by its own darkness
+for this visitor. A photograph, film or `needsLight` medium in a dark room is not
+listed. Undiscovered `discoverBy` media are listed with `noticed: false`. It costs one
+pass over the world's entities, the policy's entities and the visitor's discoveries,
+whatever the scope.
+
 ## Referee proposals
 
 For an unmodelled action, resolve the tool and target from the visitor's public
@@ -82,7 +97,8 @@ by a public operand. It checks, in order:
 4. A declared `playerId` is also within reach, neither broken nor consumed
    (`no-player`, naming the player only as the visitor's
    senses show it, otherwise "player").
-5. With `needsLight`, the room is not dark for this visitor (`too-dark`).
+5. A photograph, a film or a medium with `needsLight` needs light: the room is not
+   dark for this visitor (`too-dark`). A recording without `needsLight` plays in the dark.
 
 Success returns the canonical object ID, the kind, the transcript or description
 as `text`, and the `assetId` when declared. `mediaModality` gives `sound` for a

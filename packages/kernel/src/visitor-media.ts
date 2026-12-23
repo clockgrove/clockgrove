@@ -1,6 +1,12 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import type { MobilityState } from "./mobility.js";
-import { resolveVisitorTarget, visitorDark, visitorHandle, visitorItem } from "./visitor-senses.js";
+import {
+  mediumNeedsSight,
+  resolveVisitorTarget,
+  visitorDark,
+  visitorHandle,
+  visitorItem,
+} from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 type Here = Parameters<typeof resolveVisitorTarget>[2];
@@ -56,7 +62,10 @@ export function decideVisitorMedia(
       } as const;
     }
   }
-  if (media.needsLight && visitorDark(policy, visitor.spaceId, current.state, visitor.senses))
+  if (
+    mediumNeedsSight(media) &&
+    visitorDark(policy, visitor.spaceId, current.state, visitor.senses)
+  )
     return { ok: false, code: "too-dark", reason: "It is too dark to make it out." } as const;
   const fact: VisitorMediaFact = {
     objectId,
