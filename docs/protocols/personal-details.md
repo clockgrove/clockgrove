@@ -159,8 +159,9 @@ the ticket names can use it.
 
 - Judge, questions and verdict: `packages/application/src/personal-details.ts`.
 - Example set and its report: `packages/application/src/personal-details-cases.ts`.
-- Doors, tickets and the judge's model call: `apps/runtime/src/personal-details.ts`, called from
-  `apps/runtime/src/worker.ts`; the world's names and the open rule:
+- Doors and tickets: `apps/runtime/src/personal-details.ts`, called from
+  `apps/runtime/src/worker.ts`; the judge's model call:
+  `apps/runtime/src/personal-details-decider.ts`; the world's names and the open rule:
   `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
 - The private-game door: `apps/runtime/src/private-games.ts`.
 

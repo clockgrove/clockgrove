@@ -20,7 +20,8 @@ type Port = PersonalDetailsPort<{ readonly principalId: string }>;
 type Pick = ShadowDecider["pick"];
 const ORIGIN = "https://games.example";
 const PHONE = "Call me on 555-0100.";
-const PASSWORD = "My bank password is hunter2.";
+const TICKET_KEY = "a-test-personal-details-key";
+const PASSWORD_LINE = "My bank password is hunter2.";
 const CONFIRM_REASON =
   "That looks like a real phone number, home address, email or full name. Send it again to confirm you mean to share it with the players here.";
 const ALWAYS_REASON =
@@ -78,7 +79,7 @@ async function serve(port: Partial<Port> & { pick?: Pick } = {}, cave = false) {
       decider: () => ({ pick }),
       policy: moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" })),
       optOut: false,
-      secret: "a-test-personal-details-key",
+      secret: TICKET_KEY,
       ...port,
     },
   });
@@ -128,7 +129,7 @@ it("holds heard words for a confirmation or correction, in a shared game and a c
   const heard = (await call(`${id}/perceptions?after=0`, bo.token)).body.perceptions;
   expect(JSON.stringify(heard)).toContain(PHONE);
 
-  const whisper = { kind: "whisper", personId: sent.body.people[0].id, text: PASSWORD };
+  const whisper = { kind: "whisper", personId: sent.body.people[0].id, text: PASSWORD_LINE };
   const refused = await act(whisper);
   expect(refused).toMatchObject({
     status: 422,

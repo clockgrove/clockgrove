@@ -117,9 +117,6 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
   Actions include `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`
   and turn-taking `wait`. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
-  An optional `ticket` (a [personal-details](personal-details.md) confirmation or correction) goes
-  with the same action sent again. That refusal keeps `error:"personal-details"`, `outcome`, `kinds`,
-  `reason`, `confirmation` and `correction`, or `error:"personal-details-unavailable"` with `reason`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
 - `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
