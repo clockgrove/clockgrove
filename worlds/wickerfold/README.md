@@ -33,7 +33,7 @@ grow on the rain alone, as the growers' dry crops do.
 Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
 speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
 own Talk propose `trade.accept` (one call a turn) and nothing else, so a grower answers an offer
-only through its own capability. Guests cannot Talk to growers; a world member can.
+only through its own capability. The guest MCP tools include no Talk; a world member Talks.
 
 ## Scenarios
 
