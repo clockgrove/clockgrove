@@ -71,7 +71,7 @@ export interface KernelExecution<TState, TEvent extends DraftEvent, TExtra>
 
 export type KernelOutcome<TState, TEvent extends DraftEvent, TExtra> =
   | Readonly<{ ok: true; result: KernelExecution<TState, TEvent, TExtra> }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  | Readonly<{ ok: false; error: Refusal; access?: RowAccessReport }>;
 
 export interface Kernel<TState, TInput extends ExecutorInput, TEvent extends DraftEvent, TExtra> {
   readonly definition: KernelDefinition<TState, TInput, TEvent, TExtra>;
@@ -137,8 +137,9 @@ export function createKernel<
 
 function fail<TState, TEvent extends DraftEvent, TExtra>(
   error: Refusal,
+  access?: RowAccessReport,
 ): KernelOutcome<TState, TEvent, TExtra> {
-  return Object.freeze({ ok: false, error });
+  return Object.freeze(access === undefined ? { ok: false, error } : { ok: false, error, access });
 }
 
 function signal(code: Refusal["code"], path: string, check?: string): RefusalSignal {
@@ -154,7 +155,10 @@ function run<TState, TInput extends ExecutorInput, TEvent extends DraftEvent, TE
     return Object.freeze({ ok: true, result: execute(definition, input, options) });
   } catch (error) {
     // Only the stable envelope survives: messages, stacks and host details are discarded.
-    return fail(error instanceof RefusalSignal ? error.refusal : refusal("invalid-input", "input"));
+    // A refused act on a live state also reports the rows it read and wrote before rollback.
+    return error instanceof RefusalSignal
+      ? fail(error.refusal, error.access)
+      : fail(refusal("invalid-input", "input"));
   }
 }
 
@@ -423,7 +427,7 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
       throw signal("invalid-input", "options.live");
     }
   }
-  let derived: ProjectionDelta<TState>;
+  let result: KernelExecution<TState, TEvent, TExtra>;
   try {
     const invariantContext = Object.freeze({ payload, initial: state, events, state: final });
     for (const invariant of definition.invariants.ordered(type)) {
@@ -437,7 +441,7 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
       if (offending !== undefined) throw signal("invariant-violated", offending, name);
     }
 
-    derived = definition.deriveDelta(state, final);
+    const derived = definition.deriveDelta(state, final);
     if (mode !== "production") {
       let declared: string;
       try {
@@ -452,22 +456,23 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
           `projectionDelta#declared=${declared};derived=${reducerDerived}`,
         );
     }
+
+    // The whole result is built before the rows are kept, so nothing can refuse a kept act.
+    result = Object.freeze({
+      events: Object.freeze(events),
+      scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
+      projectionDelta: Object.freeze(derived),
+      decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
+      evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
+      updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
+      state: final,
+      extra: output.extra,
+    });
   } catch (error) {
-    staged?.rollback();
-    throw error;
+    const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
+    if (staged !== undefined) refused.access = staged.rollback();
+    throw refused;
   }
   const access = staged?.commit();
-
-  const result: KernelExecution<TState, TEvent, TExtra> = Object.freeze({
-    events: Object.freeze(events),
-    scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
-    projectionDelta: Object.freeze(derived),
-    decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
-    evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
-    updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
-    state: final,
-    extra: output.extra,
-    ...(access === undefined ? {} : { access }),
-  });
-  return result;
+  return access === undefined ? result : Object.freeze({ ...result, access });
 }

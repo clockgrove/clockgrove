@@ -419,6 +419,29 @@ export function createPlanExecution(
   let state: WorldState = seed.state;
   // The world the pure kernel's calls run on, kept live between them; built once per run.
   let live: LiveWorld | undefined;
+  // States a live call produced (the look-ahead's included): the live world moves to one of these
+  // by its changed rows alone, adopting a look-ahead's result or discarding it.
+  const lineage = new WeakSet<WorldState>();
+  /** The live world at the run's state: moved there when the state is of its lineage, else built. */
+  function liveAtState(): LiveWorld {
+    if (live?.state === state) return live;
+    if (live !== undefined && lineage.has(state)) live.adopt(state);
+    else {
+      // The run's state came from elsewhere (a restart, a seed): keep it live from here.
+      live = LiveWorld.from(state);
+      state = live.state;
+    }
+    lineage.add(state);
+    return live;
+  }
+  function executeLive(
+    input: WorldKernelInput,
+    on: LiveWorld,
+  ): ReturnType<typeof executeWorldKernel> {
+    const outcome = executeWorldKernel(input, { mode: "production", live: on });
+    if (outcome.ok) lineage.add(outcome.result.state);
+    return outcome;
+  }
   let schedules: unknown = seed.schedules;
   let random: NamedRandomState = restoreNamedRandomState(seed.randomState);
   const randomBefore = describeRandom(random);
@@ -889,12 +912,15 @@ export function createPlanExecution(
     const flow = rules.filter(isFlowRule);
     const now = state.simulationTime;
     const times = new Set<bigint>();
+    // Native runs look ahead on the live world; the advance then adopts or discards what it did.
+    const on = driver === undefined ? liveAtState() : undefined;
     let at = { state, schedules, random };
     let ahead = { cooldowns, heldGroup };
     let continuation: unknown;
     lookedAhead = [];
     for (let attempt = 0; attempt < SCENARIO_LIMITS.chunksPerAdvance; attempt += 1) {
-      const outcome = executeWorldKernel(kernelInput(command, continuation, attribution, at));
+      const input = kernelInput(command, continuation, attribution, at);
+      const outcome = on !== undefined ? executeLive(input, on) : executeWorldKernel(input);
       lookedAhead.push({ command, continuation, ...at, reads: learnedReads(), outcome });
       if (!outcome.ok) break;
       const result = outcome.result;
@@ -1295,15 +1321,11 @@ export function createPlanExecution(
     let outcome = reused;
     if (outcome === undefined) {
       lookedAhead = [];
-      if (driver === undefined && live?.state !== state) {
-        // The run's state came from elsewhere (a look-ahead, a restart): keep it live from here.
-        live = LiveWorld.from(state);
-        state = live.state;
-      }
+      const on = driver === undefined ? liveAtState() : undefined;
       const input = kernelInput(command, continuation, by, { state, schedules, random });
       outcome =
         driver === undefined
-          ? executeWorldKernel(input, { mode: "production", live: live! })
+          ? executeLive(input, on!)
           : runningFiring === undefined
             ? await driver.call(input)
             : await driver.call(input, { ruleFiringId: runningFiring });

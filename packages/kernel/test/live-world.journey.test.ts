@@ -8,12 +8,16 @@ import {
   executeWorldKernel,
   fingerprintOfRows,
   LiveWorld,
+  RowStore,
+  RowStoreError,
   type WorldKernelInput,
   worldRows,
   worldStateFromRows,
+  writeWorldRows,
 } from "../src/index.js";
 import { EventRegistry, ReducerRegistry } from "../src/reducers/registry.js";
 import { containmentFixture, containmentInput, fixturePayload } from "./containment.scenario.js";
+import { BATCH_SPEC, ecologyWorld } from "./ecology.scenario.js";
 import { lifeWorld, SURE_SPEC } from "./lifecycle.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
 
@@ -72,16 +76,44 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
     ok: false,
     error: { code: "invalid-input", path: "partition.state" },
   });
+  // A result that cannot be built after the rows were written (a random stream that passes
+  // validation but cannot be copied) is refused with every row put back.
+  const jug = containmentInput(world, "object.create", fixturePayload(world, "jug"), "jug");
+  const [name, stream] = Object.entries(jug.randomState)[0]!;
+  const odd = {
+    ...jug,
+    randomState: {
+      ...jug.randomState,
+      [`${name}-odd`]: { ...stream, name: `${name}-odd`, state: { length: 1 } },
+    },
+  } as unknown as WorldKernelInput;
+  expect(executeWorldKernel(odd, { mode: "test", live })).toMatchObject({
+    ok: false,
+    error: { code: "invalid-input" },
+  });
+  expect(live.state).toBe(world.partition.state);
+  expect(live.fingerprint).toBe(held);
   const twice = containmentInput(world, "object.create", fixturePayload(world, "bowl"), "again");
   expect(executeWorldKernel(twice, { mode: "test", live }).ok).toBe(false);
   expect(live.fingerprint).toBe(held);
 
   // An act refused after its rows were written puts every row back.
   const kernel = nudgeKernel();
-  const steps = live.rows.steps();
+  const steps = live.steps();
   const refused = kernel.execute(nudge(live.state, true), { mode: "test", live });
   expect(refused).toMatchObject({ ok: false, error: { code: "invariant-violated" } });
-  expect(live.rows.steps().restored - steps.restored).toBe(2);
+  // The refusal reports the rows the act read and wrote before they were put back.
+  expect(refused.ok ? undefined : refused.access).toEqual({
+    reads: [
+      ["thing", "bowl"],
+      ["world", "header"],
+    ],
+    writes: [
+      ["thing", "bowl"],
+      ["world", "header"],
+    ],
+  });
+  expect(live.steps().restored - steps.restored).toBe(2);
   expect(live.fingerprint).toBe(held);
   expect(live.state).toBe(world.partition.state);
   const accepted = kernel.execute(nudge(live.state, false), { mode: "test", live });
@@ -91,7 +123,57 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
     ["world", "header"],
   ]);
   expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
-  same(LiveWorld.fromRows(live.rows.rows()).state, live.state);
+  same(LiveWorld.fromRows(live.rows()).state, live.state);
+});
+
+it("keeps each per-thing record in its own row, in any order a policy sets", async () => {
+  // Perishables in policy order (full-bowl before empty-bowl) still get a row each.
+  const ecology = (await ecologyWorld(BATCH_SPEC)).state;
+  const perishables = ecology.ecology!.perishables;
+  expect(perishables.length).toBeGreaterThan(1);
+  const rows = [...worldRows(ecology)];
+  expect(rows.filter(([table]) => table === "perishable")).toHaveLength(perishables.length);
+  same(worldStateFromRows(rows), ecology);
+  const header = rows.find(([table]) => table === "world")![2] as {
+    state: { ecology: Record<string, unknown> };
+  };
+  expect(header.state.ecology.perishables).toBeUndefined();
+
+  // A carried record is a row keyed by its holder and channel; only a changed one is written.
+  const [first, second] = ecology.entities.map(({ objectId }) => objectId);
+  const carried = [
+    { objectId: first!, channel: "mud", amount: 3 },
+    { objectId: second!, channel: "mud", amount: 1 },
+  ];
+  const muddy = { ...ecology, surfaces: { zones: [], carried } } as unknown as WorldState;
+  const muddyRows = [...worldRows(muddy)];
+  expect(muddyRows.filter(([table]) => table === "surface-carried").map(([, key]) => key)).toEqual([
+    `${first}\0mud`,
+    `${second}\0mud`,
+  ]);
+  const store = RowStore.from(muddyRows);
+  const transaction = store.begin();
+  const wiped = {
+    ...muddy,
+    surfaces: { zones: [], carried: [carried[0], { ...carried[1]!, amount: 0 }] },
+  } as unknown as WorldState;
+  writeWorldRows(transaction, muddy, wiped);
+  expect(transaction.commit().writes).toEqual([["surface-carried", `${second}\0mud`]]);
+
+  // A header naming a table no collection uses is refused, not dropped.
+  const [, , value] = rows[0]!;
+  const forged = {
+    ...(value as object),
+    rowed: [...(value as { rowed: string[] }).rowed, "ghost"],
+  };
+  expect(() => worldStateFromRows([["world", "header", forged], ...rows.slice(1)])).toThrow(
+    RowStoreError,
+  );
+
+  // The live world's rows are its own: no transaction can be opened on them from outside.
+  const live = LiveWorld.from(ecology);
+  expect("begin" in live).toBe(false);
+  expect(live.fingerprint).toBe(fingerprintOfRows(live.rows()));
 });
 
 interface Nudge {
