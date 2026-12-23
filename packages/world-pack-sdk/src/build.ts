@@ -1,5 +1,6 @@
 import { CompositionError } from "@clockgrove/domain";
 import { WorldPackError, type WorldPackIssue } from "./errors.js";
+import { type PlainFactRecord, proposeFacts } from "./facts.js";
 import {
   type MaterialClassRecord,
   type ResourceEntry,
@@ -10,6 +11,7 @@ import {
 } from "./manifest/types.js";
 import { classifyMaterials } from "./materials.js";
 import { migrationSetEntries } from "./migrations.js";
+import { deepFreeze } from "./validation/collections.js";
 import { validateWorldPackSource } from "./validation/validate.js";
 
 export type WorldPackResult<T> =
@@ -24,8 +26,13 @@ export interface WorldPackBuild {
    */
   readonly materialClasses: readonly MaterialClassRecord[];
   /**
-   * The source this artifact was built from: the input with `manifest.materialClasses` set to the
-   * recorded classes. Store and seed this one; rebuilding it decides nothing and gives this artifact.
+   * The plain facts of things, bodies and places after proposals, sorted by subject then fact;
+   * `source` carries it as the manifest's `facts`.
+   */
+  readonly facts: readonly PlainFactRecord[];
+  /**
+   * The source this artifact was built from: the input with `manifest.materialClasses` and
+   * `manifest.facts` set to the recorded classes and facts. Store and seed this one; rebuilding it decides nothing and gives this artifact.
    */
   readonly source: unknown;
   /** The exact canonical bytes whose SHA-256 values are recorded in the artifact. */
@@ -70,6 +77,7 @@ const resourceRow = (field: string) => (entry: ResourceEntry) => ({
 async function assemble(
   pack: ValidatedWorldPack,
   materialClasses: readonly MaterialClassRecord[],
+  facts: readonly PlainFactRecord[],
   source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackBuild> {
@@ -121,6 +129,7 @@ async function assemble(
     seedCommands: pack.seedCommands,
     behaviorPolicy: pack.behaviorPolicy,
     ...(materialClasses.length ? { materialClasses } : {}),
+    ...(facts.length ? { facts } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
@@ -135,7 +144,8 @@ async function assemble(
   return Object.freeze({
     artifact,
     materialClasses: Object.freeze(materialClasses.map((entry) => Object.freeze({ ...entry }))),
-    source: recordedSource(source, materialClasses),
+    facts: deepFreeze(facts.map((entry) => ({ ...entry }))),
+    source: recordedSource(source, materialClasses, facts),
     bytes: Object.freeze({
       artifact: ports.canonicalBytes(artifact),
       content: content.bytes,
@@ -146,13 +156,24 @@ async function assemble(
   });
 }
 
-/** `source` with its manifest's `materialClasses` replaced by `record`; as it is when `record` is empty. */
-function recordedSource(source: unknown, record: readonly MaterialClassRecord[]): unknown {
-  if (record.length === 0) return source;
+/**
+ * `source` with its manifest's `materialClasses` and `facts` replaced by the records that are not
+ * empty; as it is when both are empty.
+ */
+function recordedSource(
+  source: unknown,
+  record: readonly MaterialClassRecord[],
+  facts: readonly PlainFactRecord[],
+): unknown {
+  if (record.length === 0 && facts.length === 0) return source;
   const { manifest, ...rest } = source as { manifest: Record<string, unknown> };
   return {
     ...rest,
-    manifest: { ...manifest, materialClasses: record.map((entry) => ({ ...entry })) },
+    manifest: {
+      ...manifest,
+      ...(record.length ? { materialClasses: record.map((entry) => ({ ...entry })) } : {}),
+      ...(facts.length ? { facts: facts.map((entry) => ({ ...entry })) } : {}),
+    },
   };
 }
 
@@ -168,7 +189,11 @@ export async function buildWorldPack(
       validated.materialClasses,
       ports.materialDecision,
     );
-    return { ok: true, value: await assemble(validated.pack, materialClasses, source, ports) };
+    const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
+    return {
+      ok: true,
+      value: await assemble(validated.pack, materialClasses, facts, source, ports),
+    };
   } catch (error) {
     return refusal(error);
   }

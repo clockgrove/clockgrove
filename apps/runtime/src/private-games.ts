@@ -31,6 +31,7 @@ import {
   engineSpan,
   observePrivateCalls,
 } from "./engine-telemetry.js";
+import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -141,6 +142,28 @@ async function body(request: Request, limit = MAX_BODY) {
     bytes.set(value, length);
     length += value.length;
   }
+}
+
+const SENSES: readonly unknown[] = ["look", "touch", "smell", "listen"];
+
+type Examination = {
+  kind: "examine";
+  objectId?: string;
+  sense?: "look" | "touch" | "smell" | "listen";
+};
+
+/** An examination of a thing or person (`objectId`), or the place without one, by one sense. */
+export function examination(value: unknown): Examination | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "examine") return;
+  const { objectId, sense } = value as Record<string, unknown>;
+  if (Object.keys(value).some((key) => !["kind", "objectId", "sense"].includes(key))) return;
+  if (objectId !== undefined && (typeof objectId !== "string" || !objectId)) return;
+  if (sense !== undefined && !SENSES.includes(sense)) return;
+  return {
+    kind: "examine",
+    ...(objectId === undefined ? {} : { objectId }),
+    ...(sense === undefined ? {} : { sense: sense as Examination["sense"] & string }),
+  };
 }
 
 /** One structured private-game action, or undefined. */
@@ -1141,6 +1164,8 @@ export function openPrivateGames(options: {
       note = undefined;
     }
     let input: GameAction | undefined;
+    // An examination, answered from the current view without spending a turn.
+    let examined: Examination | undefined;
     let enabled: boolean | undefined;
     // The name a visitor starts or joins with, as sent.
     let name: string | undefined;
@@ -1221,7 +1246,10 @@ export function openPrivateGames(options: {
         }
       } else if (operation === "act") {
         try {
-          input = action(JSON.parse(text));
+          const value: unknown = JSON.parse(text);
+          examined = examination(value);
+          if (examined) return undefined;
+          input = action(value);
           if (!input) return "invalid-action";
         } catch {
           return "invalid-body";
@@ -1327,6 +1355,15 @@ export function openPrivateGames(options: {
     // A character's words asked before the transaction stand only while the game would still ask
     // the same: an undo or another turn since that changes what the character knows refuses them.
     let talked: { input: GameAction & { kind: "talk" }; request: string } | undefined;
+    // A talk whose words the judge held answers the pack's line without asking a model.
+    let unjudged = false;
+    const present = (
+      journal: NonNullable<ReturnType<typeof store.peek>>,
+      talk: GameAction & { kind: "talk" },
+    ) =>
+      own(createPrivateGameWorld(options.definition, issuer).resume(issuer, journal)).characterTalk(
+        talk,
+      ).ok;
     // Settles this request's act reservation; it holds until the store recorded or refused the act.
     let settle: (() => void) | undefined;
     function hold(key: string) {
@@ -1379,7 +1416,18 @@ export function openPrivateGames(options: {
             settle?.();
             throw error;
           }
-          if (answer) {
+          // A character still answers words the judge could not judge (its call refused by a
+          // spent budget, failed or late): the pack's line, the words dropped, so nothing unjudged
+          // is heard or kept, and the turn is journaled with its answer (issue 1925).
+          if (answer?.status === 503 && input.kind === "talk" && present(journal, input)) {
+            const { characterId } = input;
+            input = {
+              kind: "talk",
+              characterId,
+              answer: { refused: answer.spent ? "budget" : "failed" },
+            };
+            unjudged = true;
+          } else if (answer) {
             settle?.();
             return json(answer.body, answer.status);
           }
@@ -1433,7 +1481,7 @@ export function openPrivateGames(options: {
     // Ask for a character's words outside the store's transaction too. The answer is only words:
     // the game journals it on the talk and nothing else follows from it. A committed action is
     // answered from its record, never asked again.
-    if (operation === "act" && id && !copy && !error && input?.kind === "talk") {
+    if (operation === "act" && id && !copy && !error && input?.kind === "talk" && !unjudged) {
       const journal = store.peek(id, owner);
       const committed = actionId !== null && store.acted(id, owner, actionId);
       if (journal && !committed) {
@@ -1660,6 +1708,13 @@ export function openPrivateGames(options: {
             200,
             "hints-off",
           );
+        }
+        if (operation === "act" && examined) {
+          const view = playerAnswer(game.read(), narrator);
+          const said = observed(view, examined, game.scene().things);
+          return said === undefined
+            ? result({ error: "unknown-id" }, 422, "unknown-id")
+            : result({ ...view, observation: said });
         }
         let answer: GameAnswer;
         switch (operation) {

@@ -14,7 +14,7 @@ import { privateGameDefinition } from "../local/world-pack.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
-import { privateGamePersonalDetailsWorld } from "../src/private-games.js";
+import { privateGamePersonalDetailsWorld, type TalkPort } from "../src/private-games.js";
 
 type Port = PersonalDetailsPort<{ readonly principalId: string }>;
 type Pick = ShadowDecider["pick"];
@@ -30,6 +30,15 @@ const UNAVAILABLE = {
   error: "personal-details-unavailable",
   reason:
     "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.",
+};
+
+const GRUNT = "The Pilot only grunts.";
+const PILOT = {
+  id: "beacon.pilot",
+  placeId: "beacon.gallery",
+  persona: "The harbour pilot, who watches the gallery.",
+  speech: "Short and gruff.",
+  unavailable: GRUNT,
 };
 
 /** Answers as the judge would: a kind is a hit when the message holds its scripted detail. */
@@ -54,10 +63,19 @@ afterEach(async () => {
 });
 
 /** A private game served in-process; `port` overrides the scripted personal-details door. */
-async function serve(port: Partial<Port> & { pick?: Pick } = {}, cave = false) {
-  const source = cave
-    ? (await caveFixture()).source
-    : await lighthouseSource((policy) => ({ ...policy, game: { visitors: { maximum: 2 } } }));
+async function serve(
+  port: Partial<Port> & { pick?: Pick } = {},
+  kind: "shared" | "cave" | "pilot" = "shared",
+  talk?: TalkPort,
+) {
+  const cave = kind !== "shared";
+  const source =
+    kind === "cave"
+      ? (await caveFixture()).source
+      : await lighthouseSource((policy) => ({
+          ...policy,
+          game: kind === "pilot" ? { characters: [PILOT] } : { visitors: { maximum: 2 } },
+        }));
   const { definition } = (await privateGameDefinition(source as never))!;
   const directory = await mkdtemp(join(tmpdir(), "private-game-personal-details-"));
   const { tenantId, worldId, timelineId } = definition.state;
@@ -87,7 +105,14 @@ async function serve(port: Partial<Port> & { pick?: Pick } = {}, cave = false) {
     await games.close();
     await rm(directory, { recursive: true, force: true });
   });
-  const { fetch } = games.bind(async () => undefined);
+  const { fetch } = games.bind(
+    async () => undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    talk,
+  );
   const call = async (route: string, token?: string, body?: object, ticket?: string) => {
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
@@ -139,7 +164,7 @@ it("holds heard words for a confirmation or correction, in a shared game and a c
   expect(corrected.body).toMatchObject({ turn: 2 });
   expect(corrected.body.refusal).toBeUndefined();
 
-  const cave = await serve({}, true);
+  const cave = await serve({}, "cave");
   const talk = { kind: "talk", characterId: "cave.hermit", topic: PHONE };
   expect((await cave.call(`${cave.id}/act`, cave.ada.token, talk)).status).toBe(422);
   // Away from the hermit nobody hears the visitor: the words go ahead, judged in the background.
@@ -291,4 +316,35 @@ it("answers a guest's act over MCP with the door's ticket, and the keyed resend 
   const sent = await act(held.value.confirmation);
   expect(sent.error).toBe(false);
   expect(sent.value.turn).toBe(1);
+});
+
+it("answers the pack's line, without the held words, when the judge cannot judge a talk to a character", async () => {
+  const talk = vi.fn<TalkPort>(async () => ({ text: "Never asked." }));
+  const answers = async (admit: Port["admit"]) => {
+    const { call, id, ada } = await serve({ admit }, "pilot", talk);
+    const act = (body: object) => call(`${id}/act`, ada.token, body);
+    await act({ kind: "move", exit: "north" });
+    const asked = await act({ kind: "talk", characterId: "beacon.pilot", topic: PHONE });
+    const journal = (await call(`${id}/journal`, ada.token)).body.journal;
+    return { asked, journal: JSON.stringify(journal) };
+  };
+  // The world's budget is spent: the judge's call is refused, and the pilot answers the pack's
+  // line, journaled as a spent budget's. The words were never judged, so none is kept.
+  const spent = await answers(async () => ({ admitted: false, cause: "usage_budget_exhausted" }));
+  expect([spent.asked.status, spent.asked.body.speech]).toEqual([
+    200,
+    [{ speaker: expect.anything(), text: GRUNT }],
+  ]);
+  expect(spent.journal).toContain(
+    '{"text":"The Pilot only grunts.","source":"fallback","why":"budget"}',
+  );
+  expect(spent.journal).not.toContain("555-0100");
+  // An admission that cannot be asked is a failed call's line.
+  const failed = await answers(async () => {
+    throw new Error("down");
+  });
+  expect(failed.asked.status).toBe(200);
+  expect(failed.journal).toContain('"why":"failed"');
+  expect(failed.journal).not.toContain("555-0100");
+  expect(talk).not.toHaveBeenCalled();
 });

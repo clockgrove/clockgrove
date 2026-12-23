@@ -18,6 +18,18 @@ they never act on their own. The weathervane holds `wick.sky-reading@1` (weather
 `wick.cloudburst-eases` and Bettany's memory of the well satisfy the engine-contract coverage; the
 scenarios run with rules off and the utility policy gives memories no weight.
 
+## Open plots on the green
+
+The green also has four open plots that no grower owns: the Stile bed and the Hawthorn bed
+(quickcress) and the Penny Trellis and the Tinker Trellis (copperbean), `wick.plot-green-1` to
+`wick.plot-green-4` with crops `wick.crop-green-<n>`. Each has its own watering can
+(`wick.can-green-<n>`, 10 water) and empty basket (`wick.basket-green-<n>`) standing beside it,
+carried by nobody. Visitors claim one plot each, water it from its can, harvest into its basket and
+let other visitors help. No grower can tend them. The visitor policy sets `sharedGuests`, so
+guests share the village, and offers two narrator voices. The green's beds are at least 10 metres
+from any grower, and a grower with no needs never seeks their cans or baskets. Unwatered, they
+grow on the rain alone, as the growers' dry crops do.
+
 ## Scenarios
 
 - `wickerfold-day`: Bettany grants Corwin watering and harvest on her quickcress plot, Corwin

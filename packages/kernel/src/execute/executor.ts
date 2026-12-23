@@ -2,6 +2,8 @@ import type { CommandEnvelope } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
+import type { RowAccessReport } from "../live-world/rows.js";
+import type { LiveRows, StagedRows } from "../live-world/world-rows.js";
 import {
   EventRegistry,
   ReducerRegistry,
@@ -40,33 +42,43 @@ export interface KernelDefinition<
   readonly reducers: ReducerRegistry<TState, TEvent>;
   readonly preconditions: CheckRegistry<PreconditionContext<TState, TInput>>;
   readonly invariants: CheckRegistry<InvariantContext<TState, TEvent> & { readonly state: TState }>;
-  /** Validates the full input and returns the immutable decoded partition state; throws signals. */
-  readonly decodeInput: (input: TInput) => TState;
+  /**
+   * Validates the full input and returns the immutable decoded partition state; throws signals.
+   * With a live state, the partition is that state and is not decoded again.
+   */
+  readonly decodeInput: (input: TInput, live: TState | undefined) => TState;
   readonly revisionOf: (state: TState) => bigint;
   readonly deriveDelta: (initial: TState, final: TState) => ProjectionDelta<TState>;
 }
 
-export interface ExecuteOptions {
+export interface ExecuteOptions<TState = unknown> {
   /** Explicit; never read from the environment. Delta verification runs outside production. */
   readonly mode: VerificationMode;
+  /**
+   * The state its owner keeps live. The act starts from it, writes its changed rows in one
+   * transaction, and moves it on only when the act is kept; a refused act puts the rows back.
+   */
+  readonly live?: LiveRows<TState>;
 }
 
 export interface KernelExecution<TState, TEvent extends DraftEvent, TExtra>
   extends KernelTransitionResult<EmittedEvent<TEvent>, ScheduleMutation, ProjectionDelta<TState>> {
   readonly state: TState;
   readonly extra: TExtra | undefined;
+  /** The rows the act read and changed; present on an act over a live state. Decides nothing. */
+  readonly access?: RowAccessReport;
 }
 
 export type KernelOutcome<TState, TEvent extends DraftEvent, TExtra> =
   | Readonly<{ ok: true; result: KernelExecution<TState, TEvent, TExtra> }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  | Readonly<{ ok: false; error: Refusal; access?: RowAccessReport }>;
 
 export interface Kernel<TState, TInput extends ExecutorInput, TEvent extends DraftEvent, TExtra> {
   readonly definition: KernelDefinition<TState, TInput, TEvent, TExtra>;
   /** Total: always returns, never throws. */
   readonly execute: (
     input: TInput,
-    options: ExecuteOptions,
+    options: ExecuteOptions<TState>,
   ) => KernelOutcome<TState, TEvent, TExtra>;
   readonly identity: () => Readonly<{
     commands: readonly (readonly [string, number])[];
@@ -109,7 +121,7 @@ export function createKernel<
   if (!verified.ok) return Object.freeze({ ok: false, error: verified.error });
   const kernel: Kernel<TState, TInput, TEvent, TExtra> = Object.freeze({
     definition,
-    execute: (input: TInput, options: ExecuteOptions) => run(definition, input, options),
+    execute: (input: TInput, options: ExecuteOptions<TState>) => run(definition, input, options),
     identity: () =>
       Object.freeze({
         commands: definition.commands.identity(),
@@ -125,8 +137,9 @@ export function createKernel<
 
 function fail<TState, TEvent extends DraftEvent, TExtra>(
   error: Refusal,
+  access?: RowAccessReport,
 ): KernelOutcome<TState, TEvent, TExtra> {
-  return Object.freeze({ ok: false, error });
+  return Object.freeze(access === undefined ? { ok: false, error } : { ok: false, error, access });
 }
 
 function signal(code: Refusal["code"], path: string, check?: string): RefusalSignal {
@@ -136,13 +149,16 @@ function signal(code: Refusal["code"], path: string, check?: string): RefusalSig
 function run<TState, TInput extends ExecutorInput, TEvent extends DraftEvent, TExtra>(
   definition: KernelDefinition<TState, TInput, TEvent, TExtra>,
   input: TInput,
-  options: ExecuteOptions,
+  options: ExecuteOptions<TState>,
 ): KernelOutcome<TState, TEvent, TExtra> {
   try {
     return Object.freeze({ ok: true, result: execute(definition, input, options) });
   } catch (error) {
     // Only the stable envelope survives: messages, stacks and host details are discarded.
-    return fail(error instanceof RefusalSignal ? error.refusal : refusal("invalid-input", "input"));
+    // A refused act on a live state also reports the rows it read and wrote before rollback.
+    return error instanceof RefusalSignal
+      ? fail(error.refusal, error.access)
+      : fail(refusal("invalid-input", "input"));
   }
 }
 
@@ -194,10 +210,13 @@ function freezeRandomState(state: NamedRandomState): NamedRandomState {
 function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent, TExtra>(
   definition: KernelDefinition<TState, TInput, TEvent, TExtra>,
   input: TInput,
-  options: ExecuteOptions,
+  options: ExecuteOptions<TState>,
 ): KernelExecution<TState, TEvent, TExtra> {
   const mode: unknown = isRecord(options) ? options.mode : undefined;
   if (!MODES.includes(mode)) throw signal("invalid-input", "options.mode");
+  const live = isRecord(options) ? options.live : undefined;
+  if (live !== undefined && (!isRecord(live) || typeof live.stage !== "function"))
+    throw signal("invalid-input", "options.live");
   const stimulus = input.input as { readonly kind: unknown; readonly [key: string]: unknown };
   const scheduledRegistry = definition.scheduled;
   let command: CommandEnvelope<string, unknown>;
@@ -262,7 +281,7 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     }) as unknown as CommandEnvelope<string, unknown>;
   } else throw signal("unsupported-input", "input.kind");
 
-  const state = definition.decodeInput(input);
+  const state = definition.decodeInput(input, live?.state);
   const versions = deriveVersions(input, type, version);
   const partitionRevision = definition.revisionOf(state);
 
@@ -316,8 +335,14 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     if (offending !== undefined) throw signal("precondition-failed", offending, name);
   }
 
+  // A live state is the owner's frozen state, never decoded again, so it is not serialised.
   const snapshot = (): string =>
-    canonicalSerialize([input.partition.state, payload, input.randomState, input.ids.seed]);
+    canonicalSerialize([
+      live === undefined ? input.partition.state : null,
+      payload,
+      input.randomState,
+      input.ids.seed,
+    ]);
   const before = snapshot();
 
   const events: EmittedEvent<TEvent>[] = [];
@@ -394,43 +419,60 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
 
   if (snapshot() !== before) throw signal("mutation-detected", "input");
 
-  const invariantContext = Object.freeze({ payload, initial: state, events, state: final });
-  for (const invariant of definition.invariants.ordered(type)) {
-    const name = `${invariant.name}@${invariant.version}`;
-    let offending: string | undefined;
+  let staged: StagedRows | undefined;
+  if (live !== undefined) {
     try {
-      offending = invariant.check(invariantContext);
+      staged = live.stage(final);
     } catch {
-      throw signal("check-error", "invariant", name);
+      throw signal("invalid-input", "options.live");
     }
-    if (offending !== undefined) throw signal("invariant-violated", offending, name);
   }
-
-  const derived = definition.deriveDelta(state, final);
-  if (mode !== "production") {
-    let declared: string;
-    try {
-      declared = canonicalSerialize(output.projectionDelta);
-    } catch {
-      declared = "unencodable";
+  let result: KernelExecution<TState, TEvent, TExtra>;
+  try {
+    const invariantContext = Object.freeze({ payload, initial: state, events, state: final });
+    for (const invariant of definition.invariants.ordered(type)) {
+      const name = `${invariant.name}@${invariant.version}`;
+      let offending: string | undefined;
+      try {
+        offending = invariant.check(invariantContext);
+      } catch {
+        throw signal("check-error", "invariant", name);
+      }
+      if (offending !== undefined) throw signal("invariant-violated", offending, name);
     }
-    const reducerDerived = canonicalSerialize(derived);
-    if (declared !== reducerDerived)
-      throw signal(
-        "delta-mismatch",
-        `projectionDelta#declared=${declared};derived=${reducerDerived}`,
-      );
-  }
 
-  const result: KernelExecution<TState, TEvent, TExtra> = Object.freeze({
-    events: Object.freeze(events),
-    scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
-    projectionDelta: Object.freeze(derived),
-    decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
-    evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
-    updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
-    state: final,
-    extra: output.extra,
-  });
-  return result;
+    const derived = definition.deriveDelta(state, final);
+    if (mode !== "production") {
+      let declared: string;
+      try {
+        declared = canonicalSerialize(output.projectionDelta);
+      } catch {
+        declared = "unencodable";
+      }
+      const reducerDerived = canonicalSerialize(derived);
+      if (declared !== reducerDerived)
+        throw signal(
+          "delta-mismatch",
+          `projectionDelta#declared=${declared};derived=${reducerDerived}`,
+        );
+    }
+
+    // The whole result is built before the rows are kept, so nothing can refuse a kept act.
+    result = Object.freeze({
+      events: Object.freeze(events),
+      scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
+      projectionDelta: Object.freeze(derived),
+      decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
+      evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
+      updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
+      state: final,
+      extra: output.extra,
+    });
+  } catch (error) {
+    const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
+    if (staged !== undefined) refused.access = staged.rollback();
+    throw refused;
+  }
+  const access = staged?.commit();
+  return access === undefined ? result : Object.freeze({ ...result, access });
 }

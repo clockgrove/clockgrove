@@ -105,3 +105,31 @@ the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
 `proposals: [{ id, settingId, optionId, yes, no }]`. Guests use the MCP tool `shared_commons`
 ([MCP](../../../docs/protocols/mcp.md)).
+
+## Visitor plots
+
+Visitors also farm open plots: they claim one, water, harvest and plant it again, and let a
+neighbour help.
+`decideVisitorPlot` decides those actions against the world state, not the commons state; see
+[open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
+
+On a live world the plot actions (`plot-claim`, `plot-allow`, `plot-water`, `plot-harvest`, `plot-plant`,
+each
+with exactly its declared fields) ride the same `visitor.commons` command and event. The
+application decides them with `decideVisitorPlot` under the world's behavior policy; no commons
+policy and no builder or resident role is needed, only a joined visitor. A refusal is journaled as
+a commons refusal is. Success commits `{ revision, simulationTime, fact }` with the
+`VisitorPlotFact`, and every reader replays it with `applyVisitorPlotFact` on the whole world
+state rather than `applyCommonsFact`, at the event's recorded simulation time. A watering or
+planting fact's `growth` records `growingMs`,
+`wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
+replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp.md)),
+served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
+answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open}`: each
+open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim. It lists only a plot
+whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
+entities (`discoverableOpenPlots`). Otherwise it returns
+`{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food}, report: {since, lines}}`.
+`report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
+`since` (simulation milliseconds; default the claim). It reads at most 4,096 events and keeps the
+last 64 lines.

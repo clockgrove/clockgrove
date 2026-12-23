@@ -229,6 +229,11 @@ export class RowTransaction {
     }
   }
 
+  /** The access so far: the rows read and the rows changed; the transaction stays open. */
+  report(): RowAccessReport {
+    return this.#report();
+  }
+
   /** Keeps every write and reports the access. */
   commit(): RowAccessReport {
     const report = this.#report();

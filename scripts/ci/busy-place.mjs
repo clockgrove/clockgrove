@@ -50,6 +50,9 @@ export const isDisposable = (packId) =>
   packId.startsWith(DISPOSABLE_PACK_PREFIX) &&
   packId.length > DISPOSABLE_PACK_PREFIX.length;
 
+/** The answer of an act that got no status from `world.act` within the request's time limit. */
+export const UNANSWERED = "unanswered";
+
 class Refused extends Error {}
 class LimitReached extends Error {}
 
@@ -112,10 +115,10 @@ export async function measureBusyPlace({
     record.acts += 1;
     const sentAt = clock.now();
     const { status, code } = await world.act(client++);
-    return {
-      waitMs: clock.now() - sentAt,
-      answer: status === 200 ? "committed" : `${status} ${code}`,
-    };
+    // A world too slow to answer in time is a measurement, not a failure of the run.
+    const answer =
+      status === 200 ? "committed" : status === undefined ? UNANSWERED : `${status} ${code}`;
+    return { waitMs: clock.now() - sentAt, answer };
   };
 
   // `clients` closed loops while `until({ started, committed, inFlight })` holds; any loop's limit
@@ -207,6 +210,8 @@ export async function measureBusyPlace({
       );
       curveActs -= window.started;
       points.push({ clients, window: { ...window, capped: window.started >= share } });
+      // More clients would only wait behind the acts this point left in the lane.
+      if (window.answers[UNANSWERED]) break;
     }
 
     const providers = meters.providers ?? [];
