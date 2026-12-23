@@ -10,6 +10,8 @@ import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
+  type CharacterAnswer,
+  type CharacterTalkRequest,
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
@@ -378,6 +380,12 @@ function explain(refusal: NonNullable<GameAnswer["refusal"]>, inspect: boolean) 
 /** Decides a referee menu. Without one, a referee action is refused `referee-off`. */
 export type RefereePort = (menu: RefereeMenu) => Promise<RefereeRuling>;
 
+/**
+ * Asks a model for a character's words. Without one, a character answers the pack's
+ * `unavailable` line; a refusal or a rejection does too, and play goes on.
+ */
+export type TalkPort = (request: CharacterTalkRequest) => Promise<CharacterAnswer>;
+
 /** Decides whether an authored hint reveals something unseen; `undefined` leaves it to the name screen. */
 export type HintPort = (screen: HintScreen) => Promise<boolean | undefined>;
 
@@ -728,6 +736,7 @@ export function openPrivateGames(options: {
     choose: ((actor: string) => CaveChooser) | undefined,
     referee: RefereePort | undefined,
     hints: HintPort | undefined,
+    talk: TalkPort | undefined,
     arrived?: number,
   ): Promise<Response> {
     const { pathname: path, searchParams } = new URL(request.url);
@@ -1418,6 +1427,26 @@ export function openPrivateGames(options: {
         }
       }
     }
+    // Ask for a character's words outside the store's transaction too. The answer is only words:
+    // the game journals it on the talk and nothing else follows from it. A committed action is
+    // answered from its record, never asked again.
+    if (operation === "act" && id && !copy && !error && input?.kind === "talk") {
+      const journal = store.peek(id, owner);
+      const committed = actionId !== null && store.acted(id, owner, actionId);
+      if (journal && !committed) {
+        const asked = own(
+          createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
+        ).characterTalk(input);
+        if (asked.ok) {
+          if (actionId !== null && !settle) hold(`${id}/${owner}/${actionId}`);
+          // A failed call is the pack's line too; play goes on.
+          const answer: CharacterAnswer | undefined = talk
+            ? await talk(asked.request).catch(() => ({ refused: "failed" as const }))
+            : undefined;
+          if (answer) input = { ...input, answer };
+        }
+      }
+    }
     // Ask whether a hint reveals something unseen outside the store's transaction too. The game
     // ignores a verdict whose hint or discovery state no longer matches.
     let verdict: HintVerdict | undefined;
@@ -1782,6 +1811,7 @@ export function openPrivateGames(options: {
         choose,
         referee,
         hints,
+        talk,
         deadline,
       );
     }
@@ -1862,6 +1892,7 @@ export function openPrivateGames(options: {
      * Without `inspectOwner` (hosted), the owner-only routes answer 501. With `choose`, a
      * cave's characters make live choices for the player `actor`, recorded for replay. Without
      * `referee`, referee actions are refused. Without `hints`, the name screen judges authored hints.
+     * Without `talk`, a character answers the pack's line for when no model answers.
      */
     bind(
       resolveIdentity: IdentityLinkResolver,
@@ -1869,6 +1900,7 @@ export function openPrivateGames(options: {
       choose?: (actor: string) => CaveChooser,
       referee?: RefereePort,
       hints?: HintPort,
+      talk?: TalkPort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
@@ -1881,7 +1913,7 @@ export function openPrivateGames(options: {
             ? inspectRun(request, verifier, inspectOwner)
             : withRequestTrace(
                 request,
-                () => handle(request, verifier, inspectOwner, choose, referee, hints),
+                () => handle(request, verifier, inspectOwner, choose, referee, hints, talk),
                 host,
               ),
         ledger: (request: Request, ownerPrincipal: Parameters<typeof ledger>[2]) =>
