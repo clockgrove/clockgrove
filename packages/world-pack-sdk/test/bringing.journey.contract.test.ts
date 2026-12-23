@@ -103,6 +103,19 @@ it("refuses wrong or contradictory settings at the field", () => {
       `${at}.filters.badLanguage.words[1]`,
       "duplicate",
     ],
+    [
+      // 187 words of eight letters take 2,058 bytes as JSON, past the ticket's room for them.
+      {
+        ...full,
+        filters: {
+          badLanguage: {
+            words: Array.from({ length: 187 }, (_, i) => `w${String(i).padStart(7, "0")}`),
+          },
+        },
+      },
+      `${at}.filters.badLanguage.words`,
+      "at most 2048 bytes",
+    ],
     [{ ...full, filters: { hate: "yes" } }, `${at}.filters.hate`, "boolean"],
   ] as const) {
     const refused = refusal(bringing);

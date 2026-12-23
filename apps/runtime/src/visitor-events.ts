@@ -156,7 +156,12 @@ async function privateEvents(
   const events: EventResult["events"] = [];
   let last = after;
   for (const { position, perception } of perceptions ?? []) {
-    if (cursor !== null && name === `visitor.${perception.kind}` && perception.kind !== "act") {
+    if (
+      cursor !== null &&
+      name === `visitor.${perception.kind}` &&
+      perception.kind !== "act" &&
+      perception.kind !== "heard"
+    ) {
       if (events.length === max) return { events, cursor: String(last), hasMore: true };
       const data =
         perception.kind === "speech"

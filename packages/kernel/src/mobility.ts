@@ -6,6 +6,7 @@ import {
   type CarryingMap,
   carriedLoad,
   fitDenial,
+  freeHands,
   thingName,
   tooMuchWhy,
   VISITOR_BODY_KIND,
@@ -32,7 +33,19 @@ export type MobilityAction =
       readonly objectId: ObjectId;
       readonly containerId: ObjectId;
     }
-  | { readonly kind: "give"; readonly objectId: ObjectId; readonly recipient: Holder }
+  | {
+      readonly kind: "give";
+      readonly objectId: ObjectId;
+      readonly recipient: Holder;
+      /**
+       * What the recipient already bears with another and how many hands they keep on ways they
+       * steady (together.md), counted against what they can carry. `hold`: they hold it for the
+       * giver, so a character takes it without accepting gifts.
+       */
+      readonly recipientShared?: readonly ObjectId[];
+      readonly recipientSteadying?: number;
+      readonly hold?: true;
+    }
   | {
       readonly kind: "crossSpace";
       readonly spaceId: SpaceId;
@@ -59,6 +72,19 @@ export interface VisitorMobility {
     readonly container?: { readonly open: boolean };
   }[];
   readonly acceptsGifts: readonly string[];
+  /** Containers a fastening holds shut or has let open, by object id, whatever their archetype says. */
+  readonly lids?: readonly { readonly objectId: string; readonly open: boolean }[];
+  /** Things a fastened chain, nail or lock holds to another, as each tie's two ends. */
+  readonly ties?: readonly { readonly objectId: string; readonly to: string }[];
+}
+
+/** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
+export function containerOpen(mobility: VisitorMobility | undefined, entity: WorldEntity) {
+  const container = mobility?.archetypes.find(({ id }) => id === archetype(entity))?.container;
+  if (!container) return false;
+  return (
+    mobility?.lids?.find(({ objectId }) => objectId === entity.objectId)?.open ?? container.open
+  );
 }
 
 /** Physical state and its matching branch-local inventory projection. */
@@ -86,6 +112,12 @@ interface Visitor {
   readonly personaId: WorldPersonaId;
   readonly roles: readonly string[];
   readonly presentPersonas: readonly WorldPersonaId[];
+  /** Things this visitor bears with another person, held by either of them (together.md). */
+  readonly shared?: readonly ObjectId[];
+  /** How many of their hands are kept on ways they steady, which carry nothing else. */
+  readonly steadying?: number;
+  /** What others carry through a way at once with this visitor: the way bears it too. */
+  readonly alongside?: readonly ObjectId[];
 }
 
 const verbs = {
@@ -199,6 +231,7 @@ export function decideVisitorMobility(
 ) {
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
+  const shared = visitor.shared ?? [];
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
@@ -274,7 +307,7 @@ export function decideVisitorMobility(
       return refuse("space-only", "That object must stay in this room.");
   }
 
-  const visitorBody = bodyOf(policy, VISITOR_BODY_KIND);
+  const visitorBody = freeHands(bodyOf(policy, VISITOR_BODY_KIND), visitor.steadying);
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -316,6 +349,13 @@ export function decideVisitorMobility(
       ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
     );
   }
+  /** Whether a fastened tie has one end in `id` or what it holds and the other end outside. */
+  function tiedAcross(id: ObjectId) {
+    const along = new Set<string>([id]);
+    for (const each of along)
+      for (const child of children.get(each as ObjectId) ?? []) along.add(child);
+    return (mobility?.ties ?? []).some(({ objectId, to }) => along.has(objectId) !== along.has(to));
+  }
   /** One thing that would work instead: a container at hand that takes it, or leaving it be. */
   function instead(id: ObjectId, liftable = false) {
     const after = { ...state, entities: placed(undefined) };
@@ -324,7 +364,7 @@ export function decideVisitorMobility(
       !entities.get(id)?.containment?.containerId &&
       state.entities.find((entity) => {
         const at = entity.objectId;
-        if (at === id || !local(entity) || !profile(entity)?.container?.open) return false;
+        if (at === id || !local(entity) || !containerOpen(mobility, entity)) return false;
         // A bag the visitor holds, or one lying loose: never one inside another or another's.
         if (!entity.containment || entity.containment.containerId) return false;
         const holder = held.get(at);
@@ -333,6 +373,8 @@ export function decideVisitorMobility(
         if (!permits(id, at)) return false;
         if (fitDenial(policy, after, id, at)) return false;
         if (!holder) return true;
+        // A thing tied to another goes into nothing carried, or the tie would walk off with it.
+        if (tiedAcross(id)) return false;
         const into = {
           ...after,
           entities: after.entities.map((each) =>
@@ -347,6 +389,7 @@ export function decideVisitorMobility(
             into,
             visitorBody,
             inventory.filter((each) => each !== id),
+            shared,
           ).band !== "too-much"
         );
       });
@@ -355,10 +398,13 @@ export function decideVisitorMobility(
       const lighter = inventory.find(
         (other) =>
           permits(other) &&
-          carriedLoad(policy, after, visitorBody, [
-            ...inventory.filter((each) => each !== other),
-            id,
-          ]).band !== "too-much",
+          carriedLoad(
+            policy,
+            after,
+            visitorBody,
+            [...inventory.filter((each) => each !== other), id],
+            shared,
+          ).band !== "too-much",
       );
       if (lighter) return `You could put down ${thingName(policy, lighter)} first.`;
     }
@@ -390,6 +436,8 @@ export function decideVisitorMobility(
         exit,
         { from: spaceId, to: action.spaceId },
         (id) => permits(id),
+        shared,
+        visitor.alongside,
       );
       if (denied) return refuse(denied.code, denied.reason);
     }
@@ -437,7 +485,7 @@ export function decideVisitorMobility(
         seen.has(id) ||
         moving.has(id) ||
         !local(ancestor) ||
-        !profile(ancestor)?.container?.open ||
+        !containerOpen(mobility, ancestor) ||
         (held.has(id) && !inventory.includes(id))
       )
         return refuse("inaccessible", "That container is inaccessible.");
@@ -464,6 +512,7 @@ export function decideVisitorMobility(
             after,
             visitorBody,
             inventory.filter((id) => id !== object.objectId),
+            shared,
           ).band === "too-much"
         )
           return refuse(
@@ -475,9 +524,9 @@ export function decideVisitorMobility(
   }
   if (policy.carrying && (action.kind === "pickup" || action.kind === "removeFromContainer")) {
     const after = { ...state, entities: placed(undefined) };
-    const load = carriedLoad(policy, after, visitorBody, [...inventory, object.objectId]);
+    const load = carriedLoad(policy, after, visitorBody, [...inventory, object.objectId], shared);
     if (load.band === "too-much") {
-      const alone = carriedLoad(policy, after, visitorBody, [object.objectId]);
+      const alone = carriedLoad(policy, after, visitorBody, [object.objectId], shared);
       const what = thingName(policy, object.objectId);
       return refuse(
         "too-much",
@@ -501,8 +550,13 @@ export function decideVisitorMobility(
     );
     if (
       (recipient.kind === "persona" || character) &&
-      carriedLoad(policy, state, bodyOf(policy, kind), [...theirs, object.objectId]).band ===
-        "too-much"
+      carriedLoad(
+        policy,
+        state,
+        freeHands(bodyOf(policy, kind), action.recipientSteadying),
+        [...theirs, object.objectId],
+        action.recipientShared,
+      ).band === "too-much"
     )
       return refuse(
         "too-much",
@@ -518,10 +572,11 @@ export function decideVisitorMobility(
       if (
         !actor ||
         !local(actor) ||
-        !(actor.needs || actor.conversationMode) ||
+        (!action.hold &&
+          (!(actor.needs || actor.conversationMode) ||
+            !mobility?.acceptsGifts.includes(actor.objectId))) ||
         actor.containment?.containerId ||
-        held.has(actor.objectId) ||
-        !mobility?.acceptsGifts.includes(actor.objectId)
+        held.has(actor.objectId)
       )
         return refuse("gift-refused", "That character cannot accept this gift here.");
     } else if (

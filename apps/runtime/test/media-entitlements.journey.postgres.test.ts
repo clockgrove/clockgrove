@@ -82,7 +82,7 @@ it("reports media allowed only when the installed pack allows it and the token g
         authorization: `Bearer ${await token(claims)}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ version: 1, ...world.scope }),
+      body: JSON.stringify({ version: 1, ...world.scope, presents: "both" }),
     });
     expect(response.status).toBe(200);
     return decodeSettingsView(await response.json());

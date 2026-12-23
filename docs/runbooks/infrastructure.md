@@ -20,7 +20,7 @@
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
 - crons, Worker observability and placement beside the database: `placement.region`, and `DURABLE_OBJECT_LOCATION_HINT` where new Durable Objects are created.
 
-OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, three R2 buckets (artifacts, assets, backups; expiry only under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
+OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups, an optional media desk's; expiry under `ephemeral/`, the desk's `hold/` after a day), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
 A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
@@ -103,6 +103,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
 
 A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
+
+`mediaDesk` (https `url`, the desk's public Ed25519 JWK `publicKey`) with bucket `resources.buckets.mediaDesk` turns on the [media desk](../../apps/media-desk/docs/media-desk.md), published as `MEDIA_DESK`. The world's private Ed25519 JWK, `MEDIA_DESK_SIGNING_JWK` (consumer `runtime/media-desk`), is declared, supplied and published like a gateway key.
 
 ## Planning and cloud tests
 

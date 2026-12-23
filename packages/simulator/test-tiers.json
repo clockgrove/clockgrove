@@ -9,6 +9,11 @@
     "seconds": 2,
     "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
   },
+  "test/breakage.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -29,15 +34,25 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/humming-cave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
+  },
   "test/cli/shared-winnability.journey.test.ts": {
     "tier": 0,
-    "seconds": 4,
+    "seconds": 11,
     "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
   },
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
     "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater's shared boards included, past its position limit"
+  },
+  "test/cli/winnability-routes.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early"
   },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,
@@ -191,6 +206,11 @@
     "seconds": 5,
     "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
   },
+  "test/fastenings.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why"
+  },
   "test/genesis.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -279,6 +299,11 @@
     "seconds": 2,
     "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots"
   },
+  "test/left-behind.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included"
+  },
   "test/loopback.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
@@ -334,5 +359,15 @@
     "tier": 0,
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
+  },
+  "test/know-how.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike"
+  },
+  "test/together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help"
   }
 }

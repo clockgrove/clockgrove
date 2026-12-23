@@ -31,8 +31,8 @@ that is not walking.
   never a plant, so trading cannot bypass a [plot](plots.md)'s harvest gate.
 - Only `toActorId` accepts, in the offerer's space. Acceptance revalidates every holder, then runs
   `give` into the acceptor's `receiveObjectId` and `want` into the offerer's `receiveObjectId`
-  under ordinary transfer rules (quantity, headroom, perishable single batch). Either both move or
-  the command is refused.
+  under ordinary transfer rules (quantity, headroom, perishable single batch). Each side pays from
+  what it held before the trade. Either both move or the command is refused.
 - `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId}`; settling or
   withdrawing removes the offer. Only the offerer withdraws.
 
@@ -46,3 +46,47 @@ that is not walking.
 | `trade.holder@1` | a holder is not the trader's, has the wrong kind, or cannot take a batch |
 | `trade.quantity@1` | a side lacks the quantity or its receiver the headroom |
 | `trade.reach@1` | the two actors are in different spaces |
+
+## Visitor offers
+
+A visitor persona trades too, never through an actor. Its goods are the can (`water`) and basket
+(`food`) of the [open plot](plots.md#open-plots-and-visitors) it holds, while they are in place
+(`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
+`personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another
+visitor). Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
+
+The kernel's `decideVisitorTrade(policy, state, {personaId, spaceId}, action)` returns
+`{ok: true, fact, state}` or `{ok: false, code, reason}`, and `applyVisitorTradeFact(state, fact)`
+replays a `VisitorTradeFact` without policy.
+
+| Action | Fact |
+| --- | --- |
+| `{kind: "trade-offer", to, give, giveQuantity, want, wantQuantity}` | `{action: "trade-offer", personaId, offer}` |
+| `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId}` |
+| `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
+| `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
+
+- `to` is a grower's actor id or a persona id. A grower's `want` holder is the first object of that
+  kind, by id, it carries; a visitor's is its plot's. Every party's plot, or the grower, must be in
+  the space where the offerer's plot grows, and the visitor stands there.
+- Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines; acceptance checks
+  both sides again (holders still the parties' and in place, quantity, headroom) and moves both,
+  as two `resource.transferred` reductions, or nothing.
+- A grower answers an offer made to it only with its own `trade.accept`, proposed through its Talk:
+  the world command route refuses `trade.accept` and `trade.withdraw`. The kernel checks the
+  visitor's holders as above, and `trade.settled@1` then names `offererPersonaId` instead of
+  `offererActorId`. A grower cannot withdraw a visitor's offer.
+
+| Code | Meaning |
+| --- | --- |
+| `no-trading` | the world has no trading |
+| `no-plot` | the visitor holds no plot, or its can or basket is not in place |
+| `not-here` | the visitor is not where its plot grows |
+| `invalid-quantity` | a quantity is not a whole number of at least one |
+| `unknown-party` | `to` is neither a grower nor a visitor holding a plot there, or the grower carries nothing of that kind |
+| `offers-full` | 64 offers are open, or 8 of them are this visitor's (`MAX_VISITOR_OFFERS`) |
+| `unknown-offer` | no open visitor offer has that id |
+| `not-yours` | the visitor may not withdraw or answer that offer |
+| `out-of-reach` | the two plots are in different places |
+| `short` | a side lacks the quantity, or its goods moved |
+| `full` | a receiving holder cannot take the goods |
