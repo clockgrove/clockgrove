@@ -44,6 +44,11 @@
     "seconds": 0,
     "claim": "Cites only present markers in files a suite of the run runs"
   },
+  "ci/busy-place.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "The deployed busy-place measurement drives the 1 to 96 client curve, records the round trip, the regions and the owner's placement, reads each provider's meters for 1,000 acts and an hour asleep, stops at its act and time limits, cleans up its world and refuses a world not marked disposable"
+  },
   "ci/qualify-wave6.test.mjs": {
     "tier": 0,
     "seconds": 0,
