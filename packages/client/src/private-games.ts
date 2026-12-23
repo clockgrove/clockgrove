@@ -38,6 +38,13 @@ const actions = [
   "recall",
   "deposit",
   "referee",
+  "lift",
+  "hold",
+  "leg-up",
+  "steady",
+  "accept",
+  "decline",
+  "let-go",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -98,6 +105,19 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
     case "referee":
       return refereeAction(value, path);
+    // Ask a person here to lift or hold a thing with you, or for a leg up or a steadied way.
+    case "lift":
+    case "hold":
+      return fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    case "leg-up":
+    case "steady":
+      return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
+    // Answer the ask of the person `personId`.
+    case "accept":
+    case "decline":
+      return fields({ kind: choice(kind), personId: string })(value, path);
+    case "let-go":
+      return fields({ kind: choice(kind) })(value, path);
   }
 }
 
@@ -440,6 +460,15 @@ export const decodePrivateGameAnswer = fields(
       words: string,
       effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
     }),
+    /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
+    together: list(
+      fields({
+        kind: choice("asked", "asking", "with"),
+        person: decodePrivateGamePerson,
+        help: choice("lift", "leg-up", "hold", "steady"),
+        text: string,
+      }),
+    ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
     changes: list(

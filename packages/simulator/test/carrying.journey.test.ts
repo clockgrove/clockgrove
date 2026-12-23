@@ -293,10 +293,10 @@ it("names only a way out that works, and holds containers and carts to the whole
   expect(refused(seen.take("Glass"))?.[1]).toBe(
     "The glass is too much for you to carry: it needs more hands than you have. You could put it in the chest.",
   );
-  // A chest the visitor has not yet discovered is never offered.
+  // A chest the visitor has not yet discovered is never offered; the other visitor there is.
   const unheard = actor((await play(true, { facts: oneHand, policy: hidden })).ada);
   expect(refused(unheard.take("Glass"))?.[1]).toBe(
-    "The glass is too much for you to carry: it needs more hands than you have. You could leave it where it is.",
+    "The glass is too much for you to carry: it needs more hands than you have. You could ask Visitor 2 to help lift it.",
   );
 
   // A cart starts on firm ground or not at all; and where nothing may be put down, none is offered.

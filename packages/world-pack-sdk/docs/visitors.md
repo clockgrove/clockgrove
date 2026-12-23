@@ -254,11 +254,19 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?}`:
+An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
 - `climb: true` marks a way that must be climbed.
+- `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
+- `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
+  Someone must steady it.
+
+`high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
+whether or not it carries. A space reached by a `high` or `steady` way must have a way back
+that one person can take alone, so a friend leaving strands nobody. Validation refuses a pack
+without one with `INVALID_POLICY` at the exit's `way`.
 
 A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
 and firm footing.
@@ -456,6 +464,11 @@ message naming the character and the entity, and so does starting its game.
 Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
+
+A character may add `declines: {help, line}`. `help` lists the help it will not give:
+`lift`, `leg-up`, `hold` or `steady`. `line` is what it says when asked, in at most 500
+characters. Asked for other help, it helps when its kind's body can, by the same rules as a
+visitor ([together](../../kernel/docs/together.md)).
 
 The runtime builds each answer only from what the character perceived in the
 game and from `knew`, the things it knew before the game began. When no model

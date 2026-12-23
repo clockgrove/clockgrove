@@ -86,6 +86,8 @@ interface Visitor {
   readonly personaId: WorldPersonaId;
   readonly roles: readonly string[];
   readonly presentPersonas: readonly WorldPersonaId[];
+  /** Things this visitor bears with another person, held by either of them (together.md). */
+  readonly shared?: readonly ObjectId[];
 }
 
 const verbs = {
@@ -199,6 +201,7 @@ export function decideVisitorMobility(
 ) {
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
+  const shared = visitor.shared ?? [];
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
@@ -347,6 +350,7 @@ export function decideVisitorMobility(
             into,
             visitorBody,
             inventory.filter((each) => each !== id),
+            shared,
           ).band !== "too-much"
         );
       });
@@ -355,10 +359,13 @@ export function decideVisitorMobility(
       const lighter = inventory.find(
         (other) =>
           permits(other) &&
-          carriedLoad(policy, after, visitorBody, [
-            ...inventory.filter((each) => each !== other),
-            id,
-          ]).band !== "too-much",
+          carriedLoad(
+            policy,
+            after,
+            visitorBody,
+            [...inventory.filter((each) => each !== other), id],
+            shared,
+          ).band !== "too-much",
       );
       if (lighter) return `You could put down ${thingName(policy, lighter)} first.`;
     }
@@ -390,6 +397,7 @@ export function decideVisitorMobility(
         exit,
         { from: spaceId, to: action.spaceId },
         (id) => permits(id),
+        shared,
       );
       if (denied) return refuse(denied.code, denied.reason);
     }
@@ -464,6 +472,7 @@ export function decideVisitorMobility(
             after,
             visitorBody,
             inventory.filter((id) => id !== object.objectId),
+            shared,
           ).band === "too-much"
         )
           return refuse(
@@ -475,9 +484,9 @@ export function decideVisitorMobility(
   }
   if (policy.carrying && (action.kind === "pickup" || action.kind === "removeFromContainer")) {
     const after = { ...state, entities: placed(undefined) };
-    const load = carriedLoad(policy, after, visitorBody, [...inventory, object.objectId]);
+    const load = carriedLoad(policy, after, visitorBody, [...inventory, object.objectId], shared);
     if (load.band === "too-much") {
-      const alone = carriedLoad(policy, after, visitorBody, [object.objectId]);
+      const alone = carriedLoad(policy, after, visitorBody, [object.objectId], shared);
       const what = thingName(policy, object.objectId);
       return refuse(
         "too-much",

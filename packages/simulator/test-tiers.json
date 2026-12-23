@@ -329,5 +329,10 @@
     "tier": 0,
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
+  },
+  "test/together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down"
   }
 }
