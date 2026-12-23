@@ -40,6 +40,6 @@ Import from `@clockgrove/kernel` (entry `src/index.ts`). Main entrypoints:
 - [Lifecycle](docs/lifecycle.md): reproduction, aging and death.
 - [Rule evaluation](docs/rules.md): rule firing, cooldowns and intents.
 - [Graded surface state](docs/surfaces.md): surface marks, closed-form healing and repair.
+- [Live rows](docs/live-world.md): rows and running fingerprint.
 
-New or extended subsystem contracts go in `packages/kernel/docs/`, linked from this list, not in
-this README.
+New subsystem contracts go in `docs/`, linked here.

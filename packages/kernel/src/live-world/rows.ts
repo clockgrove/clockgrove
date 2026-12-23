@@ -1,0 +1,232 @@
+import { FINGERPRINT_MODULUS, fingerprintHex, rowDigest } from "./fingerprint.js";
+
+/** One row's address: its table and its key within that table. */
+export type RowAddress = readonly [table: string, key: string];
+
+/** What one transaction read and which rows it left changed, each sorted by table, then key. */
+export interface RowAccessReport {
+  readonly reads: readonly RowAddress[];
+  readonly writes: readonly RowAddress[];
+}
+
+/** Work counted where it happens: each row read, each row write and each row hashed. */
+export interface RowSteps {
+  readonly reads: number;
+  readonly writes: number;
+  readonly hashed: number;
+}
+
+interface Row {
+  readonly value: unknown;
+  readonly digest: bigint;
+}
+
+interface Undo {
+  readonly table: string;
+  readonly key: string;
+  readonly before: Row | undefined;
+}
+
+export class RowStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RowStoreError";
+  }
+}
+
+const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+function name(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.length === 0)
+    throw new RowStoreError(`${what} must be a non-empty string`);
+  return value;
+}
+
+function sortAddresses(addresses: Iterable<RowAddress>): readonly RowAddress[] {
+  return Object.freeze(
+    [...addresses]
+      .sort((left, right) => compare(left[0], right[0]) || compare(left[1], right[1]))
+      .map((address) => Object.freeze([address[0], address[1]] as const)),
+  );
+}
+
+/**
+ * The live rows of one world: named tables of values keyed by id, with a running fingerprint. All
+ * reads and writes go through a transaction, which records them, keeps an undo log, and hashes
+ * only the rows it writes. Building a store and listing its rows are whole-state operations.
+ */
+export class RowStore {
+  readonly #tables = new Map<string, Map<string, Row>>();
+  #sum = 0n;
+  #open: RowTransaction | undefined;
+  #reads = 0;
+  #writes = 0;
+  #hashed = 0;
+
+  /** A store holding `rows`; hashes each one. A repeated address is refused. */
+  static from(rows: Iterable<readonly [table: string, key: string, value: unknown]>): RowStore {
+    const store = new RowStore();
+    for (const [table, key, value] of rows) {
+      const rowsOf = store.#table(name(table, "table"));
+      if (rowsOf.has(name(key, "key"))) throw new RowStoreError("repeated row address");
+      if (value === undefined) throw new RowStoreError("a row value must not be undefined");
+      const row = store.#row(table, key, value);
+      rowsOf.set(key, row);
+      store.#sum = (store.#sum + row.digest) % FINGERPRINT_MODULUS;
+    }
+    return store;
+  }
+
+  /** The running fingerprint of every row in the store. */
+  get fingerprint(): string {
+    return fingerprintHex(this.#sum);
+  }
+
+  /** Number of rows in every table. */
+  get size(): number {
+    let size = 0;
+    for (const rows of this.#tables.values()) size += rows.size;
+    return size;
+  }
+
+  /** Steps counted since the store was built. */
+  steps(): RowSteps {
+    return Object.freeze({ reads: this.#reads, writes: this.#writes, hashed: this.#hashed });
+  }
+
+  /** Every row, sorted by table then key. Whole-state: for snapshots and full checks only. */
+  *rows(): Generator<readonly [table: string, key: string, value: unknown]> {
+    for (const table of [...this.#tables.keys()].sort(compare)) {
+      const rows = this.#tables.get(table)!;
+      for (const key of [...rows.keys()].sort(compare))
+        yield Object.freeze([table, key, rows.get(key)!.value] as const);
+    }
+  }
+
+  /** Opens the one transaction; a second while one is open is refused. */
+  begin(): RowTransaction {
+    if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
+    const transaction = new RowTransaction({
+      read: (table, key) => {
+        this.#reads += 1;
+        return this.#tables.get(table)?.get(key)?.value;
+      },
+      write: (table, key, value) => {
+        this.#writes += 1;
+        const rows = this.#table(table);
+        const before = rows.get(key);
+        const after = value === undefined ? undefined : this.#row(table, key, value);
+        this.#place(table, key, before, after);
+        return before;
+      },
+      restore: (table, key, before) => {
+        this.#place(table, key, this.#tables.get(table)?.get(key), before);
+      },
+      digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
+      close: () => {
+        this.#open = undefined;
+      },
+    });
+    this.#open = transaction;
+    return transaction;
+  }
+
+  #table(table: string): Map<string, Row> {
+    let rows = this.#tables.get(table);
+    if (rows === undefined) {
+      rows = new Map();
+      this.#tables.set(table, rows);
+    }
+    return rows;
+  }
+
+  #row(table: string, key: string, value: unknown): Row {
+    this.#hashed += 1;
+    return Object.freeze({ value, digest: rowDigest(table, key, value) });
+  }
+
+  #place(table: string, key: string, before: Row | undefined, after: Row | undefined): void {
+    const rows = this.#table(table);
+    if (after === undefined) rows.delete(key);
+    else rows.set(key, after);
+    if (rows.size === 0) this.#tables.delete(table);
+    this.#sum =
+      (this.#sum - (before?.digest ?? 0n) + (after?.digest ?? 0n) + FINGERPRINT_MODULUS) %
+      FINGERPRINT_MODULUS;
+  }
+}
+
+interface StoreAccess {
+  readonly read: (table: string, key: string) => unknown;
+  readonly write: (table: string, key: string, value: unknown) => Row | undefined;
+  readonly restore: (table: string, key: string, before: Row | undefined) => void;
+  readonly digest: (table: string, key: string) => bigint | undefined;
+  readonly close: () => void;
+}
+
+/**
+ * One act's view of the store. Writes apply at once, so later reads see them; the first write of
+ * each row keeps its earlier value for rollback. `commit` and `rollback` close it and report the
+ * rows read and the rows left changed.
+ */
+export class RowTransaction {
+  readonly #store: StoreAccess;
+  readonly #reads = new Map<string, RowAddress>();
+  readonly #undo = new Map<string, Undo>();
+  #closed = false;
+
+  constructor(store: StoreAccess) {
+    this.#store = store;
+  }
+
+  /** The row's value, or `undefined` when there is none. */
+  read(table: string, key: string): unknown {
+    this.#live();
+    this.#reads.set(`${name(table, "table")}\u0000${name(key, "key")}`, [table, key]);
+    return this.#store.read(table, key);
+  }
+
+  /** Puts `value` at the row; `undefined` deletes it. */
+  write(table: string, key: string, value: unknown): void {
+    this.#live();
+    const address = `${name(table, "table")}\u0000${name(key, "key")}`;
+    const before = this.#store.write(table, key, value);
+    if (!this.#undo.has(address)) this.#undo.set(address, { table, key, before });
+  }
+
+  /** Keeps every write and reports the access. */
+  commit(): RowAccessReport {
+    const report = this.#report();
+    this.#close();
+    return report;
+  }
+
+  /** Restores every written row, newest first, and reports the access. */
+  rollback(): RowAccessReport {
+    const report = this.#report();
+    for (const undo of [...this.#undo.values()].reverse())
+      this.#store.restore(undo.table, undo.key, undo.before);
+    this.#close();
+    return report;
+  }
+
+  #report(): RowAccessReport {
+    this.#live();
+    const changed = [...this.#undo.values()]
+      .filter((undo) => undo.before?.digest !== this.#store.digest(undo.table, undo.key))
+      .map((undo) => [undo.table, undo.key] as const);
+    return Object.freeze({
+      reads: sortAddresses(this.#reads.values()),
+      writes: sortAddresses(changed),
+    });
+  }
+
+  #live(): void {
+    if (this.#closed) throw new RowStoreError("the transaction is closed");
+  }
+
+  #close(): void {
+    this.#closed = true;
+    this.#store.close();
+  }
+}

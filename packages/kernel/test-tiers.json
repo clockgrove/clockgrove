@@ -95,6 +95,11 @@
     "claim": "Every lifecycle horizon, 30 days to a year, runs and its evidence section passes the schema",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
+  "test/live-world-fingerprint.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A row store's running fingerprint matches one computed from scratch after random acts and undos, is order-free, changes with any one value, and an act hashes only the rows it writes"
+  },
   "test/location-rule.test.ts": {
     "tier": 0,
     "seconds": 0.5,
