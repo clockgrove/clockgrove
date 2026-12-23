@@ -32,6 +32,7 @@ const actions = [
   "touch",
   "talk",
   "say",
+  "whisper",
   "give",
   "wait",
   "recall",
@@ -90,6 +91,9 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), characterId: string }, { topic: text })(value, path);
     case "say":
       return fields({ kind: choice(kind), text })(value, path);
+    // Speech only the named visitor or inhabitant hears.
+    case "whisper":
+      return fields({ kind: choice(kind), personId: string, text })(value, path);
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
     case "referee":
@@ -300,17 +304,21 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won"] as const;
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light"] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
     case "won":
       return fields({ kind: choice(kind), text: string })(value, path);
+    // `private` marks a whisper meant for this visitor alone.
     case "speech":
-      return fields({ kind: choice(kind), speaker: decodePrivateGamePerson, text: string })(
-        value,
-        path,
-      );
+      return fields(
+        { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
+        { private: yes },
+      )(value, path);
+    // The light in the visitor's place changed.
+    case "light":
+      return fields({ kind: choice(kind), light, text: string })(value, path);
     case "arrived":
     case "left":
       return fields({ kind: choice(kind), person: decodePrivateGamePerson })(value, path);
