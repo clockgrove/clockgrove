@@ -38,5 +38,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline."
+  },
+  "test/filters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
   }
 }
