@@ -67,6 +67,7 @@ import {
   type CharacterReply,
   type CharacterTalkRequest,
   characterReply,
+  journaledReply,
   witnessed,
 } from "./private-game-characters.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
@@ -294,6 +295,8 @@ interface Turn extends MobilityState {
   readonly action: number;
   /** The visitor whose accepted action made this turn. */
   readonly actor?: string;
+  /** The tool a `use` resolved to, as its journaled operand may be a public handle. */
+  readonly tool?: ObjectId;
 }
 
 /** What a game's visitors share: the world, its journal, its score and its turns. */
@@ -675,6 +678,9 @@ export function createPrivateGameWorld(
     const entity = entityOf(id)!;
     return { id, name: entity.name, ...nameReading(entity), kind: "inhabitant" };
   };
+  for (const { id, placeId } of characters)
+    if (state.entities.find(({ objectId }) => objectId === id)?.spaceId !== placeId)
+      throw new Error(`Character ${id} must stand in its place ${placeId}`);
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
     throw new Error(`A private game holds at most ${PRIVATE_GAME_VISITORS_CEILING} visitors`);
@@ -1266,6 +1272,7 @@ export function createPrivateGameWorld(
       let event: GameFact | QuietEvent;
       let ruling: RefereeAnswer | undefined;
       let speech: PrivateGameSpeech[] | undefined;
+      let used: ObjectId | undefined;
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
@@ -1349,6 +1356,7 @@ export function createPrivateGameWorld(
           });
           if (!result.ok) return result;
           state = result.state;
+          used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
           break;
         }
@@ -1400,7 +1408,16 @@ export function createPrivateGameWorld(
               code: "invalid-action",
               reason: `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`,
             } as const;
-          const reply = input.reply ?? characterReply(character, input.answer);
+          const reply =
+            input.reply === undefined
+              ? characterReply(character, input.answer)
+              : journaledReply(input.reply);
+          if (!reply)
+            return {
+              ok: false,
+              code: "invalid-action",
+              reason: "That reply is not a character's answer.",
+            } as const;
           action = {
             kind,
             characterId: character.id,
@@ -1524,6 +1541,7 @@ export function createPrivateGameWorld(
         event,
         ruling,
         speech,
+        used,
         facts,
         spaceId,
         state,
@@ -1592,6 +1610,7 @@ export function createPrivateGameWorld(
         event,
         ruling,
         speech,
+        used,
         facts,
         spaceId,
         state,
@@ -1733,6 +1752,7 @@ export function createPrivateGameWorld(
         places: new Map(top.places).set(guestId, spaceId),
         earned,
         outcome: won ? "won" : "playing",
+        ...(used && { tool: used }),
       });
       lastSeen = turns.length - 1;
       for (const member of members) {
@@ -1823,7 +1843,7 @@ export function createPrivateGameWorld(
         if (from !== place && turn.places.get(turn.actor) !== place) return [];
         const then = from === place ? before : turn;
         const sight = !visitorDark(policy, place, then.state, then.senses);
-        return witnessed(entry, character, sight, reading);
+        return witnessed(entry, character, sight, reading, turn.tool);
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
     }

@@ -93,7 +93,8 @@ pack says they knew. A character perceives each accepted act of a visitor in its
 sight where the place is lit, by hearing in the dark. It perceives nothing elsewhere, and never a
 thing's description or what the player found. Visitors are named "the visitor"; no name or guest
 id reaches a model. The turn's journal entry stores the reply's words and their source: `model`,
-or `fallback` with why (`off`, `budget` or `failed`). Resume, undo, copies and replay give the
+or `fallback` with why (`off`, `budget` or `failed`), as the talk action's `reply` in
+`GET /journal`; a submitted action carrying `reply` is refused. Resume, undo, copies and replay give the
 same words and never call a model. With no model, a spent budget or a failed call, the character
 answers the pack's `unavailable` line and play goes on. Until a world is set up to ask a model for
 characters, every reply is that line (`off`). A reply changes nothing: no thing moves and no point

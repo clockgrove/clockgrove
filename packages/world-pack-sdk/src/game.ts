@@ -150,6 +150,7 @@ function parseCharacters(
   path: string,
   spaces: ReadonlySet<string>,
   entities: ReadonlySet<string>,
+  hidden: ReadonlySet<string>,
 ): PrivateGameCharacter[] {
   const raw = list(value, path);
   if (!raw.length || raw.length > CHARACTERS_CEILING)
@@ -166,6 +167,8 @@ function parseCharacters(
     );
     const id = reference(character.id, `${at}.id`, entities);
     if (seen.has(id)) fail(code, `${at}.id`, "duplicate character");
+    // People and talk name a character outright, so its identity cannot be withheld.
+    if (hidden.has(id)) fail(code, `${at}.id`, "expected an entity without discoverBy or group");
     seen.add(id);
     const placeId = reference(character.placeId, `${at}.placeId`, spaces);
     const persona = bounded(character.persona, `${at}.persona`, PERSONA_LIMIT);
@@ -349,7 +352,15 @@ export function parseGame(
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
     ...(Object.hasOwn(game, "characters") && {
-      characters: parseCharacters(game.characters, `${path}.characters`, spaces, entities),
+      characters: parseCharacters(
+        game.characters,
+        `${path}.characters`,
+        spaces,
+        entities,
+        new Set(
+          visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
+        ),
+      ),
     }),
   };
 }

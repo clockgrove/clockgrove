@@ -56,6 +56,17 @@ export function characterReply(
   return text ? { text, source: "model" } : fallback("failed");
 }
 
+/** A fresh copy of a journaled reply, or undefined when it is not one a game could have made. */
+export function journaledReply(value: unknown): CharacterReply | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { text, source, why } = value as Record<string, unknown>;
+  if (typeof text !== "string" || !text || text.length > CHARACTER_TEXT_LIMIT) return undefined;
+  if (source === "model" && why === undefined) return { text, source };
+  if (source === "fallback" && (why === "off" || why === "budget" || why === "failed"))
+    return { text, source, why };
+  return undefined;
+}
+
 const quoted = (words: string) => `${NO_AUTHORITY_MARKER} «${words}»`;
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -64,13 +75,15 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
 /**
  * What `me`, standing at its place, perceived of one visitor's accepted action there: by sight
  * when the place was lit, by hearing in the dark. `called` reads a thing or character by pack
- * id, by name only. The visitor is never named.
+ * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
+ * operand may be a public handle or a name. The visitor is never named.
  */
 export function witnessed(
   entry: ActionEntry,
   me: PrivateGameCharacter,
   sight: boolean,
   called: (id: string | undefined) => string,
+  tool?: string,
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} the visitor ${what}.`];
@@ -90,7 +103,7 @@ export function witnessed(
         : [];
     case "use":
       return event.kind === "use"
-        ? perceived(`use ${called(action.toolId)} on ${called(event.targetId)}`)
+        ? perceived(`use ${called(tool)} on ${called(event.targetId)}`)
         : [];
     case "light":
     case "extinguish": {

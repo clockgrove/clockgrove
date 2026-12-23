@@ -389,7 +389,10 @@ An ordinary game can list `characters` that visitors talk to. A `cave` or
 ```
 
 List 1 to 8 characters, matching the visitor ceiling. Each `id` is a distinct
-entity and `placeId` a space of this visitor policy. Write `persona` in at most
+entity and `placeId` a space of this visitor policy. The entity must stand in
+`placeId` in the pack's seed, or no game starts, so look, people and talk agree
+on where the character is. A character's entity cannot set `discoverBy` or
+`group`: people and talk name it outright. Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
 
