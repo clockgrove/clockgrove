@@ -4,6 +4,7 @@ import type { LiveWorld } from "./live-world/world-rows.js";
 import type { Possession, VisitorMobility } from "./mobility.js";
 import type { StandingSound } from "./standing-sounds.js";
 import {
+  type HolderLookup,
   nameReading,
   remembersPassage,
   type VisitorObserver,
@@ -197,14 +198,7 @@ export function replayVisitorTransition(
     : { ok: false, code: "discontinuous-history" };
 }
 
-/** Project only public local descriptions in pack order from the current timeline state. */
-export function lookAsVisitor(
-  policy: VisitorMap,
-  anchor: SpaceId | null,
-  state: WorldState,
-  possessions: readonly Possession[] = [],
-  visitor?: VisitorObserver,
-):
+type Look =
   | VisitorRefusal
   | {
       readonly ok: true;
@@ -224,7 +218,27 @@ export function lookAsVisitor(
         readonly id: ObjectId;
         readonly damageEventId?: string;
       })[];
-    } {
+    };
+
+/** Project only public local descriptions in pack order from the current timeline state. */
+export function lookAsVisitor(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  state: WorldState,
+  possessions: readonly Possession[] = [],
+  visitor?: VisitorObserver,
+): Look {
+  return look(policy, anchor, state, possessions, undefined, visitor);
+}
+
+function look(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  state: WorldState,
+  possessions: readonly Possession[],
+  holders: HolderLookup | undefined,
+  visitor: VisitorObserver | undefined,
+): Look {
   if (anchor === null) return notJoined;
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
@@ -240,7 +254,13 @@ export function lookAsVisitor(
     };
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  for (const [id, seen] of visitorInView(policy, { state, possessions }, visitor, anchor) ?? [])
+  for (const [id, seen] of visitorInView(
+    policy,
+    { state, possessions },
+    visitor,
+    anchor,
+    holders,
+  ) ?? [])
     if (seen.loose && !seen.held) local.set(id, seen.entity);
   return {
     ok: true,
@@ -297,20 +317,22 @@ export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string
 }
 
 /**
- * `lookAsVisitor` on a live world, reading only the rows of the spaces the look sees (#1964). A
- * world that cannot give that place is looked at whole, with the same answer.
+ * `lookAsVisitor` on a live world, reading only the rows of the spaces the look sees (#1964), with
+ * `holders`, the lookup from thing to holder that the possessions' owner keeps, so the look reads
+ * the holders of the things in view and no others. A world that cannot give that place is looked
+ * at whole, with the same answer.
  */
 export function lookAsVisitorOnLiveWorld(
   policy: VisitorMap,
   anchor: SpaceId | null,
   live: LiveWorld,
-  possessions: readonly Possession[] = [],
+  holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
-): ReturnType<typeof lookAsVisitor> {
+): Look {
   const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
-  if (place === undefined) return lookAsVisitor(policy, anchor, live.state, possessions, visitor);
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
   try {
-    return lookAsVisitor(policy, anchor, place.state, possessions, visitor);
+    return look(policy, anchor, place.state, [], holders, visitor);
   } finally {
     place.release();
   }

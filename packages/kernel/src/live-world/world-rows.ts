@@ -7,6 +7,7 @@ import {
 import { type IndexSteps, PlaceIndexes, type PlaceIndexName } from "./indexes.js";
 import {
   type RowAccessReport,
+  type RowObserver,
   type RowSteps,
   RowStore,
   RowStoreError,
@@ -60,15 +61,21 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
 const ROWED_TABLES: ReadonlySet<string> = new Set(WORLD_ROW_COLLECTIONS.map(({ table }) => table));
 
 /**
+ * The table beside a collection a policy orders: one rank row per item, keyed like the item, whose
+ * value is the item's position in the collection.
+ */
+export const rankTable = (table: string): string => `${table}-rank`;
+
+/**
  * The header row's value: the state with each rowed collection taken out, the tables those
- * collections went to, and, for a collection whose items are not in ascending key order (an order
- * a policy set), its keys in the state's order. A collection whose items lack a unique key stays
- * in the header.
+ * collections went to, and which of them a policy orders (their items are not in ascending key
+ * order, so each item has a rank row). A collection whose items lack a unique key stays in the
+ * header.
  */
 interface WorldHeader {
   readonly state: Record<string, unknown>;
   readonly rowed: readonly string[];
-  readonly order: Readonly<Record<string, readonly string[]>>;
+  readonly ordered: readonly string[];
 }
 
 type Row = readonly [table: string, key: string, value: unknown];
@@ -117,12 +124,20 @@ interface SplitState {
 function split(state: WorldState): SplitState {
   const rest: Record<string, unknown> = { ...state };
   const collections = new Map<string, readonly (readonly [string, unknown])[]>();
-  const order: Record<string, readonly string[]> = {};
+  const rowed: string[] = [];
+  const ordered: string[] = [];
   for (const collection of WORLD_ROW_COLLECTIONS) {
     const keyed = itemsOf(state as unknown as Record<string, unknown>, collection);
     if (keyed === undefined) continue;
+    rowed.push(collection.table);
     collections.set(collection.table, keyed.items);
-    if (!keyed.ascending) order[collection.table] = Object.freeze(keyed.items.map(([key]) => key));
+    if (!keyed.ascending) {
+      ordered.push(collection.table);
+      collections.set(
+        rankTable(collection.table),
+        keyed.items.map(([key], index) => [key, index] as const),
+      );
+    }
     const [first, second] = collection.path;
     if (second === undefined) delete rest[first];
     else {
@@ -134,36 +149,62 @@ function split(state: WorldState): SplitState {
   return {
     header: Object.freeze({
       state: Object.freeze(rest),
-      rowed: Object.freeze([...collections.keys()]),
-      order: Object.freeze(order),
+      rowed: Object.freeze(rowed),
+      ordered: Object.freeze(ordered),
     }),
     collections,
   };
 }
 
-/** The header row checked: a state, known distinct rowed tables, and an order only for those. */
+/** The header row checked: a state, known distinct rowed tables, and distinct ordered ones of those. */
 function decodeHeader(value: unknown): WorldHeader {
   const fail = (): never => {
     throw new RowStoreError("the world header row is malformed");
   };
-  if (!isRecord(value) || !isRecord(value.state) || !Array.isArray(value.rowed)) return fail();
-  const rowed = value.rowed as unknown[];
   if (
-    rowed.some((table) => typeof table !== "string" || !ROWED_TABLES.has(table)) ||
-    new Set(rowed).size !== rowed.length
+    !isRecord(value) ||
+    !isRecord(value.state) ||
+    !Array.isArray(value.rowed) ||
+    !Array.isArray(value.ordered)
   )
     return fail();
-  const order = value.order;
-  if (!isRecord(order)) return fail();
-  for (const [table, keys] of Object.entries(order))
-    if (
-      !rowed.includes(table) ||
-      !Array.isArray(keys) ||
-      keys.some((key) => typeof key !== "string") ||
-      new Set(keys).size !== keys.length
-    )
-      return fail();
+  const rowed = value.rowed as unknown[];
+  const ordered = value.ordered as unknown[];
+  if (
+    rowed.some((table) => typeof table !== "string" || !ROWED_TABLES.has(table)) ||
+    new Set(rowed).size !== rowed.length ||
+    ordered.some((table) => !rowed.includes(table)) ||
+    new Set(ordered).size !== ordered.length
+  )
+    return fail();
   return value as unknown as WorldHeader;
+}
+
+/**
+ * The keys of a collection a policy orders, sorted by their rank rows. Each item must have exactly
+ * one rank, the ranks must be the positions 0 to n - 1, and the order must not be ascending (that
+ * collection would have no ranks), so a state has exactly one set of rows.
+ */
+function rankedKeys(
+  table: string,
+  held: ReadonlyMap<string, unknown>,
+  ranks: ReadonlyMap<string, unknown>,
+): readonly string[] {
+  const fail = (): never => {
+    throw new RowStoreError(`the ranks of ${table} do not match its rows`);
+  };
+  if (ranks.size !== held.size) return fail();
+  const keys: (string | undefined)[] = Array.from({ length: held.size });
+  for (const [key, rank] of ranks) {
+    if (!held.has(key) || !Number.isInteger(rank)) return fail();
+    const at = rank as number;
+    if (at < 0 || at >= keys.length || keys[at] !== undefined) return fail();
+    keys[at] = key;
+  }
+  const sorted = keys as string[];
+  if (sorted.every((key, index) => index === 0 || compare(sorted[index - 1]!, key) < 0))
+    return fail();
+  return sorted;
 }
 
 /** A state's rows: its header, then one per item of each rowed collection. Whole-state. */
@@ -197,15 +238,20 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
   if (header === undefined || headers !== 1)
     throw new RowStoreError("a world has exactly one header row");
   const state: Record<string, unknown> = { ...header.state };
+  const known = new Set([...header.rowed, ...header.ordered.map(rankTable)]);
   for (const table of tables.keys())
-    if (!header.rowed.includes(table)) throw new RowStoreError(`rows of an unknown table ${table}`);
+    if (!known.has(table)) throw new RowStoreError(`rows of an unknown table ${table}`);
   for (const collection of WORLD_ROW_COLLECTIONS) {
     if (!header.rowed.includes(collection.table)) continue;
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
-    const order = header.order[collection.table];
-    if (order !== undefined && (order.length !== held.size || order.some((key) => !held.has(key))))
-      throw new RowStoreError(`the header's order for ${collection.table} does not match its rows`);
-    const items = (order ?? [...held.keys()].sort(compare)).map((key) => held.get(key));
+    const keys = header.ordered.includes(collection.table)
+      ? rankedKeys(
+          collection.table,
+          held,
+          tables.get(rankTable(collection.table)) ?? new Map<string, unknown>(),
+        )
+      : [...held.keys()].sort(compare);
+    const items = keys.map((key) => held.get(key));
     const [first, second] = collection.path;
     if (second === undefined) state[first] = items;
     else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
@@ -215,8 +261,8 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
 
 /**
  * Writes into `transaction` the rows that differ between `before`, whose rows the store holds, and
- * `after`: the header, and each item whose value is not the very value it was. Each row written is
- * read first, and a store that does not hold `before` is refused.
+ * `after`: the header, each item whose value is not the very value it was, and each rank that
+ * changed. Each row written is read first, and a store that does not hold `before` is refused.
  */
 export function writeWorldRows(
   transaction: RowTransaction,
@@ -228,8 +274,8 @@ export function writeWorldRows(
   const next = split(after);
   transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY);
   transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, next.header);
-  for (const collection of WORLD_ROW_COLLECTIONS) {
-    const { table } = collection;
+  const tables = new Set([...previous.collections.keys(), ...next.collections.keys()]);
+  for (const table of tables) {
     const old = previous.collections.get(table) ?? [];
     const now = next.collections.get(table) ?? [];
     if (old === now) continue;
@@ -340,7 +386,11 @@ function patch(
       for (const [key, value] of changed)
         if (value === undefined) keyed.delete(key);
         else keyed.set(key, value);
-      const order = header.order[collection.table] ?? [...keyed.keys()].sort(compare);
+      // An act on a place neither adds, removes nor reorders the items of a collection a policy
+      // orders, so they keep the order they had.
+      const order = header.ordered.includes(collection.table)
+        ? [...keyed.keys()]
+        : [...keyed.keys()].sort(compare);
       items = order.map((key) => keyed.get(key));
     }
     count(items.length);
@@ -431,12 +481,12 @@ function placeChanges(
   if (
     after.header.rowed.length !== rowed.size ||
     after.header.rowed.some((table) => !rowed.has(table)) ||
-    Object.keys(after.header.order).some((table) => view.header.order[table] === undefined)
+    after.header.ordered.some((table) => !view.header.ordered.includes(table))
   )
     throw new RowStoreError("an act on a place changed how the world is rowed");
-  // A collection a policy orders keeps its order in the header, so a place may change its items'
-  // values but neither add, remove nor reorder them.
-  for (const table of Object.keys(view.header.order)) {
+  // A collection a policy orders keeps a rank row per item, which a place reads but does not
+  // write, so a place may change its items' values but neither add, remove nor reorder them.
+  for (const table of view.header.ordered) {
     const was = before.collections.get(table) ?? [];
     const now = after.collections.get(table) ?? [];
     if (was.length !== now.length || was.some(([key], index) => key !== now[index]![0]))
@@ -445,10 +495,11 @@ function placeChanges(
   const header: WorldHeader = Object.freeze({
     state: after.header.state,
     rowed: view.header.rowed,
-    order: view.header.order,
+    ordered: view.header.ordered,
   });
   const changes = new Map<string, Map<string, unknown>>();
-  for (const [table, now] of after.collections) {
+  for (const table of view.header.rowed) {
+    const now = after.collections.get(table) ?? [];
     const left = new Map(before.collections.get(table) ?? []);
     const changed = new Map<string, unknown>();
     for (const [key, item] of now) {
@@ -459,21 +510,6 @@ function placeChanges(
     if (changed.size > 0) changes.set(table, changed);
   }
   return { header, changes };
-}
-
-const positions = new WeakMap<readonly string[], ReadonlyMap<string, number>>();
-
-/**
- * Each key's position in a header's order, built once per order: a place keeps every act's header
- * order as it is, so acts on a place reuse it.
- */
-function positionsOf(order: readonly string[]): ReadonlyMap<string, number> {
-  let found = positions.get(order);
-  if (found === undefined) {
-    found = new Map(order.map((key, index) => [key, index] as const));
-    positions.set(order, found);
-  }
-  return found;
 }
 
 /** Events whose reducer reads only the things they name and those things' place. */
@@ -505,11 +541,21 @@ export class LiveWorld implements LiveRows<WorldState> {
     this.#rows = rows;
   }
 
-  /** A live world holding `state`; validates it, hashes every row once and indexes it. */
-  static from(state: WorldState): LiveWorld {
+  /**
+   * A live world holding `state`; validates it, hashes every row once and indexes it. `observe`,
+   * for tests and measurements, is told of every row placed after the place indexes are.
+   */
+  static from(state: WorldState, observe?: RowObserver): LiveWorld {
     const created = createWorldState(state);
     const indexes = new PlaceIndexes();
-    return new LiveWorld(created, indexes, RowStore.from(worldRows(created), indexes.observe));
+    const observer: RowObserver =
+      observe === undefined
+        ? indexes.observe
+        : (table, key, before, after) => {
+            indexes.observe(table, key, before, after);
+            observe(table, key, before, after);
+          };
+    return new LiveWorld(created, indexes, RowStore.from(worldRows(created), observer));
   }
 
   /** A live world rebuilt from rows, such as a snapshot's. */
@@ -723,12 +769,18 @@ export class LiveWorld implements LiveRows<WorldState> {
             const value = transaction.read(collection.table, key);
             if (value !== undefined) rows.set(key, value);
           }
-      // A collection a policy orders keeps that order in the place, so its rules see it as kept.
-      const order = header.order[collection.table];
-      const at = order === undefined ? undefined : positionsOf(order);
-      const keys = [...rows.keys()].sort(
-        at === undefined ? compare : (left, right) => at.get(left)! - at.get(right)!,
-      );
+      // A collection a policy orders keeps that order in the place, from the ranks of the items
+      // the place holds, so its rules see it as kept.
+      let keys: string[];
+      if (header.ordered.includes(collection.table)) {
+        const ranks = new Map<string, number>();
+        for (const key of rows.keys()) {
+          const rank = transaction.read(rankTable(collection.table), key);
+          if (!Number.isInteger(rank)) throw new RowStoreError("an ordered item has no rank");
+          ranks.set(key, rank as number);
+        }
+        keys = [...rows.keys()].sort((left, right) => ranks.get(left)! - ranks.get(right)!);
+      } else keys = [...rows.keys()].sort(compare);
       put(
         state,
         collection,

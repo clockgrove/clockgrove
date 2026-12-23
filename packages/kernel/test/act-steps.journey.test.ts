@@ -11,11 +11,13 @@ import {
   countListingSteps,
   executeWorldKernel,
   fingerprintOfRows,
+  indexVisitorMap,
   LiveWorld,
   type LiveWorldSteps,
   lookAsVisitor,
   lookAsVisitorOnLiveWorld,
   type Possession,
+  RowStore,
   type VisitorMap,
   type WorldKernelInput,
   worldRows,
@@ -186,10 +188,12 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
   const counted: unknown[] = [];
   for (const size of SIZES) {
     const policy = mapOf(size);
-    const possessions = possessionsOf(size);
-    // The look's own indexes of the pack's spaces and items and of who holds what are built once
-    // per pack and per possessions list, before any look is counted.
-    lookAsVisitor(policy, "zone" as SpaceId, base.partition.state, possessions);
+    // The pack's own look indexes are built with the pack, as a host loads it. No look runs, and
+    // nothing indexes the possessions, before the look is counted.
+    indexVisitorMap(policy);
+    let possessions = possessionsOf(size);
+    // The possessions' owner keeps who holds what as a lookup, built once.
+    const holders = new Map(possessions.map((p) => [p.objectId as string, p.holder] as const));
     const initial = worldOf(base.partition.state, size);
     const live = LiveWorld.from(initial);
     const start = live.state;
@@ -239,11 +243,14 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     const replay = measure(again, () => again.replay(settled));
     if (size === SIZES[0]) same(again.state, reduceWorldEvent(start, settled));
 
-    // A look from the yard.
+    // A look from the yard, after one change to who holds what: the owner changes only that
+    // entry of its lookup.
+    const given = farId(size / 2) as ObjectId;
+    const holder = { kind: "persona", personaId: "keeper" } as Possession["holder"];
+    possessions = Object.freeze([...possessions, { objectId: given, holder } as Possession]);
+    holders.set(given, holder);
     const look = measure(live, () =>
-      countListingSteps(() =>
-        lookAsVisitorOnLiveWorld(policy, "zone" as SpaceId, live, possessions),
-      ),
+      countListingSteps(() => lookAsVisitorOnLiveWorld(policy, "zone" as SpaceId, live, holders)),
     );
     same(look.result.result, lookAsVisitor(policy, "zone" as SpaceId, live.state, possessions));
 
@@ -275,7 +282,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       lookups: 9,
       updates: 0,
       materialized: 0,
-      listing: { visited: 6, lookups: 26 },
+      listing: { visited: 6, lookups: 25 },
     },
   };
   for (const steps of counted) expect(steps).toEqual(expected);
@@ -429,4 +436,98 @@ it("a pack that declares ecology runs its acts on the whole state, as the whole 
   if (!onLive.ok) throw new Error(`${onLive.error.path}`);
   const { access: _access, ...kept } = onLive.result;
   same(kept, whole.result);
+});
+
+it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {
+  const base = await yard();
+  const counted: LiveWorldSteps[] = [];
+  // The header row each act writes and hashes, by its size: the same with any number of records.
+  const headers: number[] = [];
+  const world = worldOf(base.partition.state, 128);
+  const far = world.entities.map((entity) => entity.objectId).filter((id) => id.startsWith("far-"));
+  for (const records of [128, 50_000]) {
+    // Asset bindings on far things, listed newest first: an order kept as given, not key order.
+    const order = Array.from(
+      { length: records },
+      (_, index) => `binding-${String(records - index).padStart(5, "0")}`,
+    );
+    const live = LiveWorld.from(
+      createWorldState({
+        ...world,
+        assetBindings: order.map((bindingId, index) => ({
+          bindingId,
+          subjectId: far[index % far.length]!,
+          assetId: "asset",
+        })),
+      } as WorldState),
+    );
+    const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+    const act = measure(live, () => executeWorldKernel(move, { mode: "production", live }));
+    if (!act.result.ok) throw new Error(`${act.result.error.path}`);
+    expect(act.result.result.access?.writes).toEqual([
+      ["thing", "den-mouth"],
+      ["world", "header"],
+    ]);
+    counted.push(act.steps);
+    const header = [...live.rows()].find(([table]) => table === "world")!;
+    headers.push(canonicalSerialize(header[2]).length);
+    // The order is kept in a rank row per record, and the whole state still has it.
+    expect([...live.rows()].filter(([table]) => table === "asset-binding-rank")).toHaveLength(
+      records,
+    );
+    expect(live.state.assetBindings!.map((binding) => binding.bindingId)).toEqual(order);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+  expect(counted[0]).toMatchObject({ hashed: 2, materialized: 0 });
+  expect(headers[1]).toBe(headers[0]);
+});
+
+it("a rollback whose observer always throws still puts every row back, and the live world then refuses", async () => {
+  // The two-row case on the store: each write throws after placing its row, and so does the rollback.
+  let failing = false;
+  const fail = (): void => {
+    if (failing) throw new Error("observer");
+  };
+  const store = RowStore.from(
+    [
+      ["t", "a", 1],
+      ["t", "b", 2],
+    ],
+    fail,
+  );
+  const held = store.fingerprint;
+  const transaction = store.begin();
+  failing = true;
+  expect(() => transaction.write("t", "a", 10)).toThrow("observer");
+  expect(() => transaction.write("t", "b", 20)).toThrow("observer");
+  expect(() => transaction.rollback()).toThrow("observer");
+  failing = false;
+  expect(store.fingerprint).toBe(held);
+  expect([...store.rows()]).toEqual([
+    ["t", "a", 1],
+    ["t", "b", 2],
+  ]);
+  expect(() => store.begin()).toThrow("rebuild from the rows");
+
+  // A live world whose rollback threw refuses the next act; its rows rebuild a working one.
+  const base = await yard();
+  failing = false;
+  const live = LiveWorld.from(worldOf(base.partition.state, 128), fail);
+  const before = live.fingerprint;
+  const move = settle(base, live.state, "den-mouth", [-10, 4], "settle");
+  failing = true;
+  expect(executeWorldKernel(move, { mode: "production", live })).toMatchObject({ ok: false });
+  failing = false;
+  expect(live.fingerprint).toBe(before);
+  expect(executeWorldKernel(move, { mode: "production", live })).toMatchObject({
+    ok: false,
+    error: { path: "options.live" },
+  });
+  const rebuilt = LiveWorld.fromRows(live.rows());
+  expect(rebuilt.fingerprint).toBe(before);
+  const again = executeWorldKernel(settle(base, rebuilt.state, "den-mouth", [-10, 4], "settle"), {
+    mode: "production",
+    live: rebuilt,
+  });
+  expect(again.ok).toBe(true);
 });

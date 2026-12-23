@@ -26,6 +26,11 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
   value for undoing.
 - `commit()` keeps every write. `rollback()` puts back every row the transaction wrote. Both close
   the transaction and return the access report.
+- A rollback always finishes. It puts back every row and the fingerprint, telling the observer of
+  each, and closes the transaction; only then does it throw the first error the observer threw.
+  The rows and fingerprint are then exact but the observer's index may not be, so the store
+  refuses any further transaction, and a live world built on it refuses every later act. Its owner
+  rebuilds it from its rows (`LiveWorld.fromRows(live.rows())`).
 - The access report is `{ reads, writes }`. Each list holds `[table, key]` pairs sorted by table,
   then key. `writes` holds only the rows whose content differs from where the transaction began,
   so a row written back to its old value is left out. The report is a record for tests and
@@ -70,14 +75,18 @@ restarts only.
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
 
-- One header row, `world`/`header`, holds the rest of the state and the tables its collections went
-  to. A collection in an order a policy set, not ascending key order, keeps its keys in that order
-  in the header's `order`, and its items still get a row each. A collection whose items lack a
-  unique key stays whole in the header.
-- `worldStateFromRows` refuses a header naming a table no collection uses, a repeated table, an
-  `order` that does not list exactly its table's rows, and rows of a table the header does not name.
-- `writeWorldRows(transaction, before, after)` writes the header and each item that is not the very
-  value it was before. It reads each row before writing it, and refuses a store that does not hold
+- One header row, `world`/`header`, holds the rest of the state, the tables its collections went
+  to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in
+  ascending key order. Each item of such a collection gets a rank row of its own as well, in the
+  table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
+  The header never lists the items. A collection whose items lack a unique key stays whole in the
+  header.
+- `worldStateFromRows` refuses a header naming a table no collection uses or a repeated table, rows
+  of a table the header does not name, and, for an ordered collection, ranks that are not exactly
+  one per item numbered from 0, or that put its items in ascending key order. It sorts such a
+  collection by rank.
+- `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very
+  value it was before, and each rank that changed. It reads each row before writing it, and refuses a store that does not hold
   `before`. Finding the changed items still walks each collection; acts that write their own rows
   come in a later part of #1964.
 
@@ -131,8 +140,10 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   the place's header fields. A place is staged once. An act that would change which collections
   are rowed, or add, remove or reorder items of a collection a policy orders, is refused.
   `place.release()` closes the transaction when nothing is written.
-- A collection a policy keeps in its own order (perishables, say) keeps that order in the place,
-  from the header's order.
+- A collection a policy keeps in its own order (perishables, say) keeps that order in the place:
+  the place reads the ranks of the items it holds and sorts by them, and never reads or hashes the
+  others. Writing the header rehashes no order. An act that adds, removes or reorders items of such
+  a collection runs whole, and writes only the ranks that changed.
 - When the place is not a valid state on its own (a reference out of it that validation follows),
   `live.place` gives the whole state, marked `whole`, in the same transaction, so the access report
   keeps what the attempt read. The act then runs on the whole state, with the same result.
@@ -152,10 +163,13 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
   `needs.changed` run on the place of the things they name; any other event, or one the place
   cannot take, runs on the whole state.
-- `lookAsVisitorOnLiveWorld` answers a look from the anchor's place: the anchor and, when the pack
-  makes it dark, the spaces whose flames light it (`lookSpaces`). The look finds the pack's items
-  for the things in view, and who holds each, through indexes built once per pack and per
-  possessions list.
+- `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
+  the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It
+  takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
+  keeps, changing only the entries an act changed; the look reads only the holders of the things
+  in view. It finds the pack's items for the things in view through the pack's own indexes, built
+  once per pack (`indexVisitorMap`, when a host loads the pack). The ordinary `lookAsVisitor` keeps
+  taking the possessions list and indexes it once per list.
 
 `test/act-steps.journey.test.ts` counts the steps of one act, its undo, one replayed event and one
 look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.

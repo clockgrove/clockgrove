@@ -278,6 +278,16 @@ function itemsById(policy: VisitorMap): ReadonlyMap<string, readonly Item[]> {
   return index;
 }
 
+/**
+ * Builds a pack's look indexes (its spaces, and its items by thing and in pack order), once per
+ * pack. They belong to the pack, not to any state: a host builds them when it loads the pack, and a
+ * look that finds them missing builds them itself.
+ */
+export function indexVisitorMap(policy: VisitorMap): void {
+  indexed(policy);
+  itemsById(policy);
+}
+
 /** The pack's space `id`, found through the pack's index. */
 export function visitorSpace(
   policy: VisitorMap,
@@ -285,6 +295,12 @@ export function visitorSpace(
 ): VisitorMap["spaces"][number] | undefined {
   return op(indexed(policy).spaces.get(id));
 }
+
+/**
+ * Who holds each possessed thing, by the thing's id. The owner of the possessions keeps it and
+ * changes only the entries an act changed, so a look reads only the things in view.
+ */
+export type HolderLookup = ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>;
 
 const holderMaps = new WeakMap<
   readonly MobilityState["possessions"][number][],
@@ -295,7 +311,7 @@ const holderMaps = new WeakMap<
  * Who holds each possessed thing, built once per possessions list (a read-only list: a change
  * makes a new one), so a look finds a thing's holder without walking every possession.
  */
-function holdersOf(possessions: MobilityState["possessions"]) {
+function holdersOf(possessions: MobilityState["possessions"]): HolderLookup {
   let holders = op(holderMaps.get(possessions));
   if (holders) return holders;
   const built = new Map<string, MobilityState["possessions"][number]["holder"]>();
@@ -370,8 +386,9 @@ function inView(
   current: MobilityState,
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
+  lookup?: HolderLookup,
 ) {
-  const holders = holdersOf(current.possessions);
+  const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
   const contents = new Map<ObjectId, WorldEntity[]>();
   for (const entity of current.state.entities) {
@@ -428,11 +445,13 @@ export function visitorInView(
   current: MobilityState,
   visitor: { readonly personaId: WorldPersonaId } | undefined,
   spaceId: string,
+  /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
+  holders?: HolderLookup,
 ): ReadonlyMap<string, InView> | undefined {
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms);
+  return inView(policy, current, visitor?.personaId, rooms, holders);
 }
 
 type Media = NonNullable<Item["media"]>;
