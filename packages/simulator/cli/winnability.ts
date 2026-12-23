@@ -97,16 +97,19 @@ export function checkWinnability(
     }
     return checkExpedition(game, limit);
   }
+  const tests = !!definition.policy.game?.skillTests?.length;
+  // With tests of skill, every result an app could claim is a possible play.
   const { start, winning, reached, positions, complete } = explore(
     definition.policy,
     () => world.start(issuer),
     "complete",
     limit,
+    tests,
   );
   if (!complete) return tooLarge(positions);
 
   const goals = points.filter(({ id }) => !reached.has(id));
-  const first = winning[0];
+  let first = winning[0];
   if (!first || goals.length) {
     if (!first && win && !("points" in win)) goals.push({ id: "win", when: win });
     if (!goals.length && win && "points" in win)
@@ -120,7 +123,32 @@ export function checkWinnability(
       { spaceId: start.spaceId, route: [], step: "start", goals },
     );
   }
+  const trap = trapped(start, winning, "game");
+  if (trap) return trap;
+  if (tests) {
+    // Without an app that runs the tests, every one takes its fair result: that play must win too.
+    const fair = explore(definition.policy, () => world.start(issuer), "complete", limit);
+    if (!fair.complete) return tooLarge(fair.positions);
+    first = fair.winning[0];
+    if (!first)
+      return failed(
+        {
+          code: "UNREACHABLE_GOAL",
+          path: "game.skillTests",
+          message: "Without an app that runs the tests of skill, the game cannot be won.",
+        },
+        { spaceId: fair.start.spaceId, route: [], step: "start", goals: [] },
+      );
+    const fairTrap = trapped(fair.start, fair.winning, "game.skillTests");
+    if (fairTrap) return fairTrap;
+  }
+  if ((definition.policy.game?.visitors?.maximum ?? 1) === 1)
+    return succeed({ walkthrough: first.route });
+  return checkSharedPlay(world, issuer, definition.policy, first.route, limit) ?? tooLarge(limit);
+}
 
+/** The first position whose shortest arrival leaves too few turns to win from it, as a refusal. */
+function trapped(start: Position, winning: Position[], path: string) {
   assignDistances(winning);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
@@ -131,7 +159,7 @@ export function checkWinnability(
       return failed(
         {
           code: "TRAPPED",
-          path: "game",
+          path,
           message: "No winning continuation from this position.",
         },
         { spaceId: position.spaceId, route: position.route, step: step ?? "start", goals: [] },
@@ -139,9 +167,7 @@ export function checkWinnability(
     }
     for (const { target } of position.moves) seen.add(target);
   }
-  if ((definition.policy.game?.visitors?.maximum ?? 1) === 1)
-    return succeed({ walkthrough: first.route });
-  return checkSharedPlay(world, issuer, definition.policy, first.route, limit) ?? tooLarge(limit);
+  return undefined;
 }
 
 interface SearchPosition {

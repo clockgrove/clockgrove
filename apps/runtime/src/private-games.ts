@@ -167,12 +167,34 @@ export function examination(value: unknown): Examination | undefined {
   };
 }
 
+/** The acts a test of skill can cover: a player's own plain act. */
+const triable = new Set([
+  "move",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "listen",
+  "touch",
+  "light",
+  "extinguish",
+]);
+
 /** One structured private-game action, or undefined. */
 export function action(value: unknown): GameAction | undefined {
   if (!value || typeof value !== "object" || !("kind" in value)) return;
   const fields = Object.keys(value).length;
   const { kind } = value;
   switch (kind) {
+    case "try": {
+      // The player's app claims how a test of skill went; the game decides what that may cause.
+      if (fields !== 3 || !("result" in value) || !("action" in value)) return;
+      const { result } = value;
+      if (result !== "good" && result !== "fair" && result !== "poor") return;
+      const tried = action(value.action);
+      if (!tried || !triable.has(tried.kind) || tried.kind === "try") return;
+      return { kind, result, action: tried };
+    }
     case "move":
       if (fields === 2 && "exit" in value && typeof value.exit === "string" && value.exit)
         return { kind, exit: value.exit };

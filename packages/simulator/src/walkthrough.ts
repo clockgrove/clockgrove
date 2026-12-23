@@ -15,6 +15,7 @@ import {
   type PlayableGameSession,
   type PrivateGameDefinition,
   type PrivateGameSession,
+  type SkillTry,
 } from "./private-game.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 
@@ -178,6 +179,24 @@ export function refereeFinds(game: Partial<Pick<PlayableGameSession, "referee">>
   );
 }
 
+/**
+ * With tests of skill, every act may also be claimed a good or a poor try; the game refuses a
+ * claim on an act no test covers. Without tests, the actions as they are.
+ */
+function* withTries(
+  policy: PrivateGameDefinition["policy"],
+  plain: readonly GameAction[],
+): Generator<GameAction> {
+  const tests = !!policy.game?.skillTests?.length;
+  for (const action of plain) {
+    yield action;
+    if (!tests || action.kind === "referee" || action.kind === "try") continue;
+    for (const result of ["good", "poor"] as const)
+      yield { kind: "try", result, action: action as SkillTry["action"] };
+  }
+}
+
+/** The fair play's shortest win: what a player without an app that runs tests of skill can do. */
 export function shortestWalkthrough(
   policy: PrivateGameDefinition["policy"],
   fork: Fork,
@@ -191,6 +210,8 @@ export function explore(
   fork: Fork,
   mode: "first-win" | "complete",
   limit = Infinity,
+  /** Also claim each good and poor try, as an app that runs tests of skill may. */
+  tries = false,
 ) {
   const positions = new Map<string, Position>();
   const reached = new Set<string>();
@@ -237,10 +258,8 @@ export function explore(
       continue;
     const game = fork();
     for (const action of position.route) game.act(action);
-    for (const action of [
-      ...actions(policy, ordinarySnapshot(game.snapshot())),
-      ...refereeFinds(game),
-    ]) {
+    const plain = [...actions(policy, ordinarySnapshot(game.snapshot())), ...refereeFinds(game)];
+    for (const action of tries ? withTries(policy, plain) : plain) {
       if (game.act(action).refusal) continue;
       const target = visit(ordinarySnapshot(game.snapshot()), [...position.route, action]);
       if (!target) break search;

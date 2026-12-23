@@ -68,6 +68,10 @@ export {
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,
+  type SkillConsequence,
+  type SkillPreview,
+  type SkillRecord,
+  type SkillTry,
 } from "./private-game.js";
 export {
   CHARACTER_MEMORY_LINES,

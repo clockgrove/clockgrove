@@ -329,5 +329,10 @@
     "tier": 0,
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
+  },
+  "test/skill-test.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win"
   }
 }

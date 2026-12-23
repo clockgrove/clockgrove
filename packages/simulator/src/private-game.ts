@@ -10,6 +10,7 @@ import {
   bodyOf,
   burningSpaces,
   canonicalBytes,
+  canonicalSerialize,
   carriedLoad,
   decideVisitorAction,
   decideVisitorMobility,
@@ -54,6 +55,8 @@ import {
   type PrivateGameRules,
   playedCharacter,
   playedCharacterMessage,
+  SKILL_RESULTS,
+  type SkillResult,
 } from "@clockgrove/world-pack-sdk";
 import {
   actionScene,
@@ -99,7 +102,16 @@ import { shortestWalkthrough } from "./walkthrough.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 
-export type GameAction =
+/** An act a test of skill can cover, as the player's app sends it with how the try went. */
+export type SkillTry = {
+  readonly kind: "try";
+  readonly result: SkillResult;
+  readonly action: PlainGameAction;
+};
+
+export type GameAction = PlainGameAction | SkillTry;
+
+export type PlainGameAction =
   | SenseAction
   | { readonly kind: "move"; readonly exit: string }
   | {
@@ -153,6 +165,50 @@ export type GameAction =
       readonly targetId?: ObjectId;
       readonly ruling?: RefereeRuling;
     };
+
+/**
+ * How a test of skill went, as the journal keeps it: the result, and whether it is the claim of
+ * the app of the visitor `by` or the fair result the rules give without one.
+ */
+export interface SkillRecord {
+  readonly test: string;
+  readonly result: SkillResult;
+  readonly source: "app-claim" | "fair-default";
+  readonly by: string;
+}
+
+/** What one result of a test of skill would cause, worked out by the rules before the try. */
+export interface SkillConsequence {
+  readonly happens: boolean;
+  readonly words: string;
+  /** The ids of the points it would earn. */
+  readonly points: readonly string[];
+  readonly won: boolean;
+}
+
+export type SkillPreview =
+  | { readonly ok: false; readonly refusal: Refusal }
+  | {
+      readonly ok: true;
+      readonly test: {
+        readonly id: string;
+        readonly does: string;
+        readonly results: Readonly<Record<SkillResult, SkillConsequence>>;
+      };
+    };
+
+const noSkillTest = {
+  code: "no-skill-test",
+  reason: "That act takes no test of skill here.",
+} as const;
+const unknownSkillResult = {
+  code: "unknown-skill-result",
+  reason: "A try is good, fair or poor.",
+} as const;
+const skillNotYours = {
+  code: "skill-not-yours",
+  reason: "A test of skill can't take from another visitor.",
+} as const;
 
 export interface PrivateGamePerson {
   readonly id: string;
@@ -332,6 +388,8 @@ export type GameEvent =
       readonly action: GameAction;
       readonly event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
       readonly ruling?: RefereeAnswer;
+      /** The test of skill the act took, when the pack declares one for it. */
+      readonly skill?: SkillRecord;
       readonly facts?: readonly VisitorSenseFact[];
       /** A cave's live character choices for this action, replayed on resume. */
       readonly decisions?: readonly LiveDecisionRecord[];
@@ -501,6 +559,8 @@ export interface GameAnswer extends Guest {
   /** A shared board's visitors whose own lanterns burn, under per-visitor renewal. */
   readonly burningLanterns?: readonly string[];
   readonly ruling?: RefereeAnswer;
+  /** The test of skill this act took: its result, whose word it is, and what it did. */
+  readonly skill?: Omit<SkillRecord, "by"> & { readonly happens: boolean; readonly words: string };
   /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
   readonly facts?: readonly KnownFact[];
   /** In a world that carries by body and thing: how laden the visitor is, and what it does. */
@@ -574,6 +634,8 @@ export interface PlayableGameSession extends PrivateGameSession {
   ):
     | { readonly ok: false; readonly refusal: Refusal }
     | { readonly ok: true; readonly request: RefereeMenu };
+  /** What each result of the test of skill `action` takes would cause, or why it takes none. */
+  skillTest(action: PlainGameAction): SkillPreview;
   /** What a model needs to answer `talk` as the character, or why the talk is refused. */
   characterTalk(input: {
     readonly characterId: string;
@@ -656,14 +718,16 @@ function caveSession(
     // The game itself refuses a referee action, so a refusal cancels a pending warning there
     // and its journal keeps the cancel; the answer carries the protocol's referee-off reason.
     act: (action, decisions, rebind) => {
+      if (action.kind === "try") return { ...cave.read(), refusal: noSkillTest };
       const answer = cave.act(action, decisions, rebind);
       return action.kind === "referee" ? { ...answer, refusal: off } : answer;
     },
     ...(decide && {
       decide: async (action, choose) =>
-        action.kind === "referee" ? [] : decide.call(cave, action, choose),
+        action.kind === "referee" || action.kind === "try" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
+    skillTest: () => ({ ok: false, refusal: noSkillTest }),
     characterTalk: (input) =>
       cave.characterTalk?.(input) ?? {
         ok: false,
@@ -813,6 +877,10 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
     case "sound-stopped":
     case "sound-returned":
       return event.kind === pattern.kind && pattern.soundId === event.soundId;
+    case "skill":
+      return (
+        event.kind === "skill" && pattern.test === event.test && pattern.result === event.result
+      );
     default:
       return (
         event.kind !== "referee" &&
@@ -859,7 +927,7 @@ export function createPrivateGameWorld(
   trustedIssuer: GameIssuer,
 ) {
   const { policy, state } = structuredClone(definition);
-  const { points = [], win, ranks = [] } = policy.game ?? {};
+  const { points = [], win, ranks = [], skillTests = [] } = policy.game ?? {};
   const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
   const maximumScore =
     policy.game?.maximumScore ?? points.reduce((sum, point) => sum + (point.value ?? 1), 0);
@@ -1727,7 +1795,105 @@ export function createPrivateGameWorld(
       if (!menu.ok) return clonePlain({ ok: false, refusal: menu.refusal } as const);
       return clonePlain({ ok: true, request: menu.request } as const);
     }
+    /** The test of skill that covers an act's event, if the pack declares one. */
+    function testOf(event: GameFact | CharacterFact | RefereeEvent | RecallEvent) {
+      return isGameFact(event) ? skillTests.find(({ act }) => matches(act, event)) : undefined;
+    }
+    /** Whether an act moves or changes anything another visitor holds. */
+    function takesFromAnother(
+      before: Pick<Turn, "state" | "possessions">,
+      after: Pick<Turn, "state" | "possessions">,
+    ) {
+      const entity = (turn: Pick<Turn, "state">, id: ObjectId) =>
+        canonicalSerialize(turn.state.entities.find(({ objectId }) => objectId === id) ?? null);
+      return before.possessions.some(
+        ({ objectId, holder }) =>
+          holder.kind === "persona" &&
+          holder.personaId !== personaId &&
+          (!after.possessions.some(
+            (held) =>
+              held.objectId === objectId &&
+              canonicalSerialize(held.holder) === canonicalSerialize(holder),
+          ) ||
+            entity(before, objectId) !== entity(after, objectId)),
+      );
+    }
+    /**
+     * The rules decide the act first; only an act they allow, and a test covers, takes a result:
+     * the app's claim, or the fair one without it. A result that does not happen leaves the world
+     * as it was. No claim can reach an effect the act itself does not have.
+     */
     function decide(input: GameAction) {
+      const claim = input.kind === "try" ? input.result : undefined;
+      const plain = input.kind === "try" ? input.action : input;
+      if ((plain as GameAction).kind === "try") return { ok: false, ...noSkillTest } as const;
+      if (claim !== undefined && !SKILL_RESULTS.includes(claim))
+        return { ok: false, ...unknownSkillResult } as const;
+      const decided = decideAct(plain);
+      if (!decided.ok) return decided;
+      const test = testOf(decided.event);
+      if (!test) return claim ? ({ ok: false, ...noSkillTest } as const) : decided;
+      if (claim && takesFromAnother(decided.before, decided))
+        return { ok: false, ...skillNotYours } as const;
+      const result = claim ?? "fair";
+      const outcome = test[result];
+      const skill: SkillRecord = {
+        test: test.id,
+        result,
+        source: claim ? "app-claim" : "fair-default",
+        by: guestId,
+      };
+      const fact = { kind: "skill", test: test.id, result } as const;
+      if (outcome.happens) return { ...decided, skill, outcome, fact };
+      const { before } = decided;
+      return {
+        ...decided,
+        event: fact,
+        deed: { kind: "other" } as WitnessedDeed,
+        ruling: undefined,
+        speech: undefined,
+        used: undefined,
+        facts: [],
+        spaceId: before.spaceId,
+        state: before.state,
+        senses: before.senses,
+        possessions: before.possessions,
+        found: undefined,
+        skill,
+        outcome,
+        fact,
+      };
+    }
+    /** What each result of the test an act takes would cause, worked out before any try. */
+    function skillTest(input: PlainGameAction): SkillPreview {
+      const act = decideAct(input);
+      if (!act.ok) return { ok: false, refusal: { code: act.code, reason: act.reason } };
+      const test = testOf(act.event);
+      if (!test) return { ok: false, refusal: noSkillTest };
+      if (takesFromAnother(act.before, act)) return { ok: false, refusal: skillNotYours };
+      const { earned } = act.before;
+      const results = Object.fromEntries(
+        (["good", "fair", "poor"] as const).map((result) => {
+          const { happens, words } = test[result];
+          const fact = { kind: "skill", test: test.id, result } as const;
+          const events = happens ? [act.event, fact] : [fact];
+          const pays = points.flatMap(({ id, when }) =>
+            !earned.some((point) => point.id === id) && events.some((event) => matches(when, event))
+              ? [id]
+              : [],
+          );
+          const all = [...earned.map(({ id }) => id), ...pays];
+          const won =
+            !!win &&
+            ("points" in win
+              ? win.points.every((id) => all.includes(id))
+              : events.some((event) => matches(win, event)));
+          return [result, { happens, words, points: pays, won }];
+        }),
+      ) as unknown as Record<SkillResult, SkillConsequence>;
+      return { ok: true, test: { id: test.id, does: test.does, results } };
+    }
+    function decideAct(input: PlainGameAction) {
       if (departed) return { ok: false, ...gone() } as const;
       const before = current();
       const stop = blocked();
@@ -2237,12 +2403,14 @@ export function createPrivateGameWorld(
         possessions,
         found,
       } = result;
+      const tried = "skill" in result ? result : undefined;
       const by = together() ? { by: guestId } : {};
       const cause = journal.push({
         kind: "action",
         action,
         event,
         ...(ruling && { ruling }),
+        ...(tried && { skill: tried.skill }),
         ...(facts.length ? { facts } : {}),
         ...by,
       });
@@ -2251,6 +2419,7 @@ export function createPrivateGameWorld(
         event: GameFact | CharacterFact | RefereeEvent | RecallEvent;
         by: string;
       }[] = [{ cause, event, by: guestId }];
+      if (tried && event !== tried.fact) causes.push({ cause, event: tried.fact, by: guestId });
       if (event.kind === "recalled") {
         const item = policy.entities.find(({ id }) => id === event.objectId)!;
         const thing = reading(item);
@@ -2429,7 +2598,11 @@ export function createPrivateGameWorld(
         cause: at(change.cause)!,
         position: at(change.position)!,
       }));
-      return remember(cause, read(undefined, found, own, ruling, speech));
+      const answer = read(undefined, found, own, ruling, speech);
+      if (!tried) return remember(cause, answer);
+      const { by: _, ...skill } = tried.skill;
+      const { happens, words } = tried.outcome;
+      return remember(cause, { ...answer, skill: { ...skill, happens, words } });
     }
     function undo() {
       if (departed) return read(gone());
@@ -2636,6 +2809,7 @@ export function createPrivateGameWorld(
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
       },
       contested(input) {
+        if (input.kind === "try") return game.contested!(input.action);
         const fields = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
         const operands = Object.entries(input).filter(([field]) => fields.includes(field));
         if (operands.some(([, value]) => typeof value !== "string")) return false;
@@ -2648,6 +2822,7 @@ export function createPrivateGameWorld(
         return !result.ok && explained(input, result).reason !== result.reason;
       },
       referee,
+      skillTest,
       characterTalk,
       undo,
       startOver,
@@ -2864,7 +3039,11 @@ export function createPrivateGameWorld(
           enter(table, entry.guestId, entry.name);
           break;
         case "action":
-          by(entry.by).act(entry.action);
+          by(entry.by).act(
+            entry.skill?.source === "app-claim" && entry.action.kind !== "try"
+              ? { kind: "try", result: entry.skill.result, action: entry.action }
+              : entry.action,
+          );
           break;
         case "left": {
           const { members } = table;

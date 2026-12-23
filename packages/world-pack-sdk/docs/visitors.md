@@ -393,6 +393,33 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
+| `skill` | `test`, the id of a test of skill below, and its `result` (`good`, `fair`, `poor`) |
+
+### Tests of skill
+
+An ordinary game can let the player's hands decide how well an act went, a drawn bow or a cast
+line, without letting their app decide what happened. List the tests in `game.skillTests`; a game
+without the field has none, and plays as before.
+
+```json
+{
+  "id": "swing",
+  "act": { "kind": "use", "use": "strike", "targetId": "beacon.desk" },
+  "does": "Swing the hammer at the desk.",
+  "good": { "happens": true, "words": "The hammer rings true." },
+  "fair": { "happens": true, "words": "The hammer lands." },
+  "poor": { "happens": false, "words": "The hammer glances off." }
+}
+```
+
+`act` names the act the test covers in a point's event form (`moved`, `pickup`, `drop`, `put`,
+`use` or `sensed`), and no two tests cover the same act. `does` says what the player does, and each
+result says whether the act's own effect `happens` and the `words` the player is told, each at most
+500 characters. A result can only let the act happen or stop it: what the act does, the rules
+decide. A point or the win that names `{ "kind": "skill", "test": "swing", "result": "good" }` is
+earned by that result alone. A game with `ranks` cannot declare tests, since a claimed try is the
+player's own word. Caves and expeditions take none. How a game plays a test, and how the
+winnability check counts it, is in [private games](../../simulator/docs/private-game.md#tests-of-skill).
 
 ### Hints
 

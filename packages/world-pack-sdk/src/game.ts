@@ -7,6 +7,9 @@ export const uses = ["strike", "open", "pry", "consume"] as const;
 // With the simulator's 256-turn game limit, eight visitors still have 32 turns each.
 export const PRIVATE_GAME_VISITORS_CEILING = 8;
 const senses = ["listen", "touch", "light", "extinguish"] as const;
+/** How a test of skill went, as the player's app reports it; `fair` is what the rules give without one. */
+export const SKILL_RESULTS = ["good", "fair", "poor"] as const;
+export type SkillResult = (typeof SKILL_RESULTS)[number];
 
 export type GameFact =
   | { readonly kind: "sound-stopped" | "sound-returned"; readonly soundId: string }
@@ -14,7 +17,28 @@ export type GameFact =
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
-  | { readonly kind: "use"; readonly use: (typeof uses)[number]; readonly targetId: string };
+  | { readonly kind: "use"; readonly use: (typeof uses)[number]; readonly targetId: string }
+  /** A test of skill's result: earned only by the act the test covers, at that result. */
+  | { readonly kind: "skill"; readonly test: string; readonly result: SkillResult };
+
+/** The acts a test of skill can cover: a visitor's own act, never a hearing or another result. */
+export type SkillAct = Exclude<GameFact, { kind: "sound-stopped" | "sound-returned" | "skill" }>;
+
+/** One result a test of skill allows: whether the act's own effect takes place, and the words. */
+export interface SkillOutcome {
+  readonly happens: boolean;
+  readonly words: string;
+}
+
+/** A test of skill: the act it covers, what the player does, and what each try allows. */
+export interface SkillTest {
+  readonly id: string;
+  readonly act: SkillAct;
+  readonly does: string;
+  readonly good: SkillOutcome;
+  readonly fair: SkillOutcome;
+  readonly poor: SkillOutcome;
+}
 
 type GameHints = {
   readonly cost?: number;
@@ -73,6 +97,7 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  readonly skillTests?: readonly SkillTest[];
 }
 
 const code = "INVALID_POLICY";
@@ -359,7 +384,7 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters"],
+    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "skillTests"],
     path,
     code,
   );
@@ -398,9 +423,59 @@ export function parseGame(
       case "sound-returned":
         fields("soundId");
         return { kind, soundId: reference(raw.soundId, `${at}.soundId`, sounds) };
+      case "skill": {
+        fields("test", "result");
+        const result = SKILL_RESULTS.find((name) => name === raw.result);
+        if (!result) fail(code, `${at}.result`, "unknown skill result");
+        return { kind, test: reference(raw.test, `${at}.test`, testIds), result };
+      }
       default:
         return fail(code, `${at}.kind`, "unknown game event");
     }
+  }
+
+  const testIds = new Set<string>();
+  const skillTests = Object.hasOwn(game, "skillTests")
+    ? list(game.skillTests, `${path}.skillTests`).map((raw, i) => {
+        const at = `${path}.skillTests[${i}]`;
+        const test = exact(raw, ["id", "act", "does", "good", "fair", "poor"], [], at, code);
+        const id = text(test.id, `${at}.id`, code);
+        if (testIds.has(id)) fail(code, `${at}.id`, "duplicate test of skill");
+        testIds.add(id);
+        const act = fact(test.act, `${at}.act`);
+        if (act.kind === "sound-stopped" || act.kind === "sound-returned" || act.kind === "skill")
+          fail(code, `${at}.act.kind`, "expected a visitor's own act");
+        const covered = act as SkillAct;
+        const outcome = (value: unknown, result: SkillResult): SkillOutcome => {
+          const entry = exact(value, ["happens", "words"], [], `${at}.${result}`, code);
+          if (typeof entry.happens !== "boolean")
+            fail(code, `${at}.${result}.happens`, "expected a boolean");
+          return {
+            happens: entry.happens,
+            words: bounded(entry.words, `${at}.${result}.words`, LINE_LIMIT),
+          };
+        };
+        return {
+          id,
+          act: covered,
+          does: bounded(test.does, `${at}.does`, LINE_LIMIT),
+          good: outcome(test.good, "good"),
+          fair: outcome(test.fair, "fair"),
+          poor: outcome(test.poor, "poor"),
+        };
+      })
+    : undefined;
+  if (skillTests) {
+    if (!skillTests.length) fail(code, `${path}.skillTests`, "expected at least one test of skill");
+    const acts = new Set<string>();
+    skillTests.forEach(({ act }, i) => {
+      const key = JSON.stringify(act);
+      if (acts.has(key)) fail(code, `${path}.skillTests[${i}].act`, "another test covers this act");
+      acts.add(key);
+    });
+    // A claimed try is the player's own word, so it never stands where a score is ranked.
+    if (Object.hasOwn(game, "ranks"))
+      fail(code, `${path}.skillTests`, "a ranked game cannot take tests of skill");
   }
 
   const ids = new Set<string>();
@@ -459,5 +534,6 @@ export function parseGame(
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
     ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
+    ...(skillTests && { skillTests }),
   };
 }

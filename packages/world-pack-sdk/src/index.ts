@@ -45,13 +45,22 @@ export {
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";
+export type {
+  GameFact,
+  PrivateGameCharacter,
+  PrivateGameRules,
+  SkillAct,
+  SkillOutcome,
+  SkillResult,
+  SkillTest,
+} from "./game.js";
 export {
   characterEntityMovable,
   movableCharacterMessage,
   PRIVATE_GAME_VISITORS_CEILING,
   playedCharacter,
   playedCharacterMessage,
+  SKILL_RESULTS,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
