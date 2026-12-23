@@ -31,9 +31,11 @@ async function lighthouse(
   characters: readonly object[],
   edit = (entity: Entity) => entity,
   rules: object = {},
+  extra: object = {},
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
+    ...extra,
     entities: policy.entities.map((entity) =>
       edit(
         entity.id === "beacon.axe-01"
@@ -145,6 +147,97 @@ it("answers talk from what the character perceived, changes nothing and replays 
   expect(resumed.snapshot().journal).toEqual(journal);
   expect(resumed.read()).toMatchObject({ turn: after.turn, score: 1 });
   expect(world.replay(journal)).toStrictEqual(game.snapshot());
+});
+
+// A hum above the gallery, stilled by a flame in the hall, and a ringing that only its own room
+// hears, carried with the axe and stilled by a flame where it rings.
+const sounding = [
+  [pilot],
+  (entity: Entity) => (entity.id === hammer ? { ...entity, light: true } : entity),
+] as const;
+const sounds = {
+  standingSounds: [
+    {
+      id: "hum",
+      spaceId: "beacon.tower",
+      radius: 1,
+      silentWhenBurningIn: ["beacon.hall"],
+      description: "A low hum",
+      fromByExit: { up: "from above." },
+      stopped: "Silence.",
+      returned: "The hum returns.",
+    },
+    {
+      id: "chime",
+      entityId: "beacon.axe-01",
+      radius: 0,
+      silentWhenBurningIn: ["beacon.hall", "beacon.gallery"],
+      description: "Ringing.",
+      stopped: "Quiet.",
+      returned: "Again.",
+    },
+  ],
+};
+const lightIt = { kind: "light", target: hammer } as const;
+const putOut = { kind: "extinguish", target: hammer } as const;
+const humStopped = "I heard a sound stop: A low hum from above. Silence.";
+const humReturned = "I heard a sound start again: A low hum from above. The hum returns.";
+
+it("hears a standing sound stop and start again from its place, as a visitor there would", async () => {
+  const { issuer, world } = await lighthouse(...sounding, {}, sounds);
+  const game = world.start(issuer);
+  game.act({ kind: "pickup", objectId: hammer });
+  // Both sounds stop and return; the ringing in the hall is out of the gallery's earshot.
+  expect(game.act(lightIt).changes?.map(({ kind }) => kind)).toEqual(["sound-stopped"]);
+  game.act(putOut);
+  game.act({ kind: "pickup", objectId: axe });
+  expect(game.act(north).sounds).toEqual(["A low hum from above.", "Ringing."]);
+  game.act(lightIt);
+  game.act(putOut);
+  const asked = game.characterTalk({ characterId: "beacon.pilot" });
+  if (!asked.ok) throw new Error(asked.refusal.reason);
+  expect(asked.request.memories).toEqual([
+    humStopped,
+    humReturned,
+    "I saw the visitor come in.",
+    "I saw the visitor light the Hammer.",
+    "I heard a sound stop: Ringing. Quiet.",
+    "I saw the visitor put out the Hammer.",
+    "I heard a sound start again: Ringing. Again.",
+  ]);
+  const resumed = world.resume(issuer, game.snapshot().journal);
+  expect(resumed.characterTalk({ characterId: "beacon.pilot" })).toEqual(asked);
+});
+
+it("hears each standing sound change once in a shared game, whoever caused it, and on resume", async () => {
+  const { issuer, world } = await lighthouse(
+    sounding[0],
+    sounding[1],
+    { visitors: { maximum: 2 } },
+    sounds,
+  );
+  const ana = world.start(issuer, { name: "Ana" });
+  const joined = world.join(issuer, ana, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  bo.act({ kind: "pickup", objectId: hammer });
+  bo.act(lightIt);
+  bo.act(putOut);
+  bo.act({ kind: "drop", objectId: hammer });
+  ana.act({ kind: "pickup", objectId: hammer });
+  ana.act(lightIt);
+  bo.act(north);
+  const asked = bo.characterTalk({ characterId: "beacon.pilot" });
+  if (!asked.ok) throw new Error(asked.refusal.reason);
+  expect(asked.request.memories).toEqual([
+    humStopped,
+    humReturned,
+    humStopped,
+    'I saw "Bo" come in.',
+  ]);
+  // Bo comes back another day to the stored game: the pilot remembers the same, without a model.
+  const resumed = world.resume(issuer, ana.snapshot().journal);
+  expect(resumed.visitor("guest-2")!.characterTalk({ characterId: "beacon.pilot" })).toEqual(asked);
 });
 
 it("refuses a character the pack places away from where it stands, or whose identity is withheld", async () => {

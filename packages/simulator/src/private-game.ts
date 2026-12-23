@@ -34,6 +34,7 @@ import {
   resolveVisitorTarget,
   type SoundHearing,
   standingSoundChanges,
+  standingSoundHeard,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorSenseFact,
@@ -485,6 +486,8 @@ interface Turn extends MobilityState {
     readonly guestId: string;
     readonly change: SoundExplanation;
   }[];
+  /** Each line a pack's character heard of a standing sound stopping or returning this turn. */
+  readonly echoes?: readonly { readonly personaId: WorldPersonaId; readonly line: string }[];
   readonly places: ReadonlyMap<string, SpaceId>;
   /** The visitor who last carried each thing, kept until a recall puts the thing back. */
   readonly carried?: ReadonlyMap<ObjectId, WorldPersonaId>;
@@ -4130,20 +4133,43 @@ export function createPrivateGameWorld(
       }
       const changes: SoundExplanation[] = [];
       const heard: Turn["heard"][number][] = [];
+      const echoes: NonNullable<Turn["echoes"]>[number][] = [];
       if (hasSounds) {
-        const hearings = standingSoundChanges(
-          policy,
-          decodeOpaqueId(String(cause), "CommandId"),
+        const hear = (listeners: ReadonlyMap<WorldPersonaId, SpaceId>) =>
+          standingSoundChanges(
+            policy,
+            decodeOpaqueId(String(cause), "CommandId"),
+            listeners,
+            new Set(burningSpaces(before.state, before.senses)),
+            new Set(burningSpaces(state, senses)),
+            { before: before.state, after: state },
+          );
+        const hearings = hear(
           new Map(
             members.map((member) => [
               member.personaId,
               member.guestId === guestId ? spaceId : top.places.get(member.guestId)!,
             ]),
           ),
-          new Set(burningSpaces(before.state, before.senses)),
-          new Set(burningSpaces(state, senses)),
-          { before: before.state, after: state },
         );
+        // A character hears a change as a visitor standing in its place would, and only that.
+        for (const hearing of hear(
+          new Map(
+            characters.map(({ id, placeId }) => [
+              decodeOpaqueId(id, "WorldPersonaId"),
+              decodeOpaqueId(placeId, "SpaceId"),
+            ]),
+          ),
+        )) {
+          const sound = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, state)!;
+          echoes.push({
+            personaId: hearing.personaId,
+            line:
+              hearing.kind === "sound-stopped"
+                ? `I heard a sound stop: ${sound} ${hearing.text}`
+                : `I heard a sound start again: ${sound} ${hearing.text}`,
+          });
+        }
         for (const hearing of hearings) {
           const position = journal.push({ kind: "hearing", cause, hearing });
           const change = {
@@ -4298,6 +4324,7 @@ export function createPrivateGameWorld(
             witnessed,
             senses,
             heard,
+            ...(echoes.length && { echoes }),
             state,
             possessions,
             ...(latches && { latches }),
@@ -4552,7 +4579,14 @@ export function createPrivateGameWorld(
       const place = character.placeId;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
       const names = maximum > 1 ? rememberedNames() : [];
-      const lines = turns.slice(1).flatMap((turn, index) => {
+      const lines = turns
+        .slice(1)
+        .flatMap((turn, index) => [
+          ...perceived(turn, index),
+          ...(turn.echoes ?? []).flatMap((echo) => (echo.personaId === persona ? [echo.line] : [])),
+        ]);
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+      function perceived(turn: Turn, index: number) {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
         const before = turns[index]!;
@@ -4600,8 +4634,7 @@ export function createPrivateGameWorld(
           undefined,
           exits,
         );
-      });
-      return lines.slice(-CHARACTER_MEMORY_LINES);
+      }
     }
     /**
      * Each visitor's name as a character's memories hold it, in join order from 1, those who

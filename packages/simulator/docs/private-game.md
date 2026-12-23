@@ -590,6 +590,11 @@ Every player's word in it, in the question and the memories, follows `NO_AUTHORI
 `memories` hold what the character itself perceived, named as it could tell it: a thing it never
 discovered is "something". In a shared game it names each visitor, and a gift's recipient, by
 their public name on one line in double quotes.
+A character hears a standing sound stop or return as a visitor in its place would, by the same
+radius and route, whoever's act caused it: one line, "I heard a sound stop: " or "I heard a sound
+start again: ", then the sound as `sounds` would describe it there, with its `fromByExit` phrase,
+and the pack's `stopped` or `returned` text, after what it perceived of that act. A change out of
+its earshot leaves nothing. The line never names the cause; the turns rebuild it on replay.
 
 The caller then sends `{ kind: "talk", characterId, topic?, answer? }`. `answer` is the model's
 `{ text }` or `{ refused: "budget" | "failed" }`. The game trims the text, collapses its
