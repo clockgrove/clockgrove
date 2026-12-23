@@ -37,6 +37,9 @@ type PlayerAnswer = {
     | "lightLeft"
     | "ruling"
     | "facts"
+    | "knowHow"
+    | "tiredness"
+    | "hurt"
     | "fastenings"
     | "load"
     | "together"
@@ -46,6 +49,9 @@ type PlayerAnswer = {
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
+  knowHow?: ReturnType<typeof knowHowRecord>[];
+  tiredness?: NonNullable<GameAnswer["tiredness"]>;
+  hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
   load?: NonNullable<GameAnswer["load"]>;
   together?: NonNullable<GameAnswer["together"]>;
@@ -103,6 +109,19 @@ const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> =>
   ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
 });
 
+type KnowHowRecord = NonNullable<GameAnswer["knowHow"]>[number];
+type Fact = NonNullable<Extract<KnowHowRecord["cause"], { kind: "worked-out" }>["by"]>;
+
+/** A sound a deed was worked out by is named by its kind only, as a scored point's is. */
+function knowHowRecord({ id, name, cause }: KnowHowRecord) {
+  if (cause.kind !== "worked-out" || !cause.by) return { id, name, cause };
+  const by:
+    | Exclude<Fact, { soundId: string }>
+    | { kind: Extract<Fact, { soundId: string }>["kind"] } =
+    "soundId" in cause.by ? { kind: cause.by.kind } : cause.by;
+  return { id, name, cause: { kind: cause.kind, by } };
+}
+
 export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {
   const { look } = answer;
   return {
@@ -125,6 +144,9 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
+    ...(answer.knowHow === undefined ? {} : { knowHow: answer.knowHow.map(knowHowRecord) }),
+    ...(answer.tiredness === undefined ? {} : { tiredness: answer.tiredness }),
+    ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     ...(answer.together === undefined ? {} : { together: answer.together }),

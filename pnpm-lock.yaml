@@ -257,6 +257,9 @@ importers:
       '@clockgrove/application':
         specifier: workspace:*
         version: link:../../packages/application
+      '@clockgrove/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@clockgrove/grovestore':
         specifier: 1.2.0
         version: 1.2.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(react@19.3.1)(zod@4.6.7)
@@ -285,6 +288,9 @@ importers:
       exifr:
         specifier: 7.1.3
         version: 7.1.3
+      fast-xml-parser:
+        specifier: 5.12.1
+        version: 5.12.1
       music-metadata:
         specifier: 13.3.0
         version: 13.3.0(supports-color@10.2.2)

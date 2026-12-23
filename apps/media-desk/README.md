@@ -30,7 +30,7 @@ before running it as a service.
 ## Subsystem contracts
 
 - [Media desk](docs/media-desk.md): tickets, order of checks, refusals, policy by mode, cleaning,
-  words checks, ports, adapters and HTTP routes.
+  words checks, ports, adapters, HTTP routes and pictures drawn from a world's look file.
 
 ## Checks
 

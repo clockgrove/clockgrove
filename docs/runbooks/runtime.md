@@ -228,6 +228,9 @@ its kind, enqueue order and time, deadline and start time, plus:
 
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
+- **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
+  frees the lane but keeps its slot and deadline until its batch commits. Other entries wait for it.
+
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
 - **Deadline.** A client request still waiting after `requestDeadlineMs` is dropped with 503
@@ -1004,10 +1007,12 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 | Case | During the outage | After |
 | --- | --- | --- |
 | Command before commit | 503 `database_unavailable`, also on retry; nothing written | the exact retry commits once |
-| Command after commit, before response | 503 `database_unavailable` | the exact retry returns the stored receipt |
+| Command after commit | answered from the commit | the exact retry returns the stored receipt |
 | Recovery alarm | fails | completes and reconciles |
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
+
+`place-owner-outage.postgres.test.ts`: 5 s away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
 
 ## Actor model route
 

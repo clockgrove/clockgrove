@@ -13,12 +13,18 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
+| | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
 | | `footing` | `firm`, `soft`, `rough` |
 
 A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
+
+`MATERIAL_KINDS` are `loose`, `cloth`, `wood`, `bone`, `clay`, `glass`, `stone` and `metal`, softest
+first. `materialKind(phrase)` gives the hardest kind the `material` phrase names by a word ("ash and
+iron" is `metal`), or `other`. Damage, pieces and mending follow the kind
+([breakage](../../simulator/docs/breakage.md)).
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,

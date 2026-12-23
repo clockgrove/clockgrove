@@ -531,13 +531,16 @@ describe("authenticated native physical owner", () => {
         );
 
         // Mailbox bounds, narrowed to depth 2 and a 2 s deadline: a full mailbox refuses
-        // before enqueue, a queued entry past its deadline is dropped unrun, and a deadline passing
-        // mid-transaction answers for retry while the command still commits. Expected values are literals.
+        // before enqueue, and a deadline passing while an act waits for its batch's write answers
+        // for retry while the act still commits. An act stepped into the place's memory frees the lane
+        // for the next act but keeps its client slot until it is answered (issue 1968). A queued
+        // entry past its deadline is dropped unrun (the clock work below). Expected values are literals.
         const mailbox = async (bounds?: unknown) =>
           (await owner.request("/mailbox", { scope, bounds })).body as {
             depth: number;
             oldestEntryAgeMs: number;
             admission: "open" | "full";
+            active: unknown;
           };
         await mailbox({ maxDepth: 2, requestDeadlineMs: 2_000, retryAfterSeconds: 1 });
         // A command at a held simulation time waits in its trigger until the test releases an
@@ -573,20 +576,13 @@ describe("authenticated native physical owner", () => {
         const expired = advance("native-expired", 660_000n);
         const expiredPending = owner.submit(expired);
         // Admission counts client entries only; depth also counts the held command's recovery alarm.
+        // Both acts are stepped and wait for their writes, so neither holds the lane.
         let full = await mailbox();
-        await untilFact(async () => (full = await mailbox()).admission === "full", 30_000);
+        await untilFact(async () => {
+          full = await mailbox();
+          return full.admission === "full" && full.active === null;
+        }, 30_000);
         expect(full.depth).toBeGreaterThanOrEqual(2);
-        expect(full).toMatchObject({
-          admission: "full",
-          active: {
-            kind: "command",
-            commandId: "native-held",
-            requestId: "native-held",
-            correlationId: "correlation-native-held",
-            routeEpoch: "1",
-            startedAt: expect.any(Number),
-          },
-        });
         expect(full.oldestEntryAgeMs).toBeGreaterThan(0);
         const overflow = advance("native-overflow", 720_000n);
         const retryLater = { retryAfterSeconds: 1 };
@@ -598,9 +594,10 @@ describe("authenticated native physical owner", () => {
           status: 503,
           body: { error: "owner_mailbox_timeout", ...retryLater },
         });
+        // Stepped behind the held act, it waits for the next write past its deadline too.
         expect(await expiredPending).toEqual({
           status: 503,
-          body: { error: "owner_mailbox_expired", ...retryLater },
+          body: { error: "owner_mailbox_timeout", ...retryLater },
         });
         await release();
         // The timed-out command commits after its answer; its exact retry returns the stored receipt.
@@ -610,12 +607,11 @@ describe("authenticated native physical owner", () => {
           "1",
           180_000,
         );
-        // Once the lane drains, the dropped and refused commands still never ran.
+        // Once the lane drains, the refused command still never ran.
         let drained = await mailbox();
         for (let attempt = 0; drained.depth > 0 && attempt < 500; attempt++)
           drained = await mailbox();
         expect(drained.depth).toBe(0);
-        expect(await commandCounts(sql, "native-expired")).toBe("0|0|0");
         expect(await commandCounts(sql, "native-overflow")).toBe("0|0|0");
         const heldRetry = await owner.submit(held);
         const heldStep = pureStep(world, model, held);
@@ -631,13 +627,14 @@ describe("authenticated native physical owner", () => {
           stateHash: await stateHash(model.state),
         });
         expect(await commandCounts(sql, held.commandId)).toBe(`1|1|${heldStep.events.length}`);
-        // The dropped and refused commands' successors run; the lane drains to empty.
+        // The timed-out command's retry returns its receipt and the refused one runs; the lane drains.
         for (const next of [expired, overflow]) {
           expect((await owner.submit(next)).status).toBe(200);
           pureStep(world, model, next);
         }
         // Clock work never takes a client slot (issue 1247): behind a held command and a waiting
         // alarm, a client command is admitted and expires. Clock work joins its waiting duplicate.
+        // The alarm waits unstarted until the held act's write settles, as it would behind it in the lane.
         release = await hold();
         const clockHeld = advance("native-clock-held", 780_000n);
         const clockHeldPending = owner.submit(clockHeld);
@@ -649,11 +646,7 @@ describe("authenticated native physical owner", () => {
         // The held command's recovery alarm and this one share one waiting entry, whichever is first.
         const alarm = owner.request("/advance-clock", scope);
         await untilFact(async () => (await mailbox()).depth === 2, 30_000);
-        expect(await mailbox()).toMatchObject({
-          depth: 2,
-          admission: "open",
-          active: { commandId: "native-clock-held" },
-        });
+        expect(await mailbox()).toMatchObject({ depth: 2, admission: "open", active: null });
         const clockWork = owner.request("/mailbox/clock-work", {
           scope,
           runId: "native-clock-run",

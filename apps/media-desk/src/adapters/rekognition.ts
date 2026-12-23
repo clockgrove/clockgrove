@@ -31,6 +31,44 @@ const SEXUAL_LABELS = new Set([
   "Obstructed Intimate Parts",
 ]);
 
+// Moderation taxonomy v7 names for violence and for hate symbols, matched by name or parent as
+// above (https://docs.aws.amazon.com/rekognition/latest/dg/moderation.html); "Graphic Violence" is
+// the earlier taxonomy's name. Refused only when the world's filter is on.
+const VIOLENCE_LABELS = new Set([
+  "Violence",
+  "Graphic Violence",
+  "Physical Violence",
+  "Weapon Violence",
+  "Blood & Gore",
+  "Explosions and Blasts",
+]);
+const HATE_SYMBOL_LABELS = new Set(["Hate Symbols", "Nazi Party", "White Supremacy", "Extremist"]);
+
+/** Whether a label, or its parent, is one of `names`. */
+function moderated(
+  labels: readonly {
+    readonly Name?: string | undefined;
+    readonly ParentName?: string | undefined;
+  }[],
+  names: ReadonlySet<string>,
+): boolean {
+  return labels.some((label) => names.has(label.Name ?? "") || names.has(label.ParentName ?? ""));
+}
+
+/** The moderation findings the desk reads from DetectModerationLabels. */
+export function moderationFindings(
+  labels: readonly {
+    readonly Name?: string | undefined;
+    readonly ParentName?: string | undefined;
+  }[],
+) {
+  return {
+    sexualContent: moderated(labels, SEXUAL_LABELS),
+    violence: moderated(labels, VIOLENCE_LABELS),
+    hateSymbol: moderated(labels, HATE_SYMBOL_LABELS),
+  };
+}
+
 // Names from the DetectLabels supported-label list:
 // https://docs.aws.amazon.com/rekognition/latest/dg/labels.html
 const PLATE_LABEL = "License Plate";
@@ -90,10 +128,7 @@ export function rekognitionClassifier(options: {
       const faceDetails = faces.FaceDetails ?? [];
       return {
         findings: {
-          sexualContent: (moderation.ModerationLabels ?? []).some(
-            (label) =>
-              SEXUAL_LABELS.has(label.Name ?? "") || SEXUAL_LABELS.has(label.ParentName ?? ""),
-          ),
+          ...moderationFindings(moderation.ModerationLabels ?? []),
           bankCard: [...BANK_CARD_LABELS].some((name) => labelNames.has(name)),
           idDocument: [...ID_DOCUMENT_LABELS].some((name) => labelNames.has(name)),
           // A range is read conservatively: a face that may be under 18 counts as a child.

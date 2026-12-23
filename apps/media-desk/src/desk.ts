@@ -10,6 +10,7 @@ import {
   type SniffedType,
   sniffType,
 } from "./clean.js";
+import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
@@ -22,6 +23,7 @@ import type {
   Keeper,
   KnownImageMatcher,
   Ledger,
+  MediaKeep,
   MediaKind,
   ShadowDecider,
   Transcriber,
@@ -83,6 +85,8 @@ export interface Passed {
   readonly status: "passed";
   readonly item: string;
   readonly kind: MediaKind;
+  /** `file`: the desk keeps the clean copy; `words`: it kept nothing and erased every copy. */
+  readonly keep: MediaKeep;
   readonly words: string;
   readonly receipt: string;
 }
@@ -149,6 +153,12 @@ class Refused extends Error {
 }
 
 /** Refusals no person can overturn: spending stopped by the owner's budget. */
+/** A filter's finding refuses with its own category; an unanswered question can't be checked. */
+function filtered(status: FilterStatus): void {
+  if (status === "unjudged") throw new Refused("check-failed");
+  if (status !== "clear") throw new Refused(status);
+}
+
 const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
 const MAX_ERASE_RETRY_MS = 30_000;
 const noop = () => undefined;
@@ -523,15 +533,22 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   ): Promise<Passed> {
     signal.throwIfAborted();
     // The id is chosen before the write, so the desk can always erase by it. The write goes to the
-    // holding place; only `finalize` makes it a kept item.
+    // holding place; only `finalize` makes it a kept item. Under `words` nothing is written, and
+    // `finalize` confirms the store holds nothing under the id before the receipt goes out.
     const id = randomUUID();
     working.add(id);
-    const keeping = Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes));
+    const { keep } = ticket;
+    const keeping =
+      keep === "file"
+        ? Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes))
+        : undefined;
     try {
-      const kept = await within(signal, () => keeping);
-      if (kept.id !== id) {
-        eraseUntilGone(kept.id);
-        throw new Error("The store kept the file under another id");
+      if (keeping !== undefined) {
+        const kept = await within(signal, () => keeping);
+        if (kept.id !== id) {
+          eraseUntilGone(kept.id);
+          throw new Error("The store kept the file under another id");
+        }
       }
       const receipt = await within(signal, () =>
         tickets.signReceipt({
@@ -539,10 +556,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
           sender: ticket.sender,
           item: id,
           kind: ticket.kind,
+          keep,
           words,
         }),
       );
-      return { status: "passed", item: id, kind: ticket.kind, words, receipt };
+      return { status: "passed", item: id, kind: ticket.kind, keep, words, receipt };
     } catch (error) {
       discard(id, keeping);
       working.delete(id);
@@ -634,6 +652,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    // The author's filters run only once every fixed check has passed.
+    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, jpeg, words.text, signal);
   }
 
@@ -654,6 +675,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     );
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
+    filtered(
+      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
+    );
+    if (item.stopped) throw item.stopped;
     return keepAndReceipt(ticket, clean.m4a, words.text, signal);
   }
 
@@ -713,7 +738,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     let finishing: Promise<void> | undefined;
     try {
       await savedThrough(markChanged(), deadline);
-      finishing = Promise.resolve().then(() => keeper.finish(passed.item));
+      // Under `words` the item is never kept: the erase confirms, by reading the store, that
+      // nothing is left under its id.
+      finishing = Promise.resolve().then(() =>
+        passed.keep === "file" ? keeper.finish(passed.item) : keeper.erase(passed.item),
+      );
       await within(deadline, () => finishing ?? Promise.resolve());
       return passed;
     } catch {

@@ -70,14 +70,22 @@ resource "cloudflare_r2_bucket_lifecycle" "retention" {
   for_each    = cloudflare_r2_bucket.artifacts
   account_id  = local.config.safeIds.cloudflareAccountId
   bucket_name = each.value.name
-  rules = [{
+  rules = concat([{
     id         = "expire-artifacts"
     enabled    = true
     conditions = { prefix = "ephemeral/" }
     delete_objects_transition = {
       condition = { type = "Age", max_age = local.config.retention.artifactDays * 86400 }
     }
-  }]
+    }], each.key == "mediaDesk" ? [{
+    # Held files go after a day even if the desk never runs again.
+    id         = "expire-media-desk-hold"
+    enabled    = true
+    conditions = { prefix = "hold/" }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 86400 }
+    }
+  }] : [])
 }
 resource "neon_project" "world" {
   count             = local.count

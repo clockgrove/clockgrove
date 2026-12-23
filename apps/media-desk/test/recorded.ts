@@ -7,7 +7,14 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { memoryLedger } from "../src/ledger.js";
-import type { ImageFindings, Keeper, MediaKind, WorldMode } from "../src/ports.js";
+import type {
+  ImageFindings,
+  Keeper,
+  MediaFilters,
+  MediaKeep,
+  MediaKind,
+  WorldMode,
+} from "../src/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 
@@ -138,9 +145,22 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
       .setJti(crypto.randomUUID())
       .sign(key);
   };
-  const worldTicket = (ticket: { kind: MediaKind; mode: WorldMode; forged?: boolean }) =>
+  const worldTicket = (ticket: {
+    kind: MediaKind;
+    mode: WorldMode;
+    /** `null`: a ticket that says nothing of what may be kept. */
+    keep?: MediaKeep | null;
+    /** The author's filters; all off by default. */
+    filters?: MediaFilters;
+    forged?: boolean;
+  }) =>
     sign(
-      { kind: ticket.kind, mode: ticket.mode },
+      {
+        kind: ticket.kind,
+        mode: ticket.mode,
+        ...(ticket.keep === null ? {} : { keep: ticket.keep ?? "file" }),
+        filters: ticket.filters ?? { violence: false, hate: false, words: null },
+      },
       "media-ticket+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );

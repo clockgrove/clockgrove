@@ -38,5 +38,20 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline."
+  },
+  "test/pictures.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A world's look file, read by the desk alone, lays out one record built from a visitor's own answers into the same SVG bytes every time; every piece read back is what the record holds, the alt text names every fact, a world without one gets a true plain map, and two styles differ only in style text and pieces."
+  },
+  "test/picture-words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+  },
+  "test/filters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
   }
 }
