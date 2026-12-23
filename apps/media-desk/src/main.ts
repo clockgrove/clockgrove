@@ -13,7 +13,13 @@ import { noKnownImageMatcher } from "./adapters/none.js";
 import { openaiTranscriber, type TranscriptionBilling } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { createDesk, type Desk } from "./desk.js";
-import { groveKeeper, groveLedger, groveUsedTokens, storesOverlap } from "./keep.js";
+import {
+  groveKeeper,
+  groveLedger,
+  grovePageAnswers,
+  groveUsedTokens,
+  storesOverlap,
+} from "./keep.js";
 import { loadPictures } from "./picture/index.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
@@ -292,6 +298,7 @@ export async function startDesk(
   // A named look directory that can't be read stops the start before anything else runs.
   const pictures = await loadPictures(config.lookDir);
   const usedTokens = groveUsedTokens(stores.kept);
+  const pageAnswers = grovePageAnswers(stores.kept);
   const tickets = createTicketBook({
     worldKey: config.worldKey,
     deskKey: config.deskKey,
@@ -351,10 +358,14 @@ export async function startDesk(
     ),
     keeper: groveKeeper(stores),
     ledger: groveLedger(stores.kept),
+    pageAnswers,
     budgetMicrousd: config.budgetMicrousd,
   });
   const server = createDeskServer(desk, { ownerToken: config.ownerToken, pictures });
-  const tidy = setInterval(() => void usedTokens.sweep(Date.now()).catch(() => undefined), 60_000);
+  const tidy = setInterval(() => {
+    void usedTokens.sweep(Date.now()).catch(() => undefined);
+    void pageAnswers.sweep(Date.now()).catch(() => undefined);
+  }, 60_000);
   tidy.unref();
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
