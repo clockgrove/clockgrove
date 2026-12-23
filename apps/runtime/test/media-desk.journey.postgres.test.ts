@@ -15,6 +15,7 @@ import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { withClient } from "./world-fixture.js";
 
 const LIGHTHOUSE = path.resolve(
   import.meta.dirname,
@@ -251,6 +252,45 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
     expect(erased).toEqual([item, late]);
     expect(await kept()).toBe(
       `${item}|${principalId}|photo|erased\n${late}|${principalId}|photo|erased`,
+    );
+
+    // A registration whose insert hasn't committed yet, and an erase of the same item: the erase
+    // waits for it, so the erase, the later of the two, is what stays, and no link is given.
+    const raced = crypto.randomUUID();
+    const racedReceipt = await receipt(desk.privateJwk, { item: raced });
+    const sql = (query: string) => database.psqlQuery(fixture.tools, fixture.environment, query);
+    const waiting = async (count: number) => {
+      for (let tries = 0; tries < 600; tries += 1) {
+        if ((await sql("SELECT count(*) FROM pg_locks WHERE NOT granted")).trim() === String(count))
+          return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(`expected ${count} waiting locks`);
+    };
+    await sql(
+      `CREATE FUNCTION clockgrove.media_held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.item_id='${raced}' AND NEW.state='kept' THEN PERFORM pg_advisory_xact_lock(19260); END IF; RETURN NEW; END $$; CREATE TRIGGER media_held AFTER INSERT ON clockgrove.media_desk_items FOR EACH ROW EXECUTE FUNCTION clockgrove.media_held()`,
+    );
+    const [registered, erasing] = await withClient(fixture.environment, async (client) => {
+      await client.query("SELECT pg_advisory_lock(19260)");
+      const registering = media("receipt", { receipt: racedReceipt });
+      await waiting(1);
+      const erasing = media("erase", { receipt: racedReceipt });
+      await waiting(2);
+      await client.query("SELECT pg_advisory_unlock(19260)");
+      return Promise.all([registering, erasing]);
+    });
+    await sql(
+      "DROP TRIGGER media_held ON clockgrove.media_desk_items; DROP FUNCTION clockgrove.media_held()",
+    );
+    expect(registered).toEqual({
+      status: 200,
+      body: { item: raced, kind: "photo", words, kept: "file" },
+    });
+    expect(erasing).toEqual({ status: 200, body: { erased: true } });
+    expect(erased).toEqual([item, late, raced]);
+    expect((await media("link", { item: raced })).status).toBe(404);
+    expect(await kept()).toBe(
+      `${item}|${principalId}|photo|erased\n${late}|${principalId}|photo|erased\n${raced}|${principalId}|photo|erased`,
     );
   });
 }, 240_000);

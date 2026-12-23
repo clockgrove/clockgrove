@@ -242,8 +242,9 @@ export interface MediaItems {
     item: string,
   ): Promise<MediaItem | undefined>;
   /**
-   * Records that the desk erased an item's file: `words` keeps the words of a `kept` item and
-   * nothing else, `erased` replaces whatever the world had with the marker.
+   * Records that the desk erased an item's file: `words` keeps the words of a `kept` or absent
+   * item and leaves a `words` or `erased` one as it is, `erased` replaces whatever the world had
+   * with the marker. Writes to one item run one at a time, with `keep`'s, so the later one wins.
    */
   settle(
     authorization: RuntimeAuthorizationContext,
@@ -257,6 +258,19 @@ export interface MediaItems {
 export class PostgreSqlMediaItems implements MediaItems {
   constructor(private readonly client: PostgreSqlClient) {}
 
+  /**
+   * Every write to an item takes the item's lock first, held to the end of its transaction, so
+   * writes to one item run one after another even while it has no row yet: a registration whose
+   * insert is still uncommitted can't slip between a downgrade's delete and its insert, and the
+   * later of the two, the stricter state, is what stays.
+   */
+  private async lockItem(scope: RuntimeScope, item: string): Promise<void> {
+    await this.client.query(
+      "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926))",
+      [scope.tenantId, scope.worldId, item],
+    );
+  }
+
   async keep(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
@@ -264,6 +278,7 @@ export class PostgreSqlMediaItems implements MediaItems {
     state: "kept" | "words",
   ): Promise<MediaItemState> {
     return withClientTransaction(this.client, { authorization }, async () => {
+      await this.lockItem(scope, receipt.item);
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_items
            (tenant_id,world_id,item_id,principal_id,kind,words,state)
@@ -324,15 +339,17 @@ export class PostgreSqlMediaItems implements MediaItems {
   ): Promise<void> {
     const key = [scope.tenantId, scope.worldId, item.item];
     await withClientTransaction(this.client, { authorization }, async () => {
-      const { rows } = await this.client.query(
+      await this.lockItem(scope, item.item);
+      await this.client.query(
         `DELETE FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
-           AND ($4 = 'erased' OR state = 'kept') RETURNING 1`,
+           AND ($4 = 'erased' OR state = 'kept')`,
         [...key, state],
       );
-      if (state === "words" && rows.length === 0) return;
+      // `words` replaces a `kept` row and records an absent one; it never brings back an erased item.
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_items
-           (tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+           (tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT DO NOTHING`,
         [
           ...key,
           authorization.principalId,
