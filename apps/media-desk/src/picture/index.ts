@@ -20,21 +20,28 @@ export interface Pictures {
   /** Undefined when the look file is absent and every picture is the plain map. */
   readonly look: Look | undefined;
   /**
-   * The picture for this visitor's answer, given their previous answer. `invalid` when either is
-   * not an answer a guest gets; `nothing` when the answer shows no place.
+   * The picture for this visitor's answer, given their previous answer and `seen`, the ids of the
+   * things and people their earlier answers showed. `invalid` when an answer is not one a guest
+   * gets or `seen` is not a list of strings; `nothing` when the answer shows no place.
    */
-  picture(answer: unknown, before?: unknown): Picture | "invalid" | "nothing";
+  picture(answer: unknown, before?: unknown, seen?: unknown): Picture | "invalid" | "nothing";
 }
 
 export function createPictures(look: Look | undefined): Pictures {
   return {
     look,
-    picture(answer, before) {
+    picture(answer, before, seen) {
+      if (
+        seen !== undefined &&
+        !(Array.isArray(seen) && seen.every((id: unknown) => typeof id === "string"))
+      )
+        return "invalid";
       let view: View | undefined;
       try {
         view = buildView(
           decodeAnswer(answer),
           before === undefined ? undefined : decodeAnswer(before),
+          seen as readonly string[] | undefined,
         );
       } catch {
         return "invalid";

@@ -9,7 +9,7 @@ export interface SeenThing {
   readonly name: string;
   /** Only for a light: whether it burns for this visitor. */
   readonly lit?: boolean;
-  /** Not in the visitor's previous answer. */
+  /** In none of the visitor's earlier answers, nor carried by them before. */
   readonly new?: true;
 }
 
@@ -35,7 +35,9 @@ export interface View {
   readonly people: readonly SeenPerson[];
   /** Absent on a first look. */
   readonly since?: {
-    /** The place of the last look, when the visitor has moved. */
+    /** The visitor changed place since the last look. */
+    readonly moved?: true;
+    /** The place they left, when it was lit: a dark place's name tells nothing. */
     readonly from?: string;
     /** The light of the last look, when it changed. */
     readonly light?: Light;
@@ -45,6 +47,10 @@ export interface View {
       readonly name: string;
       readonly lit: boolean;
     }[];
+    /** Things in view then and carried now. */
+    readonly taken: readonly { readonly id: string; readonly name: string }[];
+    /** Things carried then and in view now. */
+    readonly dropped: readonly { readonly id: string; readonly name: string }[];
     /** Things seen or carried then and neither now. */
     readonly gone: readonly { readonly id: string; readonly name: string }[];
     /** People present then and not now. */
@@ -72,6 +78,7 @@ function thing(
 interface Now {
   place: string;
   light: Light;
+  moves: number | undefined;
   things: { id: string; name: string; lit?: boolean }[];
   carried: { id: string; name: string; lit?: boolean }[];
   people: PrivateGameAnswer["people"];
@@ -84,25 +91,39 @@ function now(answer: PrivateGameAnswer): Now | undefined {
   return {
     place: look.name,
     light: answer.light,
+    moves: answer.moves,
     things: [...look.entities],
     carried: [...answer.inventory],
     people: answer.people.filter((person) => !self.has(person.id)),
   };
 }
 
+const named = ({ id, name }: { id: string; name: string }) => ({ id, name });
+
 /**
- * Builds the record from this visitor's answer now and, when there is one, their answer before.
- * Undefined when the answer shows no place (the look failed): there is nothing to draw.
+ * Builds the record from this visitor's answer now and, when there is one, their answer before and
+ * `seen`, the ids of the things and people their earlier answers showed: a thing or person is new
+ * only when none of those holds it. Undefined when the answer shows no place (the look failed).
  */
-export function buildView(answer: PrivateGameAnswer, before?: PrivateGameAnswer): View | undefined {
+export function buildView(
+  answer: PrivateGameAnswer,
+  before?: PrivateGameAnswer,
+  seen: readonly string[] = [],
+): View | undefined {
   const current = now(answer);
   if (current === undefined || current.place.trim() === "") return undefined;
   if (before !== undefined && before.guestId !== answer.guestId)
     throw new Error("The answer before belongs to another visitor");
   const last = before === undefined ? undefined : now(before);
-  const lastThings = last && new Set(last.things.map(({ id }) => id));
-  const lastCarried = last && new Set(last.carried.map(({ id }) => id));
-  const lastPeople = last && new Set(last.people.map(({ id }) => id));
+  const known =
+    before === undefined
+      ? undefined
+      : new Set([
+          ...seen,
+          ...(last === undefined ? [] : [...last.things, ...last.carried, ...last.people]).map(
+            ({ id }) => id,
+          ),
+        ]);
   const look = answer.look as Extract<PrivateGameAnswer["look"], { ok: true }>;
   const view: View = {
     place: current.place,
@@ -111,13 +132,13 @@ export function buildView(answer: PrivateGameAnswer, before?: PrivateGameAnswer)
       exit: exit.name,
       ...(exit.destination === undefined ? {} : { to: exit.destination }),
     })),
-    things: current.things.map((entry) => thing(entry, lastThings)),
-    carried: current.carried.map((entry) => thing(entry, lastCarried)),
+    things: current.things.map((entry) => thing(entry, known)),
+    carried: current.carried.map((entry) => thing(entry, known)),
     people: current.people.map((person) => ({
       id: person.id,
       name: person.name,
       kind: person.kind,
-      ...(lastPeople === undefined || lastPeople.has(person.id) ? {} : { new: true as const }),
+      ...(known === undefined || known.has(person.id) ? {} : { new: true as const }),
     })),
   };
   if (last === undefined) return view;
@@ -134,14 +155,26 @@ export function buildView(answer: PrivateGameAnswer, before?: PrivateGameAnswer)
   const relit = [...current.things, ...current.carried].flatMap(({ id, name, lit }) =>
     lit === undefined || !litBefore.has(id) || litBefore.get(id) === lit ? [] : [{ id, name, lit }],
   );
+  const among = (entries: readonly { id: string }[]) => {
+    const ids = new Set(entries.map(({ id }) => id));
+    return ({ id }: { id: string }) => ids.has(id);
+  };
+  // In the dark every place is named alike, so a private game's count of moves decides.
+  const moved =
+    last.moves !== undefined && current.moves !== undefined
+      ? last.moves !== current.moves
+      : last.place !== current.place;
   return {
     ...view,
     since: {
-      ...(last.place === current.place ? {} : { from: last.place }),
+      ...(moved ? { moved: true as const } : {}),
+      ...(moved && last.light !== "dark" ? { from: last.place } : {}),
       ...(last.light === current.light ? {} : { light: last.light }),
       relit,
+      taken: current.carried.filter(among(last.things)).map(named),
+      dropped: current.things.filter(among(last.carried)).map(named),
       gone: [...gone].map(([id, name]) => ({ id, name })),
-      left: last.people.filter(({ id }) => !present.has(id)).map(({ id, name }) => ({ id, name })),
+      left: last.people.filter(({ id }) => !present.has(id)).map(named),
     },
   };
 }

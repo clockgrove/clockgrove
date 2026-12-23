@@ -34,6 +34,10 @@ export class MediaDeskPictures {
   readonly #fetch: typeof globalThis.fetch;
   readonly #waitMs: number;
   #settings: MediaSettings | undefined;
+  /** The game and visitor `#seen` belongs to. */
+  #seenIn: string | undefined;
+  /** The ids of the things and people this visitor's answers showed so far in this game. */
+  #seen = new Set<string>();
 
   constructor(options: MediaDeskPicturesOptions = {}) {
     this.#url =
@@ -52,17 +56,31 @@ export class MediaDeskPictures {
     this.#settings = settings;
   }
 
-  /** The answer, unchanged and at once, and the picture of it given the visitor's answer before. */
+  /**
+   * The answer, unchanged and at once, and the picture of it given the visitor's answer before.
+   * Each answer handed here is remembered for this game and visitor, so a thing or person they were
+   * shown on any earlier turn is never drawn as new.
+   */
   turn(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
   ): { readonly answer: PrivateGameAnswer; readonly picture: Promise<MediaDeskPicture | null> } {
-    return { answer, picture: this.picture(answer, before) };
+    const game = JSON.stringify([answer.gameId, answer.guestId]);
+    if (game !== this.#seenIn) {
+      this.#seenIn = game;
+      this.#seen = new Set();
+    }
+    if (before !== undefined) for (const id of shown(before)) this.#seen.add(id);
+    const seen = [...this.#seen];
+    for (const id of shown(answer)) this.#seen.add(id);
+    return { answer, picture: this.picture(answer, before, seen) };
   }
 
+  /** The picture of `answer`, given the answer before and the ids earlier answers showed. */
   async picture(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
+    seen: readonly string[] = [],
   ): Promise<MediaDeskPicture | null> {
     const url = this.#url;
     const pass = this.#settings?.media.picture.allowed ? this.#settings.mediaPass : undefined;
@@ -71,7 +89,11 @@ export class MediaDeskPictures {
       const response = await this.#fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
-        body: JSON.stringify(before === undefined ? { answer } : { answer, before }),
+        body: JSON.stringify({
+          answer,
+          ...(before === undefined ? {} : { before }),
+          ...(seen.length === 0 ? {} : { seen }),
+        }),
         signal: AbortSignal.timeout(this.#waitMs),
       });
       if (!response.ok) return null;
@@ -83,4 +105,13 @@ export class MediaDeskPictures {
       return null;
     }
   }
+}
+
+/** The ids of the things and people an answer shows. */
+function shown(answer: PrivateGameAnswer): string[] {
+  return [
+    ...(answer.look.ok ? answer.look.entities : []),
+    ...answer.inventory,
+    ...answer.people,
+  ].map(({ id }) => id);
 }

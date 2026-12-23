@@ -46,11 +46,19 @@ export function changes(view: View): string {
   if (since === undefined) return "";
   return list(
     [
-      ...(since.from === undefined ? [] : [`you came from ${since.from}`]),
+      ...(since.moved === undefined
+        ? []
+        : [since.from === undefined ? "you moved" : `you came from ${since.from}`]),
       ...(since.light === undefined
         ? []
         : [`the light changed from ${LIGHT[since.light]} to ${LIGHT[view.light]}`]),
       ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
+      ...(since.taken.length === 0
+        ? []
+        : [`you took ${since.taken.map(({ name }) => name).join(", ")}`]),
+      ...(since.dropped.length === 0
+        ? []
+        : [`you put down ${since.dropped.map(({ name }) => name).join(", ")}`]),
       ...(since.gone.length === 0
         ? []
         : [`no longer in view: ${since.gone.map(({ name }) => name).join(", ")}`]),

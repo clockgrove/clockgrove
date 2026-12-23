@@ -195,7 +195,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = pictures.picture(body.answer, body.before);
+    const made = pictures.picture(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
