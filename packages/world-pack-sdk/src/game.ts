@@ -1,5 +1,6 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
+import { type Fastening, parseFastenings } from "./fastenings.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -98,6 +99,7 @@ export interface PrivateGameRules {
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
   readonly skillTests?: readonly SkillTest[];
+  readonly fastenings?: readonly Fastening[];
 }
 
 const code = "INVALID_POLICY";
@@ -384,7 +386,17 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters", "skillTests"],
+    [
+      "points",
+      "win",
+      "maximumScore",
+      "ranks",
+      "hints",
+      "visitors",
+      "characters",
+      "skillTests",
+      "fastenings",
+    ],
     path,
     code,
   );
@@ -553,5 +565,8 @@ export function parseGame(
     }),
     ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
     ...(skillTests && { skillTests }),
+    ...(Object.hasOwn(game, "fastenings") && {
+      fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
+    }),
   };
 }

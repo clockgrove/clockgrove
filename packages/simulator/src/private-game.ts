@@ -40,6 +40,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   visitorDark,
+  visitorInView,
   visitorInventory,
   visitorItem,
   visitorRefereeChoices,
@@ -47,6 +48,7 @@ import {
 } from "@clockgrove/kernel";
 import {
   characterEntityMovable,
+  type Fastening,
   type GameFact,
   movableCharacterMessage,
   type PlainFactRecord,
@@ -55,6 +57,7 @@ import {
   type PrivateGameRules,
   playedCharacter,
   playedCharacterMessage,
+  returnExit,
   SKILL_RESULTS,
   type SkillResult,
 } from "@clockgrove/world-pack-sdk";
@@ -67,12 +70,25 @@ import {
 } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
-import { called, capitalized } from "./cave-commands.js";
+import { called, capitalized, yours } from "./cave-commands.js";
 import { caveSessions } from "./cave-game.js";
 import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
 import { expeditionSessions } from "./expedition-game.js";
 import { expeditionGames } from "./expedition-session.js";
+import {
+  type Brace,
+  braceHold,
+  conditionWords,
+  type FasteningCondition,
+  fasteningOn,
+  forcingHeard,
+  forcingMemory,
+  opener,
+  push,
+  refusalWords,
+  sensing,
+} from "./fastenings.js";
 import {
   type Hint,
   type HintResult,
@@ -148,6 +164,15 @@ export type PlainGameAction =
       readonly characterId: string;
     }
   | { readonly kind: "wait" }
+  /**
+   * Open (`unfasten`) or fasten again what fastens an exit here, by its name, or a thing, by its
+   * handle: with a carried key, the `word`, or by hand from its inside.
+   */
+  | { readonly kind: "unfasten" | "fasten"; readonly target: string; readonly word?: string }
+  /** Break what holds an exit or a thing by force, with a carried prying `toolId` if any. */
+  | { readonly kind: "force"; readonly target: string; readonly toolId?: ObjectId }
+  /** Set a carried thing down against the exit `exit` here, to hold it shut. */
+  | { readonly kind: "brace"; readonly objectId: ObjectId; readonly exit: string }
   /** On a shared cave board, call back a thing another visitor carries, from home. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
@@ -246,7 +271,9 @@ export type PrivateGamePerception =
       readonly kind: "act";
       readonly person: PrivateGamePerson;
       readonly text: string;
-    };
+    }
+  /** A sound from an act the perceiver did not see, such as a forcing nearby. */
+  | { readonly kind: "heard"; readonly text: string };
 
 /** Another's act changed the light where the visitor stands. */
 export interface PrivateGameLightChange {
@@ -278,6 +305,12 @@ type CharacterFact =
       readonly characterId: string;
     }
   | { readonly kind: "waited" }
+  | {
+      readonly kind: "fastening";
+      readonly change: "unfastened" | "fastened" | "forced" | "braced";
+      /** The fastening opened, fastened or broken; a brace or a forcing of braces alone has none. */
+      readonly fasteningId?: string;
+    }
   | { readonly kind: "recalled"; readonly objectId: string }
   /** The expedition command a structured action played. */
   | {
@@ -472,6 +505,10 @@ interface Turn extends MobilityState {
   readonly tool?: ObjectId;
   /** What that action showed of itself, for whoever could see or hear it. */
   readonly witnessed?: Omit<Parameters<typeof witness>[2], "before" | "after">;
+  /** Each fastening whose condition differs from the pack's start, by id. */
+  readonly latches?: Readonly<Record<string, FasteningCondition>>;
+  /** The things set against doors, while they still lie there. */
+  readonly braces?: readonly Brace[];
 }
 
 /** What a game's visitors share: the world, its journal, its score and its turns. */
@@ -566,6 +603,17 @@ export interface GameAnswer extends Guest {
     readonly proper?: true;
     readonly article?: string;
   }[];
+  /**
+   * In a game with fastenings, while the place is lit: each fastening on an exit here or a thing
+   * shown, and each thing set against an exit here, with what it is and whether it holds.
+   */
+  readonly fastenings?: readonly {
+    /** The exit's name, or the thing's handle. */
+    readonly target: string;
+    readonly kind: string;
+    readonly condition: FasteningCondition | "braced";
+    readonly words: string;
+  }[];
   /** The character choices and renewals behind this turn, recorded or fixed. */
   readonly explanations?: readonly string[];
   /** A shared board's treasures this visitor deposited; `score` is the board's common score. */
@@ -591,6 +639,8 @@ function loadAnswer(load: Load): NonNullable<GameAnswer["load"]> {
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
   readonly senses: VisitorSenses;
+  readonly latches?: Turn["latches"];
+  readonly braces?: Turn["braces"];
   readonly spaceId: SpaceId;
   readonly earned: Turn["earned"];
   readonly journal: GameEvent[];
@@ -791,7 +841,7 @@ function playedScene(
   game: PrivateGameSession,
   placeId: (spaceId: string) => string,
 ): PrivateGameScene {
-  const { look, inventory, people } = game.read();
+  const { look, inventory, people, fastenings } = game.read();
   if (!look.ok) return { exits: [], things: [], actions: [] };
   const seen: readonly ((typeof look.entities)[number] & {
     readonly lit?: boolean;
@@ -846,6 +896,9 @@ function playedScene(
     for (const { id: characterId } of inhabitants)
       candidates.push({ kind: "give", objectId, characterId });
   }
+  // What fastens a thing or a way in view: opened by key or hand, fastened again, or forced.
+  for (const target of new Set(fastenings?.map((fastening) => fastening.target)))
+    for (const kind of ["unfasten", "fasten", "force"] as const) candidates.push({ kind, target });
   const accepts = game.accepts?.bind(game);
   return {
     place: {
@@ -907,7 +960,15 @@ function matches(pattern: GameFact, event: GameFact | CharacterFact | RefereeEve
   }
 }
 
-const characterFacts = new Set(["talked", "said", "whispered", "gave", "waited", "recalled"]);
+const characterFacts = new Set([
+  "talked",
+  "said",
+  "whispered",
+  "gave",
+  "waited",
+  "recalled",
+  "fastening",
+]);
 function isGameFact(
   event: GameFact | CharacterFact | RefereeEvent | RecallEvent,
 ): event is GameFact {
@@ -987,6 +1048,63 @@ export function createPrivateGameWorld(
     senses: emptyVisitorSenses,
     heard: [],
   };
+  const fastenings = policy.game?.fastenings ?? [];
+  /** A fastening's condition at `turn`: as the pack starts it until an act changes it. */
+  function conditionOf(turn: Pick<Turn, "latches">, fastening: Fastening): FasteningCondition {
+    // Only the turn's own entries: an id such as `constructor` must not read an inherited value.
+    const latched =
+      turn.latches && Object.hasOwn(turn.latches, fastening.id)
+        ? turn.latches[fastening.id]
+        : undefined;
+    return latched ?? (fastening.fastened ? "fastened" : "open");
+  }
+  /** The fastenings that shut a container's lid. */
+  const lids = fastenings.filter(
+    (fastening): fastening is Fastening & { readonly on: { readonly entityId: string } } =>
+      "entityId" in fastening.on && fastening.to === undefined,
+  );
+  /** The chains, nails and locks that hold one thing to another. */
+  const ties = fastenings.filter(
+    (
+      fastening,
+    ): fastening is Fastening & {
+      readonly on: { readonly entityId: string };
+      readonly to: string;
+    } => "entityId" in fastening.on && fastening.to !== undefined,
+  );
+  const seenPolicies = new WeakMap<object, typeof policy>();
+  /**
+   * The policy as a turn's fastenings leave it: a fastened container stands shut and an opened or
+   * broken one open, for every reach, look and move the kernel decides.
+   */
+  function seenPolicy(turn: Pick<Turn, "latches">): typeof policy {
+    if ((!lids.length && !ties.length) || !policy.mobility) return policy;
+    const known = seenPolicies.get(turn);
+    if (known) return known;
+    const seen = {
+      ...policy,
+      mobility: {
+        ...policy.mobility,
+        lids: lids.map((fastening) => ({
+          objectId: fastening.on.entityId,
+          open: conditionOf(turn, fastening) !== "fastened",
+        })),
+        ties: ties
+          .filter((fastening) => conditionOf(turn, fastening) === "fastened")
+          .map((fastening) => ({ objectId: fastening.on.entityId, to: fastening.to })),
+      },
+    };
+    seenPolicies.set(turn, seen);
+    return seen;
+  }
+  /** The braces whose things still lie loose where they were set. */
+  function activeBraces(turn: MobilityState & Pick<Turn, "braces">): Brace[] {
+    return (turn.braces ?? []).filter((brace) => {
+      if (turn.possessions.some(({ objectId }) => objectId === brace.objectId)) return false;
+      const entity = turn.state.entities.find(({ objectId }) => objectId === brace.objectId);
+      return entity?.spaceId === brace.spaceId && entity.containment?.containerId === undefined;
+    });
+  }
   const refusals = {
     "name-invalid": "A name is 1 to 64 characters of plain text.",
     "name-taken": "That name is already used in this game.",
@@ -1531,6 +1649,7 @@ export function createPrivateGameWorld(
       speech?: readonly PrivateGameSpeech[],
     ): GameAnswer {
       const { spaceId, state, possessions, outcome, earned, senses } = current();
+      const policy = seenPolicy(current());
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
       const answer = {
@@ -1585,7 +1704,12 @@ export function createPrivateGameWorld(
             answer.people,
           )
         : [];
-      return clonePlain({ ...answer, ...(facts.length ? { facts } : {}) });
+      const fastened = fastenings.length ? fasteningView(answer) : [];
+      return clonePlain({
+        ...answer,
+        ...(facts.length ? { facts } : {}),
+        ...(fastened.length ? { fastenings: fastened } : {}),
+      });
     }
     // Keep the view at each journal position, including visits later undone or reset.
     const places = new Map<number, string>();
@@ -1644,6 +1768,7 @@ export function createPrivateGameWorld(
     function handlesOf(before: Seat) {
       const known = handles.get(before);
       if (known) return known;
+      const policy = seenPolicy(before);
       const visitor = {
         personaId,
         senses: before.senses,
@@ -1690,11 +1815,203 @@ export function createPrivateGameWorld(
     }
     function resolverOf(before: Seat) {
       const visitor = visitorOf(before);
+      const policy = seenPolicy(before);
       return (objectId: ObjectId) => {
         if (protectedItems) return resolveVisitorTarget(policy, before, visitor, objectId);
         const issued = visitor.issued.get(objectId);
         return { ok: true as const, objectId: issued ?? objectId };
       };
+    }
+    /** Whether this visitor carries `id`. */
+    function carries(before: Seat, id: string) {
+      return before.possessions.some(
+        ({ objectId, holder }) =>
+          objectId === id && holder.kind === "persona" && holder.personaId === personaId,
+      );
+    }
+    /** A thing's name as a refusal says it. */
+    const nameOf = (id: string) => called(entityOf(id) ?? { name: "it", article: "" });
+    /**
+     * The exit `exit` here as the visitor can find it, by the same rule a move takes: in the
+     * light, or lit, or a passage remembered; `dark` when it is too dark to find, else undefined.
+     */
+    function exitHere(before: Seat, exit: string) {
+      const room = policy.spaces.find(({ id }) => id === before.spaceId);
+      const way = room?.exits.find(({ name }) => name === exit);
+      // The dark comes first, as in a move: a guess in the dark tells no real way from a made-up one.
+      if (!visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses)) return way;
+      const found =
+        room &&
+        way &&
+        (way.lit || remembersVisitorExit(policy, { personaId, senses: before.senses }, room, way));
+      return found ? way : ("dark" as const);
+    }
+    const tooDark = {
+      ok: false,
+      code: "too-dark",
+      reason: "It is too dark to find that way.",
+    } as const;
+    /**
+     * Whether `id` lies here, loose or in a container, with neither it nor any container around
+     * it in anyone's hands: this visitor's, another's or a character's.
+     */
+    function liesHere(before: Seat, id: string) {
+      const chain = new Set([id, ...enclosing(before, id)]);
+      return (
+        !before.possessions.some(({ objectId }) => chain.has(objectId)) &&
+        before.state.entities.find(({ objectId }) => objectId === id)?.spaceId === before.spaceId
+      );
+    }
+    /** Whether `id` is in this visitor's place, carried or not: the only things a hold is told of. */
+    function within(before: Seat, id: string) {
+      return (
+        before.state.entities.find(({ objectId }) => objectId === id)?.spaceId === before.spaceId
+      );
+    }
+    /** The containers around `objectId`, innermost first. */
+    function enclosing(before: Seat, objectId: string) {
+      const around: string[] = [];
+      const parent = (id: string) =>
+        before.state.entities.find((entity) => entity.objectId === id)?.containment?.containerId;
+      for (let at = parent(objectId); at && !around.includes(at); at = parent(at)) around.push(at);
+      return around;
+    }
+    /** The first of `containers` a fastened lid keeps shut, as a `Hold`. */
+    function shutLid(before: Seat, containers: readonly string[]) {
+      for (const id of containers) {
+        const lid = thingHold(before, id, nameOf(id));
+        if (lid && lid.fastening?.to === undefined && holds(lid)) return lid;
+      }
+      return undefined;
+    }
+    /**
+     * A fastened chain, nail or lock with one end in what moving `objectId` takes along (itself
+     * and all it contains) and the other end outside it, as a `Hold` on the thing held.
+     */
+    function tieAcross(before: Seat, objectId: string) {
+      const moving = new Set([objectId]);
+      for (const id of moving)
+        for (const entity of before.state.entities)
+          if (entity.containment?.containerId === id) moving.add(entity.objectId);
+      for (const fastening of fastenings) {
+        if (fastening.to === undefined || !("entityId" in fastening.on)) continue;
+        if (moving.has(fastening.on.entityId) === moving.has(fastening.to)) continue;
+        if (conditionOf(before, fastening) !== "fastened") continue;
+        return thingHold(before, fastening.on.entityId, nameOf(fastening.on.entityId));
+      }
+      return undefined;
+    }
+    /**
+     * What holds the exit `exit` here: its fastening and condition, the things set against it on
+     * this side and on the far side, or undefined for no such exit.
+     */
+    function doorAt(before: Seat, exit: string) {
+      const way = policy.spaces
+        .find(({ id }) => id === before.spaceId)
+        ?.exits.find(({ name }) => name === exit);
+      if (!way) return undefined;
+      const fastening = fasteningOn(fastenings, policy.spaces, { spaceId: before.spaceId, exit });
+      const back = returnExit(policy.spaces, before.spaceId, exit);
+      const braces = activeBraces(before);
+      return {
+        subject: `the way ${exit}`,
+        target: exit,
+        fastening,
+        condition: fastening && conditionOf(before, fastening),
+        inside:
+          fastening !== undefined && "spaceId" in fastening.on
+            ? fastening.on.spaceId === before.spaceId
+            : true,
+        own: braces.filter((brace) => brace.spaceId === before.spaceId && brace.exit === exit),
+        far: braces.filter((brace) => brace.spaceId === way.to && brace.exit === back),
+        farSpace: way.to,
+      };
+    }
+    type Hold = {
+      readonly subject: string;
+      readonly target: string;
+      readonly fastening: Fastening | undefined;
+      readonly condition: FasteningCondition | undefined;
+      readonly inside: boolean;
+      readonly own: readonly Brace[];
+      readonly far: readonly Brace[];
+      readonly to?: string;
+    };
+    /** What a thing's own fastening, or its container's, holds it by, as a `Hold`. */
+    function thingHold(before: Seat, objectId: string, subject: string): Hold | undefined {
+      const fastening = fasteningOn(fastenings, policy.spaces, { entityId: objectId });
+      if (!fastening) return undefined;
+      const to = fastening.to && entityOf(fastening.to);
+      return {
+        subject,
+        target: objectId,
+        fastening,
+        condition: conditionOf(before, fastening),
+        inside: true,
+        own: [],
+        far: [],
+        ...(to && { to: called(to) }),
+      };
+    }
+    /** The force that keeps a hold shut against a push from this side. */
+    function holding(hold: Hold) {
+      const fastened = hold.condition === "fastened" ? hold.fastening!.withstands : 0;
+      return fastened + braceHold(policy.facts, hold.far);
+    }
+    function holds(hold: Hold) {
+      return hold.condition === "fastened" || hold.own.length > 0 || hold.far.length > 0;
+    }
+    /** Why a hold will not give, in words, with a way past the visitor could sense. */
+    function holdRefusal(before: Seat, hold: Hold, word?: string) {
+      const lit = !visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses);
+      const keyId = hold.fastening?.keyId;
+      const key = keyId !== undefined && carries(before, keyId) ? entityOf(keyId) : undefined;
+      return {
+        ok: false,
+        code: "fastened",
+        reason: refusalWords({
+          ...(hold.fastening && { fastening: hold.fastening }),
+          fastened: hold.condition === "fastened",
+          subject: hold.subject,
+          ...(hold.to !== undefined && { to: hold.to }),
+          braces: [
+            ...hold.own.map((brace) => ({ name: called(entityOf(brace.objectId)!) })),
+            ...hold.far.map(() => ({})),
+          ],
+          attempt: {
+            carries: (id) => carries(before, id),
+            inside: hold.inside,
+            ...(word !== undefined && { word }),
+          },
+          ...(key && { keyName: yours(key) }),
+          sensing: sensing(policy.facts, lit),
+          push: push(policy.facts, false),
+          holds: holding(hold),
+        }),
+      } as const;
+    }
+    /**
+     * The hold an `unfasten`, `fasten` or `force` names: an exit here the visitor can find, or a
+     * thing in reach here.
+     */
+    function holdOf(before: Seat, target: string) {
+      const way = exitHere(before, target);
+      if (way && way !== "dark")
+        return { ok: true, hold: doorAt(before, target)! as Hold } as const;
+      // In the dark, a name that is neither a way found nor a thing in reach is too dark to find.
+      const thing = resolverOf(before)(target as ObjectId);
+      if (!thing.ok) return way === "dark" ? tooDark : thing;
+      // A pack without discovery passes raw ids: only a thing in view here, or carried, is reached.
+      const here = visitorInView(seenPolicy(before), before, { personaId }, before.spaceId);
+      if (!here?.has(thing.objectId))
+        return way === "dark"
+          ? tooDark
+          : ({ ok: false, code: "unavailable", reason: "That is not within reach." } as const);
+      const entity = entityOf(thing.objectId);
+      const hold = entity && thingHold(before, thing.objectId, called(entity));
+      if (!hold)
+        return { ok: false, code: "not-fastened", reason: "Nothing fastens that." } as const;
+      return { ok: true, hold } as const;
     }
     function refereeMenu(input: RefereeInput) {
       const { action, toolId, targetId } = input;
@@ -1872,6 +2189,8 @@ export function createPrivateGameWorld(
         state: before.state,
         senses: before.senses,
         possessions: before.possessions,
+        latches: before.latches,
+        braces: before.braces,
         found: undefined,
         skill,
         outcome,
@@ -1916,6 +2235,7 @@ export function createPrivateGameWorld(
     function decideAct(input: PlainGameAction) {
       if (departed) return { ok: false, ...gone() } as const;
       const before = current();
+      const policy = seenPolicy(before);
       const stop = blocked();
       if (stop) return { ok: false, ...stop } as const;
       const { kind } = input;
@@ -1931,6 +2251,9 @@ export function createPrivateGameWorld(
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
+      let latches = before.latches;
+      let braces = before.braces;
+      const unchanged = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
@@ -1939,6 +2262,9 @@ export function createPrivateGameWorld(
             state,
           });
           if (!route.ok) return route;
+          // Only a way the visitor can find shows what holds it.
+          const door = doorAt(before, input.exit);
+          if (door && holds(door)) return holdRefusal(before, door);
           spaceId = route.spaceId;
           if (visitorInventory(possessions, personaId).length) {
             const space = policy.spaceDefinitions.find((space) => space.id === spaceId);
@@ -1969,6 +2295,18 @@ export function createPrivateGameWorld(
           if (!object.ok) return object;
           const container = resolve(input.containerId);
           if (!container.ok) return container;
+          // What holds a thing is told only of one here: elsewhere the move refuses as ever.
+          const near = within(before, object.objectId) && within(before, container.objectId);
+          // A thing held to another goes into nothing carried, or the tie would walk off with it.
+          const tied =
+            !near || liesHere(before, container.objectId)
+              ? undefined
+              : tieAcross(before, object.objectId);
+          if (tied) return holdRefusal(before, tied);
+          // Every fastened lid around the container keeps it shut, the outermost too.
+          const lid =
+            near && shutLid(before, [container.objectId, ...enclosing(before, container.objectId)]);
+          if (lid) return holdRefusal(before, lid);
           const result = decideVisitorMobility(policy, before, visitor, {
             kind: "placeInContainer",
             objectId: object.objectId,
@@ -2000,6 +2338,14 @@ export function createPrivateGameWorld(
               ? state.entities.find((entity) => entity.objectId === objectId)?.containment
                   ?.containerId
               : undefined;
+          // What holds a thing is told only of one here: elsewhere the move refuses as ever.
+          if (kind === "pickup" && within(before, objectId)) {
+            // A thing held to another, or holding one, stays; so does one shut in any fastened
+            // container around it.
+            const held =
+              tieAcross(before, objectId) ?? shutLid(before, enclosing(before, objectId));
+            if (held) return holdRefusal(before, held);
+          }
           const result = decideVisitorMobility(
             policy,
             before,
@@ -2081,6 +2427,9 @@ export function createPrivateGameWorld(
           if (!recipient.ok) return recipient;
           const object = resolve(input.objectId);
           if (!object.ok) return object;
+          // A thing held to another, or holding one, is not handed over; told only of one here.
+          const tied = within(before, object.objectId) && tieAcross(before, object.objectId);
+          if (tied) return holdRefusal(before, tied);
           const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
             policy,
@@ -2181,6 +2530,121 @@ export function createPrivateGameWorld(
             reply: reply.text,
             character: speech[0]!.speaker,
           };
+          break;
+        }
+        case "unfasten":
+        case "fasten": {
+          action = {
+            kind,
+            target: input.target,
+            ...(input.word !== undefined && { word: input.word }),
+          };
+          const held = holdOf(before, input.target);
+          if (!held.ok) return held;
+          const { hold } = held;
+          const fastening = hold.fastening;
+          if (!fastening) return unchanged("not-fastened", "Nothing fastens that.");
+          const condition = hold.condition!;
+          if (condition === "broken")
+            return unchanged(
+              "broken",
+              `${conditionWords(fastening, "broken", hold.subject)} It no longer fastens.`,
+            );
+          if ((kind === "unfasten") !== (condition === "fastened"))
+            return unchanged(
+              "fastening-unchanged",
+              kind === "unfasten"
+                ? `${capitalized(hold.subject)} is not fastened.`
+                : `${capitalized(hold.subject)} is already fastened.`,
+            );
+          const how = opener(fastening, {
+            carries: (id) => carries(before, id),
+            inside: hold.inside,
+            ...(input.word !== undefined && { word: input.word }),
+          });
+          if (!how) return holdRefusal(before, { ...hold, condition: "fastened" }, input.word);
+          // A chain, nail or lock holds a thing to another only where both lie together.
+          if (
+            kind === "fasten" &&
+            fastening.to !== undefined &&
+            "entityId" in fastening.on &&
+            !(liesHere(before, fastening.on.entityId) && liesHere(before, fastening.to))
+          )
+            return unchanged(
+              "apart",
+              `${capitalized(hold.subject)} must lie here beside ${hold.to} to be fastened to it.`,
+            );
+          latches = {
+            ...latches,
+            [fastening.id]: kind === "unfasten" ? "open" : "fastened",
+          };
+          event = {
+            kind: "fastening",
+            change: kind === "unfasten" ? "unfastened" : "fastened",
+            fasteningId: fastening.id,
+          };
+          deed = { kind, subject: hold.subject };
+          break;
+        }
+        case "force": {
+          action = {
+            kind,
+            target: input.target,
+            ...(input.toolId !== undefined && { toolId: input.toolId }),
+          };
+          const held = holdOf(before, input.target);
+          if (!held.ok) return held;
+          const { hold } = held;
+          let prying = false;
+          if (input.toolId !== undefined) {
+            const tool = resolve(input.toolId);
+            if (!tool.ok) return tool;
+            if (!carries(before, tool.objectId))
+              return unchanged("not-held", "You are not carrying that.");
+            prying = entityOf(tool.objectId)?.toolUses?.includes("pry") === true;
+          }
+          if (hold.own.length) return holdRefusal(before, hold);
+          const fastened = hold.condition === "fastened";
+          if (fastened && hold.fastening?.sealed)
+            return unchanged(
+              "sealed",
+              `${capitalized(hold.subject)} will not give to force: nothing but its own key opens it.`,
+            );
+          if (!fastened && !hold.far.length)
+            return unchanged("not-fastened", `Nothing holds ${hold.subject} shut.`);
+          const strength = push(policy.facts, prying);
+          if (strength <= holding(hold)) return holdRefusal(before, hold);
+          // A forced fastening stays broken; things set against the far side are pushed aside.
+          if (fastened) latches = { ...latches, [hold.fastening!.id]: "broken" };
+          if (hold.far.length)
+            braces = activeBraces(before).filter((brace) => !hold.far.includes(brace));
+          event = {
+            kind: "fastening",
+            change: "forced",
+            ...(fastened && { fasteningId: hold.fastening!.id }),
+          };
+          deed = { kind, subject: hold.subject };
+          break;
+        }
+        case "brace": {
+          action = { kind, objectId: input.objectId, exit: input.exit };
+          const way = exitHere(before, input.exit);
+          if (way === "dark") return tooDark;
+          if (!way) return unchanged("unknown-exit", `There is no way ${input.exit} here.`);
+          const target = resolve(input.objectId);
+          if (!target.ok) return target;
+          const { objectId } = target;
+          if (!carries(before, objectId))
+            return unchanged("not-held", "You can set only something you carry against a door.");
+          const result = decideVisitorMobility(policy, before, visitor, { kind: "drop", objectId });
+          if (!result.ok) return result;
+          ({ state, possessions } = result);
+          braces = [
+            ...activeBraces(before),
+            { objectId, spaceId: before.spaceId, exit: input.exit },
+          ];
+          event = { kind: "fastening", change: "braced" };
+          deed = { kind, objectId, exit: input.exit };
           break;
         }
         case "deposit":
@@ -2351,6 +2815,8 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        latches,
+        braces,
       } as const;
     }
     /**
@@ -2446,6 +2912,8 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        latches,
+        braces,
       } = result;
       const tried = "skill" in result ? result : undefined;
       const by = together() ? { by: guestId } : {};
@@ -2613,6 +3081,8 @@ export function createPrivateGameWorld(
         heard,
         state,
         possessions,
+        ...(latches && { latches }),
+        ...(braces && { braces: activeBraces({ state, possessions, braces }) }),
         places: new Map(top.places).set(guestId, spaceId),
         earned,
         outcome: won ? "won" : "playing",
@@ -2679,6 +3149,42 @@ export function createPrivateGameWorld(
       return { state, visitor, issued: (itemId: string) => issued.get(itemId) };
     }
     /** Each thing the scene shows with this answer, under the handle the scene issues it. */
+    /** What fastens the exits here and the things shown, and what is set against the exits. */
+    function fasteningView(answer: Pick<GameAnswer, "look" | "inventory" | "light">) {
+      if (!answer.look.ok || answer.light === "dark") return [];
+      const seat = current();
+      const view: NonNullable<GameAnswer["fastenings"]>[number][] = [];
+      for (const { name } of answer.look.exits) {
+        const door = doorAt(seat, name)!;
+        if (door.fastening)
+          view.push({
+            target: name,
+            kind: door.fastening.kind,
+            condition: door.condition!,
+            words: conditionWords(door.fastening, door.condition!, door.subject),
+          });
+        for (const brace of door.own) {
+          const thing = called(entityOf(brace.objectId)!);
+          view.push({
+            target: name,
+            kind: "brace",
+            condition: "braced",
+            words: `${capitalized(thing)} is set against ${door.subject}.`,
+          });
+        }
+      }
+      for (const { entity, shown } of shownThings(answer)) {
+        const hold = thingHold(seat, entity, called(entityOf(entity)!));
+        if (!hold?.fastening) continue;
+        view.push({
+          target: shown,
+          kind: hold.fastening.kind,
+          condition: hold.condition!,
+          words: conditionWords(hold.fastening, hold.condition!, hold.subject, hold.to),
+        });
+      }
+      return view;
+    }
     function shownThings(answer: Pick<GameAnswer, "look" | "inventory">) {
       if (!answer.look.ok) return [];
       const { state, visitor, issued } = sceneView(current());
@@ -2737,6 +3243,11 @@ export function createPrivateGameWorld(
         // gone from the latest turn's places.
         const from = turn.witnessed?.from ?? before.places.get(turn.actor) ?? firstPlace;
         const to = turn.witnessed?.to ?? turn.places.get(turn.actor);
+        // A forcing is heard from nearby places too.
+        if (turn.witnessed?.deed.kind === "force" && from !== place && to !== place) {
+          const heard = forcingHeard(policy.spaces, from, place);
+          return heard ? [forcingMemory(heard)] : [];
+        }
         if (from !== place && to !== place) return [];
         const then = from === place ? before : turn;
         const sight = !visitorDark(policy, place, then.state, then.senses);
@@ -2758,7 +3269,20 @@ export function createPrivateGameWorld(
             ? (names[Number(deed.recipient.id.slice("visitor-person-".length)) - 1] ??
               visitorName(deed.recipient.name))
             : undefined;
-        return remembered(entry, character, sight, reading, turn.tool, who, recipient);
+        const exits = policy.spaces
+          .find((space) => space.id === from)
+          ?.exits.map(({ name }) => name);
+        return remembered(
+          entry,
+          character,
+          sight,
+          reading,
+          turn.tool,
+          who,
+          recipient,
+          undefined,
+          exits,
+        );
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
     }
@@ -2809,9 +3333,11 @@ export function createPrivateGameWorld(
       }
     }
     function snapshot(): GameSnapshot {
-      const { state, possessions, spaceId, earned, senses } = current();
+      const { state, possessions, spaceId, earned, senses, latches, braces } = current();
       return clonePlain({
         ...read(),
+        ...(latches && { latches }),
+        ...(braces && { braces }),
         state,
         possessions,
         spaceId,

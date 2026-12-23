@@ -29,7 +29,14 @@ const THING: readonly PlainFactName[] = [
   "moves",
 ];
 const BODY: readonly PlainFactName[] = ["hands", "reach", "strength", "senses"];
-const PLACE: readonly PlainFactName[] = ["light", "weather", "ground", "passages", "footing"];
+const PLACE: readonly PlainFactName[] = [
+  "light",
+  "weather",
+  "ground",
+  "grip",
+  "passages",
+  "footing",
+];
 const TRIED: readonly PlainFactName[] = ["mass", "size", "material", "condition"];
 
 const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly PlainFactName[]>> = {
@@ -41,8 +48,8 @@ const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly Pla
   },
   body: { sight: ["hands", "reach", "strength"], touch: [], smell: [], hearing: [] },
   place: {
-    sight: ["light", "weather", "ground", "passages", "footing"],
-    touch: ["ground", "footing"],
+    sight: ["light", "weather", "ground", "grip", "passages", "footing"],
+    touch: ["ground", "grip", "footing"],
     smell: ["weather"],
     hearing: ["weather", "passages"],
   },
@@ -74,6 +81,11 @@ const PLAIN: Partial<Record<PlainFactName, Readonly<Record<string, string>>>> = 
     weak: "They look weak.",
     ordinary: "They look of ordinary strength.",
     strong: "They look strong.",
+  },
+  grip: {
+    slick: "The ground here is slick underfoot.",
+    loose: "The ground here shifts underfoot.",
+    firm: "The ground here is firm underfoot.",
   },
   moves: {
     carried: "It is carried.",

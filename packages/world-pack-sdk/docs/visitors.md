@@ -492,6 +492,47 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+### Fastenings
+
+An ordinary game can list `fastenings`: what holds a door, a passage, a
+container's lid, or a thing to another thing. The simulator's
+[private games](../../simulator/docs/private-game.md#fastenings) play them.
+
+```json
+[
+  {
+    "id": "blue-door",
+    "kind": "lock",
+    "on": { "spaceId": "hall", "exit": "north" },
+    "keyId": "hammer",
+    "withstands": 60
+  },
+  { "id": "chair-chain", "kind": "chain", "on": { "entityId": "chair" }, "to": "desk", "withstands": 50 }
+]
+```
+
+- `id` is distinct. `kind` is `lock`, `latch`, `bar`, `wedge`, `chain` or `nail`.
+- `on` is an exit, `{ spaceId, exit }`, or a listed entity, `{ entityId }`. An exit
+  fastens its door: the exit and its return, paired as a remembered passage is: the
+  exit's `reverse`, else the exit back that names it as its `reverse`, else the only
+  way back when no other way joins the two places. One door, or one thing, carries at
+  most one fastening.
+- `to` names the entity a thing is held to, by a `chain`, `nail` or `lock`. A
+  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
+  container stands shut while it is fastened and open once it is opened or broken,
+  whatever its archetype's `container.open` says.
+- `keyId` names the entity whose carrying opens and fastens it, and `word`
+  (one line, at most 64 characters, matched ignoring case and spacing) the word
+  that does. Either works from both sides. A fastening with neither opens by hand
+  only from its `on.spaceId` side, its inside.
+- `withstands` is the force it stands before it breaks, a positive integer in
+  kilogram-force.
+- `fastened` is `false` for one that starts open; the default is `true`.
+- `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
+  and no force breaks it.
+
+Faults refuse the pack with `INVALID_POLICY` at the field.
+
 ## Cave policy
 
 For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following

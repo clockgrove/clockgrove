@@ -98,7 +98,7 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
     description: "A claw hammer with a worn ash handle.",
     facts: ["mass", "size", "material", "condition", "heldBy", "restsOn", "bears", "moves"],
   });
-  expect(built.facts).toHaveLength(108);
+  expect(built.facts).toHaveLength(112);
   expect(built.facts.filter(({ subject }) => subject === "beacon.hammer")).toEqual([
     { subject: "beacon.hammer", fact: "bears", status: "proposed" },
     {

@@ -8,6 +8,7 @@ import {
   visitorDark,
   visitorItem,
 } from "@clockgrove/kernel";
+import { fasteningOn } from "./fastenings.js";
 import {
   type GameAction,
   type GameSnapshot,
@@ -28,6 +29,24 @@ export function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
+  const fastenings = policy.game?.fastenings ?? [];
+  // Each way past a fastening: its key or by hand, its word, force bare-handed and with each
+  // carried prying tool. The game refuses those that do not apply.
+  function* past(target: string, at: Parameters<typeof fasteningOn>[2]): Generator<GameAction> {
+    const fastening = fasteningOn(fastenings, policy.spaces, at);
+    if (!fastening && !("exit" in at)) return;
+    if (fastening) {
+      yield { kind: "unfasten", target };
+      if (fastening.word !== undefined) yield { kind: "unfasten", target, word: fastening.word };
+    }
+    yield { kind: "force", target };
+    for (const { id } of snapshot.inventory) {
+      const tool = policy.entities.find((item) => item.id === id);
+      if (tool?.toolUses?.includes("pry")) yield { kind: "force", target, toolId: id };
+    }
+  }
+  if (fastenings.length)
+    for (const { name } of room.exits) yield* past(name, { spaceId: snapshot.spaceId, exit: name });
   const { points = [], win, skillTests = [] } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
@@ -83,6 +102,7 @@ export function* actions(
           yield { kind, target: objectId };
       }
     }
+    if (fastenings.length) yield* past(objectId, { entityId: entity.objectId });
     if (held) {
       for (const { objectId: containerId } of local) {
         if (objectId !== containerId) yield { kind: "put", objectId, containerId };
@@ -232,6 +252,8 @@ export function explore(
       inventory.map(({ id }) => id).sort(),
       earned.map(({ id }) => id).sort(),
       outcome,
+      snapshot.latches ?? {},
+      snapshot.braces ?? [],
     ]);
     const known = positions.get(key);
     if (known) return known;
