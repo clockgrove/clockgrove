@@ -1,0 +1,253 @@
+// Tickets between a world and the media desk: the world signs upload tickets and link or erase
+// requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
+// world signs is accepted once only. No token is ever echoed in an error.
+import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
+import type { MediaKind, WorldMode } from "./ports.js";
+import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
+
+const DESK = "clockgrove-media-desk";
+const ALG = "EdDSA";
+const UPLOAD_TYPE = "media-ticket+jwt";
+const REQUEST_TYPES = { link: "media-link+jwt", erase: "media-erase+jwt" } as const;
+const RECEIPT_TYPE = "media-receipt+jwt";
+const APPEAL_TYPE = "media-appeal+jwt";
+const UPLOAD_LIFETIME_S = 600;
+const REQUEST_LIFETIME_S = 300;
+// The world takes the receipt as soon as the sender returns; a week covers a dropped connection.
+const RECEIPT_LIFETIME_S = 7 * 24 * 60 * 60;
+// Time for a person to read the appeal.
+const APPEAL_LIFETIME_S = 30 * 24 * 60 * 60;
+const MAX_TOKEN_LENGTH = 4096;
+const MAX_CLAIM_LENGTH = 256;
+
+export interface UploadTicket {
+  readonly world: string;
+  readonly sender: string;
+  readonly kind: MediaKind;
+  readonly mode: WorldMode;
+  readonly jti: string;
+  readonly exp: number;
+}
+export interface WorldRequest {
+  readonly world: string;
+  readonly item: string;
+  readonly jti: string;
+  readonly exp: number;
+}
+export interface AppealClaims {
+  readonly world: string;
+  readonly sender: string;
+  readonly refusal: string;
+  readonly category: RefusalCategory;
+  readonly mode: WorldMode;
+}
+export class TicketError extends Error {}
+
+export interface TicketBook {
+  verifyUpload(token: string): Promise<UploadTicket>;
+  verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
+  signReceipt(receipt: {
+    readonly world: string;
+    readonly sender: string;
+    readonly item: string;
+    readonly kind: MediaKind;
+    readonly words: string;
+  }): Promise<string>;
+  signAppeal(appeal: AppealClaims): Promise<string>;
+  verifyAppeal(token: string): Promise<AppealClaims>;
+  /** Public JWK of the desk, for the world to verify receipts. */
+  readonly deskPublicKey: JWK;
+}
+
+function exactKeys(payload: JWTPayload, keys: readonly string[]): void {
+  const present = Object.keys(payload);
+  if (present.length !== keys.length || present.some((key) => !keys.includes(key)))
+    throw new TicketError("unexpected claims");
+}
+
+function text(value: unknown, name: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_CLAIM_LENGTH)
+    throw new TicketError(`invalid ${name}`);
+  return value;
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], name: string): T {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value))
+    throw new TicketError(`invalid ${name}`);
+  return value as T;
+}
+
+/** Ed25519 public JWK of the world, private key of the desk (with x and d). */
+export function createTicketBook(options: {
+  readonly worldKey: JWK;
+  readonly deskKey: JWK;
+  readonly now?: () => number;
+}): TicketBook {
+  const now = options.now ?? Date.now;
+  const worldKey = importJWK(options.worldKey, ALG);
+  const deskPrivate = importJWK(options.deskKey, ALG);
+  const deskPublicKey: JWK = Object.freeze(
+    Object.fromEntries(Object.entries(options.deskKey).filter(([name]) => name !== "d")),
+  );
+  const deskVerify = importJWK(deskPublicKey, ALG);
+  // jti → exp (s); entries leave once expired, so it holds only tickets live right now.
+  const used = new Map<string, number>();
+
+  async function verify(
+    token: string,
+    key: Promise<unknown>,
+    checks: { readonly typ: string; readonly issuer?: string; readonly at: number },
+  ): Promise<JWTPayload> {
+    if (typeof token !== "string" || token.length === 0 || token.length > MAX_TOKEN_LENGTH)
+      throw new TicketError("invalid token");
+    try {
+      const { payload } = await jwtVerify(token, (await key) as CryptoKey, {
+        algorithms: [ALG],
+        typ: checks.typ,
+        audience: DESK,
+        ...(checks.issuer === undefined ? {} : { issuer: checks.issuer }),
+        requiredClaims: ["iss", "sub", "exp", "iat", "jti"],
+        clockTolerance: 0,
+        currentDate: new Date(checks.at),
+      });
+      return payload;
+    } catch (error) {
+      if (error instanceof errors.JWTExpired) throw new TicketError("token expired");
+      if (error instanceof errors.JOSEError || error instanceof TypeError)
+        throw new TicketError("invalid token");
+      throw error;
+    }
+  }
+
+  function timing(
+    payload: JWTPayload,
+    at: number,
+    lifetimeS: number,
+  ): { jti: string; exp: number } {
+    const { iat, exp } = payload;
+    if (typeof iat !== "number" || typeof exp !== "number" || !Number.isInteger(exp))
+      throw new TicketError("invalid times");
+    if (iat * 1000 > at) throw new TicketError("issued in the future");
+    if (exp - iat > lifetimeS) throw new TicketError("lifetime too long");
+    return { jti: text(payload.jti, "jti"), exp };
+  }
+
+  function useOnce(jti: string, exp: number, at: number): void {
+    for (const [id, until] of used) if (until * 1000 <= at) used.delete(id);
+    if (used.has(jti)) throw new TicketError("token already used");
+    used.set(jti, exp);
+  }
+
+  async function verifyWorldSigned(
+    token: string,
+    typ: string,
+    lifetimeS: number,
+    keys: readonly string[],
+  ): Promise<{ payload: JWTPayload; jti: string; exp: number; at: number }> {
+    const at = now();
+    const payload = await verify(token, worldKey, { typ, at });
+    exactKeys(payload, keys);
+    const { jti, exp } = timing(payload, at, lifetimeS);
+    return { payload, jti, exp, at };
+  }
+
+  return {
+    deskPublicKey,
+
+    async verifyUpload(token) {
+      const { payload, jti, exp, at } = await verifyWorldSigned(
+        token,
+        UPLOAD_TYPE,
+        UPLOAD_LIFETIME_S,
+        ["iss", "aud", "sub", "kind", "mode", "iat", "exp", "jti"],
+      );
+      const ticket: UploadTicket = {
+        world: text(payload.iss, "iss"),
+        sender: text(payload.sub, "sub"),
+        kind: oneOf(payload.kind, ["photo", "sound"], "kind"),
+        mode: oneOf(payload.mode, ["invited", "open"], "mode"),
+        jti,
+        exp,
+      };
+      useOnce(jti, exp, at);
+      return ticket;
+    },
+
+    async verifyWorldRequest(token, purpose) {
+      const typ = REQUEST_TYPES[purpose];
+      if (typ === undefined) throw new TicketError("invalid purpose");
+      const { payload, jti, exp, at } = await verifyWorldSigned(token, typ, REQUEST_LIFETIME_S, [
+        "iss",
+        "aud",
+        "sub",
+        "item",
+        "iat",
+        "exp",
+        "jti",
+      ]);
+      const request: WorldRequest = {
+        world: text(payload.iss, "iss"),
+        item: text(payload.item, "item"),
+        jti,
+        exp,
+      };
+      useOnce(jti, exp, at);
+      return request;
+    },
+
+    async signReceipt(receipt) {
+      const iat = Math.floor(now() / 1000);
+      return new SignJWT({ item: receipt.item, kind: receipt.kind, words: receipt.words })
+        .setProtectedHeader({ alg: ALG, typ: RECEIPT_TYPE })
+        .setIssuer(DESK)
+        .setAudience(receipt.world)
+        .setSubject(receipt.sender)
+        .setIssuedAt(iat)
+        .setExpirationTime(iat + RECEIPT_LIFETIME_S)
+        .sign(await deskPrivate);
+    },
+
+    async signAppeal(appeal) {
+      const iat = Math.floor(now() / 1000);
+      return new SignJWT({
+        world: appeal.world,
+        refusal: appeal.refusal,
+        category: appeal.category,
+        mode: appeal.mode,
+      })
+        .setProtectedHeader({ alg: ALG, typ: APPEAL_TYPE })
+        .setIssuer(DESK)
+        .setAudience(DESK)
+        .setSubject(appeal.sender)
+        .setIssuedAt(iat)
+        .setJti(crypto.randomUUID())
+        .setExpirationTime(iat + APPEAL_LIFETIME_S)
+        .sign(await deskPrivate);
+    },
+
+    async verifyAppeal(token) {
+      const at = now();
+      const payload = await verify(token, deskVerify, { typ: APPEAL_TYPE, issuer: DESK, at });
+      exactKeys(payload, [
+        "iss",
+        "aud",
+        "sub",
+        "world",
+        "refusal",
+        "category",
+        "mode",
+        "iat",
+        "exp",
+        "jti",
+      ]);
+      timing(payload, at, APPEAL_LIFETIME_S);
+      return {
+        world: text(payload.world, "world"),
+        sender: text(payload.sub, "sub"),
+        refusal: text(payload.refusal, "refusal"),
+        category: oneOf(payload.category, REFUSAL_CATEGORIES, "category"),
+        mode: oneOf(payload.mode, ["invited", "open"], "mode"),
+      };
+    },
+  };
+}
