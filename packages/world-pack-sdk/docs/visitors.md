@@ -205,6 +205,12 @@ uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 
+In an ordinary private game, a use that marks or breaks a thing is damage
+([breakage](../../simulator/docs/breakage.md)). A stronger mark counts too: it
+needs a claimer's yes and is on record. A thing with `mass` and `material` facts
+that a use breaks leaves pieces, like a blow. A thing without them stays broken
+in place and can still be put back.
+
 ## Found media
 
 An entity can hold a found recording, photograph or film in an optional `media`
@@ -376,6 +382,10 @@ An ordinary game can declare how many visitors may share it with
 `"visitors": { "maximum": 3 }`. Without it, a game has one visitor. The engine
 sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
 `expedition` game takes no `visitors`.
+
+Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
+every player must agree to harm when they start or join, or they are refused
+([breakage](../../simulator/docs/breakage.md)). Any other value is refused.
 
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct

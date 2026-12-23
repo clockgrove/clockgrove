@@ -37,6 +37,7 @@ type PlayerAnswer = {
     | "lightLeft"
     | "ruling"
     | "facts"
+    | "hurt"
     | "fastenings"
     | "traces"
     | "load"
@@ -46,6 +47,7 @@ type PlayerAnswer = {
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
+  hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
   traces?: NonNullable<GameAnswer["traces"]>;
   load?: NonNullable<GameAnswer["load"]>;
@@ -125,6 +127,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
+    ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.traces === undefined ? {} : { traces: answer.traces }),
     ...(answer.load === undefined ? {} : { load: answer.load }),

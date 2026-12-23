@@ -57,6 +57,7 @@ import {
   playedCharacter,
   playedCharacterMessage,
   returnExit,
+  VISITOR_BODY,
 } from "@clockgrove/world-pack-sdk";
 import {
   actionScene,
@@ -65,6 +66,26 @@ import {
   sceneItems,
   visitedRooms,
 } from "./assists.js";
+import {
+  authoredStep,
+  blowSteps,
+  CONDITION_STEPS,
+  type ConditionStep,
+  canBar,
+  conditionValue,
+  type DamageBook,
+  type DamageChange,
+  derivePieces,
+  emptyBook,
+  fallSteps,
+  type LiveThing,
+  loadSteps,
+  type Matter,
+  mendRefusal,
+  shares,
+  stepOn,
+  wearSteps,
+} from "./breakage.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
 import { called, capitalized, yours } from "./cave-commands.js";
@@ -107,7 +128,13 @@ import {
   witnessed as remembered,
   visitorName,
 } from "./private-game-characters.js";
-import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
+import {
+  type FeedObserver,
+  placeLight,
+  type WitnessedDeed,
+  witness,
+  witnessNamed,
+} from "./private-game-feed.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -194,7 +221,23 @@ export type GameAction =
       readonly toolId?: ObjectId;
       readonly targetId?: ObjectId;
       readonly ruling?: RefereeRuling;
-    };
+    }
+  /** Strike a thing in reach with a carried tool; a visitor only where the pack allows harm. */
+  | { readonly kind: "hit"; readonly toolId: ObjectId; readonly targetId: string }
+  /** Mend a marked or cracked thing with a thing of its material and a carried tool. */
+  | {
+      readonly kind: "mend";
+      readonly targetId: ObjectId;
+      readonly materialId: ObjectId;
+      readonly toolId: ObjectId;
+    }
+  /** Lay a rigid thing of at least an armful across a container or a thing that opens. */
+  | { readonly kind: "bar"; readonly objectId: ObjectId; readonly targetId: ObjectId }
+  | { readonly kind: "claim"; readonly objectId: ObjectId }
+  /** The claimer lets the visitor `personId` damage the thing. */
+  | { readonly kind: "allow"; readonly objectId: ObjectId; readonly personId: string }
+  /** The visitor who started the game puts a broken thing back, by its pack id or name. */
+  | { readonly kind: "restore"; readonly objectId: string };
 
 export interface PrivateGamePerson {
   readonly id: string;
@@ -260,6 +303,9 @@ type CharacterFact =
       readonly fasteningId?: string;
     }
   | { readonly kind: "recalled"; readonly objectId: string }
+  | { readonly kind: "hit" | "mended"; readonly targetId: string }
+  | { readonly kind: "barred"; readonly objectId: string; readonly targetId: string }
+  | { readonly kind: "claimed" | "allowed" | "restored"; readonly objectId: string }
   /** The expedition command a structured action played. */
   | {
       readonly kind: "expedition";
@@ -375,8 +421,12 @@ export type GameEvent =
       readonly by?: string;
     }
   | ({ readonly kind: "hint"; readonly cause: number } & Hint)
-  | ({ readonly kind: "started"; readonly name?: string } & Guest)
-  | ({ readonly kind: "joined" } & GameVisitor)
+  | ({
+      readonly kind: "started";
+      readonly name?: string;
+      readonly agreed?: readonly "harm"[];
+    } & Guest)
+  | ({ readonly kind: "joined"; readonly agreed?: readonly "harm"[] } & GameVisitor)
   | {
       readonly kind: "action";
       readonly by?: string;
@@ -393,6 +443,8 @@ export type GameEvent =
       /** In a shared ordinary game: the visitor who perceived it. */
       readonly for?: string;
       readonly perception: PrivateGameFeedPerception;
+      /** Of an act that changed a thing: the ids this perception named to its observer then. */
+      readonly named?: readonly string[];
     }
   /** Another visitor's win, told to the visitor `for`. */
   | {
@@ -455,6 +507,34 @@ interface Turn extends MobilityState {
   readonly latches?: Readonly<Record<string, FasteningCondition>>;
   /** The things set against doors, while they still lie there. */
   readonly braces?: readonly Brace[];
+  /** What play has done to things and bodies so far. */
+  readonly book: Book;
+}
+
+type Book = DamageBook<WorldState["entities"][number]>;
+
+/** One change in a thing's history, as `thingHistory` tells it. */
+export interface ThingChange {
+  /** The thing's pack id, or a visitor's person handle for a body. */
+  readonly thing: string;
+  /** The position in the game's journal of the act that caused it. */
+  readonly cause: number;
+  readonly act: string;
+  /** The person handle of the visitor who acted. */
+  readonly by: string;
+  readonly how: DamageChange["how"];
+  /** The condition before: told to a visitor other than the owner and claimer only if they saw it. */
+  readonly from?: string;
+  readonly to: string;
+  readonly pieces?: readonly string[];
+  readonly spilled?: readonly string[];
+  readonly used?: string;
+}
+
+/** A thing's history: the changes the reader may know, latest last, and what it shows now. */
+export interface ThingHistory {
+  readonly changes: readonly ThingChange[];
+  readonly shows?: string;
 }
 
 /** What a game's visitors share: the world, its journal, its score and its turns. */
@@ -571,6 +651,8 @@ export interface GameAnswer extends Guest {
   readonly facts?: readonly KnownFact[];
   /** In an ordinary game's light: a forced fastening here, and prints in soft ground until rain. */
   readonly traces?: readonly { readonly kind: "forced" | "prints"; readonly text: string }[];
+  /** In a game that allows harm, how hurt the visitor's own body is. */
+  readonly hurt?: "bruised" | "hurt";
   /** In a world that carries by body and thing: how laden the visitor is, and what it does. */
   readonly load?: {
     readonly band: LoadBand;
@@ -670,6 +752,12 @@ export interface PlayableGameSession extends PrivateGameSession {
   remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
   perceptions(after?: number): PrivateGameFeedEntry[];
+  /**
+   * The changes to the thing `objectId` (a pack id) and to what it came from, or with none every
+   * change in the game. The game's starter and the thing's claimer get every one; any other
+   * visitor gets those their own acts made or their feed perceived, and what the thing shows.
+   */
+  thingHistory?(objectId?: string): ThingHistory;
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
   /**
@@ -691,6 +779,9 @@ export interface GameStanding {
 }
 
 /** Whether a game with `turns` active turns and `outcome` is finished. */
+/** The archetype of every piece: a piece goes wherever a visitor carries it. */
+const PIECE_ARCHETYPE = "clockgrove.piece";
+
 function finishedGame(turns: number, outcome: Turn["outcome"]) {
   return outcome === "won" || turns >= SCENARIO_LIMITS.steps;
 }
@@ -910,6 +1001,12 @@ const characterFacts = new Set([
   "gave",
   "waited",
   "recalled",
+  "hit",
+  "mended",
+  "barred",
+  "claimed",
+  "allowed",
+  "restored",
   "fastening",
 ]);
 function isGameFact(
@@ -944,7 +1041,30 @@ export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
   trustedIssuer: GameIssuer,
 ) {
-  const { policy, state } = structuredClone(definition);
+  const { policy: authored, state } = structuredClone(definition);
+  // Each thing with a mass and a material holds the pieces it could break into from the start.
+  // A character is a body, never a thing to break: it has no pieces and takes no damage.
+  const bodies = new Set((authored.game?.characters ?? []).map(({ id }) => id as string));
+  const derived = derivePieces(authored.entities, authored.facts ?? [], bodies);
+  const policy: typeof authored = derived.added.length
+    ? {
+        ...authored,
+        entities: [
+          ...authored.entities,
+          ...derived.added.map(({ id, name, description }) => ({ id, name, description })),
+        ],
+        facts: [...(authored.facts ?? []), ...(derived.records as readonly PlainFactRecord[])],
+        ...(authored.mobility && {
+          mobility: {
+            ...authored.mobility,
+            archetypes: [
+              ...authored.mobility.archetypes,
+              { id: PIECE_ARCHETYPE, mobility: "world" as const },
+            ],
+          },
+        }),
+      }
+    : authored;
   const { points = [], win, ranks = [] } = policy.game ?? {};
   const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
   const maximumScore =
@@ -990,15 +1110,16 @@ export function createPrivateGameWorld(
     action: 0,
     senses: emptyVisitorSenses,
     heard: [],
+    book: emptyBook(),
   };
   const fastenings = policy.game?.fastenings ?? [];
   /** A plain fact the pack records for `subject`. */
-  const factOf = (subject: string, fact: string) =>
+  const packFact = (subject: string, fact: string) =>
     policy.facts?.find((record) => record.subject === subject && record.fact === fact)?.value;
   // Every visitor has the pack's one visitor body, so its height.
-  const height = (factOf("visitor", "height") ?? "ordinary") as Height;
+  const height = (packFact(VISITOR_BODY, "height") ?? "ordinary") as Height;
   const soft = new Set(
-    policy.spaces.flatMap(({ id }) => (factOf(id, "footing") === "soft" ? [id] : [])),
+    policy.spaces.flatMap(({ id }) => (packFact(id, "footing") === "soft" ? [id] : [])),
   );
   const rain = policy.game?.rain;
   const ownerOf = (id: string | undefined) =>
@@ -1224,6 +1345,7 @@ export function createPrivateGameWorld(
     "not-starter": "Only the visitor who leads this game can do that.",
     "unknown-visitor": unknownVisitor,
     "not-held": "No other visitor holds that.",
+    "harm-not-agreed": "Bodies can be harmed in this game; agree to that to join it.",
   } as const;
   const refuse = (code: keyof typeof refusals): Refusal => ({
     code,
@@ -1234,6 +1356,273 @@ export function createPrivateGameWorld(
     ...[...policy.spaces, ...policy.entities].map(({ name }) => name),
     ...policy.entities.flatMap(({ group }) => (group ? [group] : [])),
   ].map((name) => name.trim().toLowerCase());
+
+  type Entity = WorldState["entities"][number];
+  /** A fact's value for `subject` as the pack, or its derived pieces, declare it. */
+  const factOf = (subject: string, fact: string) =>
+    policy.facts?.find((entry) => entry.subject === subject && entry.fact === fact);
+  const heaps = new Set(
+    [...derived.pieces.values()].flat().flatMap(({ id, heap }) => (heap ? [id] : [])),
+  );
+  /** A thing's mass and material, when it has both; a heap's too, though a heap never breaks. */
+  function matterOf(book: Book, id: string): Matter | undefined {
+    if (bodies.has(id)) return undefined;
+    const mass = massOf(book, id);
+    const material = factOf(id, "material")?.value;
+    return typeof mass === "number" && typeof material === "string"
+      ? { mass, material }
+      : undefined;
+  }
+  /** A thing's live or authored mass, whether or not it can break. */
+  function massOf(book: Book, id: string): number | undefined {
+    const mass = book.live.get(id)?.mass ?? factOf(id, "mass")?.value;
+    return typeof mass === "number" ? mass : undefined;
+  }
+  /** Who claimed `id`: its claimer now, or, while it lies broken, the claimer it had. */
+  const claimerOf = (book: Book, id: string) => book.claims.get(id) ?? book.wrecks.get(id)?.claim;
+  function liveOf(book: Book, id: string, matter: Matter): LiveThing {
+    return (
+      book.live.get(id) ?? {
+        step: authoredStep(factOf(id, "condition")?.value),
+        mass: matter.mass,
+        uses: 0,
+      }
+    );
+  }
+  const withEntry = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V) =>
+    new Map(map).set(key, value);
+  const without = <K, V>(map: ReadonlyMap<K, V>, drop: (key: K, value: V) => boolean) =>
+    new Map([...map].filter(([key, value]) => !drop(key, value)));
+  /** Before a change's act is journaled, its cause is pending. */
+  const PENDING = -1;
+
+  interface Physical {
+    readonly book: Book;
+    readonly state: WorldState;
+    readonly possessions: MobilityState["possessions"];
+  }
+
+  /**
+   * Move `id` on by `steps`, attributed to `by`'s pending act. A heap, a thing without a mass and
+   * a material, or one whose condition the author sealed does not change. At broken the thing
+   * leaves the world: its pieces lie where it was, what it held spills, and its bars, claims and
+   * wear pass to the pieces or go.
+   */
+  function strain(
+    world: Physical,
+    id: string,
+    steps: number,
+    how: DamageChange["how"],
+    act: string,
+    by: string,
+  ): Physical & { readonly changed?: { readonly objectId: string; readonly step: ConditionStep } } {
+    const matter = matterOf(world.book, id);
+    if (!matter || !steps || heaps.has(id) || factOf(id, "condition")?.status === "sealed")
+      return world;
+    const before = liveOf(world.book, id, matter);
+    const step = stepOn(before.step, steps);
+    if (step === before.step) return world;
+    const change = { cause: PENDING, by, act, thing: id, how, from: before.step, to: step };
+    const { book } = world;
+    if (step !== "broken")
+      return {
+        ...world,
+        book: {
+          ...book,
+          live: withEntry(book.live, id, { ...before, step }),
+          changes: [...book.changes, change],
+        },
+        changed: { objectId: id, step },
+      };
+    const entity = world.state.entities.find(({ objectId }) => objectId === id)!;
+    const pieces = derived.pieces.get(id)!;
+    const spilled = world.state.entities
+      .filter((item) => item.containment?.containerId === id)
+      .map(({ objectId }) => objectId as string);
+    // The pieces share the mass the thing has now, a mend's included, in the derived proportions.
+    const masses = shares(
+      before.mass,
+      pieces.map((piece) => piece.mass),
+    );
+    // A piece is built anew: only where the thing lay, never its body, stores or physics. Its
+    // stores, food or water, pass whole to the first piece, so nothing is made from nothing.
+    const entities = world.state.entities.flatMap((item): Entity[] => {
+      if (item.objectId === id)
+        return pieces.map((piece, index) => ({
+          objectId: decodeOpaqueId(piece.id, "ObjectId"),
+          spaceId: entity.spaceId,
+          archetypeId: `${PIECE_ARCHETYPE}@1`,
+          pose: entity.pose,
+          containment: { kind: "object", capacity: 1 },
+          ...(index === 0 && entity.resource && { resource: entity.resource }),
+        }));
+      if (item.containment?.containerId !== id) return [item];
+      const { containerId: _container, ...loose } = item.containment;
+      return [{ ...item, containment: loose }];
+    });
+    const state = { ...world.state, entities };
+    validateWorldState(state);
+    const claimer = book.claims.get(id);
+    const allowed = book.allowed.get(id);
+    let claims = without(book.claims, (key) => key === id);
+    let allowance = without(book.allowed, (key) => key === id);
+    let live = without(book.live, (key) => key === id);
+    pieces.forEach((piece, index) => {
+      if (claimer) claims = claims.set(piece.id, claimer);
+      if (allowed) allowance = allowance.set(piece.id, allowed);
+      if (masses[index] !== piece.mass)
+        live = live.set(piece.id, { step: "whole", mass: masses[index]!, uses: 0 });
+    });
+    return {
+      state,
+      possessions: world.possessions.filter(({ objectId }) => objectId !== id),
+      book: {
+        ...book,
+        live,
+        bars: without(book.bars, (target, bar) => target === id || bar === id),
+        claims,
+        allowed: allowance,
+        wrecks: withEntry(book.wrecks, id, {
+          entity,
+          ...(book.live.has(id) && { live: book.live.get(id)! }),
+          pieces: pieces.map((piece) => piece.id),
+          ...(claimer && { claim: claimer }),
+          ...(allowed && { allowed }),
+        }),
+        changes: [
+          ...book.changes,
+          {
+            ...change,
+            pieces: pieces.map((piece) => piece.id),
+            ...(spilled.length && { spilled }),
+          },
+        ],
+      },
+      changed: { objectId: id, step },
+    };
+  }
+
+  /** Every piece `id`'s break left and every piece those left in turn. */
+  function piecesFrom(book: Book, id: string): string[] {
+    const wreck = book.wrecks.get(id);
+    return wreck ? wreck.pieces.flatMap((piece) => [piece, ...piecesFrom(book, piece)]) : [];
+  }
+
+  /** Put the broken thing `id` back as it was before it broke; its remaining pieces go. */
+  function putBack(world: Physical, id: string, by: string): Physical {
+    const { book } = world;
+    const wreck = book.wrecks.get(id)!;
+    const gone = new Set([id, ...piecesFrom(book, id)]);
+    const container = wreck.entity.containment?.containerId;
+    const kept = world.state.entities.filter(({ objectId }) => !gone.has(objectId));
+    // It goes back into what held it only if that is still there, where it was, has room and is
+    // not carried, nor anything around it; otherwise it lies loose where it broke.
+    const holder = kept.find(({ objectId }) => objectId === container);
+    const around: string[] = [];
+    for (
+      let at = holder;
+      at && !around.includes(at.objectId);
+      at = kept.find(({ objectId }) => objectId === at!.containment?.containerId)
+    )
+      around.push(at.objectId);
+    const room =
+      holder?.containment &&
+      holder.spaceId === wreck.entity.spaceId &&
+      around.every((at) => !world.possessions.some(({ objectId }) => objectId === at)) &&
+      kept.filter((item) => item.containment?.containerId === container).length <
+        holder.containment.capacity;
+    const loose = (() => {
+      if (!container) return wreck.entity;
+      const { containerId: _container, ...free } = wreck.entity.containment!;
+      return { ...wreck.entity, containment: free };
+    })();
+    const live = wreck.live
+      ? withEntry(
+          without(book.live, (key) => gone.has(key)),
+          id,
+          wreck.live,
+        )
+      : without(book.live, (key) => gone.has(key));
+    // In a carrying world it must fit there by size and mass as things are now, else it is loose.
+    const fits =
+      room &&
+      !(
+        policy.carrying &&
+        fitDenial(
+          { ...policy, facts: liveFacts({ ...book, live }) },
+          { ...world.state, entities: [...kept, loose] },
+          decodeOpaqueId(id, "ObjectId"),
+          decodeOpaqueId(container!, "ObjectId"),
+        )
+      );
+    const entity = fits ? wreck.entity : loose;
+    const state = { ...world.state, entities: [...kept, entity] };
+    validateWorldState(state);
+    const keep = (key: string) => !gone.has(key) || key === id;
+    return {
+      state,
+      possessions: world.possessions.filter(({ objectId }) => !gone.has(objectId)),
+      book: {
+        ...book,
+        live,
+        bars: without(book.bars, (target, bar) => !keep(target) || !keep(bar)),
+        // Its claim and the claimer's allowances come back with it.
+        claims: wreck.claim
+          ? withEntry(
+              without(book.claims, (key) => !keep(key)),
+              id,
+              wreck.claim,
+            )
+          : without(book.claims, (key) => !keep(key)),
+        allowed: wreck.allowed
+          ? withEntry(
+              without(book.allowed, (key) => !keep(key)),
+              id,
+              wreck.allowed,
+            )
+          : without(book.allowed, (key) => !keep(key)),
+        wrecks: without(book.wrecks, (key) => gone.has(key)),
+        changes: [
+          ...book.changes,
+          {
+            cause: PENDING,
+            by,
+            act: "restore",
+            thing: id,
+            how: "restore",
+            from: "broken",
+            to: wreck.live?.step ?? authoredStep(factOf(id, "condition")?.value),
+          },
+        ],
+      },
+    };
+  }
+
+  /** The book's facts: each changed thing's live condition and mass in place of the pack's. */
+  const factsOfBook = new WeakMap<Book, readonly PlainFactRecord[]>();
+  function liveFacts(book: Book): readonly PlainFactRecord[] {
+    if (!book.live.size) return policy.facts ?? [];
+    const known = factsOfBook.get(book);
+    if (known) return known;
+    const facts: PlainFactRecord[] = (policy.facts ?? []).map((entry) => {
+      const live = book.live.get(entry.subject);
+      if (!live) return entry;
+      if (entry.fact === "mass") return { ...entry, value: live.mass };
+      if (entry.fact === "condition" && (live.mended || live.step !== authoredStep(entry.value)))
+        return { ...entry, value: conditionValue(live.step, !!live.mended) };
+      return entry;
+    });
+    for (const [subject, live] of book.live)
+      if (!factOf(subject, "condition") && (live.mended || live.step !== "whole"))
+        facts.push({
+          subject,
+          fact: "condition",
+          status: "confirmed",
+          value: conditionValue(live.step, !!live.mended),
+        });
+    factsOfBook.set(book, facts);
+    return facts;
+  }
 
   /** Why a visitor cannot take `name` among the game's places, things and other visitors. */
   function nameRefusal(name: unknown, others: readonly GameVisitor[] = []): Refusal | undefined {
@@ -1256,7 +1645,22 @@ export function createPrivateGameWorld(
   // The visitor whose view a contested act's replay collects after every turn; none otherwise.
   let collecting: string | undefined;
 
-  function open({ gameId, guestId, name }: Guest & { readonly name?: string }, turns?: Turn[]) {
+  /** Why a player who agrees to `agree` may not start or join: harm needs everyone's yes. */
+  function agreement(agree: readonly string[] | undefined): Refusal | undefined {
+    return policy.game?.harm && !agree?.includes("harm") ? refuse("harm-not-agreed") : undefined;
+  }
+  const agreed = (agree: readonly string[] | undefined) =>
+    policy.game?.harm && agree?.includes("harm") ? { agreed: ["harm" as const] } : {};
+
+  function open(
+    {
+      gameId,
+      guestId,
+      name,
+      agreed: agree,
+    }: Guest & { readonly name?: string; readonly agreed?: readonly string[] },
+    turns?: Turn[],
+  ) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     decodeOpaqueId(gameId, "GameId");
@@ -1269,6 +1673,7 @@ export function createPrivateGameWorld(
           gameId,
           guestId,
           ...(name !== undefined && { name }),
+          ...agreed(agree),
         },
       ],
       costs: [],
@@ -1299,7 +1704,12 @@ export function createPrivateGameWorld(
   }
 
   /** The joiner stands at the entry with nothing carried, found or remembered. */
-  function enter(table: Table, guestId: string, name: string | undefined) {
+  function enter(
+    table: Table,
+    guestId: string,
+    name: string | undefined,
+    agree?: readonly string[],
+  ) {
     if (
       table.journal.some(
         (entry) =>
@@ -1330,6 +1740,7 @@ export function createPrivateGameWorld(
       kind: "joined",
       guestId,
       ...(name !== undefined && { name }),
+      ...agreed(agree),
     });
     const person = personOf({
       ...(name !== undefined && { name }),
@@ -1366,6 +1777,7 @@ export function createPrivateGameWorld(
     now: WorldState,
     possessions: MobilityState["possessions"],
     objectId: string,
+    book: Book,
   ): WorldState | undefined {
     const seed = state.entities.find((entity) => entity.objectId === objectId);
     if (!seed) return undefined;
@@ -1419,7 +1831,15 @@ export function createPrivateGameWorld(
       now.entities.filter((entity) => entity.containment?.containerId === home).length <
         container.containment.capacity &&
       // In a carrying world it must fit by size and mass too, else it returns loose.
-      !(policy.carrying && fitDenial(policy, now, decodeOpaqueId(objectId, "ObjectId"), home));
+      !(
+        policy.carrying &&
+        fitDenial(
+          { ...policy, facts: liveFacts(book) },
+          now,
+          decodeOpaqueId(objectId, "ObjectId"),
+          home,
+        )
+      );
     const entities = now.entities.map((entity) => {
       if (!moving.has(entity.objectId)) return entity;
       const { locationId: _location, movement: _route, ...item } = entity;
@@ -1787,9 +2207,14 @@ export function createPrivateGameWorld(
         });
       return { ...look, entities, exits };
     }
-    function loadOf(state: WorldState, possessions: MobilityState["possessions"]) {
+    function loadOf(state: WorldState, possessions: MobilityState["possessions"], book: Book) {
       const body = bodyOf(policy, VISITOR_BODY_KIND);
-      return carriedLoad(policy, state, body, visitorInventory(possessions, personaId));
+      return carriedLoad(
+        { ...policy, facts: liveFacts(book) },
+        state,
+        body,
+        visitorInventory(possessions, personaId),
+      );
     }
     /** What a visitor in the light can read here of what others did. */
     function tracesAt(spaceId: string): NonNullable<GameAnswer["traces"]>[number][] {
@@ -1867,21 +2292,24 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
-        ...(policy.carrying && { load: loadAnswer(loadOf(state, possessions)) }),
+        ...(policy.carrying && { load: loadAnswer(loadOf(state, possessions, current().book)) }),
       };
+      const { book } = current();
       const facts = policy.facts?.length
         ? answerFacts(
-            policy,
+            { ...policy, facts: liveFacts(book) },
             { personaId, senses, spaceId, state },
             shownThings(answer),
             answer.people,
           )
         : [];
+      const hurt = book.bodies.get(guestId);
       const fastened = fastenings.length ? fasteningView(answer) : [];
       const traces = answer.light === "dark" ? [] : tracesAt(spaceId);
       return clonePlain({
         ...answer,
         ...(facts.length ? { facts } : {}),
+        ...(hurt && { hurt }),
         ...(fastened.length ? { fastenings: fastened } : {}),
         ...(traces.length ? { traces } : {}),
       });
@@ -2128,16 +2556,20 @@ export function createPrivateGameWorld(
         ...(to && { to: called(to) }),
       };
     }
-    /** The force that keeps a hold shut against a push from this side. */
-    function holding(hold: Hold) {
+    /**
+     * The force that keeps a hold shut against a push from this side, by the things' masses as
+     * they are now: a board broken off a mended chair weighs what it does, not what the pack says.
+     */
+    function holding(hold: Hold, facts: readonly PlainFactRecord[]) {
       const fastened = hold.condition === "fastened" ? hold.fastening!.withstands : 0;
-      return fastened + braceHold(policy.facts, hold.far);
+      return fastened + braceHold(facts, hold.far);
     }
     function holds(hold: Hold) {
       return hold.condition === "fastened" || hold.own.length > 0 || hold.far.length > 0;
     }
     /** Why a hold will not give, in words, with a way past the visitor could sense. */
     function holdRefusal(before: Seat, hold: Hold, word?: string) {
+      const facts = liveFacts(before.book);
       const lit = !visitorDark(seenPolicy(before), before.spaceId, before.state, before.senses);
       const keyId = hold.fastening?.keyId;
       const key = keyId !== undefined && carries(before, keyId) ? entityOf(keyId) : undefined;
@@ -2160,8 +2592,8 @@ export function createPrivateGameWorld(
           },
           ...(key && { keyName: yours(key) }),
           sensing: sensing(policy.facts, lit),
-          push: push(policy.facts, false),
-          holds: holding(hold),
+          push: push(facts, false),
+          holds: holding(hold, facts),
         }),
       } as const;
     }
@@ -2301,10 +2733,55 @@ export function createPrivateGameWorld(
       if (!menu.ok) return clonePlain({ ok: false, refusal: menu.refusal } as const);
       return clonePlain({ ok: true, request: menu.request } as const);
     }
+    /** The visitor `id` as others know them, from the journal entry that brought them in. */
+    function personFor(id: string) {
+      const entry = journal.find(
+        (entry) => (entry.kind === "started" || entry.kind === "joined") && entry.guestId === id,
+      );
+      const named =
+        entry && "name" in entry && entry.name !== undefined ? { name: entry.name } : {};
+      return personOf({ ...named, ordinal: ordinalOf(journal, id) });
+    }
+    const theThing = (id: string) => reading(entityOf(id) ?? { name: "thing" });
+    /** In a shared game, a thing another visitor claimed is damaged only with their yes. */
+    function guarded(book: Book, id: string) {
+      const claimer = book.claims.get(id);
+      if (!together() || !claimer || claimer === guestId) return undefined;
+      if (book.allowed.get(id)?.includes(guestId)) return undefined;
+      return {
+        ok: false,
+        code: "not-yours",
+        reason: `${capitalized(theThing(id))} is ${personFor(claimer).name}'s; they have not let you damage it.`,
+      } as const;
+    }
+    /** The thing barring `id` shut, while it still lies loose where it was laid. */
+    function barOf(
+      before: { readonly book: Book; readonly state: WorldState } & MobilityState,
+      id: string,
+    ) {
+      const bar = before.book.bars.get(id);
+      const board = before.state.entities.find(({ objectId }) => objectId === bar);
+      const target = before.state.entities.find(({ objectId }) => objectId === id);
+      if (!bar || !board || !target || board.spaceId !== target.spaceId) return undefined;
+      if (
+        board.containment?.containerId ||
+        before.possessions.some(({ objectId }) => objectId === bar)
+      )
+        return undefined;
+      return bar;
+    }
+    const barred = (id: string, bar: string) =>
+      ({
+        ok: false,
+        code: "barred",
+        reason: `${capitalized(theThing(id))} is barred by ${theThing(bar)}.`,
+      }) as const;
     function decide(input: GameAction) {
       if (departed) return { ok: false, ...gone() } as const;
       const before = current();
       const policy = seenPolicy(before);
+      // A carrying world weighs things as they are now: broken into pieces, worn or mended.
+      const carrier = policy.carrying ? { ...policy, facts: liveFacts(before.book) } : policy;
       const stop = blocked();
       if (stop) return { ok: false, ...stop } as const;
       const { kind } = input;
@@ -2320,13 +2797,147 @@ export function createPrivateGameWorld(
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
       let found: GameAnswer["found"];
+      let { book } = before;
+      const changed: { readonly objectId: string; readonly step: ConditionStep }[] = [];
+      /** Move `id` on by `steps` for this act, breaking it into pieces at broken. */
+      const strained = (id: string, steps: number, how: DamageChange["how"]) => {
+        const result = strain({ book, state, possessions }, id, steps, how, kind, guestId);
+        ({ book, state, possessions } = result);
+        if (result.changed) changed.push(result.changed);
+      };
+      /** One more use of `id` as a tool: every so many uses wear it a step. */
+      const worn = (id: string) => {
+        const matter = matterOf(book, id);
+        if (!matter) return;
+        const live = liveOf(book, id, matter);
+        book = { ...book, live: withEntry(book.live, id, { ...live, uses: live.uses + 1 }) };
+        strained(id, wearSteps(matter, live.uses + 1), "wear");
+      };
+      const inView = () => visitorInView(policy, { state, possessions }, { personaId }, spaceId);
+      /** The bar on anything enclosing `id`, at any depth: a barred chest keeps what it holds. */
+      const enclosedBar = (id: string) => {
+        const holderOf = (at: string) =>
+          before.state.entities.find(({ objectId }) => objectId === at)?.containment?.containerId;
+        const passed = new Set<string>();
+        for (let at = holderOf(id); at && !passed.has(at); at = holderOf(at)) {
+          passed.add(at);
+          const bar = barOf(before, at);
+          if (!bar) continue;
+          // A holder the visitor has not discovered is never named to them.
+          const item = entityOf(at);
+          if (
+            item?.discoverBy &&
+            !visitorItem(policy, { personaId, senses: before.senses }, item, true)
+          )
+            return {
+              ok: false,
+              code: "barred",
+              reason: `What holds ${theThing(id)} is barred shut.`,
+            } as const;
+          return barred(at, bar);
+        }
+        return undefined;
+      };
+      /**
+       * A pack's own use that marks or breaks a thing is damage too: any change to its mark or
+       * break, a stronger mark on a marked thing included, is guarded like a blow and on record.
+       * A thing with a mass and a material that it breaks goes through `strain` to broken, like a
+       * blow: its pieces replace it, what it held spills, and its claim, bars and `restore` follow.
+       * A thing with no mass or material has nothing to make pieces from: it stays as the pack's
+       * broken thing, a wreck with no pieces that the world's owner can still put back. A thing
+       * whose condition the author sealed refuses the whole act, before any claim is checked.
+       */
+      const usedOn = (id: string, was: WorldState) => {
+        const conditionIn = (world: WorldState) =>
+          world.entities.find(({ objectId }) => objectId === id)?.useCondition;
+        const stepOf = (condition: ReturnType<typeof conditionIn>) =>
+          condition?.broken ? "broken" : condition?.mark ? "marked" : "whole";
+        const previous = conditionIn(was);
+        const next = conditionIn(state);
+        if (previous?.mark === next?.mark && !previous?.broken === !next?.broken) return undefined;
+        // The author's sealed condition is final, for everyone: the whole act is refused.
+        if (factOf(id, "condition")?.status === "sealed")
+          return {
+            ok: false,
+            code: "sealed",
+            reason: `${capitalized(theThing(id))} cannot be marked or broken.`,
+          } as const;
+        const refusal = guarded(book, id);
+        if (refusal) return refusal;
+        const matter = matterOf(book, id);
+        const live = matter && liveOf(book, id, matter);
+        // A thing with a mass and a material keeps its condition on the live step that strain,
+        // mend and the facts read: a mark moves it to marked, never back from cracked.
+        const from = live ? live.step : stepOf(previous);
+        const marked = stepOf(next);
+        const to =
+          live && marked !== "broken" && next?.mark
+            ? CONDITION_STEPS[
+                Math.max(CONDITION_STEPS.indexOf(from), CONDITION_STEPS.indexOf("marked"))
+              ]!
+            : marked;
+        const entity = was.entities.find(({ objectId }) => objectId === id)!;
+        if (live && to !== "broken") {
+          book = {
+            ...book,
+            live: withEntry(book.live, id, { ...live, step: to }),
+            changes: [
+              ...book.changes,
+              { cause: PENDING, by: guestId, act: kind, thing: id, how: "blow", from, to },
+            ],
+          };
+          return undefined;
+        }
+        if (to === "broken" && matter) {
+          // It breaks as it was before the use: the wreck puts back the thing it was.
+          const unbroken = {
+            ...state,
+            entities: state.entities.map((item) => (item.objectId === id ? entity : item)),
+          };
+          const result = strain(
+            { book, state: unbroken, possessions },
+            id,
+            CONDITION_STEPS.length,
+            "blow",
+            kind,
+            guestId,
+          );
+          if (result.changed) {
+            ({ book, state, possessions } = result);
+            changed.push(result.changed);
+            return undefined;
+          }
+        }
+        const claim = book.claims.get(id);
+        const allowed = book.allowed.get(id);
+        book = {
+          ...book,
+          wrecks:
+            to === "broken"
+              ? withEntry(book.wrecks, id, {
+                  entity,
+                  ...(book.live.has(id) && { live: book.live.get(id)! }),
+                  pieces: [],
+                  ...(claim && { claim }),
+                  ...(allowed && { allowed }),
+                })
+              : book.wrecks,
+          changes: [
+            ...book.changes,
+            { cause: PENDING, by: guestId, act: kind, thing: id, how: "blow", from, to },
+          ],
+        };
+        return undefined;
+      };
+      const inHands = (id: string) =>
+        visitorInventory(possessions, personaId).includes(id as ObjectId);
       let latches = before.latches;
       let braces = before.braces;
       const unchanged = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
-          const route = decideVisitorAction(policy, spaceId, action, {
+          const route = decideVisitorAction(carrier, spaceId, action, {
             ...visitor,
             state,
           });
@@ -2338,7 +2949,7 @@ export function createPrivateGameWorld(
           if (visitorInventory(possessions, personaId).length) {
             const space = policy.spaceDefinitions.find((space) => space.id === spaceId);
             if (!space) throw new Error("Missing destination frame");
-            const crossing = decideVisitorMobility(policy, before, visitor, {
+            const crossing = decideVisitorMobility(carrier, before, visitor, {
               kind: "crossSpace",
               spaceId,
               frameId: decodeOpaqueId(space.frame.frameId, "SpatialFrameId"),
@@ -2354,7 +2965,7 @@ export function createPrivateGameWorld(
             });
           event = { kind: "moved", spaceId };
           deed =
-            policy.carrying && loadOf(before.state, before.possessions).band !== "easy"
+            policy.carrying && loadOf(before.state, before.possessions, before.book).band !== "easy"
               ? { kind: "move", laden: true }
               : { kind: "move" };
           break;
@@ -2366,6 +2977,11 @@ export function createPrivateGameWorld(
           if (!container.ok) return container;
           // What holds a thing is told only of one here: elsewhere the move refuses as ever.
           const near = within(before, object.objectId) && within(before, container.objectId);
+          // A bar on the container, or on any container around it, keeps it shut.
+          const bar = near && barOf(before, container.objectId);
+          if (bar) return barred(container.objectId, bar);
+          const shutIn = near && enclosedBar(container.objectId);
+          if (shutIn) return shutIn;
           // A thing held to another goes into nothing carried, or the tie would walk off with it.
           const tied =
             !near || liesHere(before, container.objectId)
@@ -2376,13 +2992,23 @@ export function createPrivateGameWorld(
           const lid =
             near && shutLid(before, [container.objectId, ...enclosing(before, container.objectId)]);
           if (lid) return holdRefusal(before, lid);
-          const result = decideVisitorMobility(policy, before, visitor, {
+          const result = decideVisitorMobility(carrier, before, visitor, {
             kind: "placeInContainer",
             objectId: object.objectId,
             containerId: container.objectId,
           });
           if (!result.ok) return result;
           ({ state, possessions } = result);
+          const holding = matterOf(book, container.objectId);
+          if (holding) {
+            const inside = state.entities
+              .filter((entity) => entity.containment?.containerId === container.objectId)
+              .reduce((sum, entity) => sum + (massOf(book, entity.objectId) ?? 0), 0);
+            const steps = loadSteps(holding, inside);
+            const refusal = steps ? guarded(book, container.objectId) : undefined;
+            if (refusal) return refusal;
+            strained(container.objectId, steps, "load");
+          }
           action = {
             kind,
             objectId: input.objectId,
@@ -2423,6 +3049,9 @@ export function createPrivateGameWorld(
               reason: `${capitalized(called(entityOf(keeper.id)!))} guards ${called(entityOf(objectId) ?? { name: objectId })} and will not let you take it.`,
             } as const;
           if (kind === "pickup" && within(before, objectId)) {
+            // A bar on any container around it, at any depth, keeps it in.
+            const shut = enclosedBar(objectId);
+            if (shut) return shut;
             // A thing held to another, or holding one, stays; so does one shut in any fastened
             // container around it.
             const held =
@@ -2430,7 +3059,7 @@ export function createPrivateGameWorld(
             if (held) return holdRefusal(before, held);
           }
           const result = decideVisitorMobility(
-            policy,
+            carrier,
             before,
             visitor,
             containerId
@@ -2439,6 +3068,16 @@ export function createPrivateGameWorld(
           );
           if (!result.ok) return result;
           ({ state, possessions } = result);
+          // A thing taken up no longer bars what it was laid across.
+          if (kind === "pickup")
+            book = { ...book, bars: without(book.bars, (_, bar) => bar === objectId) };
+          const dropped = kind === "drop" && matterOf(book, objectId);
+          if (dropped) {
+            const steps = fallSteps(dropped);
+            const refusal = steps ? guarded(book, objectId) : undefined;
+            if (refusal) return refusal;
+            strained(objectId, steps, "fall");
+          }
           event = { kind: action.kind, objectId: target.objectId };
           deed = event;
           break;
@@ -2455,6 +3094,11 @@ export function createPrivateGameWorld(
           if (!target.ok && target.code === "group") return target;
           if (!tool.ok) return tool;
           if (!target.ok) return target;
+          const bar =
+            action.use === "open" &&
+            within(before, target.objectId) &&
+            barOf(before, target.objectId);
+          if (bar) return barred(target.objectId, bar);
           const result = decideVisitorUse(policy, before, visitor, {
             ...action,
             toolId: tool.objectId,
@@ -2462,6 +3106,8 @@ export function createPrivateGameWorld(
           });
           if (!result.ok) return result;
           state = result.state;
+          const damage = usedOn(target.objectId, before.state);
+          if (damage) return damage;
           used = tool.objectId;
           event = { kind: "use", targetId: target.objectId, use: action.use };
           deed = {
@@ -2469,6 +3115,391 @@ export function createPrivateGameWorld(
             toolId: tool.objectId,
             targetId: target.objectId,
           };
+          break;
+        }
+        case "hit": {
+          action = { kind, toolId: input.toolId, targetId: input.targetId };
+          const tool = resolve(input.toolId);
+          if (!tool.ok) return tool;
+          if (!inHands(tool.objectId))
+            return { ok: false, code: "not-held", reason: "Carry the tool you hit with." } as const;
+          const weight = matterOf(book, tool.objectId);
+          if (!weight)
+            return {
+              ok: false,
+              code: "no-matter",
+              reason: `Nothing is known of what ${theThing(tool.objectId)} is made of.`,
+            } as const;
+          const person = members.find(
+            (member) => member.guestId !== guestId && personOf(member).id === input.targetId,
+          );
+          if (person) {
+            if (!policy.game?.harm)
+              return {
+                ok: false,
+                code: "no-harm",
+                reason: "Nobody's body can be harmed in this game.",
+              } as const;
+            const recipient = addressee(input.targetId, spaceId);
+            if (!recipient.ok) return recipient;
+            const wear = guarded(book, tool.objectId);
+            if (wear) return wear;
+            const was = book.bodies.get(person.guestId);
+            const now = was ? "hurt" : "bruised";
+            if (was !== now)
+              book = {
+                ...book,
+                bodies: withEntry(book.bodies, person.guestId, now),
+                changes: [
+                  ...book.changes,
+                  {
+                    cause: PENDING,
+                    by: guestId,
+                    act: kind,
+                    thing: recipient.person.id,
+                    how: "blow",
+                    from: was ?? "unhurt",
+                    to: now,
+                  },
+                ],
+              };
+            worn(tool.objectId);
+            event = { kind: "hit", targetId: recipient.person.id };
+            deed = { kind: "hit", toolId: tool.objectId, person: recipient.person };
+            break;
+          }
+          const target = resolve(input.targetId as ObjectId);
+          if (!target.ok) return target;
+          if (bodies.has(target.objectId))
+            return {
+              ok: false,
+              code: "no-harm",
+              reason: `${capitalized(theThing(target.objectId))} is a person, not a thing to break.`,
+            } as const;
+          if (target.objectId === tool.objectId)
+            return {
+              ok: false,
+              code: "same-object",
+              reason: "Choose a different target.",
+            } as const;
+          if (!inView()?.has(target.objectId))
+            return {
+              ok: false,
+              code: "target-unreachable",
+              reason: "Choose a thing within reach.",
+            } as const;
+          const shut = enclosedBar(target.objectId);
+          if (shut) return shut;
+          const struck = matterOf(book, target.objectId);
+          if (!struck)
+            return {
+              ok: false,
+              code: "no-matter",
+              reason: `Nothing is known of what ${theThing(target.objectId)} is made of.`,
+            } as const;
+          const refusal = guarded(book, target.objectId) ?? guarded(book, tool.objectId);
+          if (refusal) return refusal;
+          strained(target.objectId, blowSteps(weight, struck), "blow");
+          worn(tool.objectId);
+          event = { kind: "hit", targetId: target.objectId };
+          deed = { kind: "hit", toolId: tool.objectId, targetId: target.objectId };
+          break;
+        }
+        case "mend": {
+          action = {
+            kind,
+            targetId: input.targetId,
+            materialId: input.materialId,
+            toolId: input.toolId,
+          };
+          const target = resolve(input.targetId);
+          if (!target.ok) return target;
+          const stuff = resolve(input.materialId);
+          if (!stuff.ok) return stuff;
+          const tool = resolve(input.toolId);
+          if (!tool.ok) return tool;
+          if (!inHands(tool.objectId))
+            return {
+              ok: false,
+              code: "not-held",
+              reason: "Carry the tool you mend with.",
+            } as const;
+          const reach = inView();
+          if (![target.objectId, stuff.objectId].every((id) => reach?.has(id)))
+            return {
+              ok: false,
+              code: "target-unreachable",
+              reason: "The thing to mend and what you mend it with must be within reach.",
+            } as const;
+          const shut = enclosedBar(target.objectId) ?? enclosedBar(stuff.objectId);
+          if (shut) return shut;
+          if (new Set([target.objectId, stuff.objectId, tool.objectId]).size < 3)
+            return {
+              ok: false,
+              code: "same-object",
+              reason: "Mend a thing with another thing, using a third as the tool.",
+            } as const;
+          const mended = matterOf(book, target.objectId);
+          const material = matterOf(book, stuff.objectId);
+          const by = matterOf(book, tool.objectId);
+          const unknown = [target, stuff, tool].find((_, index) => ![mended, material, by][index]);
+          if (unknown?.ok)
+            return {
+              ok: false,
+              code: "no-matter",
+              reason: `Nothing is known of what ${theThing(unknown.objectId)} is made of.`,
+            } as const;
+          const live = liveOf(book, target.objectId, mended!);
+          const knows = factOf(VISITOR_BODY, "mends")?.value;
+          const refusal =
+            mendRefusal(
+              { ...mended!, name: entityOf(target.objectId)!.name, step: live.step },
+              { ...material!, name: entityOf(stuff.objectId)!.name },
+              { ...by!, name: entityOf(tool.objectId)!.name },
+              Array.isArray(knows) ? knows : [],
+            ) ??
+            guarded(book, stuff.objectId) ??
+            guarded(book, tool.objectId);
+          if (refusal) return { ok: false, ...refusal } as const;
+          // The author's sealed condition or mass is final: no mend changes it.
+          if (
+            ["condition", "mass"].some((fact) => factOf(target.objectId, fact)?.status === "sealed")
+          )
+            return {
+              ok: false,
+              code: "sealed",
+              reason: `${capitalized(theThing(target.objectId))} cannot be mended.`,
+            } as const;
+          // Material that holds things is emptied first: what it holds is never lost with it.
+          if (state.entities.some((item) => item.containment?.containerId === stuff.objectId))
+            return {
+              ok: false,
+              code: "not-empty",
+              reason: `Empty ${theThing(stuff.objectId)} first.`,
+            } as const;
+          // Material chained, nailed or locked to another thing is loosed first, or the tie
+          // would be left holding nothing.
+          const tied = tieAcross(before, stuff.objectId);
+          if (tied) return holdRefusal(before, tied);
+          // What mends a thing becomes part of it: it leaves the world and its mass joins. The
+          // mend repairs a pack's mark and its cause; whether it was opened or used up stays.
+          state = {
+            ...state,
+            entities: state.entities.flatMap((item) => {
+              if (item.objectId === stuff.objectId) return [];
+              if (item.objectId !== target.objectId || !item.useCondition?.mark) return [item];
+              const { useCondition: _condition, ...rest } = item;
+              const { mark: _mark, damageEventId: _cause, ...kept } = item.useCondition;
+              return [{ ...rest, ...(Object.keys(kept).length && { useCondition: kept }) }];
+            }),
+          };
+          possessions = possessions.filter(({ objectId }) => objectId !== stuff.objectId);
+          book = {
+            ...book,
+            live: withEntry(
+              without(book.live, (key) => key === stuff.objectId),
+              target.objectId,
+              {
+                ...live,
+                step: "whole",
+                mended: true,
+                mass: live.mass + material!.mass,
+              },
+            ),
+            bars: without(
+              book.bars,
+              (key, bar) => key === stuff.objectId || bar === stuff.objectId,
+            ),
+            changes: [
+              ...book.changes,
+              {
+                cause: PENDING,
+                by: guestId,
+                act: kind,
+                thing: target.objectId,
+                how: "mend",
+                from: live.step,
+                to: "whole",
+                used: stuff.objectId,
+              },
+            ],
+          };
+          // In a carrying world the mended thing weighs more: whoever holds it and whatever
+          // holds it must still bear it, else the mend is refused.
+          if (policy.carrying) {
+            const heavier = { ...policy, facts: liveFacts(book) };
+            const holder = state.entities.find(({ objectId }) => objectId === target.objectId)
+              ?.containment?.containerId;
+            if (holder) {
+              const loose = {
+                ...state,
+                entities: state.entities.map((item) => {
+                  if (item.objectId !== target.objectId) return item;
+                  const { containerId: _container, ...free } = item.containment!;
+                  return { ...item, containment: free };
+                }),
+              };
+              const misfit = fitDenial(heavier, loose, target.objectId, holder);
+              if (misfit)
+                return {
+                  ok: false,
+                  code: "does-not-fit",
+                  reason: `Mended, ${theThing(target.objectId)} would weigh too much for what holds it.`,
+                } as const;
+            }
+            if (
+              loadOf(state, possessions, book).band === "too-much" &&
+              loadOf(before.state, before.possessions, before.book).band !== "too-much"
+            )
+              return {
+                ok: false,
+                code: "too-much",
+                reason: `Mended, ${theThing(target.objectId)} would be too much for you to carry.`,
+              } as const;
+          }
+          changed.push({ objectId: target.objectId, step: "whole" });
+          worn(tool.objectId);
+          event = { kind: "mended", targetId: target.objectId };
+          deed = { kind: "mend", targetId: target.objectId, materialId: stuff.objectId };
+          break;
+        }
+        case "bar": {
+          action = { kind, objectId: input.objectId, targetId: input.targetId };
+          const board = resolve(input.objectId);
+          if (!board.ok) return board;
+          const target = resolve(input.targetId);
+          if (!target.ok) return target;
+          const reach = inView();
+          if (![board.objectId, target.objectId].every((id) => reach?.has(id)))
+            return {
+              ok: false,
+              code: "target-unreachable",
+              reason: "Both things must be within reach.",
+            } as const;
+          const shut = enclosedBar(board.objectId) ?? enclosedBar(target.objectId);
+          if (shut) return shut;
+          if (board.objectId === target.objectId)
+            return {
+              ok: false,
+              code: "same-object",
+              reason: "Choose a different target.",
+            } as const;
+          const matter = matterOf(book, board.objectId);
+          const size = factOf(board.objectId, "size")?.value;
+          if (!matter || !canBar({ ...matter, ...(typeof size === "string" && { size }) }))
+            return {
+              ok: false,
+              code: "cannot-bar",
+              reason: `${capitalized(theThing(board.objectId))} is too small or too soft to bar anything.`,
+            } as const;
+          const entity = state.entities.find(({ objectId }) => objectId === target.objectId)!;
+          const opens =
+            policy.entities
+              .find(({ id }) => id === target.objectId)
+              ?.targetUses?.includes("open") ||
+            policy.mobility?.archetypes.some(
+              ({ id, container }) => container && id === entity.archetypeId.split("@")[0],
+            );
+          if (!opens || entity.containment?.containerId)
+            return {
+              ok: false,
+              code: "nothing-to-bar",
+              reason: `${capitalized(theThing(target.objectId))} has nothing to bar shut.`,
+            } as const;
+          if (inHands(board.objectId)) {
+            const laid = decideVisitorMobility(carrier, { state, possessions }, visitor, {
+              kind: "drop",
+              objectId: board.objectId,
+            });
+            if (!laid.ok) return laid;
+            ({ state, possessions } = laid);
+          } else if (
+            state.entities.find(({ objectId }) => objectId === board.objectId)?.containment
+              ?.containerId
+          )
+            return {
+              ok: false,
+              code: "target-unreachable",
+              reason: `Take ${theThing(board.objectId)} out first.`,
+            } as const;
+          book = { ...book, bars: withEntry(book.bars, target.objectId, board.objectId) };
+          event = { kind: "barred", objectId: board.objectId, targetId: target.objectId };
+          deed = { kind: "bar", objectId: board.objectId, targetId: target.objectId };
+          break;
+        }
+        case "claim": {
+          action = { kind, objectId: input.objectId };
+          const thing = resolve(input.objectId);
+          if (!thing.ok) return thing;
+          if (!inView()?.has(thing.objectId))
+            return {
+              ok: false,
+              code: "target-unreachable",
+              reason: "Choose a thing within reach.",
+            } as const;
+          const shut = enclosedBar(thing.objectId);
+          if (shut) return shut;
+          const claimer = book.claims.get(thing.objectId);
+          if (claimer)
+            return {
+              ok: false,
+              code: "claimed",
+              reason:
+                claimer === guestId
+                  ? `${capitalized(theThing(thing.objectId))} is already yours.`
+                  : `${capitalized(theThing(thing.objectId))} is already ${personFor(claimer).name}'s.`,
+            } as const;
+          book = { ...book, claims: withEntry(book.claims, thing.objectId, guestId) };
+          event = { kind: "claimed", objectId: thing.objectId };
+          deed = { kind: "claim", objectId: thing.objectId };
+          break;
+        }
+        case "allow": {
+          action = { kind, objectId: input.objectId, personId: input.personId };
+          const thing = resolve(input.objectId);
+          if (!thing.ok) return thing;
+          if (book.claims.get(thing.objectId) !== guestId)
+            return {
+              ok: false,
+              code: "not-yours",
+              reason: `${capitalized(theThing(thing.objectId))} is not yours to allow.`,
+            } as const;
+          const member = members.find(
+            (member) => member.guestId !== guestId && personOf(member).id === input.personId,
+          );
+          if (!member) return { ok: false, ...refuse("unknown-visitor") } as const;
+          const already = book.allowed.get(thing.objectId) ?? [];
+          if (!already.includes(member.guestId))
+            book = {
+              ...book,
+              allowed: withEntry(book.allowed, thing.objectId, [...already, member.guestId]),
+            };
+          event = { kind: "allowed", objectId: thing.objectId };
+          break;
+        }
+        case "restore": {
+          action = { kind, objectId: input.objectId };
+          if (journal[0]?.kind !== "started" || journal[0].guestId !== guestId)
+            return {
+              ok: false,
+              code: "not-owner",
+              reason: "Only the visitor who started this game can put things back.",
+            } as const;
+          const wanted = String(input.objectId).trim().toLowerCase();
+          const id =
+            [...book.wrecks.keys()].find((id) => id === input.objectId) ??
+            [...book.wrecks.keys()].find(
+              (id) => entityOf(id)?.name.trim().toLowerCase() === wanted,
+            );
+          if (!id)
+            return {
+              ok: false,
+              code: "not-broken",
+              reason: "Nothing broken here goes by that name.",
+            } as const;
+          ({ book, state, possessions } = putBack({ book, state, possessions }, id, guestId));
+          event = { kind: "restored", objectId: id };
+          deed = { kind: "restore", objectId: id };
           break;
         }
         case "listen":
@@ -2515,7 +3546,7 @@ export function createPrivateGameWorld(
           if (tied) return holdRefusal(before, tied);
           const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
-            policy,
+            carrier,
             before,
             { ...visitor, presentPersonas: present },
             {
@@ -2721,8 +3752,9 @@ export function createPrivateGameWorld(
             );
           if (!fastened && !hold.far.length)
             return unchanged("not-fastened", `Nothing holds ${hold.subject} shut.`);
-          const strength = push(policy.facts, prying);
-          if (strength <= holding(hold)) return holdRefusal(before, hold);
+          const live = liveFacts(before.book);
+          const strength = push(live, prying);
+          if (strength <= holding(hold, live)) return holdRefusal(before, hold);
           // A forced fastening stays broken; things set against the far side are pushed aside.
           if (fastened) latches = { ...latches, [hold.fastening!.id]: "broken" };
           if (hold.far.length)
@@ -2801,7 +3833,7 @@ export function createPrivateGameWorld(
             });
           if (held?.holder.kind !== "persona") return { ok: false, ...refuse("not-held") } as const;
           possessions = possessions.filter((possession) => possession !== held);
-          const returned = recalled(state, possessions, held.objectId);
+          const returned = recalled(state, possessions, held.objectId, book);
           if (!returned)
             return {
               ok: false,
@@ -2883,6 +3915,8 @@ export function createPrivateGameWorld(
             );
             if (result.changed) {
               state = result.state;
+              const damage = usedOn(menu.pairs.get(offer!)!.targetId, before.state);
+              if (damage) return damage;
               ruling = {
                 changed: true,
                 reason: "The tool left a mark on the target.",
@@ -2907,6 +3941,16 @@ export function createPrivateGameWorld(
         default:
           throw new Error("Unknown game action");
       }
+      // A tie with an end this act took from the world, broken into pieces or used up, holds
+      // nothing any more: it is broken, so what was at its other end is free.
+      const present = new Set(state.entities.map(({ objectId }) => objectId as string));
+      const had = new Set(before.state.entities.map(({ objectId }) => objectId as string));
+      for (const tie of ties)
+        if (
+          conditionOf(latches ? { latches } : {}, tie) === "fastened" &&
+          [tie.on.entityId, tie.to].some((id) => had.has(id) && !present.has(id))
+        )
+          latches = { ...latches, [tie.id]: "broken" };
       return {
         ok: true,
         before,
@@ -2924,6 +3968,8 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        book,
+        changed,
         latches,
         braces,
       } as const;
@@ -2997,6 +4043,8 @@ export function createPrivateGameWorld(
         senses,
         possessions,
         found,
+        book,
+        changed,
         latches,
         braces,
       } = result;
@@ -3137,7 +4185,15 @@ export function createPrivateGameWorld(
         from: before.spaceId,
         to: spaceId,
         deed,
+        ...(changed.length && { changed }),
       };
+      // An act that changed a thing keeps, with each perception of it, the ids that perception
+      // named to its observer then: what they learned of the change is fixed when it happened.
+      const made = book.changes.slice(before.book.changes.length);
+      const revealed = made.flatMap((change) => [
+        ...(change.pieces ?? []),
+        ...(change.spilled ?? []),
+      ]);
       members.forEach((member) => {
         if (member.guestId === guestId) return;
         const observer = {
@@ -3146,8 +4202,9 @@ export function createPrivateGameWorld(
           id: personOf(member).id,
         };
         const after = { state, senses };
-        for (const perception of witness(policy, observer, {
+        for (const { perception, named } of witnessNamed(policy, observer, {
           ...witnessed,
+          revealed,
           before,
           after,
         }))
@@ -3156,6 +4213,7 @@ export function createPrivateGameWorld(
             cause,
             for: member.guestId,
             perception,
+            ...(made.length && named && { named }),
           });
       });
       if (won && together()) {
@@ -3182,6 +4240,15 @@ export function createPrivateGameWorld(
         earned,
         outcome: won ? "won" : "playing",
         ...(used && { tool: used }),
+        book:
+          book.changes.at(-1)?.cause === PENDING
+            ? {
+                ...book,
+                changes: book.changes.map((change) =>
+                  change.cause === PENDING ? { ...change, cause } : change,
+                ),
+              }
+            : book,
       });
       lastSeen = turns.length - 1;
       for (const member of members) {
@@ -3195,6 +4262,92 @@ export function createPrivateGameWorld(
         position: at(change.position)!,
       }));
       return remember(cause, read(undefined, found, own, ruling, speech));
+    }
+    function thingHistory(objectId?: string): ThingHistory {
+      const { book } = current();
+      const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
+      let chain: Set<string> | undefined;
+      if (objectId !== undefined) {
+        chain = new Set([objectId]);
+        // A piece came from the thing whose break left it, and that from its own whole.
+        for (let at: string | undefined = objectId; at; ) {
+          const piece: string = at;
+          at = book.changes.find((change) => change.pieces?.includes(piece))?.thing;
+          if (at) chain.add(at);
+        }
+      }
+      // The claimer keeps their claim on a thing while it lies broken, and so its whole record.
+      const claimed = objectId !== undefined && claimerOf(book, objectId) === guestId;
+      const whole = owner || claimed;
+      // Any other visitor reads their own changes, and another's only as they learned it when it
+      // happened: a perception of the act that named the thing to them. That perception's ids
+      // bound the pieces, spilled things and tool they are told of; the earlier condition only if
+      // they saw it. Their positions are their own journal's.
+      const { at } = ownJournal(journal, guestId);
+      // A thing they can name now: one they have seen, or one neither hidden from them nor grouped.
+      const { senses } = current();
+      const known = (id: string) => {
+        if (seen.names.has(id) || members.some((member) => personOf(member).id === id)) return true;
+        const item = entityOf(id);
+        return !!item && !item.group && !!visitorItem(policy, { personaId, senses }, item, true);
+      };
+      const own = (cause: number) => {
+        const entry = journal[cause - 1];
+        const starter = journal[0]?.kind === "started" ? journal[0].guestId : guestId;
+        return entry?.kind === "action" && (entry.by ?? starter) === guestId;
+      };
+      const changes = book.changes
+        .filter((change) => !chain || chain.has(change.thing))
+        .flatMap(({ by, ...change }): ThingChange[] => {
+          const told = { ...change, by: personFor(by).id };
+          if (whole) return [told];
+          const { pieces, spilled, used, from, ...rest } = told;
+          if (own(change.cause)) {
+            const piecesKnown = pieces?.filter(known);
+            const spilledKnown = spilled?.filter(known);
+            return [
+              {
+                ...rest,
+                from,
+                cause: at(change.cause)!,
+                ...(piecesKnown?.length && { pieces: piecesKnown }),
+                ...(spilledKnown?.length && { spilled: spilledKnown }),
+                ...(used !== undefined && known(used) && { used }),
+              },
+            ];
+          }
+          const index = journal.findIndex(
+            (entry) =>
+              entry.kind === "perception" &&
+              entry.cause === change.cause &&
+              entry.for === guestId &&
+              !!entry.named?.includes(change.thing),
+          );
+          const entry = journal[index];
+          if (entry?.kind !== "perception") return [];
+          const named = new Set(entry.named);
+          const piecesNamed = pieces?.filter((id) => named.has(id));
+          const spilledNamed = spilled?.filter((id) => named.has(id));
+          return [
+            {
+              ...rest,
+              ...(entry.perception.kind === "act" && { from }),
+              cause: at(index + 1)!,
+              ...(piecesNamed?.length && { pieces: piecesNamed }),
+              ...(spilledNamed?.length && { spilled: spilledNamed }),
+              ...(used !== undefined && named.has(used) && { used }),
+            },
+          ];
+        });
+      let shows: string | undefined;
+      if (objectId !== undefined) {
+        const answer = read();
+        const shown = shownThings(answer).find(({ entity }) => entity === objectId)?.shown;
+        shows = answer.facts
+          ?.filter((fact) => fact.subject === shown && fact.fact === "condition")
+          .map((fact) => fact.words)[0];
+      }
+      return clonePlain({ changes, ...(shows !== undefined && { shows }) });
     }
     function undo() {
       if (departed) return read(gone());
@@ -3455,6 +4608,7 @@ export function createPrivateGameWorld(
     }
     const game: PlayableGameSession = {
       read: () => read(),
+      thingHistory,
       standing: () => standing(table),
       act(action) {
         if (action.kind !== "pickup" || !policy.facts?.length) return act(action);
@@ -3468,7 +4622,11 @@ export function createPrivateGameWorld(
         const answer = act(action);
         const tried =
           reached && (answer.refusal === undefined || answer.refusal.code === "anchored")
-            ? triedFacts(policy, reached.entity, reached.shown)
+            ? triedFacts(
+                { ...policy, facts: liveFacts(current().book) },
+                reached.entity,
+                reached.shown,
+              )
             : [];
         return tried.length ? { ...answer, facts: [...(answer.facts ?? []), ...tried] } : answer;
       },
@@ -3697,7 +4855,7 @@ export function createPrivateGameWorld(
     }
     const start = history[0];
     if (start?.kind !== "started") throw new Error("Missing game start");
-    if (start.name !== undefined && !named(start.name))
+    if ((start.name !== undefined && !named(start.name)) || agreement(start.agreed))
       throw new Error("Inconsistent game journal");
     const table = open(start);
     const game = table.members[0]!.session;
@@ -3710,9 +4868,13 @@ export function createPrivateGameWorld(
     for (const entry of history) {
       switch (entry.kind) {
         case "joined":
-          if (admission(table, entry.name) || (entry.name !== undefined && !named(entry.name)))
+          if (
+            admission(table, entry.name) ||
+            (entry.name !== undefined && !named(entry.name)) ||
+            agreement(entry.agreed)
+          )
             throw new Error("Inconsistent game journal");
-          enter(table, entry.guestId, entry.name);
+          enter(table, entry.guestId, entry.name, entry.agreed);
           break;
         case "action":
           by(entry.by).act(entry.action);
@@ -3887,9 +5049,21 @@ export function createPrivateGameWorld(
     nameRefusal(name: string, game?: PrivateGameSession): Refusal | undefined {
       return nameRefusal(name, (game && tables.get(game)?.members) || []);
     },
-    /** `name`, when given, must pass `nameRefusal`; a refused one is the host's bug. */
-    start(issuer: GameIssuer, options?: { readonly name?: string }): PlayableGameSession {
+    /** Why a player agreeing to `agree` may not start or join a game here: harm needs their yes. */
+    agreementRefusal(agree?: readonly string[]): Refusal | undefined {
+      return agreement(agree);
+    },
+    /**
+     * `name`, when given, must pass `nameRefusal`, and `agree` must pass `agreementRefusal`; a
+     * refused one is the host's bug.
+     */
+    start(
+      issuer: GameIssuer,
+      options?: { readonly name?: string; readonly agree?: readonly string[] },
+    ): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
+      const refused = agreement(options?.agree);
+      if (refused) throw new Error(refused.reason);
       const name = options?.name;
       if (name !== undefined) {
         const refusal = nameRefusal(name);
@@ -3910,23 +5084,24 @@ export function createPrivateGameWorld(
         gameId,
         guestId,
         ...(name !== undefined && { name: name.trim() }),
+        ...(options?.agree && { agreed: options.agree }),
       }).members[0]!.session;
     },
     /** Bring a new visitor, issued a guest id, into `game` at its entry. */
     join(
       issuer: GameIssuer,
       game: PrivateGameSession,
-      options?: { readonly name?: string },
+      options?: { readonly name?: string; readonly agree?: readonly string[] },
     ): JoinResult {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       const table = tables.get(game);
       if (!table) return { ok: false, refusal: refuse("single-visitor") };
-      const refusal = admission(table, options?.name);
+      const refusal = admission(table, options?.name) ?? agreement(options?.agree);
       if (refusal) return { ok: false, refusal };
       const { guestId } = issuer.issue();
       return {
         ok: true,
-        session: enter(table, guestId, options?.name?.trim()).session,
+        session: enter(table, guestId, options?.name?.trim(), options?.agree).session,
       };
     },
     resume(issuer: GameIssuer, history: readonly GameEvent[]): PlayableGameSession {
