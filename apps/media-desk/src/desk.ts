@@ -184,7 +184,10 @@ export interface Desk {
    * makes anything: `not-allowed` without a valid pass naming the kind, `budget-spent` once the
    * owner's budget is spent.
    */
-  mayMake(passToken: string, kind: "picture"): Promise<"allowed" | "not-allowed" | "budget-spent">;
+  mayMake(
+    passToken: string,
+    kind: "picture" | "ambient_sound",
+  ): Promise<"allowed" | "not-allowed" | "budget-spent">;
 }
 
 /** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */

@@ -137,6 +137,35 @@ export interface Maker {
   make(request: MakeRequest, options: CallOptions): Promise<MakeAnswer<MadeMedia>>;
   read<T>(request: ReadRequest<T>, options: CallOptions): Promise<MakeAnswer<T | null>>;
 }
+/** One sound in a mix: `file` names its bytes, `start` is in seconds and `name` is the fact it stands for. */
+export interface MixPart {
+  readonly id: string;
+  readonly file: string;
+  readonly role: "bed" | "effect";
+  readonly start: number;
+  readonly name: string;
+}
+/** A mixed clip and, per part, when it sounds and the fact it stands for. */
+export interface MixedClip extends MadeMedia {
+  readonly transcript: readonly {
+    readonly id: string;
+    readonly start: number;
+    readonly end: number;
+    readonly name: string;
+  }[];
+}
+/**
+ * Mixes sounds the caller holds into one clip, locally and free. The same parts and bytes always
+ * give the same clip. `seconds` measures how long one sound file plays.
+ */
+export interface Mixer {
+  mix(
+    parts: readonly MixPart[],
+    files: ReadonlyMap<string, Uint8Array>,
+    options: CallOptions,
+  ): Promise<MixedClip>;
+  seconds(bytes: Uint8Array, options: CallOptions): Promise<number>;
+}
 /** The desk's answer to a making call: the maker's, or why the desk made no call. */
 export type Making<T> =
   | MakeAnswer<T>

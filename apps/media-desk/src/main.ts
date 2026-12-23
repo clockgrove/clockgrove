@@ -20,7 +20,7 @@ import {
   groveUsedTokens,
   storesOverlap,
 } from "./keep.js";
-import { loadPictures } from "./picture/index.js";
+import { createSounds, loadPictures, type Pictures, type Sounds } from "./picture/index.js";
 import { DEFAULT_READER, type Maker } from "./ports.js";
 import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
@@ -330,6 +330,13 @@ export async function openDeskStore(
   return store;
 }
 
+/** Loads Assetgrove's library for sounds only when the world's look file gives some. */
+async function loadSounds(pictures: Pictures): Promise<Sounds | undefined> {
+  if (pictures.look === undefined || pictures.look.sounds.size === 0) return undefined;
+  const { assetgroveMixer } = await import("./adapters/assetgrove.js");
+  return createSounds(pictures.look, assetgroveMixer());
+}
+
 /** Loads Assetgrove's library only for a desk with making turned on. */
 async function loadMaker(config: DeskConfig): Promise<Maker | undefined> {
   if (config.making === undefined) return undefined;
@@ -350,6 +357,7 @@ export async function startDesk(
 ): Promise<RunningDesk> {
   // A named look directory that can't be read stops the start before anything else runs.
   const pictures = await loadPictures(config.lookDir);
+  const sounds = await loadSounds(pictures);
   const usedTokens = groveUsedTokens(stores.kept);
   const pageAnswers = grovePageAnswers(stores.kept);
   const tickets = createTicketBook({
@@ -416,7 +424,11 @@ export async function startDesk(
     budgetMicrousd: config.budgetMicrousd,
     ...(maker === undefined ? {} : { maker }),
   });
-  const server = createDeskServer(desk, { ownerToken: config.ownerToken, pictures });
+  const server = createDeskServer(desk, {
+    ownerToken: config.ownerToken,
+    pictures,
+    ...(sounds === undefined ? {} : { sounds }),
+  });
   const tidy = setInterval(() => {
     void usedTokens.sweep(Date.now()).catch(() => undefined);
     void pageAnswers.sweep(Date.now()).catch(() => undefined);

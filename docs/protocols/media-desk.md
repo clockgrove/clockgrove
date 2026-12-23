@@ -61,3 +61,6 @@ The file never reaches the world: no route or tool takes one, and a body that is
 
 A world's author can describe how its pictures look in `picture/look.json` in the world's own repository; the owner points the desk at that directory with `MEDIA_DESK_LOOK_DIR`. The world, the engine and the world pack never read it. A player's client whose Settings read allowed pictures sends the desk the answers the game already gave it, with the read's `mediaPass`, and gets back a picture of what that player perceives, drawn from those answers alone, with alt text ([pictures](../../apps/media-desk/docs/media-desk.md#pictures)). The client shows the words first; with media off, pictures refused or the desk down, the words come without a picture.
 
+## Sounds
+
+The same look file may also say which sound stands for which fact: the light, a thing, someone with you or anything new. A client whose Settings read allowed `ambient_sound` sends the desk the player's own answers with the read's `mediaPass`, on a return and when the player asks, never on every message. It gets back a ten-second clip mixed from those answers alone, with a transcript naming each fact ([sounds](../../apps/media-desk/docs/media-desk.md#sounds)). A world whose look file gives no sound sends none.

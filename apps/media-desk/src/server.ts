@@ -2,7 +2,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Desk, MAX_BYTES } from "./desk.js";
-import type { Pictures } from "./picture/index.js";
+import type { Pictures, Sounds } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
@@ -121,7 +121,7 @@ export const MIN_OWNER_TOKEN_LENGTH = 16;
 
 export function createDeskServer(
   desk: Desk,
-  options: { readonly ownerToken: string; readonly pictures?: Pictures },
+  options: { readonly ownerToken: string; readonly pictures?: Pictures; readonly sounds?: Sounds },
 ): Server {
   if (
     typeof options.ownerToken !== "string" ||
@@ -208,6 +208,35 @@ export function createDeskServer(
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
   }
 
+  // Mixes only from the answers the caller sends and the world's own look file, for the holder of
+  // the world's pass allowing ambient sound while the budget lasts; a world with no sounds sends none.
+  async function sound(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const sounds = options.sounds;
+    if (sounds === undefined) return send(response, 404, { error: "no-sounds" });
+    const may = await desk.mayMake(bearer(request), "ambient_sound");
+    if (may !== "allowed") {
+      response.setHeader("connection", "close");
+      return may === "budget-spent"
+        ? send(response, 402, { error: "media-budget-spent" })
+        : send(response, 403, { error: "media-not-allowed" });
+    }
+    const body = await readJson(request, PICTURE_JSON_LIMIT);
+    if (body === undefined) {
+      response.setHeader("connection", "close");
+      return send(response, 400, { error: "invalid-answer" });
+    }
+    const made = await sounds.clip(body.answer, body.before);
+    if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
+    if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    if (made === "busy") return send(response, 429, { error: "busy" });
+    send(response, 200, {
+      type: made.type,
+      audio: Buffer.from(made.bytes).toString("base64"),
+      transcript: made.transcript,
+      view: made.view,
+    });
+  }
+
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = new URL(request.url ?? "/", "http://desk").pathname;
     const method = request.method;
@@ -245,6 +274,7 @@ export function createDeskServer(
         : send(response, 200, link);
     }
     if (method === "POST" && path === "/pictures") return picture(request, response);
+    if (method === "POST" && path === "/sounds") return sound(request, response);
     if (method === "POST" && path === "/budget") {
       const budget = await desk.budget(bearer(request));
       return budget === undefined

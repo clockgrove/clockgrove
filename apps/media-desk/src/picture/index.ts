@@ -6,8 +6,17 @@ import { buildView, decodeAnswer, type View } from "./view.js";
 
 export { altText } from "./alt.js";
 export { draw, plainMap } from "./draw.js";
-export type { Look } from "./look.js";
+export type { Look, LookSound } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
+export {
+  CLIP_SECONDS,
+  type Clip,
+  type ClipLine,
+  chooseSounds,
+  createSounds,
+  SoundError,
+  type Sounds,
+} from "./sounds.js";
 export { buildView, decodeAnswer, type View } from "./view.js";
 
 export interface Picture {
