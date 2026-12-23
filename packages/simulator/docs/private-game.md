@@ -136,7 +136,7 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
-remain and take every action, recall, every gift of a carried thing to a visitor beside them,
+remain and take every action, recall (of a thing another holds, or one a visitor who left carried last), every gift of a carried thing to a visitor beside them,
 every discovery a found condition allows and every referee ruling included. Joining and leaving take no turn. From every position reached by its
 cheapest arrival, the visitors present must still win by their own actions within the turn limit.
 Positions that differ only by who is who count as one. A persona a mobility binding names keeps
@@ -281,7 +281,11 @@ The visitors share the world, its things where they lie, burning lights, the sco
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
 discoveries, remembered passages, seen names, hints and assists. Seen names include what each
 other visitor's turn leaves in view at the visitor's place, so replay rebuilds them. Another
-visitor's holdings are neither shown nor offered. From the first join on, each `action`,
+visitor's holdings are neither shown nor offered. A visitor who takes or is given a hidden thing
+has found it. A hidden thing someone carried out of the room it was hidden in is seen in the
+light by everyone, by its name, as an ordinary thing is. Back in that room it is hidden again
+from those who have not found it, and in the dark nothing changes. Resume and replay rebuild who
+last carried each thing and what is shown from the journal. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
 Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
 cause is that visitor's own hearing of the change, or their action when they did not hear it. Every visitor in range of a sound change gets a `hearing` entry in the
@@ -346,14 +350,18 @@ the Hammer and dropped it and Cal then took it, the refusal names Cal. An action
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
 To call back a thing another present visitor holds, send `{ kind: "recall", objectId }` with its
-pack id or name at the entry; a pack id wins over a name. It takes a turn. Before anyone joins it is refused
-`policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
-nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
+pack id or name at the entry; a pack id wins over a name. It takes a turn. The same call brings
+back a thing whose last carrier has left the game, wherever it lies loose (held by no one, nor
+inside anything a visitor holds), so a leaver never takes the win with them. Before anyone joins it is refused
+`policy-denied`. Elsewhere it is refused `not-at-entry`. A thing nobody else holds, one lying
+loose that a present visitor carried last, or one never carried is refused `not-held`, and a return that cannot be made `unavailable`.
+A hidden thing the caller has not found is never called back: its name, its pack id and its
+handle are refused `not-held` with the same words, so a recall tells them nothing of it. The thing goes back
 to its seed place, into its seed container when that container, and every one around it, still
 lies there unheld with room (in a carrying world, room it fits by size and mass); otherwise
 it lies loose. Its contents go with it. A return that would carry anything
 whose archetype is not `world`-mobile, or that a binding denies `crossSpace`, out of its room is
-`unavailable`. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
+`unavailable`. A present holder's journal gets `{ kind: "recalled", cause, for, text }` and their
 feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."
 
 From the first join, `undo()` and `startOver()` return the current answer with
