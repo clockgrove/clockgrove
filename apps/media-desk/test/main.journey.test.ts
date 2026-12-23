@@ -75,6 +75,7 @@ describe("the desk's configuration is checked before it starts", () => {
       JSON.stringify({ kind: "duration", microusdPerMinute: 1, maxRetries: 3 }),
     ],
     ["MEDIA_DESK_BUDGET_MICROUSD", "Infinity"],
+    ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk/hold?region=eu-west-1"],
     ["MEDIA_DESK_OWNER_TOKEN", "short"],
     [
       "MEDIA_DESK_DESCRIBE_PRICE",
@@ -116,8 +117,8 @@ describe("the desk's configuration is checked before it starts", () => {
   it("composes the desk offline and serves the owner's counts", async () => {
     const config = { ...readConfig(await environment()), port: 0 };
     const running = await startDesk(config, {
-      hold: await openBlobStore("memory:"),
-      kept: await openBlobStore("memory:"),
+      hold: await openBlobStore("memory:hold"),
+      kept: await openBlobStore("memory:kept"),
     });
     const { port } = running.server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${port}/owner/counts`, {

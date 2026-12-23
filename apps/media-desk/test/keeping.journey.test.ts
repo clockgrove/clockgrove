@@ -6,6 +6,7 @@ import {
   type BlobStore,
   fileAdapter,
   openBlobStore,
+  openFiles,
   type StoreAdapter,
   type StoreBackend,
 } from "@clockgrove/grovestore";
@@ -172,6 +173,24 @@ describe("the hold token decides between finishing and erasing", () => {
     expect(await place.keeper.link(id)).toMatchObject({ expiresInS: 300 });
     await place.keeper.erase(id);
     expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("a finish that copied and stopped before deciding is never linked, even after the holding store is swept", async () => {
+    const place = await stores();
+    const id = randomUUID();
+    await place.keeper.keep(id, "sound", sound);
+    // The copy a finish makes before it removes the hold token, and then nothing more.
+    await openFiles(place.kept.store).put(sound, { name: `items/${id}`, contentType: "audio/mp4" });
+    await place.keeper.tidy?.(0);
+    expect(await place.keeper.link(id)).toBeUndefined();
+    await place.keeper.eraseHeld(id);
+    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("refuses one store for both places", async () => {
+    const { store } = await folderStore();
+    expect(() => groveKeeper({ hold: store, kept: store })).toThrow("must be different stores");
   });
 
   it("a finish whose copy lands after the erase confirmed the id gone is never linked", async () => {

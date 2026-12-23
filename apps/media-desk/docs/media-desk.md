@@ -227,10 +227,10 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 - The **holding store** (`MEDIA_DESK_HOLD_URI`) keeps each upload as the named file `held/<id>` under the random id the desk chose, with a GroveStore expiry a day out. The owner's bucket must carry an expiry rule of one day on this prefix, so its files go even if the desk never runs again. Part 3's infra writes that rule.
 - The **kept store** (`MEDIA_DESK_KEEP_URI`) keeps finished items as `items/<id>`. It must be able to share links, and `main.ts` refuses to start otherwise.
 
-GroveStore 1.2.0 has no conditional put. Its one atomic conditional step is `removeIf` on a blob, which S3 sends with `If-Match`. Each id therefore has two marker blobs whose bytes name the id and nothing else:
+GroveStore 1.2.0 has no conditional put. Its one atomic conditional step is `removeIf` on a blob, which S3 sends with `If-Match`. Each id therefore has two marker blobs in the kept store, whose bytes name the id and nothing else. Nothing sweeps or expires them, so only the desk's own calls remove them:
 
-- The **hold token**, in the holding store. `finish` and `eraseHeld` both try to remove it, and the one that removes it decides.
-- The **kept key**, in the kept store. `erase` removes it first, so a write that lands later never makes a kept item.
+- The **hold token**. `finish` and `eraseHeld` both try to remove it, and the one that removes it decides.
+- The **kept key**. `erase` removes it first, so a write that lands later never makes a kept item.
 
 An item is kept when its `items/<id>` entry and its kept key are present and its hold token is gone.
 
@@ -245,7 +245,7 @@ An item is kept when its `items/<id>` entry and its kept key are present and its
 
 The holding place is the durable record of each id before its write. A restarted desk's first sweep erases every id that has no finished item.
 
-What can be left: if a finish's copy never answers and lands after the erase, an unreadable record or blob may be left in the kept store. So may the kept key, which holds only the random id. None of these is ever linked, and the desk erases the id again whenever that write settles.
+Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). GroveStore settles an aborted write within a second, so every write answers, and the desk erases the id again once a late write settles. A kept-store write is only left behind if the bucket commits it after GroveStore has checked and given up on it. Even then it is never linked, because the kept key is gone. `main.ts` refuses the same URI for both stores.
 
 **Used tokens.** A claim writes its own entry `used/<sha256 of jti>/<random>`, which expires with the token, then lists that prefix. It wins only if its entry is the only one there. Two claims at the same moment can both lose. That refuses one honest request, but a token is never accepted twice. `sweep(at)` erases expired claims, and `main.ts` runs it every minute.
 

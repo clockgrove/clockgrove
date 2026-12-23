@@ -152,6 +152,8 @@ export function readConfig(env: Env): DeskConfig {
   };
   if (missing.length > 0) throw new ConfigError(`Missing or empty: ${missing.join(", ")}`);
 
+  if (names.holdUri === names.keepUri)
+    throw new ConfigError("MEDIA_DESK_HOLD_URI and MEDIA_DESK_KEEP_URI name different stores");
   const port = Number(env.MEDIA_DESK_PORT ?? "8080");
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new ConfigError("MEDIA_DESK_PORT is a port number");
