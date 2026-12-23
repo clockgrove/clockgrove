@@ -30,6 +30,11 @@ guests share the village, and offers two narrator voices. The green's beds are a
 from any grower, and a grower with no needs never seeks their cans or baskets. Unwatered, they
 grow on the rain alone, as the growers' dry crops do.
 
+Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
+speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
+own Talk propose `trade.accept` (one call a turn) and nothing else, so a grower answers an offer
+only through its own capability. The guest MCP tools include no Talk; a world member Talks.
+
 ## Scenarios
 
 - `wickerfold-day`: Bettany grants Corwin watering and harvest on her quickcress plot, Corwin

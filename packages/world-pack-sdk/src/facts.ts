@@ -11,8 +11,8 @@ export const THING_FACTS = [
   "bears",
   "moves",
 ] as const;
-export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
-export const PLACE_FACTS = ["light", "weather", "ground", "passages", "footing"] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses", "mends"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
@@ -22,10 +22,45 @@ export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+/** How well the ground holds a thing set on it against a push. */
+export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
 /** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
 export const FACT_MOVES = ["carried", "rolled"] as const;
 export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
+/** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
+export const MATERIAL_KINDS = [
+  "loose",
+  "cloth",
+  "wood",
+  "bone",
+  "clay",
+  "glass",
+  "stone",
+  "metal",
+] as const;
+export type MaterialKind = (typeof MATERIAL_KINDS)[number] | "other";
+
+const MATERIAL_WORDS: Readonly<Record<(typeof MATERIAL_KINDS)[number], readonly string[]>> = {
+  loose: ["sand", "grain", "flour", "soil", "earth", "dust", "salt", "gravel", "meal", "powder"],
+  cloth: ["cloth", "linen", "wool", "cotton", "silk", "leather", "rope", "hemp", "canvas", "paper"],
+  wood: ["wood", "oak", "pine", "elm", "beech", "birch", "timber", "plank", "wicker", "willow"],
+  bone: ["bone", "horn", "antler", "ivory", "shell"],
+  clay: ["clay", "pottery", "ceramic", "earthenware", "porcelain", "terracotta", "stoneware"],
+  glass: ["glass", "crystal"],
+  stone: ["stone", "rock", "granite", "marble", "slate", "flint", "brick"],
+  metal: ["metal", "iron", "steel", "bronze", "copper", "brass", "tin", "lead", "silver", "gold"],
+};
+
+/** The hardest kind a `material` phrase names by its words, or `other` when it names none. */
+export function materialKind(material: string): MaterialKind {
+  const words = material.toLowerCase().split(/[^a-z]+/u);
+  for (let index = MATERIAL_KINDS.length - 1; index >= 0; index -= 1) {
+    const kind = MATERIAL_KINDS[index]!;
+    if (MATERIAL_WORDS[kind].some((word) => words.includes(word))) return kind;
+  }
+  return "other";
+}
 export type PlainFactValue = number | string | readonly string[];
 
 export interface PlainFactRecord {
@@ -96,6 +131,8 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "grip":
+      return has(FACT_GRIPS, value) ? value : undefined;
     case "moves":
       return has(FACT_MOVES, value) ? value : undefined;
     case "footing":
@@ -105,6 +142,12 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
         return undefined;
       if (new Set(value).size !== value.length) return undefined;
       return FACT_SENSES.filter((sense) => value.includes(sense));
+    }
+    case "mends": {
+      if (!Array.isArray(value) || !value.every((kind) => has(MATERIAL_KINDS, kind)))
+        return undefined;
+      if (new Set(value).size !== value.length) return undefined;
+      return MATERIAL_KINDS.filter((kind) => value.includes(kind));
     }
     default:
       return phrase(value);

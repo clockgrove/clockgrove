@@ -2,10 +2,16 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { materialQuantitySchema } from "./components/catalog/index.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 /** At most this many open offers in a world; a further `trade.offer` is refused. */
 export const MAX_OPEN_TRADES = 64;
+/**
+ * At most this many of the open offers are one visitor's, so no visitor fills a world's offers.
+ * Decision: an eighth of `MAX_OPEN_TRADES`, room for an offer to each of a few neighbours and growers.
+ */
+export const MAX_VISITOR_OFFERS = 8;
 const name = z
   .string()
   .min(1)
@@ -24,9 +30,21 @@ const offer = z.strictObject({
   toActorId: name,
   want: side,
 });
+const visitorFields = {
+  tradeId: name,
+  personaId: name,
+  give: side,
+  receiveObjectId: name,
+  want: side,
+};
+/** A visitor's offer, to a grower (`toActorId`) or to another visitor (`toPersonaId`). */
+const visitorOffer = z.union([
+  z.strictObject({ ...visitorFields, toActorId: name }),
+  z.strictObject({ ...visitorFields, toPersonaId: name }),
+]);
 const policySchema = z.strictObject({ schemaVersion: z.literal(1) });
 const stateSchema = z
-  .array(offer)
+  .array(z.union([offer, visitorOffer]))
   .max(MAX_OPEN_TRADES)
   .refine((offers) =>
     offers.every((value, i) => i === 0 || offers[i - 1]!.tradeId < value.tradeId),
@@ -34,8 +52,15 @@ const stateSchema = z
 
 export type TradingPolicy = z.infer<typeof policySchema>;
 export type TradeSide = z.infer<typeof side>;
-/** An open offer: `actorId` gives `give` for `want` from `toActorId`, received into `receiveObjectId`. */
-export type TradeOffer = z.infer<typeof offer>;
+/** A grower's offer: `actorId` gives `give` for `want` from `toActorId`, received into `receiveObjectId`. */
+export type ActorTradeOffer = z.infer<typeof offer>;
+/**
+ * A visitor's offer: `personaId` gives `give` from its plot's goods for `want` from `toActorId` or
+ * `toPersonaId`, received into `receiveObjectId` ([trades](../docs/trades.md#visitor-offers)).
+ */
+export type VisitorTradeOffer = z.infer<typeof visitorOffer>;
+/** An open offer; only a grower's has `actorId`, only a visitor's `personaId`. */
+export type TradeOffer = ActorTradeOffer | VisitorTradeOffer;
 export const TRADE_PAYLOAD_SCHEMAS = Object.freeze({
   "trade.offer": offer.extend({ schemaVersion: z.literal(1) }).readonly(),
   "trade.accept": z
@@ -54,16 +79,26 @@ export type TradeOfferPayload = z.infer<(typeof TRADE_PAYLOAD_SCHEMAS)["trade.of
 export type TradeAcceptPayload = z.infer<(typeof TRADE_PAYLOAD_SCHEMAS)["trade.accept"]>;
 export type TradeWithdrawPayload = z.infer<(typeof TRADE_PAYLOAD_SCHEMAS)["trade.withdraw"]>;
 export type TradeEventData =
-  | Readonly<{ type: "trade.offered"; payload: TradeOffer }>
+  | Readonly<{ type: "trade.offered"; payload: ActorTradeOffer }>
   | Readonly<{
       type: "trade.settled";
-      /** `actorId` accepted the offer of `offererActorId`; two transfers precede this event. */
-      payload: Readonly<{
-        tradeId: string;
-        actorId: ObjectId;
-        offererActorId: ObjectId;
-        receiveObjectId: ObjectId;
-      }>;
+      /**
+       * `actorId` accepted the offer of `offererActorId`, or of the visitor `offererPersonaId`;
+       * two transfers precede this event.
+       */
+      payload:
+        | Readonly<{
+            tradeId: string;
+            actorId: ObjectId;
+            offererActorId: ObjectId;
+            receiveObjectId: ObjectId;
+          }>
+        | Readonly<{
+            tradeId: string;
+            actorId: ObjectId;
+            offererPersonaId: string;
+            receiveObjectId: ObjectId;
+          }>;
     }>
   | Readonly<{
       type: "trade.withdrawn";
@@ -102,4 +137,56 @@ export function withTrade(trades: readonly TradeOffer[], added: TradeOffer): rea
   return [...trades, added].sort((left, right) =>
     left.tradeId === right.tradeId ? 0 : left.tradeId < right.tradeId ? -1 : 1,
   );
+}
+
+/** True for a visitor's offer. */
+export function isVisitorTradeOffer(offer: TradeOffer): offer is VisitorTradeOffer {
+  return "personaId" in offer;
+}
+/** A visitor's decided trade action ([trades](../docs/trades.md#visitor-offers)); no fact names an actor's command. */
+export type VisitorTradeFact =
+  | Readonly<{ action: "trade-offer"; personaId: string; offer: VisitorTradeOffer }>
+  | Readonly<{
+      action: "trade-accept";
+      personaId: string;
+      tradeId: string;
+      receiveObjectId: string;
+    }>
+  | Readonly<{ action: "trade-decline" | "trade-withdraw"; personaId: string; tradeId: string }>;
+const factSchema = z.union([
+  z.strictObject({ action: z.literal("trade-offer"), personaId: name, offer: visitorOffer }),
+  z.strictObject({
+    action: z.literal("trade-accept"),
+    personaId: name,
+    tradeId: name,
+    receiveObjectId: name,
+  }),
+  z.strictObject({
+    action: z.enum(["trade-decline", "trade-withdraw"]),
+    personaId: name,
+    tradeId: name,
+  }),
+]);
+/** A recorded visitor trade fact, or undefined when `value` is not one. */
+export function parseVisitorTradeFact(value: unknown): VisitorTradeFact | undefined {
+  const parsed = factSchema.safeParse(value);
+  return parsed.success ? (parsed.data as VisitorTradeFact) : undefined;
+}
+
+/**
+ * A visitor's goods of `kind`: the can (water) or basket (food) of the open plot `personaId` holds,
+ * while it is in place (`openPlotHolderInPlace`); else undefined.
+ */
+export function visitorTradeHolder(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  personaId: string,
+  kind: "food" | "water",
+): Readonly<{ plot: PlotDeclaration; objectId: string; spaceId: string }> | undefined {
+  const plotId = state.plots?.find((entry) => entry.holderPersonaId === personaId)?.plotId;
+  const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
+  const key = kind === "water" ? "waterObjectId" : "foodObjectId";
+  if (plot === undefined || !openPlotHolderInPlace(state, plot, key)) return undefined;
+  const spaceId = state.entities.find((entry) => entry.objectId === plot.plantId)!.spaceId;
+  return { plot, objectId: plot[key]!, spaceId };
 }

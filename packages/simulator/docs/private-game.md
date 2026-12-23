@@ -201,7 +201,7 @@ carry none.
 | --- | --- | --- | --- | --- |
 | thing | size, material, condition, heldBy, restsOn, bears, moves | mass, size, material, condition | material, condition | none |
 | visitor body | hands, reach, strength | none | none | none |
-| place | light, weather, ground, passages, footing | ground, footing | weather | weather, passages |
+| place | light, weather, ground, grip, passages, footing | ground, grip, footing | weather | weather, passages |
 
 Sight reaches nothing in a place dark to the visitor. Things in view and carried things
 reach sight, touch and smell; other visitors' bodies reach sight. A group tells nothing.
@@ -218,6 +218,58 @@ afterwards adds its secret mass, size, material and condition to that answer onl
 starts with the thing's or the place's description, and `touch`, `smell` and `listen` say
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
+
+## Fastenings
+
+A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitors.md#fastenings) hold doors,
+passages, lids and things in an ordinary game. While one is fastened, or a thing is set against a
+door, a `move` through it, a `pickup` of a thing held to another (or of the thing it is held to,
+or of a container holding either) or out of any fastened container around it, a `put` into
+one, and a `put` of a tied thing into something carried or a `give` of one are refused
+`fastened`. A container's fastening also decides whether it stands open, and so whether a
+carrying refusal offers it. In a dark place an exit not lit or remembered is refused `too-dark`,
+in the same words whether or not a way is there, before anything of its fastening is told, as a
+`move` is; so is a target there that is neither such an exit nor a thing in reach.
+The refusal says what holds it and one way past the visitor could sense, by sight in the light,
+else by touch, each only when the body's `senses` fact has it:
+
+> The way north will not give: a lock holds it. You see a keyhole. It does not give at all when
+> you lean on it.
+
+It names a key the visitor carries ("Your Hammer might fit it."), letters for a word, the side a
+fastening with neither opens from, a thing set against it, and whether a push would break it.
+
+- `{ kind: "unfasten" | "fasten", target, word? }` names an exit here or a thing's handle, in
+  view here or carried (else `unavailable`). It takes the carried key, the `word`, or a hand from
+  the inside. It is quiet: only visitors and characters who see the place notice ("Ada opened
+  what fastened the way north."). A thing is fastened to another only where both lie here, out of anyone's
+  hands and in nothing anyone holds, else `apart`. It works again and again;
+  it is refused `fastening-unchanged` when nothing would change and `broken` once forced.
+- `{ kind: "force", target, toolId? }` pushes with the body's strength: `weak` 20, `ordinary`
+  40 (the default), `strong` 80 kilogram-force, twice that with a carried tool whose
+  `toolUses` include `pry`. It succeeds when the push exceeds what holds: the fastening's
+  `withstands` while fastened, plus each thing set against the far side. A forced fastening
+  stays `broken` and the things are pushed aside. A sealed one is refused `sealed`, a push too
+  weak `fastened`, nothing holding `not-fastened`; a refused force takes no turn.
+- `{ kind: "brace", objectId, exit }` sets a carried thing down against an exit here. It holds
+  the door shut from both sides while it lies there: on its own side, take it away first; on the far
+  side it holds `mass` in kilograms times the place's `grip` (`slick` 0.2, `loose` 0.5, `firm`
+  0.8, the default), summed over the things there before any rounding; a thing without `mass`
+  holds nothing.
+
+Forcing is loud. Another visitor where it happens sees it in the light ("Ada forced the way up
+open.") and hears "Something crashes open right here." in the dark. One passage away they hear
+"A crash comes from the way north.", by the first exit toward it, two away "A distant crash comes
+from the way west.", and nothing farther. `feedFor` gives a character the same, and its talk
+memories hold "I heard a crash from the way north.".
+
+While the place is lit, answers carry `fastenings`: each fastening on an exit here or a thing
+shown, and each thing set against an exit here, as `{ target, kind, condition, words }`, `condition`
+being `fastened`, `open`, `broken` or `braced`, for example "The lock on the Chest is broken.".
+Snapshots keep `latches` (each changed condition by fastening id) and `braces`, and undo, replay
+and the winnability search follow them. Fastening events earn no points.
+
+A cave's key guard is the same rule's sealed lock: only its key passes it.
 
 ## Carrying
 
@@ -237,6 +289,9 @@ A heavily laden visitor is loud. Other visitors who cannot see the move hear it:
 a dark room the mover enters or leaves, and a visitor in a room next to where the mover
 arrives. Each gets a `heard` perception: "You hear someone heavily laden come in.", "... leave."
 or "... moving nearby.".
+
+A thing with a `mass` and a `material` cracks, breaks into pieces and is mended through
+`hit`, `drop`, `put` and `mend`; see [breakage](breakage.md).
 
 ## Placement and resume
 

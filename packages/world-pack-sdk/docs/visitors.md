@@ -205,6 +205,12 @@ uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 
+In an ordinary private game, a use that marks or breaks a thing is damage
+([breakage](../../simulator/docs/breakage.md)). A stronger mark counts too: it
+needs a claimer's yes and is on record. A thing with `mass` and `material` facts
+that a use breaks leaves pieces, like a blow. A thing without them stays broken
+in place and can still be put back.
+
 ## Found media
 
 An entity can hold a found recording, photograph or film in an optional `media`
@@ -377,6 +383,10 @@ An ordinary game can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
 `expedition` game takes no `visitors`.
 
+Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
+every player must agree to harm when they start or join, or they are refused
+([breakage](../../simulator/docs/breakage.md)). Any other value is refused.
+
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
 nonnegative score thresholds up to the maximum. The highest attained threshold gives
@@ -461,6 +471,47 @@ The runtime builds each answer only from what the character perceived in the
 game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
+
+### Fastenings
+
+An ordinary game can list `fastenings`: what holds a door, a passage, a
+container's lid, or a thing to another thing. The simulator's
+[private games](../../simulator/docs/private-game.md#fastenings) play them.
+
+```json
+[
+  {
+    "id": "blue-door",
+    "kind": "lock",
+    "on": { "spaceId": "hall", "exit": "north" },
+    "keyId": "hammer",
+    "withstands": 60
+  },
+  { "id": "chair-chain", "kind": "chain", "on": { "entityId": "chair" }, "to": "desk", "withstands": 50 }
+]
+```
+
+- `id` is distinct. `kind` is `lock`, `latch`, `bar`, `wedge`, `chain` or `nail`.
+- `on` is an exit, `{ spaceId, exit }`, or a listed entity, `{ entityId }`. An exit
+  fastens its door: the exit and its return, paired as a remembered passage is: the
+  exit's `reverse`, else the exit back that names it as its `reverse`, else the only
+  way back when no other way joins the two places. One door, or one thing, carries at
+  most one fastening.
+- `to` names the entity a thing is held to, by a `chain`, `nail` or `lock`. A
+  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
+  container stands shut while it is fastened and open once it is opened or broken,
+  whatever its archetype's `container.open` says.
+- `keyId` names the entity whose carrying opens and fastens it, and `word`
+  (one line, at most 64 characters, matched ignoring case and spacing) the word
+  that does. Either works from both sides. A fastening with neither opens by hand
+  only from its `on.spaceId` side, its inside.
+- `withstands` is the force it stands before it breaks, a positive integer in
+  kilogram-force.
+- `fastened` is `false` for one that starts open; the default is `true`.
+- `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
+  and no force breaks it.
+
+Faults refuse the pack with `INVALID_POLICY` at the field.
 
 ## Cave policy
 

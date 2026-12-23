@@ -2200,7 +2200,7 @@ export class RuntimeWorker {
       );
     // Server failures: the commit outcome may be unknown, so retry with the same accepted bytes.
     if (error instanceof WorldOwnerUnavailableError)
-      return failure(note, error, "owner_unavailable", 503);
+      return failure(note, error, "owner_unavailable", 503, {}, UNAVAILABLE_RETRY);
     // The cause stays in the server log; the response names only the stable code and, to an
     // operator, the cause's fixed-vocabulary detail (`runtimeFailureDetail`). A relayed owner
     // failure was logged by the owner that caught it. PostgreSQL unreachable, here or in the
@@ -2208,7 +2208,7 @@ export class RuntimeWorker {
     // same accepted bytes later, as for `owner_unavailable`.
     const response =
       runtimeFailureClass(error) === "database_unavailable"
-        ? failure(note, error, "database_unavailable", 503)
+        ? failure(note, error, "database_unavailable", 503, {}, UNAVAILABLE_RETRY)
         : failure(
             note,
             error,
@@ -4094,6 +4094,13 @@ function refusal(note: RequestNote, code: RuntimeResponseCode, status: number): 
   note.code = code;
   return jsonResponse({ error: code }, status);
 }
+
+/**
+ * When to retry a world command PostgreSQL or its owner could not take (issue 1968). Decision: the
+ * 1 s hint `world_catching_up` and the owner mailbox already give; a retry during an outage is
+ * refused again without a durable effect, so a short hint costs a refused request, not work.
+ */
+const UNAVAILABLE_RETRY = { "retry-after": "1" } as const;
 
 /** A conflict, unavailability or server failure answered with its stable code and its class. */
 function failure(

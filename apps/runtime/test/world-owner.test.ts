@@ -57,6 +57,11 @@ it("accepts the canonical envelope and makes all epoch, scope and authenticated 
         command: encodeCanonicalNode({ ...command, type }),
       }),
     ).toThrow(new ContractDecodeError("command.type", "reserved for the local confrontation host"));
+  // A grower answers or withdraws a trade only through its own proposal, never a member's command.
+  for (const type of ["trade.accept", "trade.withdraw"])
+    expect(() =>
+      decodeWorldCommandInput({ ...envelope, command: encodeCanonicalNode({ ...command, type }) }),
+    ).toThrow(new ContractDecodeError("command", "reserved for actor capability proposals"));
   const decoded = decodeWorldCommandInput(envelope);
   expect(decoded).toEqual({ scope, command, epochs: { routingEpoch: 7n, authorityEpoch: 8n } });
   expect(decoded.command.payload).toEqual({
