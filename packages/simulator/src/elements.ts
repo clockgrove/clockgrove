@@ -378,7 +378,8 @@ export function stepElements(
     const { holds: _, amount: __, ...emptied } = from;
     draft[act.objectId] = emptied;
     const into = act.into === undefined ? undefined : draft[act.into];
-    const room = act.into === undefined ? undefined : rules.capacity.get(act.into);
+    // A holder burned to ash holds nothing: what is poured on it spills.
+    const room = act.into === undefined || into?.ash ? undefined : rules.capacity.get(act.into);
     if (act.into !== undefined && room !== undefined && into) {
       if (into.holds && into.holds !== substance) return { ok: false, code: "mixed" };
       const moved = Math.min(left, room - (into.amount ?? 0));
