@@ -1959,7 +1959,8 @@ export function createPrivateGameWorld(
     function refereeAct(input: Extract<GameAction, { kind: "referee" }>) {
       if (departed) return read(gone());
       const menu = refereeMenu(input);
-      if (!menu.ok) return read(menu.refusal);
+      // A menu the game refuses is refused as any act is, naming another visitor's change.
+      if (!menu.ok) return undefined;
       const choice = chosenOffer(menu.request, input.ruling);
       if (!choice) return undefined;
       if (!("kind" in choice)) return read(choice.refusal);
