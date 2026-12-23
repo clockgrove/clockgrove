@@ -95,6 +95,106 @@ function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
   }
 }
 
+/**
+ * `JSON.stringify(encodeCanonicalNode(value))`, with identical checks and errors. Deep-frozen arrays
+ * and records cannot change, so their text is remembered and shared by later encodings.
+ */
+export function encodeCanonicalNodeJson(value: unknown): string {
+  return encodeJson(value, new Set());
+}
+
+const frozenJson = new WeakMap<object, string>();
+
+function settled(item: unknown): boolean {
+  return item === null || typeof item !== "object" || frozenJson.has(item);
+}
+
+function encodeJson(value: unknown, ancestors: Set<object>): string {
+  if (value === null) return '["null"]';
+  switch (typeof value) {
+    case "boolean":
+    case "string":
+      return JSON.stringify([typeof value, value]);
+    case "bigint":
+      return `["bigint","${value.toString()}"]`;
+    case "number":
+      if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
+        throw new TypeError("canonical numbers must be safe integers, excluding negative zero");
+      }
+      return `["integer","${value.toString()}"]`;
+    case "object":
+      break;
+    default:
+      throw new TypeError(`unsupported canonical value: ${typeof value}`);
+  }
+  const known = frozenJson.get(value);
+  if (known !== undefined) return known;
+  if (ancestors.has(value)) throw new TypeError("canonical values cannot contain cycles");
+  ancestors.add(value);
+  try {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (Array.isArray(value)) {
+      const keys = Reflect.ownKeys(value);
+      if (prototype !== Array.prototype || keys.length !== value.length + 1) {
+        throw new TypeError("canonical arrays must be dense plain arrays without extra properties");
+      }
+      const items: string[] = [];
+      let cacheable = Object.isFrozen(value);
+      for (let index = 0; index < value.length; index += 1) {
+        const item = dataProperty(value, String(index));
+        items.push(encodeJson(item, ancestors));
+        if (cacheable && !settled(item)) cacheable = false;
+      }
+      const text = `["array",[${items.join(",")}]]`;
+      if (cacheable) frozenJson.set(value, text);
+      return text;
+    }
+    if (prototype === Map.prototype && value instanceof Map) {
+      if (Reflect.ownKeys(value).length > 0) {
+        throw new TypeError("canonical maps cannot have extra properties");
+      }
+      const entries = [...value.entries()].map(([key, item]: [unknown, unknown]) => {
+        const encodedKey = encodeJson(key, ancestors);
+        return { key: encodedKey, entry: `[${encodedKey},${encodeJson(item, ancestors)}]` };
+      });
+      entries.sort((left, right) => compare(left.key, right.key));
+      rejectDuplicates(
+        entries.map(({ key }) => key),
+        "map keys",
+      );
+      return `["map",[${entries.map(({ entry }) => entry).join(",")}]]`;
+    }
+    if (prototype === Set.prototype && value instanceof Set) {
+      if (Reflect.ownKeys(value).length > 0) {
+        throw new TypeError("canonical sets cannot have extra properties");
+      }
+      const entries = [...value.values()].map((item: unknown) => encodeJson(item, ancestors));
+      entries.sort(compare);
+      rejectDuplicates(entries, "set members");
+      return `["set",[${entries.join(",")}]]`;
+    }
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError("canonical records must be plain objects");
+    }
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) {
+      throw new TypeError("canonical records cannot have symbol keys");
+    }
+    let cacheable = Object.isFrozen(value);
+    const fields = (keys as string[]).sort(compare).map((key) => {
+      const item = dataProperty(value, key);
+      const text = `[${JSON.stringify(key)},${encodeJson(item, ancestors)}]`;
+      if (cacheable && !settled(item)) cacheable = false;
+      return text;
+    });
+    const text = `["record",[${fields.join(",")}]]`;
+    if (cacheable) frozenJson.set(value, text);
+    return text;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
 function dataProperty(owner: object, key: string): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(owner, key);
   if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor)) {

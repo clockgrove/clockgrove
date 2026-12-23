@@ -68,6 +68,10 @@ function fail(path: string, message: string): never {
   throw new CompositionError("INVALID_STATE", path, message);
 }
 
+// Outputs of immutableCopy: deep-frozen canonical plain data that copies to an equal value.
+const canonicalCopies = new WeakSet<object>();
+const serializedCopies = new WeakMap<object, string>();
+
 /** Copies only canonical plain data. No caller-owned object is frozen. */
 export function immutableCopy<T>(value: T, path = "value"): T {
   const ancestors = new Set<object>();
@@ -85,6 +89,7 @@ export function immutableCopy<T>(value: T, path = "value"): T {
       return input;
     }
     if (typeof input !== "object") fail(current, "unsupported canonical value");
+    if (canonicalCopies.has(input)) return input;
     if (ancestors.has(input)) fail(current, "cyclic value");
     const isArray = Array.isArray(input);
     if (
@@ -117,7 +122,9 @@ export function immutableCopy<T>(value: T, path = "value"): T {
       });
     }
     ancestors.delete(input);
-    return Object.freeze(output);
+    Object.freeze(output);
+    canonicalCopies.add(output);
+    return output;
   }
   return copy(value, path) as T;
 }
@@ -136,7 +143,15 @@ function node(value: unknown): unknown {
   return [typeof value, typeof value === "bigint" ? value.toString() : value];
 }
 export function canonicalSerialize(value: unknown): string {
-  return JSON.stringify({ version: 1, value: node(immutableCopy(value)) });
+  const copy = immutableCopy(value);
+  if (copy === null || typeof copy !== "object")
+    return JSON.stringify({ version: 1, value: node(copy) });
+  let serialized = serializedCopies.get(copy);
+  if (serialized === undefined) {
+    serialized = JSON.stringify({ version: 1, value: node(copy) });
+    serializedCopies.set(copy, serialized);
+  }
+  return serialized;
 }
 function restore(value: unknown): unknown {
   if (!Array.isArray(value)) fail("canonical", "invalid canonical node");
