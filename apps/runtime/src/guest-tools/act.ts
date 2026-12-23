@@ -48,7 +48,17 @@ const action = {
     object({ kind: kind("give"), objectId: text, characterId: text }),
     object({ kind: kind("lift", "hold"), objectId: text, personId: text }),
     object({ kind: kind("leg-up", "steady"), exit: text, personId: text }),
-    object({ kind: kind("accept", "decline"), personId: text }),
+    {
+      ...object({
+        kind: kind("accept"),
+        personId: text,
+        help: { type: "string", enum: ["lift", "hold", "leg-up", "steady"] },
+        objectId: text,
+        exit: text,
+      }),
+      required: ["kind", "personId", "help"],
+    },
+    object({ kind: kind("decline"), personId: text }),
     object({ kind: kind("let-go") }),
   ],
 };
@@ -84,6 +94,8 @@ function unlistedOperand(
 ) {
   // A recall names a thing another visitor holds, which look never lists: the simulator decides.
   if (["talk", "give", "say", "whisper", "recall"].includes(action.kind ?? "")) return;
+  // A yes names the ask's thing, which may be in the asker's hands: the simulator matches it.
+  if (action.kind === "accept") return;
   // A person's id is in people, not things; the engine refuses an unknown one.
   if (action.personId !== undefined && action.objectId === undefined) return;
   const things = ids(look?.things);
@@ -126,7 +138,7 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers with accept or decline and your personId, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
             name === "act"

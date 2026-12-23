@@ -87,6 +87,10 @@ export function checkSharedPlay(
       turn.earned.map(({ id }) => id).sort(),
       turn.outcome,
       visitors.sort(),
+      // Asks and help in force: who lifts with whom, holds or steadies for whom.
+      ["asks", "lifts", "holds", "steadies"].map(
+        (kind) => turn.helping?.[kind as keyof NonNullable<typeof turn.helping>] ?? [],
+      ),
     ]);
   };
 

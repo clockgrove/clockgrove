@@ -55,6 +55,20 @@ export function sharedOf(helping: Helping, guestId: string): ObjectId[] {
     .map((lift) => lift.objectId);
 }
 
+/** How many ways `helper` keeps steady: each takes one of their hands. */
+export function steadying(helping: Helping, helper: Helper): number {
+  return helping.steadies.filter(({ by }) =>
+    "guestId" in helper
+      ? isGuest(by, helper.guestId)
+      : "characterId" in by && by.characterId === helper.characterId,
+  ).length;
+}
+
+/** Whether `objectId` is borne together or held for another: no one else may call it back. */
+export const inHelp = (helping: Helping, objectId: string) =>
+  helping.lifts.some((lift) => lift.objectId === objectId) ||
+  helping.holds.some((hold) => hold.objectId === objectId);
+
 /** Whether `helper` holds `objectId` as an inventory root. */
 export function holds(possessions: readonly Possession[], helper: Helper, objectId: string) {
   return possessions.some(

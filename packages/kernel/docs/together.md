@@ -20,7 +20,9 @@ another person. It counts whether this body or the other holds it. Each body tak
 and half its grip units, rounded up. A `two-person` thing (16 units) then takes 8 units from each
 of two bodies, which is two hands each. A visitor's `shared` things (`Visitor.shared` in
 `decideVisitorMobility`) count in every pickup, put and crossing it decides. `wayDenial` reads them
-too. It never suggests putting a shared thing down: it suggests letting go first.
+too. It never suggests putting a shared thing down: it suggests letting go first. A way bears all
+that crosses it at once: a shared thing whole, and `Visitor.alongside`, what the partner carries.
+A gift counts what the recipient shares (`recipientShared` on `give`).
 
 ## Ways that take two
 
@@ -37,12 +39,15 @@ These apply whether or not the world carries.
 
 ## Who can help
 
-`helperDenial(policy, state, body, held, help, thing?, shared?)` says why a helper's body cannot
-help, in words after its name. It is undefined when the body can. The same rule judges visitors
-and characters, each by their own [body](carrying.md#bodies):
+`helperDenial(policy, state, body, held, help, thing?, shared?, steadying?)` says why a helper's
+body cannot help, in words after its name. It is undefined when the body can. The same rule judges
+visitors and characters, each by their own [body](carrying.md#bodies):
 
 - any help needs at least one hand ("has no hands to help with");
 - `lift` needs the helper's half share, with what they hold, not to be too much;
 - `hold` needs the thing, with what they hold, not to be too much;
 - `leg-up` needs two hands, both free;
 - `steady` needs one free hand.
+
+A hand on a steadied way holds nothing else until it lets go. `freeHands(body, steadying)` is the
+body with those hands taken. `Visitor.steadying` and `recipientSteadying` on `give` count them.

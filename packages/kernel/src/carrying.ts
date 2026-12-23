@@ -81,6 +81,11 @@ export const STRENGTH_GRAMS: Readonly<Record<Strength, readonly [number, number]
 
 /** Decision: a hand grips two hand-sized things or four palm-sized ones; an armful takes both. */
 export const UNITS_PER_HAND = 4;
+
+/** `body` with `steadying` of its hands kept on ways it steadies, which carry nothing else. */
+export function freeHands(body: Body, steadying = 0): Body {
+  return steadying ? { ...body, hands: Math.max(0, body.hands - steadying) } : body;
+}
 const SIZE_UNITS: Readonly<Record<string, number>> = {
   palm: 1,
   hand: 2,
@@ -268,6 +273,7 @@ function wayProblem(
   exit: Exit,
   from: SpaceId,
   to: SpaceId,
+  bearing = load.mass,
 ): CarryingRefusal | undefined {
   const way = exit.way ?? {};
   const here = looseGround(policy, from);
@@ -302,7 +308,7 @@ function wayProblem(
         reason: `${capital(thingName(policy, bulky.objectId))} will not fit through ${exit.name}.`,
       };
   }
-  if (!wayBears(way, load.mass))
+  if (!wayBears(way, bearing))
     return {
       code: "too-heavy-for-way",
       reason: `${capital(exit.name)} would not bear all you carry.`,
@@ -313,7 +319,8 @@ function wayProblem(
 /**
  * Why the visitor cannot take `exit` from `from` into `to` with what they hold, with one thing
  * that would work: putting down a named thing `canDrop` allows, everything, or staying. Undefined
- * when the way allows the load.
+ * when the way allows the load. The way bears all that crosses it at once: a thing in `shared`
+ * whole, though the body takes half, and `alongside`, what another carries through with them.
  */
 export function wayDenial(
   policy: CarryingMap,
@@ -324,9 +331,19 @@ export function wayDenial(
   ways: { readonly from: SpaceId; readonly to: SpaceId },
   canDrop: (id: ObjectId) => boolean,
   shared: readonly ObjectId[] = [],
+  alongside: readonly ObjectId[] = [],
 ): CarryingRefusal | undefined {
+  const whole = (ids: readonly ObjectId[]) =>
+    [...new Set(ids)].reduce((total, id) => total + thingMass(policy, state, id), 0);
   const problem = (load: readonly ObjectId[]) =>
-    wayProblem(policy, carriedLoad(policy, state, body, load, shared), exit, ways.from, ways.to);
+    wayProblem(
+      policy,
+      carriedLoad(policy, state, body, load, shared),
+      exit,
+      ways.from,
+      ways.to,
+      whole([...load, ...shared, ...alongside]),
+    );
   const found = problem(held);
   if (!found) return;
   const lighter = held.find(

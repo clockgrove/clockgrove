@@ -375,9 +375,10 @@ another visitor's handle, or a character's id.
 
 Asking another visitor changes nothing of theirs. It records your one open ask, which replaces
 any earlier one, and their feed gets an `act` such as "Ada asks you to help lift the Chest. You
-can accept or decline." They answer `{ kind: "accept", personId }` or `{ kind: "decline",
-personId }`, naming you. Only a yes does what was asked: it is their own turn, so the journal
-replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
+can accept or decline." They answer `{ kind: "decline", personId }`, or `{ kind: "accept",
+personId, help }` with the ask's `objectId` or `exit`, as their `together` lists it. A yes to an ask
+since changed is refused `not-asked`. Only a yes does what was asked: it is their own turn, so the
+journal replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
 the way. A failing ask or yes is refused, for example `cannot-help` ("Bo needs both hands free to
 give a leg up.") or `busy`. An ask lapses when either of you moves away or leaves.
 
@@ -387,22 +388,28 @@ kind's body can. A character never leaves its place, so a move while you lift wi
 `stays`.
 
 A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
-way must take each bearer's load, and the partner's feed says "Ada carried the Chest through the
+way must take each bearer's load and bear all they carry, and no one crossing steadies it. The
+partner's feed says "Ada carried the Chest through the
 way north with you." Others see both arrive and leave. A held thing is in the helper's hands. A leg up
 takes the asker through the way while the helper stays. A steadied way holds while the helper
-stands at it.
+stands at it, with one hand that takes nothing else. A hold changes hands under the pack's `give`
+rule. A gift counts what the recipient bears and steadies. No one can `recall` a thing borne together
+or held for another: it is refused `unavailable`. Others read a thing in a together act as they
+know it, or "something".
 
 `{ kind: "let-go" }` ends everything you are part of and withdraws your ask, and the others are
 told. A lifted thing is set down where you stand, even where the policy denies `drop`. A held
 thing goes back to its owner when they stand there and can carry it, and is set down otherwise.
 With nothing to let go of, it is refused `not-together`. A visitor leaving, or removed by the
-leading visitor, sets down what they bore or held. A partner left behind reads "Bo left: the
+leading visitor, sets down what they bore or held, and what others held for them. A partner left behind reads "Bo left: the
 Chest is set down."
 
-Each answer lists the visitor's part in `together`, as `{ kind, person, help, text }`. `asked` is
+Each answer lists the visitor's part in `together`, as `{ kind, person, help, objectId?, exit?,
+text }`, the thing by this visitor's handle. `asked` is
 an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
 with Ada."). A pickup that is too much, where nothing else would work, names someone there who
-could lift it with them: "You could ask Bo to help lift it."
+could lift it with them: "You could ask Bo to help lift it." The win search tries a leg up, a
+steadied way, a lift of what is too much for one, a yes and letting go, with whoever is there.
 
 ## Find a way back or list actions
 

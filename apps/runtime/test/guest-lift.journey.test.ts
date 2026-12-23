@@ -158,10 +158,17 @@ it("two guests over /mcp carry a chest through a door and up a stair, only after
       kind: "asked",
       person: { id: "visitor-person-1", name: "Ada", kind: "visitor" },
       help: "lift",
+      objectId: "beacon.chest",
       text: "Ada asks you to help lift the Chest.",
     },
   ]);
-  const yes = await bo.act({ kind: "accept", personId: "visitor-person-1" });
+  // Bo's yes names the ask as his together lists it.
+  const yes = await bo.act({
+    kind: "accept",
+    personId: "visitor-person-1",
+    help: "lift",
+    ...chest,
+  });
   expect(yes.refusal).toBeUndefined();
   expect(yes.together.map(({ text }: { text: string }) => text)).toEqual([
     "You carry the Chest with Ada.",

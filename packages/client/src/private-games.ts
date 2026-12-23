@@ -113,7 +113,16 @@ function normalizedAction(value: unknown, path: string) {
     case "steady":
       return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
     // Answer the ask of the person `personId`.
+    // A yes names the ask it agrees to, as the answer's together lists it.
     case "accept":
+      return fields(
+        {
+          kind: choice(kind),
+          personId: string,
+          help: choice("lift", "leg-up", "hold", "steady"),
+        },
+        { objectId: string, exit: string },
+      )(value, path);
     case "decline":
       return fields({ kind: choice(kind), personId: string })(value, path);
     case "let-go":
@@ -476,12 +485,15 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
     together: list(
-      fields({
-        kind: choice("asked", "asking", "with"),
-        person: decodePrivateGamePerson,
-        help: choice("lift", "leg-up", "hold", "steady"),
-        text: string,
-      }),
+      fields(
+        {
+          kind: choice("asked", "asking", "with"),
+          person: decodePrivateGamePerson,
+          help: choice("lift", "leg-up", "hold", "steady"),
+          text: string,
+        },
+        { objectId: string, exit: string },
+      ),
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,

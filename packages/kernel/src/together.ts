@@ -5,6 +5,7 @@ import {
   type CarryingMap,
   type CarryingRefusal,
   carriedLoad,
+  freeHands,
   UNITS_PER_HAND,
 } from "./carrying.js";
 
@@ -43,8 +44,9 @@ export function wayHelpDenial(exit: Exit, help: WayHelp): CarryingRefusal | unde
 }
 
 /**
- * Why a body holding `held` (and bearing `shared` with another) cannot give `help`, as words that
- * follow its name ("has no hands", "is carrying too much to share the chest"); undefined when it can.
+ * Why a body holding `held` (bearing `shared` with another, and keeping `steadying` hands on ways it
+ * steadies) cannot give `help`, as words that follow its name ("has no hands", "has no hand free");
+ * undefined when it can. A hand on a steadied way holds nothing else until it lets go.
  *
  * - **lift**: its share of `thing` (half) with what it holds is not too much;
  * - **leg-up**: two hands, both free;
@@ -59,24 +61,27 @@ export function helperDenial(
   help: HelpKind,
   thing?: ObjectId,
   shared: readonly ObjectId[] = [],
+  steadying = 0,
 ): string | undefined {
   if (body.hands < 1) return "has no hands to help with";
-  const now = carriedLoad(policy, state, body, held, shared);
+  if (body.hands <= steadying) return "has no hand free";
+  const free = freeHands(body, steadying);
+  const now = carriedLoad(policy, state, free, held, shared);
   switch (help) {
     case "leg-up":
       if (body.hands < 2) return "needs two hands to give a leg up";
-      return now.units ? "needs both hands free to give a leg up" : undefined;
+      return now.units || steadying ? "needs both hands free to give a leg up" : undefined;
     case "steady":
-      return now.units > (body.hands - 1) * UNITS_PER_HAND ? "has no hand free" : undefined;
+      return now.units > (free.hands - 1) * UNITS_PER_HAND ? "has no hand free" : undefined;
     case "lift":
     case "hold": {
       if (!thing) return "has nothing to take";
       const share =
         help === "lift"
-          ? carriedLoad(policy, state, body, held, [...shared, thing])
-          : carriedLoad(policy, state, body, [...held, thing], shared);
+          ? carriedLoad(policy, state, free, held, [...shared, thing])
+          : carriedLoad(policy, state, free, [...held, thing], shared);
       if (share.band !== "too-much") return;
-      return share.units > body.hands * UNITS_PER_HAND
+      return share.units > free.hands * UNITS_PER_HAND
         ? "has no hands free for it"
         : "could not bear the weight of it";
     }

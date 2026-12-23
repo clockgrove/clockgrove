@@ -6,7 +6,7 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
-import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
+import { HELP_KINDS, type HelpKind, type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
@@ -312,10 +312,26 @@ export function action(value: unknown): GameAction | undefined {
       if (fields === 3 && named(value, "exit") && named(value, "personId"))
         return { kind, exit: value.exit, personId: value.personId };
       return;
-    case "accept":
     case "decline":
       if (fields === 2 && named(value, "personId")) return { kind, personId: value.personId };
       return;
+    case "accept": {
+      // A yes names the ask it agrees to: its help, and the thing or the way it is about.
+      if (!named(value, "personId") || !named(value, "help")) return;
+      const help = value.help as HelpKind;
+      if (!HELP_KINDS.includes(help)) return;
+      const about = help === "lift" || help === "hold" ? "objectId" : "exit";
+      if (fields === 3) return { kind, personId: value.personId, help };
+      if (fields !== 4 || !named(value, about)) return;
+      return about === "objectId"
+        ? {
+            kind,
+            personId: value.personId,
+            help,
+            objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          }
+        : { kind, personId: value.personId, help, exit: value.exit };
+    }
     case "referee": {
       // A player never supplies the ruling; the runtime asks the referee for it.
       if (

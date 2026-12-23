@@ -266,7 +266,7 @@ An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 `high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
 whether or not it carries. The space a `high` or `steady` way leaves must have another way out,
 and the space it reaches a way back, that one person can take alone, so a friend leaving strands
-nobody. Validation refuses a pack
+nobody. That way out must lead to a space without `denyEntry`. Validation refuses a pack
 without one with `INVALID_POLICY` at the exit's `way`.
 
 A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way

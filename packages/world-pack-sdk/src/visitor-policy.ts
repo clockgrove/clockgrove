@@ -415,17 +415,20 @@ function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
     spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
   );
   const pairs = new Map<VisitorExit, VisitorExit>();
+  const open = new Set(spaces.flatMap((room) => (room.denyEntry === undefined ? [room.id] : [])));
   spaces.forEach((space, i) => {
     space.exits.forEach((exit, j) => {
       const at = `${path}.spaces[${i}].exits[${j}]`;
       const destination = routes.get(exit.to);
       if (!destination)
         fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
-      // A way that takes two leaves nobody stranded: one person alone can always come back.
+      // A way that takes two leaves nobody stranded: one person alone can always come back, and
+      // the one left behind can always leave, into a place that lets them in.
       const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
+      const out = (way: VisitorExit) => alone(way) && open.has(way.to);
       if (
         !alone(exit) &&
-        (!space.exits.some(alone) ||
+        (!space.exits.some(out) ||
           ![...destination.values()].some((back) => back.to === space.id && alone(back)))
       )
         fail(

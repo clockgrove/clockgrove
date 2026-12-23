@@ -1,9 +1,12 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  bodyOf,
   canonicalSerialize,
+  carriedLoad,
   emptyVisitorSenses,
   remembersVisitorExit,
   resolveVisitorTarget,
+  VISITOR_BODY_KIND,
   type VisitorSenses,
   visitorDark,
   visitorItem,
@@ -66,10 +69,38 @@ export function* actions(
     const view = visitorItem(policy, visitor, item, lit);
     return view ? [{ entity, item, shown: view.id, objectId: operand(entity.objectId, view) }] : [];
   });
+  // Help from the people here ([together](../../kernel/docs/together.md)): a leg up or a steadied
+  // way where one takes it, a lift of what is too much for one, a yes to an ask, and letting go.
+  const people = snapshot.people.map(({ id }) => id);
+  for (const { name, way } of room.exits)
+    for (const personId of people) {
+      if (way?.high) yield { kind: "leg-up", exit: name, personId };
+      if (way?.steady) yield { kind: "steady", exit: name, personId };
+    }
+  for (const line of snapshot.together ?? []) {
+    if (line.kind === "asked")
+      yield {
+        kind: "accept",
+        personId: line.person.id,
+        help: line.help,
+        ...(line.objectId !== undefined && {
+          objectId: decodeOpaqueId(line.objectId, "ObjectId"),
+        }),
+        ...(line.exit !== undefined && { exit: line.exit }),
+      };
+  }
+  if (snapshot.together?.length) yield { kind: "let-go" };
+  const body = bodyOf(policy, VISITOR_BODY_KIND);
   for (const { entity, item, shown, objectId } of local) {
     const held = snapshot.inventory.some(({ id }) => id === shown);
     if (entity.containment?.kind === "object") {
       yield { kind: held ? "drop" : "pickup", objectId };
+      if (
+        !held &&
+        policy.carrying &&
+        carriedLoad(policy, snapshot.state, body, [entity.objectId]).band === "too-much"
+      )
+        for (const personId of people) yield { kind: "lift", objectId, personId };
     }
     if (item.light) {
       for (const kind of ["light", "extinguish"] as const) {
@@ -207,6 +238,8 @@ export function explore(
       state.entities,
       normal(snapshot.senses),
       inventory.map(({ id }) => id).sort(),
+      // Help in force or asked for makes a different position: a lift moves two as one.
+      (snapshot.together ?? []).map(({ kind, help, text }) => [kind, help, text]),
       earned.map(({ id }) => id).sort(),
       outcome,
     ]);

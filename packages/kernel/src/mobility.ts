@@ -6,6 +6,7 @@ import {
   type CarryingMap,
   carriedLoad,
   fitDenial,
+  freeHands,
   thingName,
   tooMuchWhy,
   VISITOR_BODY_KIND,
@@ -32,7 +33,19 @@ export type MobilityAction =
       readonly objectId: ObjectId;
       readonly containerId: ObjectId;
     }
-  | { readonly kind: "give"; readonly objectId: ObjectId; readonly recipient: Holder }
+  | {
+      readonly kind: "give";
+      readonly objectId: ObjectId;
+      readonly recipient: Holder;
+      /**
+       * What the recipient already bears with another and how many hands they keep on ways they
+       * steady (together.md), counted against what they can carry. `hold`: they hold it for the
+       * giver, so a character takes it without accepting gifts.
+       */
+      readonly recipientShared?: readonly ObjectId[];
+      readonly recipientSteadying?: number;
+      readonly hold?: true;
+    }
   | {
       readonly kind: "crossSpace";
       readonly spaceId: SpaceId;
@@ -88,6 +101,10 @@ interface Visitor {
   readonly presentPersonas: readonly WorldPersonaId[];
   /** Things this visitor bears with another person, held by either of them (together.md). */
   readonly shared?: readonly ObjectId[];
+  /** How many of their hands are kept on ways they steady, which carry nothing else. */
+  readonly steadying?: number;
+  /** What others carry through a way at once with this visitor: the way bears it too. */
+  readonly alongside?: readonly ObjectId[];
 }
 
 const verbs = {
@@ -277,7 +294,7 @@ export function decideVisitorMobility(
       return refuse("space-only", "That object must stay in this room.");
   }
 
-  const visitorBody = bodyOf(policy, VISITOR_BODY_KIND);
+  const visitorBody = freeHands(bodyOf(policy, VISITOR_BODY_KIND), visitor.steadying);
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -398,6 +415,7 @@ export function decideVisitorMobility(
         { from: spaceId, to: action.spaceId },
         (id) => permits(id),
         shared,
+        visitor.alongside,
       );
       if (denied) return refuse(denied.code, denied.reason);
     }
@@ -510,8 +528,13 @@ export function decideVisitorMobility(
     );
     if (
       (recipient.kind === "persona" || character) &&
-      carriedLoad(policy, state, bodyOf(policy, kind), [...theirs, object.objectId]).band ===
-        "too-much"
+      carriedLoad(
+        policy,
+        state,
+        freeHands(bodyOf(policy, kind), action.recipientSteadying),
+        [...theirs, object.objectId],
+        action.recipientShared,
+      ).band === "too-much"
     )
       return refuse(
         "too-much",
@@ -527,10 +550,11 @@ export function decideVisitorMobility(
       if (
         !actor ||
         !local(actor) ||
-        !(actor.needs || actor.conversationMode) ||
+        (!action.hold &&
+          (!(actor.needs || actor.conversationMode) ||
+            !mobility?.acceptsGifts.includes(actor.objectId))) ||
         actor.containment?.containerId ||
-        held.has(actor.objectId) ||
-        !mobility?.acceptsGifts.includes(actor.objectId)
+        held.has(actor.objectId)
       )
         return refuse("gift-refused", "That character cannot accept this gift here.");
     } else if (

@@ -242,8 +242,10 @@ Each act names the other by their `personId` in `people`, a visitor's handle or 
 - `steady` with `exit` asks them to steady a `steady` way.
 
 Nothing touches another visitor's body or hands until they answer `accept` with your
-`personId`. `decline` says no. The ask reaches their feed as an `act`, and both answers list it
-in `together` as `{kind, person, help, text}`: `asked` for an ask waiting on you, `asking` for
+`personId`, the ask's `help`, and its `objectId` or `exit`. A yes to an ask since changed is
+refused `not-asked`. `decline` says no. The ask reaches their feed as an `act`, and both answers
+list it in `together` as `{kind, person, help, objectId?, exit?, text}`, the thing by each one's
+handle: `asked` for an ask waiting on you, `asking` for
 yours, and `with` for help in force. A character answers at once. It helps when its kind's body
 can, and refuses `declined` in its own words otherwise.
 
@@ -254,7 +256,7 @@ through the way while they stay. A steadied way holds while they stay there.
 `let-go` ends all of it for you and withdraws your ask. A lifted thing is set down where you
 stand. A held thing goes back to its owner if they are there and can carry it, and is set down
 otherwise. An ask lapses when either of you moves away. A visitor leaving, or removed after they
-stop answering, sets down what they bore. The one left behind is told so in their feed.
+stop answering, sets down what they bore and what others held for them. The one left behind is told so in their feed.
 
 ### Leaving and removal
 
@@ -282,7 +284,8 @@ another present visitor holds, named by its pack id or its name. It takes a turn
 the thing to where the game first had it, with whatever it holds. The holder's feed gets
 `{kind: "recalled", text}` ("The Hammer left you: Ada called it back.") and the journal
 `{kind: "recalled", cause, text}`. Anywhere else the refusal is `not-at-entry`; a thing no other
-visitor holds is `not-held`, and one that cannot go back now `unavailable`. A game nobody joined
+visitor holds is `not-held`, and one that cannot go back now `unavailable`, as is one borne
+together or held for another ([together](#together)). A game nobody joined
 refuses recall `policy-denied`.
 
 ## List retained games
@@ -484,7 +487,8 @@ Use public handles for objects. All operands are strings.
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | lift, hold | objectId, personId ([together](#together)) |
 | leg-up, steady | exit, personId |
-| accept, decline | personId (the visitor who asked) |
+| accept | personId (the visitor who asked), help, objectId or exit (as `together` lists the ask) |
+| decline | personId (the visitor who asked) |
 | let-go | none |
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and

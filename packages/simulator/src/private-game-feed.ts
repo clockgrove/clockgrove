@@ -15,27 +15,35 @@ export interface FeedObserver {
   readonly id?: string;
 }
 
-/** What one act did, by canonical ids. */
+/**
+ * Stands in a together deed's words for the thing `objectId` names, so each observer reads it as
+ * they know it, or "something".
+ */
+export const THING_MARK = "\uE000";
+
 /** Another who went along with the act: a lift's partner, or a visitor given a leg up. */
 export interface Alongside {
   readonly person: PrivateGamePerson;
   readonly from: string;
   readonly to: string;
-  /** What they are told of it, after the actor's name. */
+  /** What they are told of it, after the actor's name; `THING_MARK` names `objectId`. */
   readonly text: string;
+  readonly objectId?: string;
 }
 
+/** What one act did, by canonical ids. */
 export type WitnessedDeed =
   | { readonly kind: "other" }
   /** `laden`: the mover was heavily laden, and loud with it. */
   | { readonly kind: "move"; readonly laden?: true; readonly alongside?: Alongside }
   /**
    * An ask, an answer or a letting go between people: `text` follows the actor's name for whoever
-   * sees it, and `told` gives the words for a person it concerns.
+   * sees it, and `told` gives the words for a person it concerns. `THING_MARK` names `objectId`.
    */
   | {
       readonly kind: "together";
       readonly text: string;
+      readonly objectId?: string;
       readonly told?: readonly { readonly id: string; readonly text: string }[];
       readonly alongside?: Alongside;
     }
@@ -106,8 +114,11 @@ export function witness(
   const who = person.name;
   const seen: Witnessed[] = [];
   const along = "alongside" in deed ? deed.alongside : undefined;
+  /** Together words with the thing named as this observer knows it. */
+  const fill = (text: string, id: string | undefined) =>
+    id === undefined ? text : text.replaceAll(THING_MARK, thing(id));
   if (along && along.person.id === observer.id) {
-    seen.push({ kind: "act", person, text: `${who} ${along.text}.` });
+    seen.push({ kind: "act", person, text: `${who} ${fill(along.text, along.objectId)}.` });
   } else if (deed.kind === "move") {
     if (to === here && now !== "dark") seen.push({ kind: "arrived", person });
     if (from === here && was !== "dark") seen.push({ kind: "left", person });
@@ -132,7 +143,7 @@ export function witness(
       seen.push({ kind: "speech", speaker: deed.character, text: deed.reply });
     } else if (deed.kind === "together") {
       const text = deed.told?.find(({ id }) => id === observer.id)?.text ?? (lit && deed.text);
-      if (text) seen.push({ kind: "act", person, text: `${who} ${text}.` });
+      if (text) seen.push({ kind: "act", person, text: `${who} ${fill(text, deed.objectId)}.` });
     } else if (deed.kind === "whisper")
       seen.push(
         observer.id === deed.recipient.id
