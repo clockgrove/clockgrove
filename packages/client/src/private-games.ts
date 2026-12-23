@@ -249,6 +249,9 @@ const refusalCodes = [
   "last-visitor",
   "not-starter",
   "unknown-visitor",
+  "no-skill-test",
+  "unknown-skill-result",
+  "skill-not-yours",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;

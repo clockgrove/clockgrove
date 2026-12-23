@@ -126,6 +126,9 @@ const rules = new Map(
     apart: "Fastened things together",
     "unknown-exit": "Exit from the current room",
     "not-at-entry": "Calling things back at the world's entry",
+    "no-skill-test": "Declared test of skill",
+    "unknown-skill-result": "Good, fair or poor try",
+    "skill-not-yours": "A try takes nothing from another visitor",
   }),
 );
 
