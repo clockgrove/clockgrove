@@ -18,7 +18,23 @@ export const PERMISSIONS = {
 const leftOut = (figures, reason, permission) =>
   figures.map((figure) => ({ figure, reason, ...(permission ? { permission } : {}) }));
 const number = (value) => (value === null || value === undefined ? null : Number(value));
-const sum = (rows, read) => rows.reduce((total, row) => total + (Number(read(row)) || 0), 0);
+/** The total of `read(row)` over the rows that report it, or undefined when none does: a figure no
+ * row reports is not a measured zero. */
+const sum = (rows, read) => {
+  const values = rows.map(read).filter((value) => value !== null && value !== undefined);
+  if (values.length === 0) return undefined;
+  const total = values.reduce((at, value) => at + Number(value), 0);
+  if (!Number.isFinite(total)) throw new Error("a figure that is not a number");
+  return total;
+};
+/** `figures` with each undefined one moved to `leftOut` with `reason`. */
+const reported = (figures, reason) => {
+  const out = { figures: {}, leftOut: [] };
+  for (const [figure, value] of Object.entries(figures))
+    if (value === undefined) out.leftOut.push({ figure, reason });
+    else out.figures[figure] = value;
+  return out;
+};
 
 async function json(request, url, init, permission) {
   const response = await request(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -86,15 +102,17 @@ export function cloudflareAnalytics({ request = fetch, token, account, script })
         const worker = account_.workersInvocationsAdaptive ?? [];
         const objects = account_.durableObjectsInvocationsAdaptiveGroups ?? [];
         const periodic = account_.durableObjectsPeriodicGroups ?? [];
-        return {
-          figures: {
+        const activeTime = sum(periodic, (row) => row.sum?.activeTime);
+        // No group in the window: nothing counted, or not yet ingested; Cloudflare cannot say which.
+        return reported(
+          {
             workerRequests: sum(worker, (row) => row.sum?.requests),
             objectRequests: sum(objects, (row) => row.sum?.requests),
-            awakeMs: sum(periodic, (row) => row.sum?.activeTime) / 1000,
+            awakeMs: activeTime === undefined ? undefined : activeTime / 1000,
             objectRowsWritten: sum(periodic, (row) => row.sum?.rowsWritten),
           },
-          leftOut: [],
-        };
+          "no group reported in the window",
+        );
       }),
   };
 }
@@ -219,14 +237,14 @@ export function neonConsumption({ request = fetch, key, project }) {
           .filter((entry) => entry.project_id === id)
           .flatMap((entry) => entry.periods ?? [])
           .flatMap((period) => period.consumption ?? []);
-        return {
-          figures: {
+        return reported(
+          {
             activeSeconds: sum(periods, (row) => row.active_time_seconds),
             computeSeconds: sum(periods, (row) => row.compute_time_seconds),
             writtenBytes: sum(periods, (row) => row.written_data_bytes),
           },
-          leftOut: [],
-        };
+          "no consumption reported for the project in the window",
+        );
       });
       return { ...consumption, covers: { ...covers, granularity: "hourly" } };
     },
@@ -258,15 +276,18 @@ export function postgresStatistics({ query }) {
       guarded(figures, async () => {
         if (start?.transactions === undefined || end?.transactions === undefined)
           throw new Error("no reading as the window opened and closed");
-        const delta = (name) => number(end[name]) - number(start[name]);
-        return {
-          figures: {
+        const delta = (name) =>
+          number(end[name]) === null || number(start[name]) === null
+            ? undefined
+            : number(end[name]) - number(start[name]);
+        return reported(
+          {
             transactions: delta("transactions"),
             rowsWritten: delta("rows_written"),
             databaseMs: delta("active_ms"),
           },
-          leftOut: [],
-        };
+          "not reported by pg_stat_database",
+        );
       }),
   };
 }

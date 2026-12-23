@@ -5,9 +5,11 @@
 // to an in-memory world and recorded provider answers.
 //
 // The world port: marker() -> { packId, worldId } read back from the world's own provisioning
-// record; placement() -> { owner: { locationHint }, database: { region } }; act(client) ->
+// record; placement() -> { owner: { locationHint, colo }, database: { region } }, `colo` where the
+// owner observes itself running; act(client) ->
 // { status, code } for one `world.weather.set` sent as client `client`; probe() for one round trip
-// that reaches the Worker but no owner; cleanUp(). The meters: lane.read(window) ->
+// that reaches the Worker but no owner; cleanUp(), which checks for itself that the world it changes
+// is marked disposable, since it also runs when marker() failed. The meters: lane.read(window) ->
 // { laneMs, dbRoundTripsPerAct, ownerDbRoundTripMs } from the runtime's own points, and providers,
 // each { name, mark?(), read(window, { start, end }) -> { figures, leftOut } }, where
 // start and end are its mark() readings as the window opened and closed. A meter that throws is left
@@ -17,18 +19,24 @@
 export const CURVE = [1, 2, 4, 8, 16, 32, 48, 64, 96];
 export const LIMITS = {
   /** Every act the run may send, the curve and the 1,000-act window together. */
-  acts: 6_000,
-  /** Wall time from the first read of the world; below the hosted command's 110 minutes. */
+  acts: 7_000,
+  /** Wall time from the first read of the world to the end of its clean-up; below the hosted
+   * command's 110 minutes. */
   wallMs: 100 * 60_000,
-  /** One closed-loop window for each curve point. */
+  /** One closed-loop window for each curve point, which also stops at its share of the acts. */
   pointMs: 20_000,
-  /** The metered window's acts, sent by `meteredClients` closed-loop clients. */
+  /** The metered window's committed acts, sent by `meteredClients` closed-loop clients in at most
+   * `meteredAttempts` acts; the curve's acts leave these free. */
   meteredActs: 1_000,
+  meteredAttempts: 2_000,
   meteredClients: 8,
   /** The metered quiet window. */
   asleepMs: 60 * 60_000,
   /** Left after the last window before the meters are read, for the providers to ingest it. */
   settleMs: 5 * 60_000,
+  /** Kept free at the end for reading the meters, then for the clean-up. */
+  readsMs: 10 * 60_000,
+  cleanUpMs: 5 * 60_000,
   /** Client round trips sampled before the curve. */
   probes: 10,
 };
@@ -66,18 +74,22 @@ async function readMeter(read) {
 
 /**
  * Measures the busy place of `world`; returns the `clockgrove.busy-place` record, whose `status` is
- * `passed`, `refused` (the world is not marked disposable: nothing was sent and nothing cleaned),
- * `limit` (a hard limit ended it) or `failed`. `clock` is { now(): ms, sleep(ms) }.
+ * `passed`, `incomplete` (the 1,000-act window committed fewer within its attempts), `refused` (the
+ * world is not marked disposable: nothing was sent and nothing cleaned), `limit` (a hard limit ended
+ * it) or `failed`. `clock` is { now(): ms, sleep(ms, signal?) }; an aborted sleep never resolves.
  */
 export async function measureBusyPlace({
   world,
   meters,
-  clock = { now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, ms)) },
+  clock = { now: () => Date.now(), sleep },
   limits = LIMITS,
   curve = CURVE,
 }) {
   const started = clock.now();
+  // The clean-up ends by `deadline`, the meters are read before its reserve and acts stop before both.
   const deadline = started + limits.wallMs;
+  const readsBy = deadline - limits.cleanUpMs;
+  const actsBy = readsBy - limits.readsMs;
   const record = {
     kind: "clockgrove.busy-place",
     version: 1,
@@ -89,13 +101,13 @@ export async function measureBusyPlace({
     windows: {},
     cleanedUp: false,
   };
-  let disposable = false;
+  let refused = false;
   let client = 0;
 
   // Every act passes this gate first, so neither limit is ever overrun.
   const act = async () => {
     if (record.acts >= limits.acts) throw new LimitReached(`act limit ${limits.acts} reached`);
-    if (clock.now() >= deadline) throw new LimitReached(`time limit ${limits.wallMs} ms reached`);
+    if (clock.now() >= actsBy) throw new LimitReached(`time limit ${limits.wallMs} ms reached`);
     record.acts += 1;
     const sentAt = clock.now();
     const { status, code } = await world.act(client++);
@@ -105,38 +117,63 @@ export async function measureBusyPlace({
     };
   };
 
-  // `clients` closed loops while `until(acts started)` holds; any loop's limit stops the others.
+  // `clients` closed loops while `until({ started, committed, inFlight })` holds; any loop's limit
+  // stops the others.
   const drive = async (clients, until) => {
     const waits = [];
     const answers = {};
-    let started = 0;
+    const count = { started: 0, committed: 0, inFlight: 0 };
     let stopped;
     const from = clock.now();
     await Promise.all(
       Array.from({ length: clients }, async () => {
-        while (stopped === undefined && until(started)) {
-          started += 1;
+        while (stopped === undefined && until(count)) {
+          count.started += 1;
+          count.inFlight += 1;
           try {
             const { waitMs, answer } = await act();
             waits.push(waitMs);
             answers[answer] = (answers[answer] ?? 0) + 1;
+            if (answer === "committed") count.committed += 1;
           } catch (error) {
             stopped ??= error;
+          } finally {
+            count.inFlight -= 1;
           }
         }
       }),
     );
     if (stopped !== undefined) throw stopped;
-    return { from, to: clock.now(), waits, answers };
+    return { from, to: clock.now(), waits, answers, started: count.started };
   };
+
+  // `operation()` unless the clock reaches `at` first, which is a hard limit.
+  const within = async (at, operation, what) => {
+    const left = at - clock.now();
+    if (left <= 0) throw new LimitReached(`time limit ${limits.wallMs} ms reached before ${what}`);
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        operation(),
+        clock.sleep(left, timer.signal).then(() => {
+          throw new LimitReached(`time limit ${limits.wallMs} ms reached during ${what}`);
+        }),
+      ]);
+    } finally {
+      timer.abort();
+    }
+  };
+  // A meter read past its reserve is left out with that reason, like any meter that throws.
+  const readWithin = (read) => readMeter(() => within(readsBy, read, "reading the meters"));
 
   try {
     const marker = await world.marker();
-    if (!isDisposable(marker?.packId))
+    if (!isDisposable(marker?.packId)) {
+      refused = true;
       throw new Refused(
         `world ${marker?.worldId ?? "(unknown)"} is not marked disposable (pack ${marker?.packId ?? "(none)"}); nothing was sent`,
       );
-    disposable = true;
+    }
     record.world = marker;
     record.placement = await world.placement();
 
@@ -148,11 +185,16 @@ export async function measureBusyPlace({
     }
     record.roundTrip = { samples: probes.length, ...quantiles(probes) };
 
+    // Each point's share of the acts the 1,000-act window leaves, so one fast point cannot spend
+    // the others' and the metered window's.
+    let curveActs = Math.max(0, limits.acts - limits.meteredAttempts);
     const points = [];
-    for (const clients of curve) {
+    for (const [index, clients] of curve.entries()) {
       const end = clock.now() + limits.pointMs;
-      const window = await drive(clients, () => clock.now() < end);
-      points.push({ clients, window });
+      const share = Math.floor(curveActs / (curve.length - index));
+      const window = await drive(clients, ({ started }) => started < share && clock.now() < end);
+      curveActs -= window.started;
+      points.push({ clients, window: { ...window, capped: window.started >= share } });
     }
 
     const providers = meters.providers ?? [];
@@ -160,24 +202,31 @@ export async function measureBusyPlace({
     // and closes; the 1,000-act window closes as the hour asleep opens.
     const mark = () =>
       Promise.all(providers.map((meter) => readMeter(async () => (await meter.mark?.()) ?? null)));
-    const opened = await mark();
-    const metered = await drive(limits.meteredClients, (done) => done < limits.meteredActs);
-    // The quiet window and the providers' ingestion must both end before the deadline.
-    if (clock.now() + limits.asleepMs + limits.settleMs > deadline)
+    const opened = await readWithin(mark);
+    // Until `meteredActs` commit: an act refused or throttled is sent again, up to the attempts.
+    const metered = await drive(
+      limits.meteredClients,
+      ({ started, committed, inFlight }) =>
+        committed + inFlight < limits.meteredActs && started < limits.meteredAttempts,
+    );
+    const meteredCommitted = metered.answers.committed ?? 0;
+    // The quiet window, the providers' ingestion, the reads and the clean-up all end by the deadline.
+    if (clock.now() + limits.asleepMs + limits.settleMs > readsBy - limits.readsMs)
       throw new LimitReached(`time limit ${limits.wallMs} ms leaves no hour asleep`);
-    const asleepOpened = await mark();
+    const asleepOpened = await readWithin(mark);
     const asleepFrom = clock.now();
     await clock.sleep(limits.asleepMs);
     const asleep = { from: asleepFrom, to: clock.now() };
-    const closed = await mark();
+    const closed = await readWithin(mark);
     await clock.sleep(limits.settleMs);
 
     for (const { clients, window } of points) {
       const seconds = (window.to - window.from) / 1000;
-      const lane = await readMeter(() => meters.lane.read(span(window)));
+      const lane = await readWithin(() => meters.lane.read(span(window)));
       record.curve.push({
         clients,
         acts: window.waits.length,
+        capped: window.capped,
         answers: window.answers,
         seconds,
         actsPerSecond: (window.answers.committed ?? 0) / seconds,
@@ -201,29 +250,38 @@ export async function measureBusyPlace({
       Promise.all(
         providers.map(async (meter, index) => [
           meter.name,
-          await readMeter(() => meter.read(span(window), { start: start[index], end: end[index] })),
+          await readWithin(() =>
+            meter.read(span(window), { start: start?.[index], end: end?.[index] }),
+          ),
         ]),
       ).then(Object.fromEntries);
     record.windows.thousandActs = {
       ...span(metered),
       acts: metered.waits.length,
+      committed: meteredCommitted,
+      complete: meteredCommitted >= limits.meteredActs,
       answers: metered.answers,
-      lane: await readMeter(() => meters.lane.read(span(metered))),
+      lane: await readWithin(() => meters.lane.read(span(metered))),
       providers: await readProviders(metered, opened, asleepOpened),
     };
     record.windows.asleep = {
       ...span(asleep),
       providers: await readProviders(asleep, asleepOpened, closed),
     };
-    record.status = "passed";
+    if (meteredCommitted >= limits.meteredActs) record.status = "passed";
+    else {
+      record.status = "incomplete";
+      record.reason = `the 1,000-act window committed ${meteredCommitted} of ${limits.meteredActs} in ${metered.waits.length} acts`;
+    }
   } catch (error) {
     record.status =
       error instanceof Refused ? "refused" : error instanceof LimitReached ? "limit" : "failed";
     record.reason = reason(error);
   } finally {
-    if (disposable) {
+    // Also when marker() failed: the port's clean-up checks the mark itself before changing anything.
+    if (!refused) {
       try {
-        await world.cleanUp();
+        await within(deadline, () => world.cleanUp(), "the clean-up");
         record.cleanedUp = true;
       } catch (error) {
         record.status = "failed";
@@ -233,6 +291,14 @@ export async function measureBusyPlace({
     record.endedAt = new Date(clock.now()).toISOString();
   }
   return record;
+}
+
+/** Real time; an aborted sleep clears its timer and never resolves. */
+function sleep(ms, signal) {
+  return new Promise((done) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  });
 }
 
 const span = ({ from, to }) => ({

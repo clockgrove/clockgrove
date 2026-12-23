@@ -638,26 +638,28 @@ and uses only the secrets that environment already has. It retains `busy-place.j
 `hosted-evidence` artifact, under `out/`.
 
 `scripts/ci/qualify-busy-place-staging.mjs` provisions a world of its own: a copy of the fixture
-pack renamed `clockgrove.disposable.r<run>-<attempt>`. It links 128 client principals to that world.
+pack renamed `clockgrove.disposable.r<run>-<attempt>`, owned by the environment's test owner. It
+links 128 client principals to that world.
 Staging's request budget is 60 a minute for each caller, so acts are charged to the principals in
 turn. `scripts/ci/busy-place.mjs` then measures:
 
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
-| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s each | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
-| 1,000 acts | 8 closed-loop clients | every provider meter below |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`) | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
+| 1,000 acts | 8 closed-loop clients until 1,000 commit, in at most 2,000 acts; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 
-**Placement.** The record holds the owner's location hint and the database's region, both from
-config, and the region Neon reports. It also holds the owner's median database round trip:
+**Placement.** The record holds the colo the world's owner observes itself in: its SpaceDO answers
+`/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner. Beside it
+are the location hint requested, the database's region from config and the region Neon reports. It also holds the owner's median database round trip:
 `lock_wait_ms`, one `begin_command` round trip, at one client. Under `NEAR_DATABASE_MS` (10 ms) the
 owner is `near` the database; above it, `far`. A far owner is badly placed. A near owner with a long
 time in the lane is slow.
 
 **Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
-A figure a provider refuses is left out, with the reason and the permission it needs. It is never
-estimated.
+A figure a provider refuses, or reports no row for, is left out, with the reason and the permission
+it needs. It is never estimated; a reported zero is kept.
 
 | Adapter | Figures | Needs |
 | --- | --- | --- |
@@ -669,15 +671,17 @@ estimated.
 Cloudflare's and PostgreSQL's figures cover the whole Worker and database. That includes the
 Worker's crons, the fixture world and the run's own readings.
 
-**Limits.** The run ends by itself. It sends at most 6,000 acts and stops 100 minutes after it first
-reads the world, below the hosted command's 110. Every act passes both limits first. A run that
-reaches one ends `limit`.
+**Limits.** The run ends by itself. It sends at most 7,000 acts and ends, clean-up included, 100
+minutes after it first reads the world, below the hosted command's 110. Every act passes both limits
+first. Acts stop 15 minutes early; reading the meters gets 10 of those and the clean-up 5. A meter
+read past its time is left out. A run that reaches a limit ends `limit`.
 
 **Refusal and clean-up.** Before any act, the run reads the world's ready provisioning case back
 from PostgreSQL. It refuses, sending nothing and cleaning nothing, unless the pack id starts with
 `clockgrove.disposable.`. On success, failure or a limit, it archives the world and revokes every
-principal, identity link and membership it made. The clean-up's SQL itself refuses a world not
-marked disposable. The journal stays, since canonical history is immutable. The command exits 0
+principal, identity link and membership it made, in one transaction. That covers a failed
+provisioning or a failed read of the mark too. The clean-up reads the provisioning case first and
+changes nothing for a world not marked disposable. The journal stays, since canonical history is immutable. The command exits 0
 only when the run passed, cleaned up and committed acts at one client.
 `tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
 refusal offline, with an in-memory world and recorded provider answers.
@@ -692,7 +696,7 @@ figures above:
 - Take `windows.thousandActs` and `windows.asleep` for the meters. Write "left out" with the
   permission for each figure in `leftOut`.
 
-| Date | Commit | Sizes | Acts/s at 1 / 16 / 96 clients | Client wait p50 at 1 / 96 (ms) | Lane p50 (ms) | DB round trips per act | Client round trip p50 (ms) | Owner hint, DB region, owner DB round trip (verdict) | 1,000 acts: requests, awake, rows written, DB time | Hour asleep: requests, awake, rows written, DB time |
+| Date | Commit | Sizes | Acts/s at 1 / 16 / 96 clients | Client wait p50 at 1 / 96 (ms) | Lane p50 (ms) | DB round trips per act | Client round trip p50 (ms) | Owner colo and hint, DB region, owner DB round trip (verdict) | 1,000 acts: requests, awake, rows written, DB time | Hour asleep: requests, awake, rows written, DB time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Not yet run | | | | | | | | | | |
 

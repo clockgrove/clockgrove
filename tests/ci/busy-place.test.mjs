@@ -27,9 +27,14 @@ function virtualClock() {
   };
   return {
     now: () => now,
-    sleep: (ms) =>
+    sleep: (ms, signal) =>
       new Promise((resolve) => {
-        timers.push({ at: now + ms, sequence: sequence++, resolve });
+        const timer = { at: now + ms, sequence: sequence++, resolve };
+        timers.push(timer);
+        // An aborted sleep never wakes, as the real clock's.
+        signal?.addEventListener("abort", () => timers.splice(timers.indexOf(timer) >>> 0, 1), {
+          once: true,
+        });
         if (!pumping) {
           pumping = true;
           setImmediate(step);
@@ -41,14 +46,17 @@ function virtualClock() {
 /** One world whose single lane serves an act in `serviceMs`, so a client waits behind the others. */
 function memoryWorld(
   clock,
-  { packId = "clockgrove.disposable.r1-1", serviceMs = 40, failAt } = {},
+  { packId = "clockgrove.disposable.r1-1", serviceMs = 40, failAt, refuseFrom, markerFails } = {},
 ) {
   const calls = { acts: 0, probes: 0, cleanUps: 0 };
   let laneFreeAt = 0;
   const port = {
-    marker: async () => ({ packId, worldId: "worldid_disposable" }),
+    marker: async () => {
+      if (markerFails) throw new Error("connection terminated unexpectedly");
+      return { packId, worldId: "worldid_disposable" };
+    },
     placement: async () => ({
-      owner: { locationHint: "wnam" },
+      owner: { requestedHint: "wnam", colo: "SEA" },
       database: { region: "aws-us-west-2" },
     }),
     probe: async () => {
@@ -58,6 +66,8 @@ function memoryWorld(
     act: async () => {
       calls.acts++;
       if (calls.acts === failAt) throw new Error("socket hang up");
+      if (refuseFrom !== undefined && calls.acts >= refuseFrom)
+        return { status: 429, code: "rate_limited" };
       laneFreeAt = Math.max(clock.now(), laneFreeAt) + serviceMs;
       await clock.sleep(laneFreeAt - clock.now());
       return { status: 200, code: "" };
@@ -167,6 +177,102 @@ function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
 
 const limits = { ...LIMITS, pointMs: 2_000 };
 
+describe("the providers' meters (issue 1967)", () => {
+  const window = { from: "2026-12-23T00:00:00.000Z", to: "2026-12-23T01:00:00.000Z" };
+  it("leaves out a figure no provider row reports, and keeps a measured zero", async () => {
+    const answer = (body) => async (url) =>
+      url.includes("/projects?search=")
+        ? response(200, { projects: [{ id: "project-1", name: "staging-db" }] })
+        : response(200, body);
+    const missing = await neonConsumption({
+      request: answer({ projects: [{ project_id: "other", periods: [] }] }),
+      key: "k",
+      project: "staging-db",
+    }).read(window);
+    expect(missing.figures).toEqual({});
+    expect(missing.leftOut.map((entry) => entry.figure)).toEqual([
+      "activeSeconds",
+      "computeSeconds",
+      "writtenBytes",
+    ]);
+    const zero = await neonConsumption({
+      request: answer({
+        projects: [
+          {
+            project_id: "project-1",
+            periods: [
+              {
+                consumption: [
+                  { active_time_seconds: 0, compute_time_seconds: 0, written_data_bytes: 0 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      key: "k",
+      project: "staging-db",
+    }).read(window);
+    expect(zero.figures).toEqual({ activeSeconds: 0, computeSeconds: 0, writtenBytes: 0 });
+    expect(zero.leftOut).toEqual([]);
+
+    const empty = await cloudflareAnalytics({
+      request: async () =>
+        response(200, {
+          data: {
+            viewer: {
+              accounts: [
+                {
+                  workersInvocationsAdaptive: [{ sum: { requests: 0 } }],
+                  durableObjectsInvocationsAdaptiveGroups: [],
+                  durableObjectsPeriodicGroups: [],
+                },
+              ],
+            },
+          },
+        }),
+      token: "t",
+      account: "a",
+      script: "runtime",
+    }).read(window);
+    expect(empty.figures).toEqual({ workerRequests: 0 });
+    expect(empty.leftOut.map((entry) => entry.figure)).toEqual([
+      "objectRequests",
+      "awakeMs",
+      "objectRowsWritten",
+    ]);
+  });
+});
+
+describe("the owner's own placement (issue 1967)", () => {
+  it("asks the world's own SpaceDO where it runs", async () => {
+    const { qualifyPlacement } = await import("../../apps/runtime/src/qualification.ts");
+    const { runtimeRouteName } = await import("../../apps/runtime/src/routing.ts");
+    const scope = {
+      tenantId: "tenant-a",
+      worldId: "world-a",
+      timelineId: "timeline-a",
+      spaceId: "space-a",
+    };
+    const asked = [];
+    const owner = { scope, context: {} };
+    const observed = await qualifyPlacement(owner, (name) => ({
+      qualificationPlacement: async () => {
+        asked.push(name);
+        return { route: name, colo: "SEA" };
+      },
+    }));
+    const route = await runtimeRouteName("space", scope);
+    expect(observed).toEqual({ route, colo: "SEA" });
+    expect(asked).toEqual([route]);
+    await expect(
+      qualifyPlacement(owner, () => ({
+        qualificationPlacement: async () => ({ route: "v1-space-other", colo: "SEA" }),
+      })),
+    ).rejects.toThrow(/route/u);
+  });
+});
+
 describe("the busy-place measurement of a deployed world (issue 1967)", () => {
   it("drives the curve from 1 to 96 clients and records each point, the round trip and the placement", async () => {
     const clock = virtualClock();
@@ -190,7 +296,7 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
     expect(record.curve.at(-1).waitMs.p50).toBeGreaterThan(record.curve[0].waitMs.p50 * 50);
     expect(record.roundTrip).toMatchObject({ samples: 10, p50: 30 });
     expect(record.placement).toEqual({
-      owner: { locationHint: "wnam" },
+      owner: { requestedHint: "wnam", colo: "SEA" },
       database: { region: "aws-us-west-2" },
       ownerDbRoundTripMs: 2,
       verdict: "near",
@@ -273,8 +379,77 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
     });
     expect(late).toMatchObject({ status: "limit", cleanedUp: true });
     expect(late.reason).toMatch(/time limit/u);
-    // No act starts after the deadline; the last one sent before it may still be in the lane.
-    expect(timed.now() - started).toBeLessThan(5_000 + 96 * 40);
+    // Acts stop at the clean-up's reserve; the ones still in the lane end inside it.
+    expect(timed.now() - started).toBeLessThanOrEqual(5_000);
+  });
+
+  it("ends by its deadline, clean-up included, when the meters are slow to answer", async () => {
+    const clock = virtualClock();
+    const { port } = memoryWorld(clock);
+    const { meters } = providers();
+    const slow = (meter) => ({
+      ...meter,
+      read: async (...args) => {
+        await clock.sleep(20_000);
+        return meter.read(...args);
+      },
+    });
+    const started = clock.now();
+    const tight = { ...limits, wallMs: 70 * 60_000, readsMs: 60_000, cleanUpMs: 60_000 };
+    const record = await measureBusyPlace({
+      world: port,
+      meters: { lane: slow(meters.lane), providers: meters.providers.map(slow) },
+      clock,
+      limits: tight,
+    });
+    expect(record).toMatchObject({ status: "passed", cleanedUp: true });
+    expect(clock.now() - started).toBeLessThanOrEqual(tight.wallMs);
+    expect(JSON.stringify(record.windows)).toMatch(/time limit/u);
+  });
+
+  it("keeps every curve point within the act limit when the world answers fast", async () => {
+    const clock = virtualClock();
+    const { port } = memoryWorld(clock, { serviceMs: 35 });
+    const record = await measureBusyPlace({
+      world: port,
+      meters: providers().meters,
+      clock,
+      limits: LIMITS,
+    });
+    expect(record.status).toBe("passed");
+    expect(record.curve.map((point) => point.clients)).toEqual(CURVE);
+    expect(record.curve.every((point) => point.acts > 0)).toBe(true);
+    expect(record.windows.thousandActs.committed).toBe(1000);
+    expect(record.acts).toBeLessThanOrEqual(LIMITS.acts);
+  });
+
+  it("counts only committed acts toward the 1,000 and marks a short window incomplete", async () => {
+    const clock = virtualClock();
+    const { port } = memoryWorld(clock, { refuseFrom: 60 });
+    const record = await measureBusyPlace({
+      world: port,
+      meters: providers().meters,
+      clock,
+      limits,
+      curve: [1],
+    });
+    expect(record.status).toBe("incomplete");
+    // The world throttles every act from its 60th: the curve's 50 and nine of the window commit.
+    expect(record.windows.thousandActs).toMatchObject({ complete: false, committed: 9 });
+    expect(record.windows.thousandActs.acts).toBe(LIMITS.meteredAttempts);
+  });
+
+  it("cleans up its world when the mark cannot be read", async () => {
+    const clock = virtualClock();
+    const { calls, port } = memoryWorld(clock, { markerFails: true });
+    const record = await measureBusyPlace({
+      world: port,
+      meters: providers().meters,
+      clock,
+      limits,
+    });
+    expect(record).toMatchObject({ status: "failed", acts: 0, cleanedUp: true });
+    expect(calls.cleanUps).toBe(1);
   });
 
   it("cleans up its world when an act fails", async () => {
