@@ -50,7 +50,10 @@ async function lighthouse({ shut = false, dark = false, win = false } = {}) {
       ...(shut && { fastenings: [chestLock] }),
       ...(win && {
         points: [
-          { id: "home", when: { kind: "put", objectId: "beacon.hammer", containerId: "beacon.chest" } },
+          {
+            id: "home",
+            when: { kind: "put", objectId: "beacon.hammer", containerId: "beacon.chest" },
+          },
         ],
         win: { points: ["home"] },
       }),
@@ -87,7 +90,8 @@ function done(session: { act(action: GameAction): GameAnswer }, action: GameActi
 
 const entry = (answer: GameAnswer, id: string) =>
   answer.look.ok ? answer.look.entities.find((entity) => entity.id === id) : undefined;
-const ids = (answer: GameAnswer) => (answer.look.ok ? answer.look.entities.map(({ id }) => id) : []);
+const ids = (answer: GameAnswer) =>
+  answer.look.ok ? answer.look.entities.map(({ id }) => id) : [];
 const pickup = { kind: "pickup", objectId: hammer } as const;
 const put = { kind: "put", objectId: hammer, containerId: chest } as const;
 
@@ -101,7 +105,10 @@ it("shows a thing put in an open container in the look, naming its holder, to ea
     name: "Hammer",
     container: { id: "beacon.chest", name: "Chest" },
   });
-  expect(entry(bo.read(), "beacon.hammer")?.container).toEqual({ id: "beacon.chest", name: "Chest" });
+  expect(entry(bo.read(), "beacon.hammer")?.container).toEqual({
+    id: "beacon.chest",
+    name: "Chest",
+  });
   // The holder itself stays a loose thing of the place.
   expect(entry(answer, "beacon.chest")?.container).toBeUndefined();
 });
@@ -144,5 +151,8 @@ it("still shows where things are after the act that wins", async () => {
   const won = done(ada, put);
   expect(won.outcome).toBe("won");
   expect(entry(won, "beacon.hammer")?.container).toEqual({ id: "beacon.chest", name: "Chest" });
-  expect(entry(ada.read(), "beacon.hammer")?.container).toEqual({ id: "beacon.chest", name: "Chest" });
+  expect(entry(ada.read(), "beacon.hammer")?.container).toEqual({
+    id: "beacon.chest",
+    name: "Chest",
+  });
 });

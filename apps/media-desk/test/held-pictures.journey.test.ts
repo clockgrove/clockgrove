@@ -23,13 +23,15 @@ async function tokens(svg: string): Promise<[string, number, number][]> {
         .digest("hex"),
       key,
     );
-  return [...svg.matchAll(/<image x="(-?\d+)" y="(-?\d+)" width="(\d+)" height="(\d+)" href="[^,]+,([^"]+)"/gu)].map(
-    ([, x, y, w, h, base64]) => [
-      byHash.get(createHash("sha256").update(Buffer.from(base64!, "base64")).digest("hex")) ?? "",
-      Number(x) + Number(w) / 2,
-      Number(y) + Number(h) / 2,
-    ],
-  );
+  return [
+    ...svg.matchAll(
+      /<image x="(-?\d+)" y="(-?\d+)" width="(\d+)" height="(\d+)" href="[^,]+,([^"]+)"/gu,
+    ),
+  ].map(([, x, y, w, h, base64]) => [
+    byHash.get(createHash("sha256").update(Buffer.from(base64!, "base64")).digest("hex")) ?? "",
+    Number(x) + Number(w) / 2,
+    Number(y) + Number(h) / 2,
+  ]);
 }
 
 it("shows a thing put in a holder with that holder, in the record, the picture and the alt text", async () => {
