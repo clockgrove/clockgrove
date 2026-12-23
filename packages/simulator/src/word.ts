@@ -33,15 +33,29 @@ export interface Deed {
 
 export type BeliefSource = "seen" | "heard" | "told" | "trace";
 
-/** What one character believes about one deed, with how sure it is, in basis points. */
+/** Who did a deed, as far as a character knows: a face, a height, or nothing. */
+export interface Doer {
+  readonly face?: string;
+  readonly height?: Height;
+  /** How sure it is of who, apart from how sure it is the deed happened; set with a face or height. */
+  readonly sure?: number;
+  readonly source?: BeliefSource;
+  readonly teller?: string;
+}
+
+/**
+ * What one character believes about one deed, with how sure it is, in basis points. `sure`,
+ * `source` and `teller` are its certainty that the deed happened; `about` holds who did it with its
+ * own certainty, so a sound heard surely and a face told doubtfully stay apart.
+ */
 export interface Belief {
   readonly turn: number;
   readonly kind: DeedKind;
   readonly place: string;
-  readonly thing: string;
+  /** What the deed was done to, as the character could tell it; absent when its senses did not say. */
+  readonly thing?: string;
   readonly owner?: string;
-  /** What its senses, or its teller, gave it of the doer: a face, a height, or nothing. */
-  readonly about: { readonly face?: string; readonly height?: Height };
+  readonly about: Doer;
   readonly sure: number;
   readonly source: BeliefSource;
   readonly teller?: string;
@@ -92,6 +106,11 @@ export const ACT_AT = 5000;
 export interface WordTurn {
   /** The deed this turn's action was, if any. */
   readonly deed?: Deed;
+  /**
+   * What the character with `characterId` would call the deed's thing by its own discoveries: an
+   * undiscovered one is "something". Without it, the deed's `thing`.
+   */
+  readonly thingAs?: (characterId: string) => string;
   /** Whether a place is lit for this turn. */
   readonly lit: (place: string) => boolean;
   /** Whether a forcing at `from` is heard at `place`. */
@@ -175,34 +194,18 @@ export function foldWord(
     if (!held) mind.standings.set(face, (held = { fear: 0, distrust: 0 }));
     return held;
   };
-  // A belief newly held, held more surely or with more of the doer, moves the holder's feeling
-  // toward a face it knows.
-  const hold = (mind: Mind, belief: Belief) => {
-    const index = mind.beliefs.findIndex((held) => sameDeed(held, belief));
-    const previous = index < 0 ? undefined : mind.beliefs[index]!;
-    const about = previous?.about.face
-      ? previous.about
-      : belief.about.face
-        ? belief.about
-        : { ...previous?.about, ...belief.about };
-    if (
-      previous &&
-      previous.sure >= belief.sure &&
-      about.face === previous.about.face &&
-      about.height === previous.about.height
-    )
-      return;
-    const kept =
-      previous && previous.sure >= belief.sure ? { ...previous, about } : { ...belief, about };
-    if (previous) mind.beliefs[index] = kept;
-    else mind.beliefs.push(kept);
-    const face = kept.about.face;
+  // Who did it, newly known or known more surely, moves the holder's feeling toward that face:
+  // a harm by what it gained in sureness, a kind deed once, when its doer's face first comes.
+  const feel = (mind: Mind, kind: DeedKind, before: Doer | undefined, after: Doer) => {
+    const face = after.face;
     if (!face) return;
-    const gained = previous?.about.face === face ? kept.sure - previous.sure : kept.sure;
+    const first = before?.face !== face;
+    const gained = first ? after.sure! : after.sure! - before.sure!;
     if (gained <= 0) return;
     const feeling = standing(mind, face);
-    const harm = DEED_HARM[kept.kind];
+    const harm = DEED_HARM[kind];
     if (harm === "kind") {
+      if (!first) return;
       feeling.fear = Math.max(0, feeling.fear - KIND_EASE);
       feeling.distrust = Math.max(0, feeling.distrust - KIND_EASE);
       return;
@@ -211,6 +214,39 @@ export function foldWord(
     feeling.distrust = Math.min(10000, feeling.distrust + grows);
     if (harm === "person") feeling.fear = Math.min(10000, feeling.fear + grows);
   };
+  // A face beats a height, and a height nothing; between two of a kind the surer wins.
+  const better = (held: Doer, next: Doer) =>
+    next.face
+      ? !held.face || next.sure! > held.sure!
+      : next.height !== undefined && !held.face && (!held.height || next.sure! > held.sure!);
+  const hold = (mind: Mind, belief: Belief) => {
+    const index = mind.beliefs.findIndex((held) => sameDeed(held, belief));
+    if (index < 0) {
+      mind.beliefs.push(belief);
+      feel(mind, belief.kind, undefined, belief.about);
+      return;
+    }
+    const previous = mind.beliefs[index]!;
+    const surer = belief.sure > previous.sure;
+    const learned = previous.thing === undefined && belief.thing !== undefined;
+    const known = better(previous.about, belief.about);
+    if (!surer && !learned && !known) return;
+    const target = learned ? belief : previous;
+    const certainty = surer ? belief : previous;
+    mind.beliefs[index] = {
+      turn: previous.turn,
+      kind: previous.kind,
+      place: previous.place,
+      ...(target.thing !== undefined && { thing: target.thing }),
+      ...(target.owner !== undefined && { owner: target.owner }),
+      about: known ? belief.about : previous.about,
+      sure: certainty.sure,
+      source: certainty.source,
+      ...(certainty.teller !== undefined && { teller: certainty.teller }),
+      since: previous.since,
+    };
+    if (known) feel(mind, previous.kind, previous.about, belief.about);
+  };
   const places = new Map<string, string>();
   const history: ReadonlyMap<string, string>[] = [];
   const stand = (turn: number) => {
@@ -218,7 +254,7 @@ export function foldWord(
     history.push(new Map(places));
   };
   stand(0);
-  const forced: Deed[] = [];
+  const forced: { deed: Deed; named: (characterId: string) => string }[] = [];
   turns.forEach((turn, index) => {
     const at = index + 1;
     for (const mind of minds.values())
@@ -233,23 +269,23 @@ export function foldWord(
         ? undefined
         : turn.deed;
     if (deed) {
-      if (deed.kind === "forced") forced.push(deed);
+      const named = (characterId: string) => turn.thingAs?.(characterId) ?? deed.thing;
+      if (deed.kind === "forced") forced.push({ deed, named });
       for (const character of characters) {
         const place = places.get(character.id)!;
         const mind = minds.get(character.id)!;
-        const base = {
-          turn: deed.turn,
-          kind: deed.kind,
-          place: deed.place,
-          thing: deed.thing,
+        const base = { turn: deed.turn, kind: deed.kind, place: deed.place, since: at };
+        const target = {
+          thing: named(character.id),
           ...(deed.owner !== undefined && { owner: deed.owner }),
-          since: at,
         };
-        // Only what its senses gave it: a face and a height in the light, a sound in the dark.
+        // Only what its senses gave it: a face, a height and what was done to in the light; in the
+        // dark, or from the next room, a sound, which tells only that it was itself shoved.
         if (place === deed.place && turn.lit(place))
           hold(mind, {
             ...base,
-            about: { face: deed.face, height: deed.height },
+            ...target,
+            about: { face: deed.face, height: deed.height, sure: SEEN, source: "seen" },
             sure: SEEN,
             source: "seen",
           });
@@ -257,7 +293,13 @@ export function foldWord(
           (place === deed.place && (deed.kind === "forced" || deed.kind === "shoved")) ||
           (deed.kind === "forced" && turn.heardFrom(deed.place, place))
         )
-          hold(mind, { ...base, about: {}, sure: HEARD, source: "heard" });
+          hold(mind, {
+            ...base,
+            ...(deed.kind === "shoved" && deed.owner === character.id && target),
+            about: {},
+            sure: HEARD,
+            source: "heard",
+          });
       }
     }
     if (turn.hush) {
@@ -281,18 +323,16 @@ export function foldWord(
       const place = places.get(character.id)!;
       if (!turn.lit(place)) continue;
       const mind = minds.get(character.id)!;
-      for (const deed of forced) {
+      for (const { deed, named } of forced) {
         if (deed.place !== place) continue;
         const height = turn.prints(place);
-        const held = mind.beliefs.find((belief) => sameDeed(belief, deed));
-        if (held && (held.about.face || held.about.height || !height)) continue;
         hold(mind, {
           turn: deed.turn,
           kind: deed.kind,
           place: deed.place,
-          thing: deed.thing,
+          thing: named(character.id),
           ...(deed.owner !== undefined && { owner: deed.owner }),
-          about: height ? { height } : {},
+          about: height ? { height, sure: TRACE, source: "trace" } : {},
           sure: TRACE,
           source: "trace",
           since: at,
@@ -310,11 +350,28 @@ export function foldWord(
         for (const belief of [...from.beliefs]) {
           if (belief.since > at || (belief.about.face && from.hushed.has(belief.about.face)))
             continue;
-          const sure = Math.floor(
-            (Math.min(belief.sure, TOLD_CAP) * trust(listener, teller.id)) / 10000,
-          );
+          const told = (sure: number) =>
+            Math.floor((Math.min(sure, TOLD_CAP) * trust(listener, teller.id)) / 10000);
+          const sure = told(belief.sure);
           if (!sure) continue;
-          hold(to, { ...belief, sure, source: "told", teller: teller.id, since: at });
+          const { face, height } = belief.about;
+          const about = belief.about.sure === undefined ? 0 : told(belief.about.sure);
+          hold(to, {
+            ...belief,
+            about: about
+              ? {
+                  ...(face !== undefined && { face }),
+                  ...(height !== undefined && { height }),
+                  sure: about,
+                  source: "told",
+                  teller: teller.id,
+                }
+              : {},
+            sure,
+            source: "told",
+            teller: teller.id,
+            since: at,
+          });
         }
       }
   });
@@ -408,19 +465,28 @@ export function beliefLines(
   return [...mind.beliefs]
     .sort((a, b) => a.turn - b.turn)
     .map((belief) => {
-      const doer = belief.about.face
-        ? who(belief.about.face)
-        : belief.about.height
-          ? `someone ${belief.about.height === "ordinary" ? "of ordinary height" : belief.about.height}`
-          : "someone";
-      const how =
-        belief.source === "seen"
+      const { about } = belief;
+      const how = (source: BeliefSource, teller?: string) =>
+        source === "seen"
           ? "I saw it"
-          : belief.source === "heard"
+          : source === "heard"
             ? "I heard it"
-            : belief.source === "trace"
+            : source === "trace"
               ? "I found the signs"
-              : `${name(belief.teller!)} told me`;
-      return `${how}: ${doer} ${verbs[belief.kind]} ${belief.thing} (${sureness(belief.sure)}).`;
+              : `${name(teller!)} told me`;
+      const doer = about.face
+        ? who(about.face)
+        : about.height
+          ? `someone ${about.height === "ordinary" ? "of ordinary height" : about.height}`
+          : "someone";
+      const thing = belief.thing ?? (belief.kind === "shoved" ? "someone" : "something");
+      const deed = `${verbs[belief.kind]} ${thing} (${sureness(belief.sure)})`;
+      // Who did it is told apart when it came another way than the deed itself.
+      if (
+        about.source === undefined ||
+        (about.source === belief.source && about.teller === belief.teller)
+      )
+        return `${how(belief.source, belief.teller)}: ${doer} ${deed}.`;
+      return `${how(belief.source, belief.teller)}: someone ${deed}. ${how(about.source, about.teller)}: it was ${doer} (${sureness(about.sure!)}).`;
     });
 }

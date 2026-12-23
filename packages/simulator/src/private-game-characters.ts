@@ -186,7 +186,9 @@ export function witnessed(
   here = me.placeId,
 ): string[] {
   const { action, event } = entry;
-  const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
+  // In the dark no face is seen: a visitor the others name is only someone.
+  const doer = sight || who === "the visitor" ? who : "someone";
+  const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${doer} ${what}.`];
   // An exit by its way, a thing as the character could tell it.
   const fastened = (target: string) =>
     entry.event.kind === "fastening" && exits?.includes(target)
@@ -197,15 +199,17 @@ export function witnessed(
       return event.kind === "moved" && event.spaceId === here
         ? perceived("come in")
         : perceived(`leave, going ${action.exit}`);
+    // Taking, putting down or away is quiet: only a character who sees it knows.
     case "pickup":
     case "drop":
+      if (!sight) return [];
       return perceived(
         `${action.kind === "pickup" ? "take" : "put down"} ${called("objectId" in event ? event.objectId : undefined)}`,
       );
     case "deposit":
-      return event.kind === "drop" ? perceived(`deposit ${called(event.objectId)}`) : [];
+      return sight && event.kind === "drop" ? perceived(`deposit ${called(event.objectId)}`) : [];
     case "put":
-      return event.kind === "put"
+      return sight && event.kind === "put"
         ? perceived(`put ${called(event.objectId)} in ${called(event.containerId)}`)
         : [];
     case "use":

@@ -1007,10 +1007,42 @@ export function createPrivateGameWorld(
     readonly state: WordState;
     /** The height of the latest prints at each place they still lie. */
     readonly prints: ReadonlyMap<string, Height>;
-    /** Each forced fastening's place and what was forced, as the forcer named it. */
-    readonly forced: readonly { readonly place: string; readonly subject: string }[];
+    /**
+     * Each forced fastening's place and what was forced: the way, or the thing's pack id, which
+     * each reader names by its own discoveries.
+     */
+    readonly forced: readonly {
+      readonly place: string;
+      readonly way?: string;
+      readonly entityId?: string;
+    }[];
   }
   const words = new WeakMap<Turn, Word>();
+  /** `state` with each character's entity where `places` puts it; the same state when none moved. */
+  function placedCharacters(state: WorldState, places: ReadonlyMap<string, string>): WorldState {
+    const moved = (entity: WorldState["entities"][number]) => {
+      const at = places.get(entity.objectId);
+      return at !== undefined && at !== entity.spaceId ? at : undefined;
+    };
+    if (!state.entities.some(moved)) return state;
+    return {
+      ...state,
+      entities: state.entities.map((entity) => {
+        const at = moved(entity);
+        return at === undefined ? entity : { ...entity, spaceId: at as typeof entity.spaceId };
+      }),
+    };
+  }
+  /** A thing as `observer` could tell it, by its own discoveries: one it never found is "something". */
+  const readingOf = (
+    observer: { readonly personaId: WorldPersonaId; readonly senses: VisitorSenses },
+    id: string,
+    lit: boolean,
+  ) => {
+    const entity = entityOf(id);
+    const view = entity && visitorItem(policy, observer, entity, lit);
+    return view ? called(view) : "something";
+  };
   const idle: Word = { state: foldWord(characters, []), prints: new Map(), forced: [] };
   /**
    * What every character believes after the turn at `upTo`, folded from the turns on demand, with
@@ -1023,7 +1055,7 @@ export function createPrivateGameWorld(
     const known = words.get(last);
     if (known) return known;
     const prints = new Map<string, Height>();
-    const forced: { place: string; subject: string }[] = [];
+    const forced: { place: string; way?: string; entityId?: string }[] = [];
     const steps: WordTurn[] = [];
     for (let index = 1; index <= upTo; index++) {
       const turn = turns[index]!;
@@ -1043,11 +1075,20 @@ export function createPrivateGameWorld(
       let deed: Deed | undefined;
       let hush: WordTurn["hush"];
       let act: WordTurn["act"];
+      let named: WordTurn["thingAs"];
       if (entry?.kind === "action" && face && from !== undefined && to !== undefined) {
         const { event, action } = entry;
         const base = { turn: index, face, height };
         const thing = (id: string) => called(entityOf(id) ?? { name: id });
-        if (event.kind === "pickup" && ownerOf(event.objectId))
+        // Each character names the thing as it could tell it, seen in the light.
+        const thingAs = (id: string) => (characterId: string) =>
+          readingOf(
+            { personaId: decodeOpaqueId(characterId, "WorldPersonaId"), senses: turn.senses },
+            id,
+            true,
+          );
+        if (event.kind === "pickup" && ownerOf(event.objectId)) {
+          named = thingAs(event.objectId);
           deed = {
             ...base,
             kind: "took",
@@ -1055,7 +1096,8 @@ export function createPrivateGameWorld(
             thing: thing(event.objectId),
             owner: ownerOf(event.objectId)!,
           };
-        else if ((event.kind === "drop" || event.kind === "put") && ownerOf(event.objectId))
+        } else if ((event.kind === "drop" || event.kind === "put") && ownerOf(event.objectId)) {
+          named = thingAs(event.objectId);
           deed = {
             ...base,
             kind: "returned",
@@ -1063,13 +1105,23 @@ export function createPrivateGameWorld(
             thing: thing(event.objectId),
             owner: ownerOf(event.objectId)!,
           };
-        else if (event.kind === "fastening" && event.change === "forced") {
+        } else if (event.kind === "fastening" && event.change === "forced") {
           const on = fastenings.find(({ id }) => id === event.fasteningId)?.on;
           const owner = on && ownerOf("entityId" in on ? on.entityId : on.spaceId);
-          const subject =
-            turn.witnessed?.deed.kind === "force" ? turn.witnessed.deed.subject : "something";
-          forced.push({ place: from, subject });
-          deed = { ...base, kind: "forced", place: from, thing: subject, ...(owner && { owner }) };
+          const entityId = on && "entityId" in on ? on.entityId : undefined;
+          const way =
+            action.kind === "force" && entityId === undefined
+              ? `the way ${action.target}`
+              : undefined;
+          forced.push({ place: from, ...(way && { way }), ...(entityId && { entityId }) });
+          if (entityId) named = thingAs(entityId);
+          deed = {
+            ...base,
+            kind: "forced",
+            place: from,
+            thing: entityId ? thing(entityId) : (way ?? "something"),
+            ...(owner && { owner }),
+          };
         } else if (event.kind === "shoved")
           deed = {
             ...base,
@@ -1095,6 +1147,7 @@ export function createPrivateGameWorld(
           at !== place && forcingHeard(policy.spaces, at, place) !== undefined,
         prints: (place) => lying.get(place),
         ...(deed && { deed }),
+        ...(named && { thingAs: named }),
         ...(hush && { hush }),
         ...(act && { act }),
       });
@@ -1460,6 +1513,8 @@ export function createPrivateGameWorld(
           readonly turn: Turn;
           readonly spaceId: SpaceId;
           readonly people: readonly PrivateGamePerson[];
+          /** What the characters believed, and where they stood, when the visitor left. */
+          readonly word: Word;
         }
       | undefined;
     const gone = () => ({ code: "left", reason: refusals.left });
@@ -1525,13 +1580,24 @@ export function createPrivateGameWorld(
       let seat = seats.get(turn);
       if (!seat) {
         const { places, ...shared } = turn;
-        seat = { ...shared, spaceId: places.get(guestId) ?? departed!.spaceId };
+        seat = {
+          ...shared,
+          // Each character where its day or a fetch puts it, for looking, targeting and acting.
+          state: placedCharacters(shared.state, word().state.places),
+          spaceId: places.get(guestId) ?? departed!.spaceId,
+        };
         seats.set(turn, seat);
       }
       return seat;
     }
-    /** What the characters believe, and where they stand, at the turn viewed. */
-    const word = () => wordOf(turns, journal, viewing ?? turns.length - 1);
+    /**
+     * What the characters believe, and where they stand, at the turn viewed: for a visitor who
+     * left, as it was when they left.
+     */
+    const word = () =>
+      viewing === undefined && departed
+        ? departed.word
+        : wordOf(turns, journal, viewing ?? turns.length - 1);
     const standsAt = (character: PrivateGameCharacter) => word().state.places.get(character.id);
     /** A character here, or why the visitor cannot reach it from `spaceId`. */
     function characterHere(characterId: string, spaceId: string) {
@@ -1729,12 +1795,14 @@ export function createPrivateGameWorld(
     function tracesAt(spaceId: string): NonNullable<GameAnswer["traces"]>[number][] {
       const { prints, forced } = word();
       const printed = prints.get(spaceId);
+      const { senses } = current();
       return [
         ...forced
           .filter(({ place }) => place === spaceId)
-          .map(({ subject }) => ({
+          .map(({ way, entityId }) => ({
             kind: "forced" as const,
-            text: `Someone forced ${subject}: it is broken, the marks fresh.`,
+            // A thing as this visitor could tell it: one it never found is "something".
+            text: `Someone forced ${entityId ? readingOf({ personaId, senses }, entityId, true) : (way ?? "something")}: it is broken, the marks fresh.`,
           })),
         ...(printed
           ? [
@@ -2523,7 +2591,12 @@ export function createPrivateGameWorld(
                   called(entityOf(other)!),
                 )
               : journaledReply(input.reply);
-          if (!reply)
+          // A journaled act must be one the rules offer now, and a fetch must bring whom they name.
+          if (
+            !reply ||
+            (reply.act !== undefined && !offered.acts.includes(reply.act)) ||
+            (reply.act === "fetch" && reply.fetched !== offered.fetch)
+          )
             return {
               ok: false,
               code: "invalid-action",
@@ -3591,7 +3664,13 @@ export function createPrivateGameWorld(
         const people = members
           .filter((other) => turn.places.get(other.guestId) === spaceId)
           .map(personOf);
-        departed = { turn, spaceId, people };
+        const at = turns.indexOf(turn);
+        departed = {
+          turn,
+          spaceId,
+          people,
+          word: wordOf(turns, journal, at < 0 ? turns.length - 1 : at),
+        };
         route = undefined;
       },
     };

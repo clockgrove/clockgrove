@@ -526,7 +526,9 @@ never ask a model.
 
 Memories come from the active turns on demand; nothing extra is stored. A character remembers
 each accepted action that started or ended in its place, oldest first. If the place was lit for
-that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
+that turn, it saw the action; in the dark it only heard it, as done by "someone" in a shared
+game, and a quiet one (taking, putting down or away, opening or fastening, asking to keep quiet)
+not at all. A talk there gives the question and
 the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
 game the actor is always "the visitor"; in a shared game each visitor is named as the others
 know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, and
@@ -553,12 +555,16 @@ stands. A shove has no other effect; a character elsewhere is refused `not-prese
 
 **Perceiving.** A character where the deed happens sees, in the light, the doer's face (the
 visitor's `visitor-person-n` handle, never a guest id) and height (the visitor body's `height`
-fact, default `ordinary`). In the dark it hears a forcing or a shove and learns no one; a forcing
-is heard one or two passages away as well. A quiet taking in the dark, or out of sight, is known
-to no one.
+fact, default `ordinary`), and the thing as it could tell it: one with `discoverBy` it never found
+is "something". In the dark it hears a forcing or a shove and learns no one, nor what was forced;
+a forcing is heard one or two passages away as well. Only a character shoved in the dark knows it
+was itself. A quiet taking in the dark, or out of sight, is known to no one.
 
-**Beliefs.** Each belief is `{ turn, kind, place, thing, owner?, about, sure, source, teller?,
-since }`: `about` holds the face and height its senses or its teller gave, `sure` basis points.
+**Beliefs.** Each belief is `{ turn, kind, place, thing?, owner?, about, sure, source, teller?,
+since }`: `thing` and `owner` once its senses, a trace or a teller gave them, and `sure`, `source`
+and `teller` how sure it is the deed happened, in basis points. `about` holds who did it apart:
+the face and height its senses or a teller gave, with their own `sure`, `source` and `teller`, so
+a crash heard surely and a face told doubtfully stay apart.
 Seen and heard are 9000, a trace 6000, and told `floor(min(teller's, 7500) × trust / 10000)`, the
 listener's trust in the teller (`trusts`, else 5000): told is always weaker than seen. These follow
 the kernel's [belief](../../kernel/docs/beliefs.md) and [relationship](../../kernel/docs/relationships.md)
@@ -571,9 +577,10 @@ characterId }` asks a character here not to tell of the asker. It answers in `sp
 nods: they will keep it to themselves." and keeps quiet of that visitor from then on, or "The
 Keeper will not promise that." when it believes that visitor wronged it.
 
-**Fear and distrust.** A harm a character comes to believe of a face adds two thirds of the
-belief's sureness to its distrust, a shove to its fear too (one deed seen: 6000). Both ease 100 a
-turn, and 2500 for each kind deed it comes to know of that face.
+**Fear and distrust.** A harm a character comes to believe of a face adds two thirds of its
+sureness of who did it to its distrust, a shove to its fear too (one deed seen: 6000), and only
+what it gains when it grows surer. Both ease 100 a turn, and 2500 once for each kind deed whose
+doer's face it comes to know.
 
 **Acts.** A talk request carries the character's `beliefs`, as lines it could say, and `acts`,
 what the rules let it do about the visitor before it, who is known only by a face seen in the
@@ -592,12 +599,16 @@ light:
 `[warn] Watch that one.`, and the tag is cut from the reply. With no valid tag the rules take the
 first offered in the table's order; with no model the reply is the act in the character's own words,
 such as "The Keeper turns away and will not deal with you.", source `fallback`. The journal keeps
-the reply's `act`, and `fetched` for a fetch, so replay never asks again.
+the reply's `act`, and `fetched` for a fetch, so replay never asks again; a journaled act the rules
+do not offer at that turn, or a fetch of anyone but the one they name, is refused
+`invalid-action`. A character a day or a fetch moves is where `people` puts it in `look`, the
+scene and every action's targeting too.
 
 **Traces.** A forced fastening stays broken where it was forced, and a walk into or out of a place
 whose `footing` fact is `soft` leaves the walker's prints there until rain falls (`game.rain`).
 While the place is lit, answers carry `traces`: "Someone forced the Chest: it is broken, the marks
-fresh." and "Prints cross the soft ground here, of someone tall.". A character standing in the
+fresh." and "Prints cross the soft ground here, of someone tall.", a thing named as the reading
+visitor could tell it. A visitor who left reads, as everything else, what lay there when they left. A character standing in the
 light where a fastening was forced reads it as a `trace` belief, with the height of the prints lying
 there, if any: a forcing it only heard gains that height.
 

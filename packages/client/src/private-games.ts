@@ -464,6 +464,8 @@ export const decodePrivateGameAnswer = fields(
         words: string,
       }),
     ),
+    /** In a lit place of an ordinary game: a forced fastening here, and prints in soft ground. */
+    traces: list(fields({ kind: choice("forced", "prints"), text: string })),
     changes: list(
       fields({
         kind: sound,

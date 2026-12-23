@@ -112,6 +112,7 @@ export {
   type Belief,
   type BeliefSource,
   type DeedKind,
+  type Doer,
   type Standing,
   WORD_ACTS,
   type WordAct,

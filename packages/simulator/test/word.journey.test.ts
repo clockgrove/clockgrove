@@ -16,6 +16,7 @@ import {
   type PlayableGameSession,
   seedGenesis,
 } from "../src/index.js";
+import { foldWord, type WordTurn } from "../src/word.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -70,9 +71,17 @@ function fact(subject: string, name: string, value: string): PlainFactRecord {
 
 async function lighthouse(
   game: { characters?: readonly object[]; rain?: object; fastenings?: readonly object[] } = {},
+  /** Things found only by a sense, by pack id, and whether the hall is dark. */
+  map: { hidden?: Readonly<Record<string, string>>; dark?: boolean } = {},
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
+    entities: policy.entities.map((entity) =>
+      map.hidden?.[entity.id] ? { ...entity, discoverBy: map.hidden[entity.id] } : entity,
+    ),
+    spaces: policy.spaces.map((space) =>
+      map.dark && space.id === "beacon.hall" ? { ...space, dark: true } : space,
+    ),
     game: {
       visitors: { maximum: 2 },
       characters: game.characters ?? [keeper, pilot],
@@ -138,7 +147,7 @@ it("lets each character perceive a deed with only what its senses gave it", asyn
       place: "beacon.hall",
       thing: "the Hammer",
       owner: KEEPER,
-      about: { face: "visitor-person-1", height: "tall" },
+      about: { face: "visitor-person-1", height: "tall", sure: 9000, source: "seen" },
       sure: 9000,
       source: "seen",
       since: 1,
@@ -168,9 +177,105 @@ it("hears a forcing from the next room as a sound, with no face or height", asyn
     about: { face: "visitor-person-1", height: "tall" },
     source: "seen",
   });
+  // A crash from the south tells it neither whose the thing was nor what it was.
   expect(beliefs(ada, PILOT)).toEqual([
-    expect.objectContaining({ kind: "forced", about: {}, sure: 9000, source: "heard" }),
+    {
+      turn: 1,
+      kind: "forced",
+      place: "beacon.hall",
+      about: {},
+      sure: 9000,
+      source: "heard",
+      since: 1,
+    },
   ]);
+  // A doubtful pilot later reads the broken Chest in the hall and is told the face by the keeper:
+  // the crash stays as sure as it was heard, the face only as sure as the telling.
+  const doubting = await lighthouse({
+    characters: [keeper, { ...pilot, trusts: { [KEEPER]: 2000 } }],
+  });
+  done(doubting.ada, { kind: "force", target: "beacon.chest" });
+  pace(doubting.ada, 3);
+  done(doubting.ada, { kind: "move", exit: "north" });
+  expect(beliefs(doubting.ada, PILOT)).toEqual([
+    {
+      turn: 1,
+      kind: "forced",
+      place: "beacon.hall",
+      thing: "the Chest",
+      owner: KEEPER,
+      about: {
+        face: "visitor-person-1",
+        height: "tall",
+        sure: 1500,
+        source: "told",
+        teller: KEEPER,
+      },
+      sure: 9000,
+      source: "heard",
+      since: 1,
+    },
+  ]);
+  expect(standing(doubting.ada, PILOT, "visitor-person-1")).toEqual({
+    face: "visitor-person-1",
+    fear: 0,
+    distrust: 1000,
+  });
+});
+
+it("names a thing as each could tell it, and in the dark gives no one away", async () => {
+  // The Hammer and the Chest are found only by listening; Ada finds them, the keeper never does.
+  const hidden = { "beacon.hammer": "listen", "beacon.chest": "listen" };
+  const { ada, join } = await lighthouse({}, { hidden });
+  const found = done(ada, { kind: "listen" }).found ?? [];
+  const id = (name: string) => found.find((thing) => thing.name === name)!.id;
+  done(ada, { kind: "pickup", objectId: id("Hammer") });
+  done(ada, { kind: "force", target: id("Chest") });
+  expect(beliefs(ada, KEEPER).map(({ kind, thing }) => [kind, thing])).toEqual([
+    ["took", "something"],
+    ["forced", "something"],
+  ]);
+  const asked = ada.characterTalk({ characterId: KEEPER });
+  expect(asked.ok && asked.request.beliefs).toEqual([
+    'I saw it: "Ada" took something (I am sure).',
+    'I saw it: "Ada" forced something (I am sure).',
+  ]);
+  // Bo, who never found the Chest, reads only that something was forced.
+  const bo = join();
+  expect(bo.read().traces?.[0]?.text).toBe(
+    "Someone forced something: it is broken, the marks fresh.",
+  );
+  // Bo leaves; the prints Ada leaves after read nothing new for Bo's retained session.
+  expect(bo.leave().refusal).toBeUndefined();
+  done(ada, { kind: "move", exit: "north" });
+  expect(bo.read().traces).toHaveLength(1);
+
+  // In a dark hall the keeper hears a shove but learns no one, and a quiet taking not at all.
+  const dark = await lighthouse(
+    { fastenings: [] },
+    { hidden: { "beacon.hammer": "touch" }, dark: true },
+  );
+  const felt = done(dark.ada, { kind: "touch" }).found ?? [];
+  done(dark.ada, { kind: "pickup", objectId: felt[0]!.id });
+  expect(beliefs(dark.ada, KEEPER)).toEqual([]);
+  done(dark.ada, { kind: "shove", characterId: KEEPER });
+  expect(beliefs(dark.ada, KEEPER)).toEqual([
+    {
+      turn: 3,
+      kind: "shoved",
+      place: "beacon.hall",
+      thing: "the Keeper",
+      owner: KEEPER,
+      about: {},
+      sure: 9000,
+      source: "heard",
+      since: 3,
+    },
+  ]);
+  const heard = dark.ada.characterTalk({ characterId: KEEPER });
+  if (!heard.ok) throw new Error(heard.refusal.reason);
+  expect(heard.request.memories).toContain("I heard someone shove me.");
+  expect(heard.request.memories.join("\n")).not.toMatch(/Ada|take/);
 });
 
 it("passes word on only when characters meet, told weaker than seen and weighted by trust", async () => {
@@ -184,7 +289,13 @@ it("passes word on only when characters meet, told weaker than seen and weighted
   expect(beliefs(ada, PILOT)).toEqual([
     expect.objectContaining({
       kind: "took",
-      about: { face: "visitor-person-1", height: "tall" },
+      about: {
+        face: "visitor-person-1",
+        height: "tall",
+        sure: Math.floor((7500 * 8000) / 10000),
+        source: "told",
+        teller: KEEPER,
+      },
       sure: Math.floor((7500 * 8000) / 10000),
       source: "told",
       teller: KEEPER,
@@ -271,6 +382,13 @@ it("lets characters act on what they believe, a model choosing among the acts of
   const guarded = bo.act({ kind: "pickup", objectId: axe }).refusal;
   expect(guarded?.code).toBe("guarded");
   expect(guarded?.reason).toMatch(/^The Keeper guards the Axe and will not let you take it\./);
+  // A journaled act the rules do not offer is refused, on replay as live.
+  const forged = bo.act({
+    kind: "talk",
+    characterId: KEEPER,
+    reply: { text: "Come.", source: "model", act: "fetch", fetched: PILOT },
+  });
+  expect(forged.refusal?.code).toBe("invalid-action");
   // Bo, whom the keeper saw do nothing, is offered no act.
   const boAsks = bo.characterTalk({ characterId: KEEPER });
   expect(boAsks.ok && boAsks.request.acts).toBeUndefined();
@@ -290,12 +408,17 @@ it("lets a frightened character fetch someone it trusts, and a doubtful one ques
     answer: { text: "[fetch] Pilot! Here!" },
   });
   expect(people(fetched)).toEqual([KEEPER, PILOT]);
+  // The pilot stands in the hall for looking and acting too, gone from the gallery.
+  const names = (answer: GameAnswer) =>
+    answer.look.ok ? answer.look.entities.map(({ name }) => name) : [];
+  expect(names(fetched)).toContain("Pilot");
   // The pilot, told by the keeper it trusts (6000), questions Ada rather than refuse her.
   const pilotAsks = ada.characterTalk({ characterId: PILOT });
   expect(pilotAsks.ok && pilotAsks.request.acts).toEqual(["question"]);
   expect(done(ada, { kind: "talk", characterId: PILOT }).speech?.[0]?.text).toBe(
     'The Pilot looks you over: "Where were you, and what did you do there?"',
   );
+  expect(names(done(ada, { kind: "move", exit: "north" }))).not.toContain("Pilot");
 });
 
 it("leaves traces that can be read: a forced lock, and prints in soft ground until rain", async () => {
@@ -353,6 +476,46 @@ it("keeps no global reputation: a deed with no witness is known to no character"
   const plain = (_: string, value: unknown) =>
     typeof value === "bigint" ? value.toString() : value;
   expect(JSON.stringify(ada.snapshot(), plain)).not.toMatch(/reputation|distrust|beliefs/);
+});
+
+it("eases once for a good turn however many tell of it, in any order", () => {
+  // The owner, two witnesses and a listener stand in the yard; the listener steps out for two turns.
+  const at = (id: string, more: object = {}) => ({
+    id,
+    placeId: "yard",
+    persona: id,
+    speech: "",
+    unavailable: "",
+    ...more,
+  });
+  const listener = at("listener", {
+    trusts: { low: 2000, high: 8000 },
+    rounds: [
+      { placeId: "yard", turns: 2 },
+      { placeId: "lane", turns: 2 },
+    ],
+  });
+  const step = (deed?: WordTurn["deed"]): WordTurn => ({
+    lit: () => true,
+    heardFrom: () => false,
+    prints: () => undefined,
+    ...(deed && { deed }),
+  });
+  const doer = { face: "f", height: "tall" as const, place: "yard" };
+  const turns = [
+    step({ ...doer, turn: 1, kind: "shoved", thing: "the listener", owner: "listener" }),
+    step(),
+    step({ ...doer, turn: 3, kind: "returned", thing: "the Cup", owner: "owner" }),
+    step(),
+  ];
+  for (const witnesses of [
+    [at("low"), at("high")],
+    [at("high"), at("low")],
+  ]) {
+    const word = foldWord([at("owner"), ...witnesses, listener] as never, turns);
+    // 6000 from the shove seen, three turns' easing, and one good turn told: 6000 - 300 - 2500.
+    expect(word.minds.get("listener")!.standings.get("f")!.distrust).toBe(3200);
+  }
 });
 
 it("lets fear and distrust ease with time and with good turns seen", async () => {
