@@ -2439,8 +2439,11 @@ export function createPrivateGameWorld(
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
         const before = turns[index]!;
-        const from = before.places.get(turn.actor) ?? firstPlace;
-        if (from !== place && turn.places.get(turn.actor) !== place) return [];
+        // The turn's own record of where it began and ended, as a visitor who has since left is
+        // gone from the latest turn's places.
+        const from = turn.witnessed?.from ?? before.places.get(turn.actor) ?? firstPlace;
+        const to = turn.witnessed?.to ?? turn.places.get(turn.actor);
+        if (from !== place && to !== place) return [];
         const then = from === place ? before : turn;
         const sight = !visitorDark(policy, place, then.state, then.senses);
         // A thing as the character itself could tell it, by the feed's reading: one it never
@@ -2488,7 +2491,10 @@ export function createPrivateGameWorld(
         memories: memories(character),
         question: topic ?? "",
         ...(maximum > 1 && {
-          visitors: members.map((_, index) => visitorName(personOf(members, index).name)),
+          // Every visitor in join order, those who left too, as memories still name them.
+          visitors: journal
+            .filter((entry) => entry.kind === "started" || entry.kind === "joined")
+            .map((entry, index) => visitorName(personOf({ ...entry, ordinal: index + 1 }).name)),
         }),
       };
       return clonePlain({ ok: true, request } as const);

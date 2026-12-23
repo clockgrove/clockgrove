@@ -338,3 +338,32 @@ it("remembers a gift it saw by the recipient's name, and each visitor's name as 
   expect(prompt).not.toContain("Ana");
   expect(prompt).not.toContain('"Bo"');
 });
+
+it("keeps a visitor's arrival in a character's memories after that visitor leaves", async () => {
+  const { issuer, world } = await lighthouse([pilot], undefined, { visitors: { maximum: 2 } });
+  const ana = world.start(issuer, { name: "Ana" });
+  const joined = world.join(issuer, ana, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  ana.act(north);
+  joined.session.act(north);
+  expect(joined.session.leave().refusal).toBeUndefined();
+  const asking = ana.characterTalk({ characterId: "beacon.pilot" });
+  if (!asking.ok) throw new Error(asking.refusal.reason);
+  expect(asking.request.memories.at(-1)).toMatch(/^I (saw|heard) "Bo" come in\.$/);
+});
+
+it("remembers a visitor calling back a thing at the entry, as the character reads it", async () => {
+  const keeper = { ...pilot, id: "beacon.master", placeId: "beacon.hall" };
+  const { issuer, world } = await lighthouse([keeper], undefined, { visitors: { maximum: 2 } });
+  const ana = world.start(issuer, { name: "Ana" });
+  const joined = world.join(issuer, ana, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  expect(joined.session.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  expect(ana.act({ kind: "recall", objectId: hammer }).refusal).toBeUndefined();
+  const asking = ana.characterTalk({ characterId: "beacon.master" });
+  if (!asking.ok) throw new Error(asking.refusal.reason);
+  expect(asking.request.memories.slice(-2)).toEqual([
+    'I saw "Bo" take the Hammer.',
+    'I saw "Ana" call back the Hammer.',
+  ]);
+});

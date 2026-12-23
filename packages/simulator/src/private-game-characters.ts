@@ -132,6 +132,8 @@ export function witnessed(
       return event.kind === "gave" && recipient !== undefined
         ? perceived(`give ${called(event.objectId)} to ${recipient}`)
         : [];
+    case "recall":
+      return event.kind === "recalled" ? perceived(`call back ${called(event.objectId)}`) : [];
     case "listen":
       return perceived("stop to listen");
     case "touch":
