@@ -100,7 +100,8 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         used.add(String(payload.jti));
         asked.push(payload);
         const kept = answers.get(String(payload.ticket));
-        const theirs = kept?.world === payload.iss && kept?.sender === payload.sub;
+        const theirs =
+          kept !== undefined && kept.world === payload.iss && kept.sender === payload.sub;
         return answer(200, theirs ? kept.answer : { status: "waiting" });
       }
       const payload = await signed("media-ticket+jwt");
