@@ -195,7 +195,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
 | 500 | `world_command_failed` (+ cause, to an operator) | Server failure; commit outcome may be unknown |
-| 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; commit outcome may be unknown; retry after `Retry-After` |
+| 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; commit outcome may be unknown |
 | 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | Owner mailbox full; nothing ran |
 | 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | Deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | Deadline passed after the command started; it may still commit |
@@ -205,7 +205,7 @@ vocabulary: `failureClass` (always; `internal` when unknown), `sqlState` (a Post
 error's SQLSTATE) and `errorName` (only a platform error class, like `TypeError`).
 Never a message, stack, SQL or identifier; others get the code alone.
 
-The `owner_mailbox_*` answers carry `Retry-After`. On any 5xx, retry with the same accepted
+Every 503 answer carries `Retry-After`. On any 5xx, retry with the same accepted
 bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
 has since changed, with no new decision or effect. A caller without world authority who names an
 unknown space gets the same denial as for a known one.

@@ -191,6 +191,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     { readonly bytes: string; readonly answer: Promise<JournalExecuteResult> }
   >();
   #writing: Promise<void> | undefined;
+  /**
+   * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
+   * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
+   */
+  #unbatched = false;
   /** Held while an act runs alone: no act steps, loads or writes beside it. */
   #alone: Promise<unknown> | undefined;
   readonly #metrics: RuntimeMetrics;
@@ -284,6 +289,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         clockPolicyVersion,
       );
     if (
+      this.#unbatched ||
       // A client inside an enclosing transaction commits when that transaction does, not here.
       (this.#client !== undefined && joinsWorldCommandGroup(this.#client)) ||
       !batchableRequest(request) ||
@@ -387,14 +393,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         if (this.#pending.get(request.command.commandId)?.answer === queued)
           this.#pending.delete(request.command.commandId);
         if (!(error instanceof PlaceBatchStaleError)) throw error;
-        if (error.alone || error.decidedCommandId === request.command.commandId) return alone();
-        // Stale twice: the place is contended; answer the conflict a lone command would.
-        if (attempt > 0)
-          throw new JournalRevisionConflictError(
-            "partition",
-            locked.revision,
-            error.actual ?? locked.revision,
-          );
+        // Stale twice: another writer keeps moving the place. A lone command waits for its locks and
+        // decides on committed rows, as today's journal does.
+        if (error.alone || error.decidedCommandId === request.command.commandId || attempt > 0)
+          return alone();
       }
     }
   }
@@ -677,6 +679,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     } catch (error) {
       // Nothing of this batch committed: throw the memory away, and with it every act stepped on it.
       this.forget();
+      if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
       const failure = placeFailure(error, first);
       for (const act of [...live, ...this.#queue.splice(0)]) act.reject(failure);
       return;
@@ -767,6 +770,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     }
   }
 }
+
+/** SQLSTATE 42883, undefined_function. */
+const UNDEFINED_FUNCTION = "42883";
 
 function encodeAct(act: QueuedAct): string {
   const { request } = act;
@@ -985,7 +991,8 @@ function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
       revision === undefined ? undefined : BigInt(revision),
     );
   }
-  if (code === "CG001") return new PlaceBatchStaleError(undefined, undefined, true);
+  if (code === "CG001" || code === UNDEFINED_FUNCTION)
+    return new PlaceBatchStaleError(undefined, undefined, true);
   if (code === "CG041") {
     // A driver that keeps only the SQLSTATE (the runtime's Hyperdrive client) does not say which act
     // was decided: every act then runs alone, and each finds its own receipt or runs.
