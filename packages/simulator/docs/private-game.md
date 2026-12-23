@@ -566,8 +566,8 @@ know-how. Refusals: `not-known` (the teacher lacks it), `already-known`, `not-pr
 `unknown-character`, `nothing-to-read` and `dark`. Undo, start over and replay keep know-how with
 the turns that gave it.
 
-A pack's `tiredness` gives every answer `tiredness: { level, limit }`. Work (`pickup`, `put`, and
-`use` other than `consume`) adds one, up to the limit. At the limit, work is refused with `tired`.
+A pack's `tiredness` gives every answer `tiredness: { level, limit }`. Work (`pickup`, `put`, `hit`,
+`mend`, `force`, `brace`, `bar`, and `use` other than `consume`) adds one, up to the limit. At the limit, work is refused with `tired`.
 Moving, talking, saying, whispering, giving, listening, touching, lighting, examining, reading,
 learning and teaching are never refused for tiredness. Tiredness passes three ways:
 

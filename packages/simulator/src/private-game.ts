@@ -591,11 +591,12 @@ export interface KnowHowRecord {
     | { readonly kind: "worked-out"; readonly by?: GameFact };
 }
 
-/** Work tires a body: taking up, stowing and using things, but not eating. */
+/** Acts that are always work: taking up, stowing, hitting, mending, forcing, bracing, barring. */
+const work = new Set<GameAction["kind"]>(["pickup", "put", "hit", "mend", "force", "brace", "bar"]);
+
+/** Work tires a body: taking up, stowing, using, breaking, mending and blocking, not eating. */
 const working = (action: GameAction) =>
-  action.kind === "pickup" ||
-  action.kind === "put" ||
-  (action.kind === "use" && action.use !== "consume");
+  work.has(action.kind) || (action.kind === "use" && action.use !== "consume");
 
 /** The key of a visitor's or a character's know-how on a turn. */
 export const holderOf = (who: { readonly guestId: string } | { readonly characterId: string }) =>

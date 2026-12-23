@@ -185,6 +185,16 @@ it("tires with work, rests, warms and eats it off, and never stops walking, talk
   game.act(strike);
   game.act(strike);
   expect(game.read().tiredness?.level).toBe(2);
+  // Breaking, mending and blocking are work too.
+  const desk = id("beacon.desk");
+  for (const act of [
+    { kind: "hit", toolId: id("beacon.hammer"), targetId: "beacon.desk" },
+    { kind: "mend", targetId: desk, materialId: id("beacon.glass"), toolId: id("beacon.hammer") },
+    { kind: "force", target: "north" },
+    { kind: "brace", objectId: id("beacon.hammer"), exit: "north" },
+    { kind: "bar", objectId: id("beacon.hammer"), targetId: desk },
+  ] as const)
+    expect(game.act(act).refusal?.code).toBe("tired");
   for (const act of [
     { kind: "touch" },
     north,
