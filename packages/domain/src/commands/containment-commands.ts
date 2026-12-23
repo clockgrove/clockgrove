@@ -8,6 +8,7 @@ import {
   spatialTransformSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { TRADE_PAYLOAD_SCHEMAS } from "../trades.js";
 
 const objectId = z
   .string()
@@ -73,6 +74,8 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       kind: z.enum(["food", "water"]),
       direction: z.enum(["import", "export"]),
       quantity: positive,
+      // Where a paying boundary's payment lands; required exactly on a paying boundary's export.
+      paymentObjectId: objectId.optional(),
     })
     .readonly(),
   "surface.interact": z
@@ -138,6 +141,38 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       consumerId: objectId.optional(),
     })
     .readonly(),
+  "plot.grant": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      granteeActorId: objectId,
+      // Empty revokes the grantee's grant; the event lists the uses sorted.
+      uses: z
+        .array(z.enum(["harvest", "water"]))
+        .max(2)
+        .refine((uses) => new Set(uses).size === uses.length),
+    })
+    .readonly(),
+  "plot.water": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      fromObjectId: objectId,
+      quantity: positive,
+    })
+    .readonly(),
+  "plot.harvest": z
+    .strictObject({
+      schemaVersion: version,
+      plotId: objectId,
+      actorId: objectId,
+      toObjectId: objectId,
+      quantity: positive,
+    })
+    .readonly(),
+  ...TRADE_PAYLOAD_SCHEMAS,
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
   "resource.transfer": transfer.readonly(),

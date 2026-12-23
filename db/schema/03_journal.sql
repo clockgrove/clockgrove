@@ -1975,6 +1975,8 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
+        'plot.granted',
+        'plot.watered',
         'policy.successor-referenced',
         'policy.successor-unreferenced',
         'portal.authored',
@@ -1984,6 +1986,7 @@ BEGIN
         'relationship.authored',
         'resource.appeared',
         'resource.boundary-exchanged',
+        'resource.boundary-paid',
         'resource.consumed',
         'resource.offered',
         'resource.purchase-granted',
@@ -2010,6 +2013,9 @@ BEGIN
         'surface.interacted',
         'surface.repaired',
         'time.advanced',
+        'trade.offered',
+        'trade.settled',
+        'trade.withdrawn',
         'weather.changed',
         'weather.transitioned',
         'wellbeing.integrated'
@@ -2027,3 +2033,25 @@ END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
+
+-- Perception recovery reads rule replay's positions plus the public_scene words characters perceive: visitor
+-- media and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position
+-- (#1894). Rule evaluation keeps reading rule_replay_positions, which never carries them.
+CREATE FUNCTION clockgrove.perception_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
+RETURNS TABLE(head text, entry jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT r.position_head, CASE WHEN e.event_id IS NULL THEN r.position_entry
+    ELSE r.position_entry || jsonb_build_object('physical',jsonb_build_object(
+      'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+      'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+        THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) END
+  FROM clockgrove.rule_replay_positions(t, w, tl, p, first_sequence, last_sequence)
+    WITH ORDINALITY AS r(position_head, position_entry, position_order)
+  LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
+    AND e.event_id = r.position_entry->>'eventId' AND e.privacy_class = 'public_scene'
+    AND (e.event_type = 'visitor.media'
+      OR e.event_type = 'VisitorSpeech' AND e.payload->>'recipientPersonaId' IS NULL)
+  ORDER BY r.position_order
+$$;
+REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

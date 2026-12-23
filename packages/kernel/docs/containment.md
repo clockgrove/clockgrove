@@ -130,7 +130,7 @@ physical space or `locationId`.
 ## Finite boundary trips
 
 `boundary.exchange` payload (version 1): `{schemaVersion: 1, boundaryId, actorId, objectId, kind,
-direction, quantity}`, where `direction` is `import` or `export`. The world must declare the
+direction, quantity, paymentObjectId?}`, where `direction` is `import` or `export`. The world must declare the
 boundary and the eligible actor, with finite supply and absorption quotas (see
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges)).
 
@@ -142,7 +142,10 @@ boundary and the eligible actor, with finite supply and absorption quotas (see
   in its inventory.
 - An import is a checked addition and an export a checked removal in conservation. Quota
   exhaustion refuses the command.
-- Replay reproduces quantities and remaining quotas.
+- A `payment` boundary's export requires `paymentObjectId` (refused elsewhere) and journals
+  `resource.boundary-paid` before the return: a checked addition debiting `purseRemaining`. A
+  short purse refuses the trip.
+- Replay reproduces quantities, remaining quotas and purses.
 - A boundary declaration grants no application permission and adds no external service.
 
 ## Purchase grants

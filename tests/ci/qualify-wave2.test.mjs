@@ -18,7 +18,7 @@ import {
   REQUIRED_CHECKS,
   validateWave2Manifest,
 } from "../../scripts/ci/qualify-wave2-manifest.mjs";
-import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
+import { deployableWorldPackDirectories } from "../../scripts/ci/world-packs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -82,7 +82,7 @@ async function writeJournal(edit = (runs) => runs) {
     replay: { events: 12, ms: 3 },
   });
   const runs = [];
-  for (const pack of await worldPackDirectories(root))
+  for (const pack of await deployableWorldPackDirectories(root))
     for (const name of await readdir(path.join(root, "worlds", pack, "goldens"))) {
       const golden = JSON.parse(
         await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),

@@ -1,58 +1,121 @@
--- Admission for a model call outside any conversation turn (the personal-details judge): world mode,
--- budgets, then the space's hook, as admit_usage. It reserves nothing and writes no usage event; the
--- call's cost stays in feature_model_calls. Session-scope budgets find no tally or hold for ''.
-CREATE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, principal_id text, persona_id text)
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'clockgrove'
-    AS $$
-#variable_conflict use_column
-DECLARE
-  caller text := clockgrove.runtime_principal_id();
-  pers text;
-  why text := NULL;
-  hook clockgrove.usage_admission_hooks%ROWTYPE;
-  qualified boolean;
-  md text;
+-- Rule replay crosses the plot, trade and boundary-payment events of the farming neighbourhood (#1476).
+CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
+RETURNS TABLE(head text, entry jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
-  IF src IS DISTINCT FROM 'personal_details' OR NOT clockgrove.has_runtime_context(t)
-     OR NOT EXISTS (SELECT 1 FROM clockgrove.timelines x WHERE x.tenant_id = t
-       AND x.world_id = w AND x.timeline_id = tl AND x.kind = 'live') THEN
-    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  IF NOT clockgrove.has_runtime_context(t)
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM ('system:world:' || w)
+     OR NOT clockgrove.privacy_allows('public_scene')
+     OR NOT EXISTS (SELECT FROM clockgrove.timeline_partitions x
+       WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)) THEN
+    RAISE EXCEPTION 'rule replay requires the scoped world system principal' USING ERRCODE = '42501';
   END IF;
-  SELECT m.persona_id INTO pers FROM clockgrove.world_memberships m
-   WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp
-     AND m.principal_id = caller AND clockgrove.membership_in_force(m);
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  IF first_sequence < 1 OR last_sequence < first_sequence THEN
+    RAISE EXCEPTION 'invalid rule replay range' USING ERRCODE = '22023';
   END IF;
-  PERFORM clockgrove.usage_admission_lock(t, w);
-  SELECT m.mode INTO md FROM clockgrove.world_modes m
-   WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp;
-  IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
-  IF why IS NULL THEN
-    -- No session: session-scope budgets find no tally or hold for ''.
-    why := clockgrove.usage_budget_refusal(jsonb_populate_record(
-      NULL::clockgrove.conversation_turn_fibers, jsonb_build_object('tenant_id', t, 'world_id', w,
-        'timeline_id', tl, 'principal_id', caller, 'session_id', '')), sp, 'model_call', src);
-  END IF;
-  SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
-   WHERE h.tenant_id = t AND h.world_id = w AND h.timeline_id = tl AND h.space_id = sp
-     AND h.url IS NOT NULL;
-  IF FOUND AND why IS NULL THEN
-    qualified := EXISTS (
-      SELECT 1 FROM clockgrove.world_memberships m
-       WHERE m.tenant_id = hook.tenant_id AND m.world_id = hook.world_id
-         AND m.timeline_id = hook.timeline_id AND m.space_id = hook.space_id
-         AND m.principal_id = hook.principal_id AND clockgrove.membership_in_force(m)
-         AND 'runtime:world-inspect' = ANY(m.grants)
-         AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
-         AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence');
-    IF NOT qualified THEN why := 'usage_admission_unavailable'; END IF;
-  END IF;
-  IF why IS NOT NULL THEN hook := NULL; END IF;
-  RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
-    hook.hook_id, hook.url, caller, pers;
-END $$;
-
-REVOKE ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text) TO clockgrove_runtime;
+  RETURN QUERY
+  SELECT x.head_sequence::text,
+    CASE WHEN e.event_id IS NULL THEN NULL ELSE
+      jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
+      || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.commons',
+        'visitor.mobility',
+        'visitor.referee',
+        'visitor.use',
+        'asset.bound',
+        'asset.rebound',
+        'asset.unbound',
+        'boundary.departed',
+        'boundary.returned',
+        'comfort.changed',
+        'component.authored',
+        'confrontation.opened',
+        'confrontation.resolved',
+        'confrontation.started',
+        'containment.put',
+        'containment.removed',
+        'containment.transferred',
+        'entity.relocated',
+        'entity.retyped',
+        'environment.phase-changed',
+        'exposure.threshold-crossed',
+        'growth.integrated',
+        'growth.stage-changed',
+        'health.threshold-crossed',
+        'lifecycle.born',
+        'lifecycle.conceived',
+        'lifecycle.died',
+        'lifecycle.gestation-milestone',
+        'lifecycle.stage-changed',
+        'lifecycle.successor-intended',
+        'location.changed',
+        'movement.completed',
+        'movement.interrupted',
+        'movement.portal-crossed',
+        'movement.region-entered',
+        'movement.region-exited',
+        'movement.region-remained',
+        'movement.replanned',
+        'movement.started',
+        'needs.changed',
+        'needs.relieved',
+        'needs.threshold-crossed',
+        'object.created',
+        'object.retired',
+        'object.settled',
+        'plot.granted',
+        'plot.watered',
+        'policy.successor-referenced',
+        'policy.successor-unreferenced',
+        'portal.authored',
+        'portal.closed',
+        'portal.opened',
+        'process.command-attempted',
+        'relationship.authored',
+        'resource.appeared',
+        'resource.boundary-exchanged',
+        'resource.boundary-paid',
+        'resource.consumed',
+        'resource.offered',
+        'resource.purchase-granted',
+        'resource.purchase-refunded',
+        'resource.spoiled',
+        'resource.transferred',
+        'resource.weather-integrated',
+        'routine.selected',
+        'rule.authored',
+        'social.demonstrated',
+        'social.lead-followed',
+        'social.lead-offered',
+        'social.promise-broken',
+        'social.promise-expired',
+        'social.promise-kept',
+        'social.promised',
+        'social.refused',
+        'social.taught',
+        'social.told',
+        'social.waited',
+        'space.authored',
+        'surface.band-crossed',
+        'surface.carried-drained',
+        'surface.interacted',
+        'surface.repaired',
+        'time.advanced',
+        'trade.offered',
+        'trade.settled',
+        'trade.withdrawn',
+        'weather.changed',
+        'weather.transitioned',
+        'wellbeing.integrated'
+      ]) THEN jsonb_build_object('physical',jsonb_build_object(
+        'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+          THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
+  FROM clockgrove.timeline_partitions x
+  LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
+    AND e.partition_sequence >= first_sequence
+    AND (last_sequence IS NULL OR e.partition_sequence <= last_sequence)
+  WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)
+  ORDER BY e.partition_sequence;
+END
+$$;

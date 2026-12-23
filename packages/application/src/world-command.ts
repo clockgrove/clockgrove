@@ -52,6 +52,7 @@ import {
   learningOn,
   mediaModality,
   PERCEPTION_POLICY_TYPE,
+  perceiveVisitorSpeech,
   perceiveVisitorUse,
   perceptionIdOf,
   RULE_FIRING_ID_PREFIX,
@@ -126,6 +127,7 @@ import {
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
 import {
+  characterPresent,
   type InstalledVisitorPolicy,
   isVisitorCommand,
   visitorAction,
@@ -153,7 +155,12 @@ import {
   worldGraphEntities,
 } from "./world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
-import { perceivePage, perceiveWorldCognition, physicalSources } from "./world-perception.js";
+import {
+  perceivePage,
+  perceiveWorldCognition,
+  physicalSources,
+  visitorSpeechSource,
+} from "./world-perception.js";
 
 /**
  * The deterministic-ID stream of a world command's kernel call. It is the Wave 1 simulator's scenario
@@ -725,10 +732,12 @@ async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
-  const speechPolicy =
-    visit && (command.type === "visitor.say" || command.type === "visitor.emote")
-      ? await ports.perception?.policyFor(worldScope)
-      : undefined;
+  const roomSpeech =
+    visit !== undefined &&
+    (command.type === "visitor.say" ||
+      command.type === "visitor.emote" ||
+      command.type === "visitor.whisper");
+  const speechPolicy = roomSpeech ? await ports.perception?.policyFor(worldScope) : undefined;
   const placementPolicy =
     visit === undefined && behavior !== undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
@@ -737,10 +746,13 @@ async function runWorldCommand(
     (visit === undefined ||
       command.type === VISITOR_USE ||
       command.type === VISITOR_REFEREE ||
-      command.type === VISITOR_PLAY) &&
+      command.type === VISITOR_PLAY ||
+      roomSpeech) &&
     behavior !== undefined &&
     ports.perception !== undefined
-      ? await ports.perception.policyFor(worldScope)
+      ? roomSpeech
+        ? speechPolicy
+        : await ports.perception.policyFor(worldScope)
       : undefined;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
@@ -1404,10 +1416,12 @@ function runKernel(
     const holdings = locked.holdings;
     if (result.speech) {
       const recipient = result.speech.recipientPersonaId;
+      const character = result.speech.recipientActorId;
       if (
-        recipient !== undefined &&
-        (recipient === authorityDecision.inputs.personaId ||
-          holdings?.presentRecipient?.recipientPersonaId !== recipient)
+        (recipient !== undefined &&
+          (recipient === authorityDecision.inputs.personaId ||
+            holdings?.presentRecipient?.recipientPersonaId !== recipient)) ||
+        (character !== undefined && !characterPresent(state, result.spaceId, character))
       )
         return {
           outcome: "rejected",
@@ -1423,24 +1437,47 @@ function runKernel(
             },
           },
         };
-      return appendControl(
+      const witnessed = witnessedSpeech(
+        result.speech,
+        result.spaceId,
+        state,
+        authorityDecision.inputs.personaId!,
+        visit.speechPolicy,
+      );
+      const append = appendControl(
         request,
         locked,
         VISITOR_SPEECH,
         {
-          ...witnessedSpeech(
-            result.speech,
-            result.spaceId,
-            state,
-            authorityDecision.inputs.personaId!,
-            visit.speechPolicy,
-          ),
+          ...witnessed,
           ...(recipient !== undefined ? holdings?.presentRecipient : {}),
         },
         undefined,
         result.spaceId,
         state.simulationTime,
       );
+      if (!perception || (witnessed.kind === "whisper" && character === undefined)) return append;
+      try {
+        return {
+          ...append,
+          perceptions: {
+            ...perception,
+            perceptions: perceiveVisitorSpeech(
+              state,
+              visitorSpeechSource(witnessed, append.events[0]!.eventId, command.commandId),
+              perception.policy,
+              { seekingFood: perception.relationships?.relationships === true },
+            ),
+            end: {
+              commandId: command.commandId,
+              simulationTime: cognitionTime(state.simulationTime),
+            },
+          },
+        };
+      } catch {
+        // Leave drafts absent for recovery, as for kernel commands.
+        return { ...append, perceptions: perception };
+      }
     }
     const { policy } = visit.installed;
     const { spaceId } = result;

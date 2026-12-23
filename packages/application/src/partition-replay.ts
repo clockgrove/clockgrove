@@ -33,7 +33,9 @@ const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES
 
 export type PhysicalReplayPosition = Pick<StoredEvent, "partitionSequence" | "eventId" | "type">;
 export type PhysicalReplayEvent = PhysicalReplayPosition &
-  Partial<Pick<StoredEvent, "commandId" | "payload" | "ruleFiringId">> & {
+  Partial<
+    Pick<StoredEvent, "commandId" | "payload" | "payloadHash" | "ruleFiringId" | "simulationTime">
+  > & {
     readonly privacyClass?: string;
   };
 
@@ -42,7 +44,10 @@ export interface PhysicalReplayReader {
   readPartition(scope: PartitionScope, range?: SequenceRange): Promise<PhysicalReplayEvent[]>;
 }
 
-/** Physical folds read verified events or position-only markers, never private content. */
+/**
+ * Physical folds read verified events or position-only markers, never private content. Visitor media
+ * and room speech are public_scene content they skip; perception recovery reads them.
+ */
 export interface PartitionReplayPorts {
   readonly events: JournalRangeReader;
   readonly birth: Pick<WorldProvisioningStore, "readBirth">;

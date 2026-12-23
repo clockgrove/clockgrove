@@ -33,6 +33,7 @@ const WORKERD_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   playground: ["weathered-rock"],
   tallowmere: ["tallowmere-hub"],
   "mirror-room": ["mirror-room-surviving-testimony", "mirror-room-traces"],
+  wickerfold: ["wickerfold-day"],
 };
 
 // Loaded at collection time so each scenario gets its own test.

@@ -810,6 +810,7 @@ export { northStarMinimumChoices } from "../local/showcase.js";
 export function packDirectory(name: string): string {
   return name === "fixture+visitors" ||
     name === "fixture+perceptions" ||
+    name === "fixture+recordings" ||
     name === "fixture+irreversible"
     ? "fixture"
     : (PACK_VARIANTS[name]?.base ?? name);
@@ -938,10 +939,17 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
 export async function testWorld(name = "fixture") {
   const variant = PACK_VARIANTS[name];
   const world = await packWorld(
-    name === "fixture+visitors" || name === "fixture+perceptions" || name === "fixture+irreversible"
+    name === "fixture+visitors" ||
+      name === "fixture+perceptions" ||
+      name === "fixture+recordings" ||
+      name === "fixture+irreversible"
       ? await (
           await import("../../../packages/simulator/test/fixtures/visitor-world.js")
-        ).buildVisitorWorldSource(name === "fixture+perceptions", name === "fixture+irreversible")
+        ).buildVisitorWorldSource(
+          name === "fixture+perceptions" || name === "fixture+recordings",
+          name === "fixture+irreversible",
+          name === "fixture+recordings",
+        )
       : name === "lamp-hall"
         ? await lampSource()
         : variant !== undefined
