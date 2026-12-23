@@ -142,13 +142,14 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       typ: "media-ticket+jwt",
     });
     expect(Object.keys(claims.payload).sort()).toEqual(
-      ["aud", "exp", "iat", "iss", "jti", "kind", "mode", "sub"].sort(),
+      ["aud", "exp", "iat", "iss", "jti", "keep", "kind", "mode", "sub"].sort(),
     );
     expect(claims.payload).toMatchObject({
       iss: WORLD,
       aud: DESK,
       sub: principalId,
       kind: "photo",
+      keep: "file",
     });
     expect(claims.payload.exp! - claims.payload.iat!).toBe(600);
     // A kind the world's bringing rules don't name gets no ticket.
@@ -166,7 +167,13 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       extra = {},
     ) => {
       const iat = overrides.iat ?? Math.floor(Date.now() / 1000);
-      return new SignJWT({ item: overrides.item ?? item, kind: "photo", words, ...extra })
+      return new SignJWT({
+        item: overrides.item ?? item,
+        kind: "photo",
+        keep: "file",
+        words,
+        ...extra,
+      })
         .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
         .setIssuer(DESK)
         .setAudience(overrides.aud ?? WORLD)

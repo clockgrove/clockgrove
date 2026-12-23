@@ -1,6 +1,7 @@
 // Issue 1926: the world's bringing rules, as the deployment's cap lowers them, decide what a member
-// may send to the media desk and what stays: `full` keeps the file, `words` has the desk erase it
-// and keeps the words, and with no rule for the kind there is no ticket and nothing stays. The
+// may send to the media desk and what stays: the ticket says `file` under `full` and `words` under
+// `words`, where the desk keeps no file and the world keeps the words; rules lowered after the
+// ticket have the desk erase the file first, and with no rule for the kind nothing stays. The
 // world's routes run as in production; the item store is an in-memory stand-in and the desk a
 // stand-in `fetch`.
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
@@ -41,8 +42,8 @@ async function world(policy: BringingPolicy | undefined) {
   const [worldKey, deskKey] = [await pair(), await pair()];
   const rows = new Map<string, MediaItem>();
   const store: MediaItems = {
-    async keep(_authorization, _scope, receipt) {
-      if (!rows.has(receipt.item)) rows.set(receipt.item, { ...receipt, state: "kept" });
+    async keep(_authorization, _scope, receipt, state) {
+      if (!rows.has(receipt.item)) rows.set(receipt.item, { ...receipt, state });
       return rows.get(receipt.item)!.state;
     },
     async find(_authorization, _scope, item) {
@@ -83,8 +84,8 @@ async function world(policy: BringingPolicy | undefined) {
       { principalId: SENDER } as TrustedExecutionContext,
       { principalId: SENDER } as unknown as RuntimeAuthorizationContext,
     );
-  const receipt = async (item: string) =>
-    new SignJWT({ item, kind: "photo", words: "A lamp on a wet sill." })
+  const receipt = async (item: string, keep: "file" | "words" = "file") =>
+    new SignJWT({ item, kind: "photo", keep, words: "A lamp on a wet sill." })
       .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
       .setIssuer("clockgrove-media-desk")
       .setAudience(await worldIssuer("https://world.test", SCOPE))
@@ -127,9 +128,30 @@ const rules = (level: "full" | "words"): BringingPolicy =>
     filters: { violence: false, hate: false, badLanguage: null },
   }) as BringingPolicy;
 
-it("under words, has the desk erase the file and keeps only the words, retrying a desk that was down", async () => {
+it("under words, the ticket says so and the world keeps the desk's words with no erase call and no link", async () => {
   const { state, rows, ask, receipt } = await world(rules("words"));
-  expect((await ask("ticket", { kind: "photo" })).status).toBe(200);
+  const ticket = await ask("ticket", { kind: "photo" });
+  expect(decodeJwt(String(ticket.body.ticket))).toMatchObject({ kind: "photo", keep: "words" });
+  const item = crypto.randomUUID();
+  // The desk is down: a `words` receipt needs nothing of it, as it kept no file.
+  state.deskUp = false;
+  expect(await ask("receipt", { receipt: await receipt(item, "words") })).toEqual({
+    status: 200,
+    body: { item, kind: "photo", words: "A lamp on a wet sill.", kept: "words" },
+  });
+  expect(state.erased).toEqual([]);
+  expect(rows.get(item)?.state).toBe("words");
+  expect((await ask("link", { item })).status).toBe(404);
+  state.deskUp = true;
+  expect(await ask("erase", { item })).toEqual({ status: 200, body: { erased: true } });
+  expect(rows.get(item)).toMatchObject({ state: "erased", words: "" });
+});
+
+it("rules lowered to words after a file ticket: the desk erases the file before the world records anything, so a desk that is down leaves nothing to link", async () => {
+  const { state, rows, ask, receipt } = await world(rules("full"));
+  const ticket = await ask("ticket", { kind: "photo" });
+  expect(decodeJwt(String(ticket.body.ticket))).toMatchObject({ keep: "file" });
+  state.policy = rules("words");
   const item = crypto.randomUUID();
   const token = await receipt(item);
   state.deskUp = false;
@@ -137,19 +159,33 @@ it("under words, has the desk erase the file and keeps only the words, retrying 
     status: 502,
     body: { error: "media_desk_unreachable" },
   });
-  // Still kept, so a retry, or the sender's own erase, reaches it.
-  expect(rows.get(item)?.state).toBe("kept");
+  // Nothing recorded, so nothing can be linked while the desk still holds the file.
+  expect(rows.get(item)).toBeUndefined();
+  expect((await ask("link", { item })).status).toBe(404);
   state.deskUp = true;
+  expect((await ask("link", { item })).status).toBe(404);
   expect(await ask("receipt", { receipt: token })).toEqual({
     status: 200,
     body: { item, kind: "photo", words: "A lamp on a wet sill.", kept: "words" },
   });
   expect(state.erased).toEqual([item]);
   expect(rows.get(item)?.state).toBe("words");
-  // There is no file to link; erasing forgets the words.
   expect((await ask("link", { item })).status).toBe(404);
-  expect(await ask("erase", { item })).toEqual({ status: 200, body: { erased: true } });
+});
+
+it("rules removed after an item was kept as words: a resubmitted receipt forgets the words", async () => {
+  const { state, rows, ask, receipt } = await world(rules("words"));
+  const item = crypto.randomUUID();
+  const token = await receipt(item, "words");
+  expect((await ask("receipt", { receipt: token })).status).toBe(200);
+  state.policy = undefined;
+  expect(await ask("receipt", { receipt: token })).toEqual({
+    status: 403,
+    body: { error: "media_not_allowed" },
+  });
   expect(rows.get(item)).toMatchObject({ state: "erased", words: "" });
+  // The desk kept no file, so it was never asked.
+  expect(state.erased).toEqual([]);
 });
 
 it("keeps the file under full, and nothing once the rules no longer allow the kind", async () => {

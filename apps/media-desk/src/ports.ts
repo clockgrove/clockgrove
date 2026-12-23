@@ -6,6 +6,8 @@ import type { RefusalCategory } from "./refusals.js";
 
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
+/** What the world's bringing rules let the desk keep of an item: its file, or only its words. */
+export type MediaKeep = "file" | "words";
 export interface CallOptions {
   readonly signal: AbortSignal;
 }

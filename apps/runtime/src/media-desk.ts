@@ -34,6 +34,8 @@ const ERASE_TIMEOUT_MS = 30_000;
 
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
+/** What the desk may keep of an item, from the world's bringing rules: its file, or only words. */
+export type MediaKeep = "file" | "words";
 
 /** The world's `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK`, read and checked. */
 export interface MediaDeskConfig {
@@ -89,6 +91,8 @@ export function mediaDeskConfig(
 export interface MediaReceipt {
   readonly item: string;
   readonly kind: MediaKind;
+  /** `words`: the desk kept no file and confirmed every copy erased. */
+  readonly keep: MediaKeep;
   readonly words: string;
 }
 
@@ -113,7 +117,13 @@ export async function worldIssuer(origin: string, world: MediaWorld): Promise<st
 
 /** Signs what the world asks of the desk and checks what the desk hands back. */
 export interface MediaDeskSigner {
-  ticket(world: MediaWorld, sender: string, kind: MediaKind, mode: WorldMode): Promise<string>;
+  ticket(
+    world: MediaWorld,
+    sender: string,
+    kind: MediaKind,
+    mode: WorldMode,
+    keep: MediaKeep,
+  ): Promise<string>;
   request(
     world: MediaWorld,
     purpose: "link" | "erase",
@@ -159,8 +169,8 @@ export function mediaDeskSigner(
       .sign(await worldKey);
   };
   return {
-    ticket: (world, sender, kind, mode) =>
-      sign(world, "media-ticket+jwt", { kind, mode }, sender, UPLOAD_LIFETIME_S),
+    ticket: (world, sender, kind, mode, keep) =>
+      sign(world, "media-ticket+jwt", { kind, mode, keep }, sender, UPLOAD_LIFETIME_S),
     request: (world, purpose, sender, item) =>
       sign(world, `media-${purpose}+jwt`, { item }, sender, REQUEST_LIFETIME_S),
     async receipt(world, token, sender, options = {}) {
@@ -181,19 +191,20 @@ export function mediaDeskSigner(
       } catch {
         throw new MediaReceiptRefusedError("not the desk's receipt for this sender");
       }
-      const { item, kind, words } = payload;
+      const { item, kind, keep, words } = payload;
       const names = Object.keys(payload).sort().join();
       if (
-        names !== "aud,exp,iat,iss,item,kind,sub,words" ||
+        names !== "aud,exp,iat,iss,item,keep,kind,sub,words" ||
         typeof item !== "string" ||
         !ITEM_ID.test(item) ||
         (kind !== "photo" && kind !== "sound") ||
+        (keep !== "file" && keep !== "words") ||
         typeof words !== "string" ||
         words.length === 0 ||
         words.length > MAX_WORDS
       )
         throw new MediaReceiptRefusedError("unexpected claims");
-      return { item, kind, words };
+      return { item, kind, keep, words };
     },
   };
 }
@@ -214,11 +225,15 @@ const ERASED_MARKER_DAYS = 8;
 
 /** What the world keeps of a sender's items: id, kind and words, never the file. */
 export interface MediaItems {
-  /** Keeps a receipt's item unless the world has it already, and answers its state. */
+  /**
+   * Keeps a receipt's item in `state` unless the world has it already, and answers the state it
+   * has.
+   */
   keep(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     receipt: MediaReceipt,
+    state: "kept" | "words",
   ): Promise<MediaItemState>;
   /** The caller's item. */
   find(
@@ -246,12 +261,13 @@ export class PostgreSqlMediaItems implements MediaItems {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     receipt: MediaReceipt,
+    state: "kept" | "words",
   ): Promise<MediaItemState> {
     return withClientTransaction(this.client, { authorization }, async () => {
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_items
            (tenant_id,world_id,item_id,principal_id,kind,words,state)
-         VALUES ($1,$2,$3,$4,$5,$6,'kept') ON CONFLICT DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
         [
           scope.tenantId,
           scope.worldId,
@@ -259,6 +275,7 @@ export class PostgreSqlMediaItems implements MediaItems {
           authorization.principalId,
           receipt.kind,
           receipt.words,
+          state,
         ],
       );
       const { rows } = await this.client.query(
@@ -286,7 +303,16 @@ export class PostgreSqlMediaItems implements MediaItems {
     const row = rows[0] as
       | { kind: MediaKind; words: string | null; state: MediaItemState }
       | undefined;
-    return row && { item, kind: row.kind, words: row.words ?? "", state: row.state };
+    // Only a `kept` item has a file at the desk.
+    return (
+      row && {
+        item,
+        kind: row.kind,
+        keep: row.state === "kept" ? "file" : "words",
+        words: row.words ?? "",
+        state: row.state,
+      }
+    );
   }
 
   // The runtime role can't change a row, so each is a delete and an insert in one transaction.
@@ -454,11 +480,12 @@ export async function answerMedia(
   const { scope } = input;
   if (route === "ticket") {
     const kind = input.kind as MediaKind;
-    // Only a kind the world's bringing rules let members bring gets a ticket.
-    if (bringable(await port.bringing(scope, context), kind) === undefined)
-      return refused(403, "media_not_allowed");
+    // Only a kind the world's bringing rules let members bring gets a ticket, and the ticket
+    // carries what the rules let the desk keep of it.
+    const keep = bringable(await port.bringing(scope, context), kind);
+    if (keep === undefined) return refused(403, "media_not_allowed");
     const mode = await port.mode(scope, context);
-    const ticket = await port.signer.ticket(scope, sender, kind, mode);
+    const ticket = await port.signer.ticket(scope, sender, kind, mode, keep);
     return {
       status: 200,
       body: { ticket, mode, deskUrl: `${port.url}/intake`, expiresInS: UPLOAD_LIFETIME_S },
@@ -467,20 +494,37 @@ export async function answerMedia(
   if (route === "receipt") {
     const receipt = await checkedReceipt(port, scope, input.receipt as string, sender);
     if (receipt === undefined) return refused(422, "media_receipt_refused");
-    // The insert and the erased marker share the item's key, so an erased item never comes back.
-    let state = await port.items((store) => store.keep(authorization, scope, receipt));
-    if (state === "erased") return refused(410, "media_item_erased");
-    // The rules as they are now decide what stays: under `words` the desk erases the file and the
-    // world keeps the words; with no rule for the kind, nothing stays.
+    const existing = await port.items((store) => store.find(authorization, scope, receipt.item));
+    if (existing?.state === "erased") return refused(410, "media_item_erased");
+    // The rules as they are now decide what stays, whatever the world already has: under `words`
+    // the world keeps the words, with no rule for the kind nothing. The desk holds a file only for
+    // a `file` receipt whose item the world hasn't reduced to its words; that file is erased, and
+    // confirmed gone, before anything less than `file` is recorded, so no row the world writes here
+    // ever names a file its rules don't let it keep.
     const keeps = bringable(await port.bringing(scope, context), receipt.kind);
-    if (state === "kept" && keeps !== "file") {
-      if (!(await deskErase(port, scope, sender, receipt.item)))
-        return refused(502, "media_desk_unreachable");
-      state = keeps === "words" ? "words" : "erased";
-      await port.items((store) => store.settle(authorization, scope, receipt, keeps ?? "erased"));
-      if (state === "erased") return refused(403, "media_not_allowed");
+    const fileAtDesk = receipt.keep === "file" && existing?.state !== "words";
+    if (fileAtDesk && keeps !== "file" && !(await deskErase(port, scope, sender, receipt.item)))
+      return refused(502, "media_desk_unreachable");
+    if (keeps === undefined) {
+      await port.items((store) => store.settle(authorization, scope, receipt, "erased"));
+      return refused(403, "media_not_allowed");
     }
-    return { status: 200, body: { ...receipt, kept: state === "kept" ? "file" : "words" } };
+    const wanted = fileAtDesk && keeps === "file" ? "kept" : "words";
+    // The insert and the erased marker share the item's key, so an erased item never comes back.
+    const state = await port.items(async (store) => {
+      if (wanted === "words") await store.settle(authorization, scope, receipt, "words");
+      return store.keep(authorization, scope, receipt, wanted);
+    });
+    if (state === "erased") return refused(410, "media_item_erased");
+    return {
+      status: 200,
+      body: {
+        item: receipt.item,
+        kind: receipt.kind,
+        words: receipt.words,
+        kept: state === "kept" ? "file" : "words",
+      },
+    };
   }
   if (route === "link") {
     const item = input.item as string;
