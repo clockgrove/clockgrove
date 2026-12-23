@@ -72,6 +72,7 @@ import {
   type BringingPolicy,
   type BrowserScope,
   type ChangeViewedSpace,
+  type ClientPresents,
   type ClientViewTrace,
   CONNECTION_TICKET_ROUTE,
   type CommandId,
@@ -152,6 +153,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  MEDIA_KINDS,
+  type MediaEntitlements,
   type MediaKind,
   mediaEntitlements,
   type PairedPreviewAdvanceRequest,
@@ -176,6 +179,8 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
   type SceneInterest,
+  type SettingsReadRequest,
+  type SettingsRequest,
   type SettingsTargetRequest,
   type StartAuthoringWorkflowRequest,
   type UsageAdmissionHookRegistration,
@@ -290,6 +295,7 @@ import {
 import {
   answerMedia,
   decodeMediaRequest,
+  deskBudgetSpent,
   MEDIA_ROUTES,
   type MediaDeskPort,
   type MediaRoute,
@@ -2472,6 +2478,27 @@ export class RuntimeWorker {
     }
   }
 
+  /**
+   * Each media kind gated by the installed pack, the token's grant, what the caller's app presents
+   * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
+   * world's signed pass for the desk to check before it makes anything.
+   */
+  private async mediaRead(
+    scope: SettingsRequest,
+    presents: ClientPresents,
+    context: TrustedContext,
+  ): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
+    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
+    const granted = context.facts.media;
+    const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+    const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
+    const desk = this.bindings.mediaDesk;
+    if (open.length === 0 || desk === undefined || desk === "invalid") return { media: before };
+    if (await deskBudgetSpent(desk, scope, context.principalId))
+      return { media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }) };
+    return { media: before, mediaPass: await desk.signer.pass(scope, context.principalId, open) };
+  }
+
   private async settings(request: Request, note: RequestNote, path: string): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -2497,8 +2524,9 @@ export class RuntimeWorker {
         const bringing = await this.bindings.bringing?.(input, context);
         const cap = this.bindings.bringingCap;
         const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
+        const { presents, ...scope } = input as SettingsReadRequest;
         result = {
-          ...input,
+          ...scope,
           privacyCeiling: context.privacyCeiling,
           safety: {
             rules,
@@ -2509,10 +2537,7 @@ export class RuntimeWorker {
                   ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                   : { status: "allowed" },
           },
-          media: mediaEntitlements(
-            (await this.bindings.allowedMedia?.(input, context)) ?? [],
-            context.facts.media,
-          ),
+          ...(await this.mediaRead(scope, presents ?? "text", context)),
           ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {

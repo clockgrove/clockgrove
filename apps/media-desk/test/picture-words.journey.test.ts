@@ -9,6 +9,16 @@ import { createPictures, readLook } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
+const refused = { allowed: false, reason: "world_disallows" } as const;
+const NO_MEDIA = {
+  picture: refused,
+  ambient_sound: refused,
+  voice: refused,
+  comic_strip: refused,
+  gazette: refused,
+  video: refused,
+} as const;
+
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const answers = JSON.parse(await readFile(here("fixtures/pictures/answers.json"), "utf8")) as {
   ada: unknown[];
@@ -27,10 +37,18 @@ const close = (server: Server) =>
   });
 
 it("hands back the words at once and the picture on its own, which a slow, down or switched-off desk never holds up", async () => {
-  const desk = await createDesk((await recordedDeps("clear")).deps);
+  const recorded = await recordedDeps("clear");
+  const desk = await createDesk(recorded.deps);
   const pictures = createPictures(await readLook(here("fixtures/pictures/ink/picture")));
   const working = createDeskServer(desk, { ownerToken: OWNER_TOKEN, pictures });
-  const turn = new MediaDeskPictures({ deskUrl: await listen(working) }).turn(answer, before);
+  // The latest Settings read allowed pictures and carried the world's pass.
+  const settings = {
+    media: { ...NO_MEDIA, picture: { allowed: true } },
+    mediaPass: await recorded.worldPass("picture"),
+  } as const;
+  const client = new MediaDeskPictures({ deskUrl: await listen(working) });
+  client.useSettings(settings);
+  const turn = client.turn(answer, before);
   expect(turn.answer).toBe(answer);
   const picture = await turn.picture;
   expect(picture?.svg).toMatch(/^<svg /u);
@@ -41,6 +59,7 @@ it("hands back the words at once and the picture on its own, which a slow, down 
   // A desk that takes the request and never answers: the words are there, the picture gives up.
   const hanging = createServer(() => undefined);
   const slow = new MediaDeskPictures({ deskUrl: await listen(hanging), waitMs: 300 });
+  slow.useSettings(settings);
   const started = performance.now();
   const waiting = slow.turn(answer, before);
   expect(waiting.answer).toBe(answer);
@@ -58,14 +77,18 @@ it("hands back the words at once and the picture on its own, which a slow, down 
   const gone = createServer();
   const goneUrl = await listen(gone);
   await close(gone);
-  const down = new MediaDeskPictures({ deskUrl: goneUrl }).turn(answer, before);
+  const downClient = new MediaDeskPictures({ deskUrl: goneUrl });
+  downClient.useSettings(settings);
+  const down = downClient.turn(answer, before);
   expect(down.answer).toBe(answer);
   expect(await down.picture).toBeNull();
 
   // Media off: no desk named, no request made.
   const fetch = vi.fn<typeof globalThis.fetch>();
   for (const deskUrl of [undefined, null, ""]) {
-    const off = new MediaDeskPictures({ deskUrl, fetch }).turn(answer);
+    const offClient = new MediaDeskPictures({ deskUrl, fetch });
+    offClient.useSettings(settings);
+    const off = offClient.turn(answer);
     expect(off.answer).toBe(answer);
     expect(await off.picture).toBeNull();
   }
