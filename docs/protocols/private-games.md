@@ -190,12 +190,13 @@ you. A refused name answers 400 `name-invalid` or `name-taken` with the simulato
 and a name in a cave or expedition 409 `single-visitor`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
-  (ISO time, 24 hours on). Only the starter may invite: another member gets 403 `not-starter`
+  (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
   and anyone else 404 `unknown-game` with a reason. A full, won or one-visitor game answers 409 `game-full`,
   `game-finished` or `single-visitor`. Outstanding invitations never exceed the open seats; a
   new one past that withdraws the oldest. The invitation is a secret, stored only as a digest.
 - `POST /v1/private-games/{gameId}/invitations/withdraw` with `{"invitation"}` answers
-  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used.
+  `{"withdrawn": true}`, or 404 `unknown-invitation` for one not waiting to be used. Only the
+  leading visitor may withdraw.
 - `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
   (no credential returns a guest token) and answers what a start answers, for the joiner at
   the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
@@ -224,6 +225,35 @@ happened. `give` with `characterId` set to a visitor's handle hands them a carri
 the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
+
+### Leaving and removal
+
+The visitor who leads the game is its earliest present member: the starter, and once the
+starter leaves, whoever joined first among those still in it. Only they invite, withdraw and
+remove.
+
+- `POST /v1/private-games/{gameId}/leave` with `{}` answers `{"left": true}`. It takes no turn.
+  What the visitor held lies where they stood, their finds and remembered passages go with them,
+  their seat frees for a new invitation and the game goes on. The only visitor present gets 409
+  `last-visitor`: the game needs someone in it, so a game for one never offers leaving.
+- `POST /v1/private-games/{gameId}/remove` with `{"personId"}`, another visitor's handle from
+  `people`, answers `{"removed": true}` and works as that visitor's leaving. Another member gets
+  403 `not-starter`; the caller's own handle or one naming nobody in the game 404 `unknown-visitor`.
+
+The journal records `{kind: "left", guestId, by?}`, `by` naming the remover. A visitor who left
+or was removed is no longer a member: their token reaches the game as a stranger's does (404
+`unknown-game` for play, 403 for reads), and their guest id never joins it again. Undo and start
+over stay refused after others leave.
+
+### Calling things back
+
+At the world's entry place, `act` with `{"kind": "recall", "objectId"}` calls back a thing
+another present visitor holds, named by its pack id or its name. It takes a turn and returns
+the thing to where the game first had it, with whatever it holds. The holder's feed gets
+`{kind: "recalled", text}` ("The Hammer left you: Ada called it back.") and the journal
+`{kind: "recalled", cause, text}`. Anywhere else the refusal is `not-at-entry`; a thing no other
+visitor holds is `not-held`, and one that cannot go back now `unavailable`. A game nobody joined
+refuses recall `policy-denied`.
 
 ## List retained games
 
