@@ -1,7 +1,9 @@
 // The original long-run registrations, split only at public parent boundaries.
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import freeze from "../../tests/ci/wave8-entry.json" with { type: "json" };
 import { deployableWorldPackDirectories } from "./world-packs.mjs";
 
@@ -77,28 +79,18 @@ export const parents = {
 };
 export const lanes = Object.keys(parents).sort();
 export const runtimeConfig = "apps/runtime/vitest.long-run.config.ts";
+const checkout = fileURLToPath(new URL("../..", import.meta.url));
+/** The `check` of every workspace project that has one, so a new project is expected without a list to keep. */
+const projectChecks = ["packages/*", "apps/*", "templates/*"]
+  .flatMap((projects) => globSync(`${projects}/package.json`, { cwd: checkout }))
+  .map((file) => JSON.parse(readFileSync(path.join(checkout, file), "utf8")))
+  .filter((project) => project.scripts?.check !== undefined)
+  .map((project) => `${project.name}#check`);
 export const portableTasks = [
-  "application",
-  "client",
-  "contracts",
-  "domain",
-  "game-target",
-  "kernel",
-  "model-gateway",
-  "persistence",
-  "runtime",
-  "simulator",
-  "testkit",
-  "world-pack-sdk",
-]
-  .map((p) => `@clockgrove/${p}#check`)
-  .concat([
-    "clockgrove#check",
-    "create-clockgrove#check",
-    "@clockgrove/kernel#test:long-run",
-    "@clockgrove/simulator#test:long-run",
-  ])
-  .sort();
+  ...projectChecks,
+  "@clockgrove/kernel#test:long-run",
+  "@clockgrove/simulator#test:long-run",
+].sort();
 
 export function laneCommand(id, output) {
   assert(lanes.includes(id), "unknown long-run lane");

@@ -15,7 +15,12 @@ it("approvals: an uncertain write to mark done and a pending one to approve or d
       const entries = await Promise.all(
         activations.map(async (activation: Record<string, string>) => {
           const turn = { sessionId: activation.sessionId, messageId: activation.messageId };
-          const status = await read(world, owner, "/v1/runtime/turns/status", turn);
+          // An activation is listed before its turn is accepted; only that answer may stand in for a status.
+          const answer = await world.interact(owner, "/v1/runtime/turns/status", turn, false);
+          const accepted = answer.status !== 404;
+          if (accepted) expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+          else expect(answer.body).toEqual({ error: "turn_not_found" });
+          const status = accepted ? (answer.body as any) : { phase: "not_accepted", attempt: 0 };
           const { runs } = await read(world, owner, "/v1/runtime/runs/search", {
             sessionId: turn.sessionId,
           });
