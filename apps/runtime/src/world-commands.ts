@@ -2069,11 +2069,12 @@ export class PostgreSqlCommandOwner {
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
+    call: string,
   ): Promise<SpaceAdmissionGrant> {
     const row = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,'personal_details')",
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,'personal_details',$5)",
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, call],
       );
       return result.rows[0] as {
         decision: "admitted" | "refused";
@@ -2105,6 +2106,29 @@ export class PostgreSqlCommandOwner {
         runId: null,
       },
     };
+  }
+  /** Releases an admitted judge call's hold and adds its usage to the space's budget tallies. */
+  async settlePersonalDetailsUsage(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    call: string,
+    usage: { calls: number | null; inputTokens: number | null; outputTokens: number | null },
+  ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        "SELECT clockgrove.settle_space_usage($1,$2,$3,$4,'personal_details',$5,$6,$7,$8)",
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          call,
+          usage.calls,
+          usage.inputTokens,
+          usage.outputTokens,
+        ],
+      ),
+    );
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);

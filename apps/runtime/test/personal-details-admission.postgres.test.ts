@@ -50,10 +50,40 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
       posted.push(String(init.body));
       throw new Error("hook down");
     }) as typeof fetch;
-    const admit = async () =>
-      admitSpaceSpend(await owner.personalDetailsAdmission(member, scope), send, "deployment");
+    const admit = async (call = "personal-details:any") =>
+      admitSpaceSpend(
+        await owner.personalDetailsAdmission(member, scope, call),
+        send,
+        "deployment",
+      );
+    const settle = (call: string, calls: 0 | 1, inputTokens = 0, outputTokens = 0) =>
+      owner.settlePersonalDetailsUsage(member, scope, call, { calls, inputTokens, outputTokens });
+    const worldTally = async () =>
+      (
+        await psqlQuery(
+          fixture.tools,
+          fixture.environment,
+          "SELECT calls || ',' || input_tokens || ',' || output_tokens FROM clockgrove.usage_tallies WHERE scope = 'world' AND category = 'model_call'",
+        )
+      ).trim();
     try {
-      expect(await admit()).toEqual({ admitted: true });
+      expect(await admit("c1")).toEqual({ admitted: true });
+      // A session's budget does not apply to a call outside any session.
+      await usage.setBudget(member, scope, { ...playerCalls, scope: "session" });
+      expect(await admit("c2")).toEqual({ admitted: true });
+      await usage.setBudget(member, scope, { ...playerCalls, scope: "session", limit: null });
+      await settle("c1", 0);
+      await settle("c2", 0);
+
+      // An admitted call holds the world's one call until it settles, then counts with its tokens.
+      await usage.setBudget(member, scope, { ...playerCalls, scope: "world", limit: 1 });
+      expect(await admit("c3")).toEqual({ admitted: true });
+      expect(await admit("c4")).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
+      await settle("c3", 1, 120, 4);
+      await settle("c3", 1, 120, 4);
+      expect(await worldTally()).toBe("1,120,4");
+      expect(await admit("c5")).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
+      await usage.setBudget(member, scope, { ...playerCalls, scope: "world", limit: null });
 
       await usage.setBudget(member, scope, playerCalls);
       expect(await admit()).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
@@ -91,7 +121,7 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
         "UPDATE clockgrove.world_memberships SET revoked_at = statement_timestamp() WHERE principal_id = 'principal-a2'",
       );
       const stranger = { ...member, principalId: decodeOpaqueId("principal-a2", "PrincipalId") };
-      await expect(owner.personalDetailsAdmission(stranger, scope)).rejects.toMatchObject({
+      await expect(owner.personalDetailsAdmission(stranger, scope, "c6")).rejects.toMatchObject({
         code: "42501",
       });
     } finally {

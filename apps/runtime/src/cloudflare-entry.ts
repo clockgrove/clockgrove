@@ -413,13 +413,20 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
       withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
         owner.personalDetailsWorld(worldAuthorization(context), scope),
       ),
-    admit: async (scope, context) =>
+    admit: async (scope, context, call) =>
       admitSpaceSpend(
         await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.personalDetailsAdmission(worldAuthorization(context), scope),
+          owner.personalDetailsAdmission(worldAuthorization(context), scope, call),
         ),
         globalThis.fetch,
         () => env.USAGE_WEBHOOK_SECRET,
+      ),
+    // An unsettled hold expires with its reservation; the budget then misses this call's usage.
+    settle: (scope, context, call, usage) =>
+      waitUntil(
+        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.settlePersonalDetailsUsage(worldAuthorization(context), scope, call, usage),
+        ).catch(() => undefined),
       ),
     count: (scope, label) =>
       waitUntil(

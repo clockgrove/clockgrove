@@ -508,6 +508,63 @@ describe("personal details at the runtime's doors", () => {
     expect(admit).not.toHaveBeenCalled();
   });
 
+  it("an admitted judge call settles its usage once, and an admission outstanding at the deadline is counted once and never reaches the judge", async () => {
+    const used = { calls: 1 as const, inputTokens: 120, outputTokens: 4 };
+    const settle = vi.fn<NonNullable<PersonalDetailsPort["settle"]>>();
+    const admit = vi.fn<PersonalDetailsPort["admit"]>(async () => ({ admitted: true }));
+    const paid = runtime("observer", {
+      admit,
+      settle,
+      pick: async (request) => ({ ...(await scripted(request)), usage: used }),
+    });
+    expect((await paid.say(HELLO)).status).toBe(200);
+    const call = admit.mock.calls[0]?.[2];
+    expect(call).toMatch(/^personal-details:/u);
+    expect(settle.mock.calls).toEqual([[SCOPE, expect.anything(), call, used]]);
+
+    let grant: (admission: SpendAdmission) => void = () => undefined;
+    let asked: () => void = () => undefined;
+    const asking = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const pick = vi.fn(scripted);
+    const count = vi.fn();
+    settle.mockClear();
+    const late = runtime("observer", {
+      admit: () => {
+        asked();
+        return new Promise((resolve) => {
+          grant = resolve;
+        });
+      },
+      count,
+      settle,
+      pick,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const answer = late.say(HELLO);
+      await asking;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await answer).toEqual({ status: 503, body: UNAVAILABLE });
+      expect(count.mock.calls).toEqual([[SCOPE, "usage_admission_unavailable"]]);
+      grant({ admitted: true });
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(pick).not.toHaveBeenCalled();
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(settle.mock.calls).toEqual([
+      [
+        SCOPE,
+        expect.anything(),
+        expect.stringMatching(/^personal-details:/u),
+        { calls: 0, inputTokens: 0, outputTokens: 0 },
+      ],
+    ]);
+  });
+
   it("opted-out kinds are never asked, and a branch timeline, known by its stored kind, judges nothing", async () => {
     const asked: string[][] = [];
     const optedOut = runtime("observer", {
