@@ -684,7 +684,7 @@ export async function describeMismatch(
     referenceHash === null ? null : await keptOutputPath(packDirectory, scenario, referenceHash);
   const expected =
     expectedPath ??
-    "not on this machine (run `pnpm run goldens:regenerate` on the commit that wrote the reference, before the change, to keep it there)";
+    "not on this machine (run `pnpm run goldens:regenerate --scenario=<name>` on the commit that wrote the reference to keep it there)";
   const firstEvents =
     expectedPath === null || comparison.events.length === 0
       ? comparison.events
