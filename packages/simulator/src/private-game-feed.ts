@@ -1,0 +1,122 @@
+import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import { type VisitorMap, type VisitorSenses, visitorDark, visitorItem } from "@clockgrove/kernel";
+import type {
+  PrivateGameLight,
+  PrivateGameLightChange,
+  PrivateGamePerception,
+  PrivateGamePerson,
+} from "./private-game.js";
+
+/** Whoever perceives: a visitor or a character, standing at `spaceId`; `id` is its person handle. */
+export interface FeedObserver {
+  readonly personaId: WorldPersonaId;
+  readonly spaceId: SpaceId;
+  readonly id?: string;
+}
+
+/** What one act did, by canonical ids. */
+export type WitnessedDeed =
+  | { readonly kind: "move" | "other" }
+  | { readonly kind: "pickup" | "drop" | "light" | "extinguish"; readonly objectId: string }
+  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | { readonly kind: "use"; readonly toolId: string; readonly targetId: string }
+  | { readonly kind: "give"; readonly objectId: string; readonly recipient: PrivateGamePerson }
+  | { readonly kind: "say"; readonly text: string }
+  | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson };
+
+interface World {
+  readonly state: WorldState;
+  readonly senses: VisitorSenses;
+}
+
+/** One act: who did it, where they stood before and after, and the world before and after. */
+export interface WitnessedAct {
+  readonly person: PrivateGamePerson;
+  readonly from: SpaceId;
+  readonly to: SpaceId;
+  readonly deed: WitnessedDeed;
+  readonly before: World;
+  readonly after: World;
+}
+
+export type Witnessed = PrivateGamePerception | PrivateGameLightChange;
+
+/** The light at a place: a place the pack does not call dark has daylight. */
+export function placeLight(
+  policy: VisitorMap,
+  spaceId: string,
+  { state, senses }: World,
+): PrivateGameLight {
+  if (!policy.spaces.find((space) => space.id === spaceId)?.dark) return "daylight";
+  return visitorDark(policy, spaceId, state, senses) ? "dark" : "lantern";
+}
+
+/** What `observer` perceives of `act`: what it could see or hear, then any change to its light. */
+export function witness(
+  policy: VisitorMap,
+  observer: FeedObserver,
+  act: WitnessedAct,
+): Witnessed[] {
+  const { person, from, to, deed, before, after } = act;
+  const here = observer.spaceId;
+  const was = placeLight(policy, here, before);
+  const now = placeLight(policy, here, after);
+  const lit = was !== "dark" || now !== "dark";
+  const thing = (id: string) => {
+    const item = policy.entities.find((item) => item.id === id);
+    const view =
+      item &&
+      visitorItem(policy, { personaId: observer.personaId, senses: after.senses }, item, lit);
+    if (!view) return "something";
+    const { proper, article } = view as { proper?: true; article?: string };
+    return proper ? view.name : `${article ?? "the"} ${view.name}`;
+  };
+  const who = person.name;
+  const seen: Witnessed[] = [];
+  if (deed.kind === "move") {
+    if (to === here && now !== "dark") seen.push({ kind: "arrived", person });
+    if (from === here && was !== "dark") seen.push({ kind: "left", person });
+  } else if (from === here && to === here) {
+    if (deed.kind === "say") seen.push({ kind: "speech", speaker: person, text: deed.text });
+    else if (deed.kind === "whisper")
+      seen.push(
+        observer.id === deed.recipient.id
+          ? { kind: "speech", speaker: person, text: deed.text, private: true }
+          : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
+      );
+    else if (lit) {
+      const text = told();
+      if (text) seen.push({ kind: "act", person, text: `${who} ${text}.` });
+    }
+  }
+  function told() {
+    switch (deed.kind) {
+      case "pickup":
+        return `took ${thing(deed.objectId)}`;
+      case "drop":
+        return `dropped ${thing(deed.objectId)}`;
+      case "put":
+        return `put ${thing(deed.objectId)} in ${thing(deed.containerId)}`;
+      case "give":
+        return observer.id === deed.recipient.id
+          ? `gave you ${thing(deed.objectId)}`
+          : `gave ${thing(deed.objectId)} to ${deed.recipient.name}`;
+      case "light":
+        return `lit ${thing(deed.objectId)}`;
+      case "extinguish":
+        return `put out ${thing(deed.objectId)}`;
+      case "use":
+        return `used ${thing(deed.toolId)} on ${thing(deed.targetId)}`;
+      default:
+        return undefined;
+    }
+  }
+  if (was !== now)
+    seen.push({
+      kind: "light",
+      light: now,
+      text: now === "dark" ? "It is dark here now." : "Light reaches you now.",
+    });
+  return seen;
+}
