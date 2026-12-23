@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { RefereeRuling } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
@@ -52,6 +53,7 @@ async function world(
   maximum: number,
   onTestFinished: (cleanup: () => Promise<void>) => void,
   rules: object = {},
+  sqlite = storage(),
 ) {
   const directory = await mkdtemp(join(tmpdir(), "shared-private-game-store-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -59,7 +61,6 @@ async function world(
   await writeLighthouseGame(directory, { ...game, visitors: { maximum } }, "cyclic");
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   let shift = 0;
-  const sqlite = storage();
   const store = openGameStore(durableObjectGameSql(sqlite), () => Date.now() + shift);
   const { tenantId, worldId, timelineId } = definition.state;
   const games = openPrivateGames({
@@ -117,7 +118,7 @@ async function world(
   /** The game's state as its row holds it. */
   const row = (gameId: string) =>
     String(sqlite.db.prepare("SELECT state FROM games WHERE id = ?").get(gameId)?.state);
-  return { call, pending, store, later, observe, row };
+  return { call, pending, store, later, observe, row, sqlite };
 }
 
 it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
@@ -405,4 +406,29 @@ it("keeps a talk's question and answer once in the game's row, however many hear
       ]),
     );
   }
+});
+
+it("deals each new game with holdings past the last, even from a store opened again", async ({
+  onTestFinished,
+}) => {
+  const stream = (await buildVisitorWorldSource()).manifest.randomStreams[0].name;
+  const pieces = ["Moth", "Lamp", "Tide", "Gull", "Rope"].map((name) => ({
+    id: name.toLowerCase(),
+    name,
+  }));
+  const rules = { holdings: { stream, pieces, deal: 2, outside: "count" } };
+  const first = await world(1, onTestFinished, rules);
+  const dealOf = (store: typeof first.store, answer: { gameId: string }) =>
+    store.inspectJournal(answer.gameId)?.[0];
+  const ada = (await first.call("", undefined, {})).body;
+  expect(ada.answer.holding.pieces).toHaveLength(2);
+  expect(dealOf(first.store, ada.answer)).toMatchObject({ deal: { draw: 0 } });
+  const kept = first.store.dealt() as { draw: number };
+  expect(kept.draw).toBeGreaterThan(0);
+
+  // The host opens its store again: the next game starts where the dealing stood, not at the first.
+  const again = await world(1, onTestFinished, rules, first.sqlite);
+  const bo = (await again.call("", undefined, {})).body;
+  expect(dealOf(again.store, bo.answer)).toMatchObject({ deal: kept });
+  expect((again.store.dealt() as { draw: number }).draw).toBeGreaterThan(kept.draw);
 });

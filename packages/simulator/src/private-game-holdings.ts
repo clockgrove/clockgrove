@@ -1,5 +1,9 @@
 import type { NamedRandomState } from "@clockgrove/domain";
-import { drawNamedRandomStream, restoreNamedRandomState } from "@clockgrove/kernel";
+import {
+  advanceNamedRandomStream,
+  drawNamedRandomStream,
+  restoreNamedRandomState,
+} from "@clockgrove/kernel";
 import type { PrivateGameHoldings } from "@clockgrove/world-pack-sdk";
 
 /** Who holds which pieces, by guest id and in the order dealt, and the pieces still undealt. */
@@ -39,49 +43,71 @@ export interface DealStart {
   readonly state: readonly string[];
 }
 
-const WORD = /^-?(0|[1-9][0-9]{0,9})$/u;
+/**
+ * How far past the recorded state a deal may start. Checking a deal walks the stream from the
+ * recorded state to it, so a journal can never make that walk unbounded.
+ */
+export const DEAL_DRAWS = 2 ** 24;
 
 /**
  * Deals a world's games from its recorded random state. `next` shuffles a new game from where the
- * last one left the stream and says where that was; `at` shuffles again from where a journal says.
+ * world's dealing stands and says where that was; `at` shuffles again from where a journal says,
+ * once the stream is shown to stand there; `dealt` says where the next new game would start, for
+ * the host to keep and give back as `dealt`, so a world it opens again never deals a game twice.
  */
-export function holdingDealer(rules: PrivateGameHoldings, recorded: string | undefined) {
+export function holdingDealer(
+  rules: PrivateGameHoldings,
+  recorded: string | undefined,
+  dealt?: unknown,
+) {
   if (recorded === undefined)
     throw new Error("A game with holdings deals from the world's recorded random state");
   const genesis = restoreNamedRandomState(recorded);
   const stream = genesis[rules.stream];
   if (!stream) throw new Error(`The recorded random state has no stream ${rules.stream}`);
   const first = Number(stream.draws);
+  const startOf = (state: NamedRandomState): DealStart => ({
+    draw: Number(state[rules.stream]!.draws),
+    state: state[rules.stream]!.state.map((word) => word.toString()),
+  });
+  /** The stream where `deal` says it stood, walked there from the recorded state; else undefined. */
+  const reached = (deal: unknown) => {
+    if (typeof deal !== "object" || deal === null) return undefined;
+    const { draw, state: words } = deal as Partial<DealStart>;
+    if (!Number.isSafeInteger(draw)) return undefined;
+    const ahead = (draw as number) - first;
+    if (ahead < 0 || ahead > DEAL_DRAWS) return undefined;
+    if (!Array.isArray(words) || words.length !== stream.state.length) return undefined;
+    const at = advanceNamedRandomStream(genesis, rules.stream, ahead);
+    const start = startOf(at);
+    return start.state.every((word, n) => word === words[n]) ? { at, start } : undefined;
+  };
   let state = genesis;
+  if (dealt !== undefined) {
+    const kept = reached(dealt);
+    if (!kept) throw new Error("The kept dealing position is not on the world's recorded stream");
+    state = kept.at;
+  }
+  /** Deals after `after` start no earlier than where it leaves the stream. */
+  const passed = (after: NamedRandomState) => {
+    if (after[rules.stream]!.draws > state[rules.stream]!.draws) state = after;
+  };
   return {
     next() {
-      const now = state[rules.stream]!;
-      const deal: DealStart = {
-        draw: Number(now.draws),
-        state: now.state.map((word) => word.toString()),
-      };
+      const deal = startOf(state);
+      if (deal.draw - first > DEAL_DRAWS) throw new Error("This world has dealt all its games");
       const shuffled = shuffle(state, rules);
       state = shuffled.state;
       return { deal, pile: shuffled.order };
     },
     at(deal: unknown) {
-      const inconsistent = () => new Error("Inconsistent game journal");
-      if (typeof deal !== "object" || deal === null) throw inconsistent();
-      const { draw, state: words } = deal as Partial<DealStart>;
-      if (!Number.isSafeInteger(draw) || (draw as number) < first) throw inconsistent();
-      if (!Array.isArray(words) || words.length !== stream.state.length) throw inconsistent();
-      if (!words.every((word) => typeof word === "string" && WORD.test(word))) throw inconsistent();
-      const at = {
-        ...genesis,
-        [rules.stream]: { ...stream, state: words.map(BigInt), draws: BigInt(draw as number) },
-      };
-      // The kernel refuses a state no stream could reach, such as all zero or out of range.
-      try {
-        return shuffle(at, rules).order;
-      } catch {
-        throw inconsistent();
-      }
+      const found = reached(deal);
+      if (!found) throw new Error("Inconsistent game journal");
+      const shuffled = shuffle(found.at, rules);
+      passed(shuffled.state);
+      return { deal: found.start, pile: shuffled.order };
     },
+    dealt: () => startOf(state),
   };
 }
 

@@ -222,10 +222,36 @@ it("deals from the world's recorded random stream and replays the deal exactly",
   expect(["guest-1", "guest-2", "guest-3"].map((id) => hand(resumed.visitor(id)!))).toEqual(
     first.map(hand),
   );
-  for (const deal of [{ draw: 1 }, { draw: 0, state: ["0", "0", "0", "0"] }]) {
+  // A deal the stream never stood at is refused, such as the second game's words at the first's draw.
+  const later = second.snapshot().journal[0];
+  const words = later?.kind === "started" ? later.deal?.state : undefined;
+  const forgeries = [
+    { draw: 1 },
+    { draw: 0, state: ["0", "0", "0", "0"] },
+    { draw: 0, state: words },
+  ];
+  for (const deal of forgeries) {
     const forged = [{ ...played.journal[0]!, deal }, ...played.journal.slice(1)];
     expect(() => world.replay(forged as never)).toThrow("Inconsistent game journal");
   }
+  // A journal whose start lost its deal is refused without spending a shuffle.
+  const fresh = createPrivateGameWorld(definition, issuer);
+  const { deal: _deal, ...undealt } = played.journal[0] as { deal?: unknown };
+  expect(() => fresh.replay([undealt, ...played.journal.slice(1)] as never)).toThrow(
+    "Inconsistent game journal",
+  );
+  expect(fresh.dealt()).toMatchObject({ draw: 0 });
+
+  // A world opened again from where its dealing stood never deals a game twice; nor does one that
+  // resumed a game first.
+  const reopened = createPrivateGameWorld(definition, issuer, { dealt: world.dealt()! });
+  const third = reopened.start(issuer).snapshot().journal[0];
+  expect(third).toMatchObject({ deal: world.dealt() });
+  fresh.resume(issuer, played.journal);
+  expect(fresh.start(issuer).snapshot().journal[0]).toMatchObject({ deal: { draw: draws[1] } });
+  expect(() =>
+    createPrivateGameWorld(definition, issuer, { dealt: { draw: 3, state: words! } }),
+  ).toThrow("The kept dealing position is not on the world's recorded stream");
   const { randomState: _recorded, ...unrecorded } = definition;
   expect(() => createPrivateGameWorld(unrecorded, issuer)).toThrow(
     "A game with holdings deals from the world's recorded random state",

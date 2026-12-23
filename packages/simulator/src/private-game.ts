@@ -915,6 +915,8 @@ function ordinalOf(journal: readonly GameEvent[], guestId: string) {
 export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
   trustedIssuer: GameIssuer,
+  /** Where this world's dealing stood when it was last open, as its `dealt()` said then. */
+  options?: { readonly dealt?: DealStart },
 ) {
   const { policy, state } = structuredClone(definition);
   const { points = [], win, ranks = [] } = policy.game ?? {};
@@ -926,7 +928,8 @@ export function createPrivateGameWorld(
   const hasSounds = !!policy.standingSounds?.length;
   const characters = policy.game?.characters ?? [];
   const holdingRules = policy.game?.holdings;
-  const dealer = holdingRules && holdingDealer(holdingRules, definition.randomState);
+  const dealer =
+    holdingRules && holdingDealer(holdingRules, definition.randomState, options?.dealt);
   const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
   /** A character as `people` and speakers show them. */
   const inhabitant = (id: string): PrivateGamePerson => {
@@ -1009,18 +1012,19 @@ export function createPrivateGameWorld(
   // The visitor whose view a contested act's replay collects after every turn; none otherwise.
   let collecting: string | undefined;
 
+  /**
+   * A table for `guestId`'s new or restored game: `turns` when given, else its first turn, holding
+   * `shuffled` when the game has holdings. Only `start` deals a new game; a restore deals again
+   * where its journal says.
+   */
   function open(
-    { gameId, guestId, name, deal }: Guest & { readonly name?: string; readonly deal?: unknown },
+    { gameId, guestId, name }: Guest & { readonly name?: string },
     turns?: Turn[],
+    shuffled?: { readonly deal: DealStart; readonly pile: readonly string[] },
   ) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     decodeOpaqueId(gameId, "GameId");
-    // A new game shuffles from where the last left the stream; a journal's from where it says.
-    let shuffled: { readonly deal: DealStart; readonly pile: readonly string[] } | undefined;
-    if (dealer && !turns)
-      shuffled =
-        deal === undefined ? dealer.next() : { deal: deal as DealStart, pile: dealer.at(deal) };
     const table: Table = {
       gameId,
       turns: turns ?? [
@@ -2999,7 +3003,8 @@ export function createPrivateGameWorld(
     if (start?.kind !== "started") throw new Error("Missing game start");
     if (start.name !== undefined && !named(start.name))
       throw new Error("Inconsistent game journal");
-    const table = open(start);
+    // A game with holdings is dealt again where its journal says, never anew.
+    const table = open(start, undefined, dealer?.at(start.deal));
     const game = table.members[0]!.session;
     const by = (guestId: string | undefined) => {
       const member =
@@ -3206,11 +3211,11 @@ export function createPrivateGameWorld(
         return caveSession(expeditions.start(issuer.issue()), placeId);
       }
       const { gameId, guestId } = issuer.issue();
-      return open({
-        gameId,
-        guestId,
-        ...(name !== undefined && { name: name.trim() }),
-      }).members[0]!.session;
+      return open(
+        { gameId, guestId, ...(name !== undefined && { name: name.trim() }) },
+        undefined,
+        dealer?.next(),
+      ).members[0]!.session;
     },
     /** Bring a new visitor, issued a guest id, into `game` at its entry. */
     join(
@@ -3235,6 +3240,14 @@ export function createPrivateGameWorld(
     },
     replay(history: readonly GameEvent[]): PrivateGameSnapshot {
       return restore(history).snapshot();
+    },
+    /**
+     * Where the next new game with holdings would start its shuffle; undefined without holdings.
+     * Keep it after each start and pass it back as `dealt`, so a world opened again never deals a
+     * game it already dealt.
+     */
+    dealt(): DealStart | undefined {
+      return dealer?.dealt();
     },
   };
 }

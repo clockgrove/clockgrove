@@ -86,6 +86,7 @@ export {
   type WitnessedDeed,
   witness,
 } from "./private-game-feed.js";
+export type { DealStart } from "./private-game-holdings.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,

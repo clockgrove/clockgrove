@@ -13,6 +13,7 @@ import {
   type CharacterAnswer,
   type CharacterTalkRequest,
   createPrivateGameWorld,
+  type DealStart,
   type GameAction,
   type GameAnswer,
   type GameEvent,
@@ -1616,7 +1617,9 @@ export function openPrivateGames(options: {
     let stored = false;
     let idle = false;
     const play = () => {
-      const world = createPrivateGameWorld(options.definition, issuer);
+      // A new game is dealt from where the world's dealing stands, never where a game was dealt.
+      const dealt = !id || copy ? (store.dealt() as DealStart | undefined) : undefined;
+      const world = createPrivateGameWorld(options.definition, issuer, dealt && { dealt });
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
@@ -1631,6 +1634,8 @@ export function openPrivateGames(options: {
           if (unfit) return refused(unfit, 400);
         }
         const game = world.start(issuer, name === undefined ? undefined : { name });
+        const next = world.dealt();
+        if (next) store.keepDealt(next);
         if (source) {
           // Validate facts under the recorded identity before regenerating them for the guest.
           try {
