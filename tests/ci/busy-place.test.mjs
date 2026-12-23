@@ -1,3 +1,9 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CURVE, LIMITS, measureBusyPlace } from "../../scripts/ci/busy-place.mjs";
 import {
@@ -506,4 +512,84 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
       expect(urls).toEqual([]);
     }
   });
+});
+
+describe("the staging run's ending (issue 1967)", () => {
+  it("ends the process with the run's code and writes the report while a query never answers", async () => {
+    // A Postgres server that accepts the client and then never answers its query.
+    let queried;
+    const queryArrived = new Promise((resolve) => {
+      queried = resolve;
+    });
+    const sockets = new Set();
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      let started = false;
+      socket.on("data", (bytes) => {
+        if (started) return queried();
+        started = true;
+        const ready = Buffer.alloc(15);
+        ready.write("R", 0);
+        ready.writeInt32BE(8, 1); // AuthenticationOk
+        ready.writeInt32BE(0, 5);
+        ready.write("Z", 9);
+        ready.writeInt32BE(5, 10); // ReadyForQuery, idle
+        ready.write("I", 14);
+        socket.write(ready);
+      });
+      socket.on("error", () => {});
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const out = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "busy-place-ending-"));
+    const script = pathToFileURL(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../scripts/ci/qualify-busy-place-staging.mjs",
+      ),
+    ).href;
+    const child = `
+      const { endRun, withClient } = await import(${JSON.stringify(script)});
+      let started;
+      const querying = new Promise((resolve) => { started = resolve; });
+      withClient("postgres://busy@127.0.0.1:${server.address().port}/busy", (client) => {
+        started();
+        return client.query("SELECT 1");
+      }).catch(() => {});
+      await querying;
+      setInterval(() => {}, 60_000); // A timer still open.
+      await endRun(${JSON.stringify(out)}, {
+        status: "passed",
+        cleanedUp: true,
+        curve: [{ clients: 1, answers: { committed: 3 } }],
+      });
+    `;
+    try {
+      const startedAt = Date.now();
+      const ended = await new Promise((resolve, reject) => {
+        const process_ = spawn(process.execPath, ["--input-type=module", "-e", child], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let output = "";
+        process_.stdout.on("data", (chunk) => (output += chunk));
+        process_.stderr.on("data", (chunk) => (output += chunk));
+        const deadline = setTimeout(() => {
+          process_.kill("SIGKILL");
+          reject(new Error(`the run did not end by its deadline: ${output}`));
+        }, 15_000);
+        process_.on("exit", (code, signal) => {
+          clearTimeout(deadline);
+          resolve({ code, signal, output });
+        });
+      });
+      expect(ended).toMatchObject({ code: 0, signal: null });
+      await queryArrived; // The query was sent and left unanswered.
+      expect(Date.now() - startedAt).toBeLessThan(15_000);
+      const report = JSON.parse(await readFile(path.join(out, "busy-place.json"), "utf8"));
+      expect(report).toMatchObject({ status: "passed", cleanedUp: true });
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

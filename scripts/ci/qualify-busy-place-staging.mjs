@@ -7,13 +7,16 @@
 // placement route (`/v1/runtime/qualification/busy-place/placement`) reports where the world's owner
 // runs; the measurement reads the mark back before any act, and archives the world and revokes the
 // links and memberships at the end, after checking the mark again. It writes `busy-place.json` under --out
-// and exits 0 only when the measurement passed and its world was cleaned up.
+// and exits 0 only when the measurement passed and its world was cleaned up. Every database client
+// is bounded by `READING_MS`, and once the report is written the process ends with the run's code,
+// closing any client still open without waiting for its query.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import { withEnvironmentDatabase } from "../infra-plan.mjs";
@@ -33,6 +36,10 @@ const WORLD = path.join(root, "worlds/fixture");
 const POOL = 128;
 const CLIENT_GRANTS = ["runtime:world-observe", "runtime:world-command"];
 const REQUEST_TIMEOUT_MS = 30_000;
+/** The longest a database connection or query may take: the time one reading is allowed. */
+export const READING_MS = REQUEST_TIMEOUT_MS;
+/** Database clients not yet closed, which the ending closes without waiting. */
+const open = new Set();
 
 /** The fixture pack renamed `packId` in `directory`, its seed projection hash recomputed. */
 async function disposablePack(directory, packId) {
@@ -51,14 +58,49 @@ async function disposablePack(directory, packId) {
 }
 
 /** One short-lived connection for `operation`, so no idle one keeps the database awake. */
-async function withClient(connectionString, operation) {
-  const client = new Client({ connectionString, connectionTimeoutMillis: 30_000 });
+export async function withClient(connectionString, operation) {
+  const client = new Client({
+    connectionString,
+    connectionTimeoutMillis: READING_MS,
+    query_timeout: READING_MS,
+    statement_timeout: READING_MS,
+  });
   client.on("error", () => {}); // Never print connection parameters on a disconnect.
-  await client.connect();
+  open.add(client);
   try {
+    await client.connect();
     return await operation(client);
   } finally {
     await client.end().catch(() => {});
+    open.delete(client);
+  }
+}
+
+/**
+ * The run's ending: writes `record` as `busy-place.json` under `out` when there is one, closes every
+ * database client still open without waiting for its queries, and ends the process with the run's
+ * exit code, whatever sockets or timers are still open.
+ */
+export async function endRun(out, record) {
+  let code = 1;
+  try {
+    if (record) {
+      await mkdir(out, { recursive: true });
+      await writeFile(path.join(out, "busy-place.json"), `${JSON.stringify(record, null, 2)}\n`, {
+        flag: "wx",
+      });
+      process.stdout.write(
+        `Busy place on staging: ${record.status}${record.reason ? ` (${record.reason})` : ""}\n`,
+      );
+      // A curve whose single client committed nothing measured refusals, not the world.
+      const measured = (record.curve?.[0]?.answers?.committed ?? 0) > 0;
+      if (record.status === "passed" && record.cleanedUp && measured) code = 0;
+    }
+  } catch {
+    console.error("Busy place on staging failed: the report could not be written");
+  } finally {
+    for (const client of open) client.end().catch(() => {});
+    process.exit(code);
   }
 }
 
@@ -261,18 +303,7 @@ async function run() {
     },
     world,
   ).finally(() => rm(temporary, { recursive: true, force: true }));
-
-  const { stdout } = process;
-  await mkdir(out, { recursive: true });
-  await writeFile(path.join(out, "busy-place.json"), `${JSON.stringify(record, null, 2)}\n`, {
-    flag: "wx",
-  });
-  stdout.write(
-    `Busy place on staging: ${record.status}${record.reason ? ` (${record.reason})` : ""}\n`,
-  );
-  // A curve whose single client committed nothing measured refusals, not the world.
-  const measured = (record.curve[0]?.answers?.committed ?? 0) > 0;
-  if (record.status !== "passed" || !record.cleanedUp || !measured) process.exitCode = 1;
+  return { out, record };
 }
 
 /**
@@ -334,12 +365,15 @@ async function cleanUp(connectionString, tenantId, worldId, run) {
   });
 }
 
-try {
-  await run();
-} catch (error) {
-  // Assertion messages here name no secret; anything else is withheld.
-  console.error(
-    `Busy place on staging failed${error instanceof assert.AssertionError ? `: ${error.message}` : ""}`,
-  );
-  process.exitCode = 1;
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let ended = {};
+  try {
+    ended = await run();
+  } catch (error) {
+    // Assertion messages here name no secret; anything else is withheld.
+    console.error(
+      `Busy place on staging failed${error instanceof assert.AssertionError ? `: ${error.message}` : ""}`,
+    );
+  }
+  await endRun(ended.out, ended.record);
 }
