@@ -7,8 +7,10 @@ import {
 import { validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
   audibleStandingSounds,
+  bodyOf,
   burningSpaces,
   canonicalBytes,
+  carriedLoad,
   decideVisitorAction,
   decideVisitorMobility,
   decideVisitorReferee,
@@ -17,7 +19,12 @@ import {
   decideVisitorUse,
   describeUseCondition,
   emptyVisitorSenses,
+  fitDenial,
+  type LadenEffects,
   type LiveDecisionRecord,
+  LOAD_WORDS,
+  type Load,
+  type LoadBand,
   lookAsVisitor,
   type MobilityState,
   nameReading,
@@ -27,6 +34,7 @@ import {
   resolveVisitorTarget,
   type SoundHearing,
   standingSoundChanges,
+  VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorSenseFact,
   type VisitorSenses,
@@ -46,6 +54,8 @@ import {
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameCharacter,
   type PrivateGameRules,
+  playedCharacter,
+  playedCharacterMessage,
   returnExit,
 } from "@clockgrove/world-pack-sdk";
 import {
@@ -541,6 +551,16 @@ export interface GameAnswer extends Guest {
   readonly ruling?: RefereeAnswer;
   /** In an ordinary game, the plain facts the visitor's senses reach from where they stand. */
   readonly facts?: readonly KnownFact[];
+  /** In a world that carries by body and thing: how laden the visitor is, and what it does. */
+  readonly load?: {
+    readonly band: LoadBand;
+    readonly words: string;
+    readonly effects: LadenEffects;
+  };
+}
+
+function loadAnswer(load: Load): NonNullable<GameAnswer["load"]> {
+  return { band: load.band, words: LOAD_WORDS[load.band], effects: load.effects };
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -573,6 +593,8 @@ export interface PrivateGameSession {
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
    */
   contested?(action: GameAction): boolean;
+  /** A cave's talk request for one of the pack's characters, as `PlayableGameSession` says. */
+  characterTalk?: PlayableGameSession["characterTalk"];
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -692,10 +714,14 @@ function caveSession(
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
-    characterTalk: () => ({
-      ok: false,
-      refusal: { code: "policy-denied", reason: "This game's characters answer by its own rules." },
-    }),
+    characterTalk: (input) =>
+      cave.characterTalk?.(input) ?? {
+        ok: false,
+        refusal: {
+          code: "policy-denied",
+          reason: "This game's characters answer by its own rules.",
+        },
+      },
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),
@@ -919,6 +945,9 @@ export function createPrivateGameWorld(
     );
     const why = characterEntityMovable(entity, policy.mobility?.bindings, archetype);
     if (why) throw new Error(movableCharacterMessage(entity, why));
+    // Nor one a cave or an expedition plays by its own rules, such as an item a visitor carries.
+    const played = policy.game && playedCharacter(policy.game, id);
+    if (played) throw new Error(playedCharacterMessage(entity, played));
   }
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
@@ -1129,7 +1158,8 @@ export function createPrivateGameWorld(
 
   /**
    * `now` with the thing `objectId`, and everything inside it, back where the seed had it: in its
-   * seed container when that still lies there, unheld, with room, and loose otherwise.
+   * seed container when that still lies there, unheld, with room and (carrying) where it fits, and
+   * loose otherwise.
    */
   function recalled(
     now: WorldState,
@@ -1186,7 +1216,9 @@ export function createPrivateGameWorld(
       container.spaceId === seed.spaceId &&
       around.every((id) => !moving.has(id) && !possessions.some((held) => held.objectId === id)) &&
       now.entities.filter((entity) => entity.containment?.containerId === home).length <
-        container.containment.capacity;
+        container.containment.capacity &&
+      // In a carrying world it must fit by size and mass too, else it returns loose.
+      !(policy.carrying && fitDenial(policy, now, decodeOpaqueId(objectId, "ObjectId"), home));
     const entities = now.entities.map((entity) => {
       if (!moving.has(entity.objectId)) return entity;
       const { locationId: _location, movement: _route, ...item } = entity;
@@ -1511,6 +1543,10 @@ export function createPrivateGameWorld(
         });
       return { ...look, entities, exits };
     }
+    function loadOf(state: WorldState, possessions: MobilityState["possessions"]) {
+      const body = bodyOf(policy, VISITOR_BODY_KIND);
+      return carriedLoad(policy, state, body, visitorInventory(possessions, personaId));
+    }
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
@@ -1564,6 +1600,7 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
+        ...(policy.carrying && { load: loadAnswer(loadOf(state, possessions)) }),
       };
       const facts = policy.facts?.length
         ? answerFacts(
@@ -2022,6 +2059,7 @@ export function createPrivateGameWorld(
               kind: "crossSpace",
               spaceId,
               frameId: decodeOpaqueId(space.frame.frameId, "SpatialFrameId"),
+              exit: input.exit,
             });
             if (!crossing.ok) return crossing;
             ({ state, possessions } = crossing);
@@ -2032,7 +2070,10 @@ export function createPrivateGameWorld(
               personaId,
             });
           event = { kind: "moved", spaceId };
-          deed = { kind: "move" };
+          deed =
+            policy.carrying && loadOf(before.state, before.possessions).band !== "easy"
+              ? { kind: "move", laden: true }
+              : { kind: "move" };
           break;
         }
         case "put": {
@@ -2989,7 +3030,17 @@ export function createPrivateGameWorld(
         const exits = policy.spaces
           .find((space) => space.id === from)
           ?.exits.map(({ name }) => name);
-        return remembered(entry, character, sight, reading, turn.tool, who, recipient, exits);
+        return remembered(
+          entry,
+          character,
+          sight,
+          reading,
+          turn.tool,
+          who,
+          recipient,
+          undefined,
+          exits,
+        );
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
     }
@@ -3422,15 +3473,21 @@ export function createPrivateGameWorld(
           if (member(table, guestId).session.act(action).refusal) return undefined;
           return { turn: table.turns.at(-1)!, guests: position.guests };
         },
-        /** Each gift `guestId` could offer: every thing they carry to every visitor beside them. */
+        /**
+         * Each gift `guestId` could offer: every thing they carry to every visitor beside them, by
+         * its id and by its name, since a group or another thing here can make the id ambiguous.
+         */
         gifts(position: Position, guestId: string): GameAction[] {
           const { inventory, people } = member(seat(position), guestId).session.read();
           return people.flatMap(({ id: characterId }) =>
-            inventory.map(({ id: objectId }) => ({
-              kind: "give" as const,
-              objectId,
-              characterId,
-            })),
+            inventory.flatMap(({ id, name }) =>
+              // A name is an operand the visitor may type, as the game resolves it.
+              [...new Set([id, name as ObjectId])].map((objectId) => ({
+                kind: "give" as const,
+                objectId,
+                characterId,
+              })),
+            ),
           );
         },
         /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */

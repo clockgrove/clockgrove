@@ -194,6 +194,47 @@ export function movableCharacterMessage(entity: MovableEntity, why: string) {
   return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something no visitor can move or use up`;
 }
 
+/**
+ * Why a cave or an expedition already plays `id` by its own rules, or undefined: a visitor
+ * carries its items and its lantern, and the cave moves its hermit, its tinker and its guards'
+ * targets. Such an entity cannot also stand as one of the pack's characters.
+ */
+export function playedCharacter(
+  rules: Pick<PrivateGameRules, "cave" | "expedition">,
+  id: string,
+): string | undefined {
+  const { cave, expedition } = rules;
+  if (cave) {
+    if (id === cave.lightId || cave.items.some((item) => item.id === id))
+      return "an item the cave lets a visitor carry";
+    if (id === cave.decisions.hermit.actorId) return "the cave's hermit";
+    if (id === cave.decisions.tinker.actorId) return "the cave's tinker";
+    if (cave.guards.some((guard) => "targetId" in guard && guard.targetId === id))
+      return "a guard's target in the cave";
+  }
+  if (expedition && (id === expedition.lightId || id === expedition.treasureId))
+    return "an item the expedition lets a visitor carry";
+  return undefined;
+}
+
+/** The refusal for a character whose entity a cave or an expedition plays by its own rules. */
+export function playedCharacterMessage(entity: Pick<MovableEntity, "id" | "name">, why: string) {
+  return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something the game does not play by its own rules`;
+}
+
+function playedCharacters(
+  rules: Pick<PrivateGameRules, "cave" | "expedition">,
+  characters: readonly PrivateGameCharacter[],
+  entities: readonly MovableEntity[],
+  path: string,
+) {
+  characters.forEach(({ id }, i) => {
+    const why = playedCharacter(rules, id);
+    const entity = entities.find((item) => item.id === id);
+    if (why && entity) fail(code, `${path}[${i}].id`, playedCharacterMessage(entity, why));
+  });
+}
+
 function parseCharacters(
   value: unknown,
   path: string,
@@ -252,12 +293,25 @@ export function parseGame(
   sounds: ReadonlySet<string>,
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
+  const characters = (raw: unknown) =>
+    parseCharacters(
+      raw,
+      `${path}.characters`,
+      spaces,
+      entities,
+      new Set(visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : []))),
+      visitor.entities,
+    );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], [], path, code);
-    return { cave: parseCave(value.cave, `${path}.cave`, visitor) };
+    exact(value, ["cave"], ["characters"], path, code);
+    const cave = parseCave(value.cave, `${path}.cave`, visitor);
+    if (!Object.hasOwn(value, "characters")) return { cave };
+    const parsed = characters(value.characters);
+    playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
+    return { cave, characters: parsed };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
-    exact(value, ["expedition"], [], path, code);
+    exact(value, ["expedition"], ["characters"], path, code);
     const at = `${path}.expedition`;
     const rules = exact(
       value.expedition,
@@ -287,20 +341,22 @@ export function parseGame(
     const capacity = positive(rules.capacity, `${at}.capacity`);
     // Bound the fuel and reservoir dimensions of exhaustive expedition search.
     if (capacity > 6) fail(code, `${at}.capacity`, "expected at most six units");
-    return {
-      expedition: {
-        lightId,
-        treasureId,
-        source,
-        hazard,
-        capacity,
-        goal: text(rules.goal, `${at}.goal`, code),
-        litWarning: text(rules.litWarning, `${at}.litWarning`, code),
-        darkWarning: text(rules.darkWarning, `${at}.darkWarning`, code),
-        retreat: text(rules.retreat, `${at}.retreat`, code),
-        urgent: text(rules.urgent, `${at}.urgent`, code),
-      },
+    const expedition = {
+      lightId,
+      treasureId,
+      source,
+      hazard,
+      capacity,
+      goal: text(rules.goal, `${at}.goal`, code),
+      litWarning: text(rules.litWarning, `${at}.litWarning`, code),
+      darkWarning: text(rules.darkWarning, `${at}.darkWarning`, code),
+      retreat: text(rules.retreat, `${at}.retreat`, code),
+      urgent: text(rules.urgent, `${at}.urgent`, code),
     };
+    if (!Object.hasOwn(value, "characters")) return { expedition };
+    const parsed = characters(value.characters);
+    playedCharacters({ expedition }, parsed, visitor.entities, `${path}.characters`);
+    return { expedition, characters: parsed };
   }
   const game = exact(
     value,
@@ -404,18 +460,7 @@ export function parseGame(
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
-    ...(Object.hasOwn(game, "characters") && {
-      characters: parseCharacters(
-        game.characters,
-        `${path}.characters`,
-        spaces,
-        entities,
-        new Set(
-          visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
-        ),
-        visitor.entities,
-      ),
-    }),
+    ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters) }),
     ...(Object.hasOwn(game, "fastenings") && {
       fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
     }),

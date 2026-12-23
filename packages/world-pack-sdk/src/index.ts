@@ -25,8 +25,10 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_LIGHTS,
+  FACT_MOVES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
@@ -51,6 +53,8 @@ export {
   characterEntityMovable,
   movableCharacterMessage,
   PRIVATE_GAME_VISITORS_CEILING,
+  playedCharacter,
+  playedCharacterMessage,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";

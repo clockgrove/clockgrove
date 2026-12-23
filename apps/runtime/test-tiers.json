@@ -931,6 +931,11 @@
     "seconds": 2,
     "claim": "In a shared private game each visitor's action IDs, stored answers and calls stay their own, invitations fill open seats without withdrawing one early, a member's repeat join keeps the game alive, the game's turns are everyone's together, and a referee ruling another visitor made impossible is refused naming the change, while a game nobody joined refuses it after any turn as before."
   },
+  "test/shared-private-game-leave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "In a shared private game a visitor leaves and what they held lies where they stood, the earliest present joiner then invites and removes, a removed visitor's token is answered as a stranger's, the last visitor cannot leave, and a visitor calls back at the entry, only there, a thing another holds, whose feed says it left them."
+  },
   "test/hosted-shared-private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 3.5,
@@ -1382,6 +1387,11 @@
     "seconds": 9.4,
     "claim": "Decodes WORLD_APPROVER as the id contract does and refuses any other value",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
+  "test/place-journal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 22,
+    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, and leaving preconditions, retries, reused IDs and whatever stepping on memory throws to committed rows"
   },
   "test/world-command.postgres.test.ts": {
     "tier": 0,

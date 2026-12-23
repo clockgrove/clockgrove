@@ -4,6 +4,11 @@
     "seconds": 2,
     "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
   },
+  "test/carrying.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
+  },
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -47,7 +52,7 @@
   "test/private-game-characters.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "A private game's character stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
+    "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
   },
   "test/plain-facts.journey.test.ts": {
     "tier": 0,
@@ -160,9 +165,21 @@
   },
   "test/conformance/regenerate.journey.test.ts": {
     "tier": 2,
-    "seconds": 65.0,
+    "seconds": 25.0,
     "claim": "Regenerates a wrong or missing reference in place and leaves worlds unchanged otherwise",
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling; the goldens themselves are checked in tier 0 by conformance.test.ts."
+  },
+  "test/conformance/regenerate-coverage.journey.test.ts": {
+    "tier": 2,
+    "seconds": 9.0,
+    "claim": "Regenerating goldens replays just the scenario a pack-qualified --scenario names, and fails a pack whose rules emit no intent in any scenario, changing nothing",
+    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through two full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
+  },
+  "test/conformance/regenerate-proofs.journey.test.ts": {
+    "tier": 2,
+    "seconds": 34.5,
+    "claim": "Regenerating goldens replays only those whose pack, scenario, reference or simulation code changed, side by side, with the bytes of a one-at-a-time run, and changes nothing on another failure",
+    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through seven full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },
   "test/decision-shadow.journey.test.ts": {
     "tier": 0,

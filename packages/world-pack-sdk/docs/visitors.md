@@ -247,6 +247,22 @@ actor’s name if possible, otherwise the target’s, using neutral words for ov
 names. If the type leaves too little room for even neutral words, replace it with
 “An event” and apply the same name choices again.
 
+## Carrying
+
+`carrying: true` opts the world into [carrying](../../kernel/docs/carrying.md): what a body
+holds depends on its hands, its strength and each thing's mass and size, read from the pack's
+[plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
+`INVALID_POLICY` at `.carrying`.
+
+An exit may add `way: {width?, bears?, climb?}`:
+
+- `width` is `tight`, `ordinary` (the default) or `wide`.
+- `bears` is the positive integer grams the way takes.
+- `climb: true` marks a way that must be climbed.
+
+A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
+and firm footing.
+
 ## Object mobility
 
 An optional `mobility` record has three lists.
@@ -406,8 +422,14 @@ shown when the next step requires something the guest has yet to perceive.
 
 ### Characters
 
-An ordinary game can list `characters` that visitors talk to. A `cave` or
-`expedition` game takes none.
+An ordinary game, a `cave` or an `expedition` can list `characters` that
+visitors talk to. Beside `cave`, a character cannot be the cave's lantern, one
+of its items, its hermit, its tinker or a guard's target, and beside
+`expedition` it cannot be the light or the treasure: the game plays those by
+its own rules. Validation and `createPrivateGameWorld` refuse such a pack with
+a message naming the character and its entity, such as `character
+bellwater.key stands as entity "key" (bellwater.key), which is an item the
+cave lets a visitor carry; …`.
 
 ```json
 [
@@ -483,7 +505,7 @@ Faults refuse the pack with `INVALID_POLICY` at the field.
 
 ## Cave policy
 
-For a cave, supply only `cave` inside `game`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

@@ -228,6 +228,10 @@ const refusalCodes = [
   "board-changed",
   "confirm",
   "shared-game",
+  "not-at-entry",
+  "last-visitor",
+  "not-starter",
+  "unknown-visitor",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -338,11 +342,13 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light"] as const;
+  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light", "recalled"] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
     case "won":
+    // Another visitor called back at the entry a thing this visitor held.
+    case "recalled":
       return fields({ kind: choice(kind), text: string })(value, path);
     // `private` marks a whisper meant for this visitor alone.
     case "speech":
@@ -441,6 +447,12 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** Only for a pack with carrying: how laden the visitor is, and what that does. */
+    load: fields({
+      band: choice("easy", "heavy", "too-much"),
+      words: string,
+      effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
+    }),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
     /** In a lit place of a game with fastenings: what fastens each exit or thing in view. */
@@ -610,6 +622,10 @@ function yes(value: unknown, path: string): true {
 }
 export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
 export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
+export const decodePrivateGameLeave = fields({ left: yes });
+export type PrivateGameLeave = ReturnType<typeof decodePrivateGameLeave>;
+export const decodePrivateGameRemoval = fields({ removed: yes });
+export type PrivateGameRemoval = ReturnType<typeof decodePrivateGameRemoval>;
 
 type PlayerResult<T> = Traced<T & { readonly callSequence?: number }>;
 
@@ -698,6 +714,8 @@ function entry(value: unknown, path: string) {
       "start-over",
       "hint-request",
       "hint",
+      "left",
+      "recalled",
     ],
     path,
   );
@@ -714,6 +732,11 @@ function entry(value: unknown, path: string) {
         { kind: choice(kind), cause: nonNegativeInteger, text: string },
         { for: string },
       )(value, path);
+    case "recalled":
+      return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string })(value, path);
+    // A visitor left, or the leading visitor `by` removed them.
+    case "left":
+      return fields({ kind: choice(kind), guestId: string }, { ...visit, ...by })(value, path);
     case "action": {
       const result = fields(
         { kind: choice(kind), action: journaledAction },
@@ -994,7 +1017,11 @@ export class PrivateGameClient {
       ...(name === undefined ? {} : { name: string(name, "name") }),
     });
   }
-  /** Only the starter may invite; each invitation admits one visitor until `expiresAt`. */
+  /**
+   * Only the visitor who leads the game may invite: its starter, and once the starter leaves,
+   * whoever joined first among those still in it. Each invitation admits one visitor until
+   * `expiresAt`.
+   */
   invite(
     gameId: string,
     token: string,
@@ -1022,6 +1049,43 @@ export class PrivateGameClient {
       decodePrivateGameWithdrawal,
       "POST",
       { invitation: string(invitation, "invitation") },
+    );
+  }
+  /**
+   * Leave a game others joined: what the visitor held lies where they stood, the game goes on and
+   * `token` reaches it no more. The only visitor present is refused `last-visitor`.
+   */
+  leave(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameLeave> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/leave`,
+      token,
+      decodePrivateGameLeave,
+      "POST",
+      {},
+    );
+  }
+  /**
+   * The leading visitor removes another, named by their `personId` in look's people; it works as
+   * their leaving.
+   */
+  remove(
+    gameId: string,
+    token: string,
+    personId: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameRemoval> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/remove`,
+      token,
+      decodePrivateGameRemoval,
+      "POST",
+      { personId: string(personId, "personId") },
     );
   }
   /**
