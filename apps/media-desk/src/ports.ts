@@ -131,7 +131,7 @@ export type Making<T> =
       readonly ok: false;
       /**
        * `off`: making is not turned on, or the desk is closing. `budget`: the owner's budget can't
-       * cover the call. `player-media`: a reference or picture is a file a player sent.
+       * cover the call, or its reservation couldn't be saved; no call went out. `player-media`: a reference or picture is a file a player sent.
        * `cancelled`: the caller's signal aborted; any late result was dropped.
        */
       readonly error: "off" | "budget" | "player-media" | "cancelled";
