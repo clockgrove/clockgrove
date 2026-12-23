@@ -12,6 +12,10 @@
     "./cloudflare": {
       "types": "./src/cloudflare-entry.ts",
       "import": "./src/cloudflare-entry.ts"
+    },
+    "./sensitive-text": {
+      "types": "./src/sensitive-text.ts",
+      "import": "./src/sensitive-text.ts"
     }
   },
   "scripts": {

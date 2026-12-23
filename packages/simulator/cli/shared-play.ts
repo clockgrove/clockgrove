@@ -1,0 +1,286 @@
+import { canonicalSerialize, visitorHandle } from "@clockgrove/kernel";
+import {
+  type createPrivateGameWorld,
+  type GameAction,
+  type GameIssuer,
+  type PrivateGameDefinition,
+  SCENARIO_LIMITS,
+} from "../src/index.js";
+import { actions, sensesKey } from "../src/walkthrough.js";
+import { failed, succeed } from "./envelope.js";
+
+type Play = ReturnType<ReturnType<typeof createPrivateGameWorld>["sharedPlay"]>;
+type Shared = ReturnType<Play["initial"]>;
+type Step =
+  | { visitor: string; action: GameAction }
+  | { visitor: string; join: true }
+  | { visitor: string; leave: true }
+  | { visitor: string; start: true };
+
+interface Node {
+  position: Shared;
+  turns: number;
+  order: number;
+  from?: { node: Node; step: Step };
+  /** Positions one action of a present visitor away. */
+  previous: Node[];
+  remaining: number;
+  expanded: boolean;
+}
+
+/**
+ * Whether, from every position several visitors reach by acting in any order, joining at the entry
+ * and leaving at any point, the visitors who remain can still win by acting alone. Undefined when
+ * the positions pass `limit`.
+ */
+export function checkSharedPlay(
+  world: ReturnType<typeof createPrivateGameWorld>,
+  issuer: GameIssuer,
+  policy: PrivateGameDefinition["policy"],
+  walkthrough: GameAction[],
+  limit: number,
+) {
+  const maximum = policy.game?.visitors?.maximum ?? 1;
+  const play = world.sharedPlay(issuer);
+  const senses = sensesKey(policy);
+  // A persona a mobility binding names acts under its own rules, so it keeps its identity and
+  // may be any visitor; the others are interchangeable.
+  const named = [
+    ...new Set(
+      (policy.mobility?.bindings ?? []).flatMap(({ scopeType, scopeId }) =>
+        scopeType === "persona" ? [scopeId] : [],
+      ),
+    ),
+  ];
+  const names: string[] = [];
+  for (let index = 1; names.length < maximum; index++)
+    if (!named.includes(`guest-${index}`)) names.push(`guest-${index}`);
+  const identity = (guest: string) => (named.includes(guest) ? guest : null);
+  // Turns share unchanged entities, so each is serialized once.
+  const entities = new WeakMap<object, string>();
+  const entityKey = (entity: object) => {
+    let found = entities.get(entity);
+    if (found === undefined) entities.set(entity, (found = canonicalSerialize(entity)));
+    return found;
+  };
+  // Other visitors' names cannot change a turn, so positions that differ only by who is who are one.
+  const key = ({ turn, guests }: Shared) => {
+    const loose = turn.possessions.flatMap((held) =>
+      held.holder.kind === "persona" ? [] : [canonicalSerialize(held)],
+    );
+    const visitors = guests.map((guest) =>
+      canonicalSerialize([
+        identity(guest),
+        turn.places.get(guest)!,
+        turn.possessions
+          .flatMap(({ objectId, holder }) =>
+            holder.kind === "persona" && holder.personaId === guest ? [objectId] : [],
+          )
+          .sort(),
+        senses.of(turn.senses, guest),
+      ]),
+    );
+    return canonicalSerialize([
+      turn.state.entities.map(entityKey),
+      loose.sort(),
+      [...turn.senses.burning].sort(),
+      turn.earned.map(({ id }) => id).sort(),
+      turn.outcome,
+      visitors.sort(),
+    ]);
+  };
+
+  const nodes = new Map<string, Node>();
+  // Positions by the fewest turns found to them: a join or a departure takes no turn.
+  const buckets: Node[][] = [];
+  function reach(position: Shared, turns: number, from?: Node["from"]) {
+    const found = key(position);
+    let node = nodes.get(found);
+    if (node && node.turns <= turns) return node;
+    if (node) Object.assign(node, { position, turns, from });
+    else {
+      if (nodes.size >= limit) return undefined;
+      const won = position.turn.outcome === "won";
+      node = {
+        position,
+        turns,
+        order: nodes.size,
+        ...(from && { from }),
+        previous: [],
+        remaining: won ? 0 : Infinity,
+        expanded: false,
+      };
+      nodes.set(found, node);
+    }
+    (buckets[turns] ??= []).push(node);
+    return node;
+  }
+
+  for (const starter of [names[0]!, ...named]) reach(play.initial(starter), 0);
+  for (let turns = 0; turns < buckets.length; turns++) {
+    const bucket = buckets[turns] ?? [];
+    for (let index = 0; index < bucket.length; index++) {
+      const node = bucket[index]!;
+      if (node.expanded || node.turns !== turns) continue;
+      node.expanded = true;
+      if (!node.remaining || turns >= SCENARIO_LIMITS.steps) continue;
+      const { position } = node;
+      const { guests, turn } = position;
+      const snapshots = play.snapshots(position);
+      for (const [seat, visitor] of guests.entries()) {
+        const snapshot = snapshots[seat]!;
+        const candidates = [
+          ...actions(policy, snapshot),
+          ...play.rulings(position, visitor),
+          ...play.gifts(position, visitor),
+        ];
+        if (snapshot.spaceId === play.entry)
+          for (const { objectId, holder } of turn.possessions)
+            if (holder.kind === "persona" && holder.personaId !== visitor)
+              candidates.push({ kind: "recall", objectId });
+        for (const action of candidates) {
+          const next = play.act(position, visitor, action);
+          if (!next) continue;
+          const target = reach(next, turns + 1, { node, step: { visitor, action } });
+          if (!target) return undefined;
+          target.previous.push(node);
+        }
+      }
+      if (guests.length < maximum) {
+        const joiners = [names.find((name) => !guests.includes(name))!, ...named];
+        for (const joiner of joiners)
+          if (
+            !guests.includes(joiner) &&
+            !reach(play.join(position, joiner), turns, {
+              node,
+              step: { visitor: joiner, join: true },
+            })
+          )
+            return undefined;
+      }
+      if (guests.length > 1)
+        for (const visitor of guests)
+          if (
+            !reach(play.leave(position, visitor), turns, { node, step: { visitor, leave: true } })
+          )
+            return undefined;
+    }
+  }
+
+  // Multi-source reverse BFS over actions alone: the fewest turns the visitors present need to win.
+  const winning = [...nodes.values()].filter((node) => !node.remaining);
+  for (const node of winning)
+    for (const previous of node.previous) {
+      if (previous.remaining !== Infinity) continue;
+      previous.remaining = node.remaining + 1;
+      winning.push(previous);
+    }
+  const trapped = [...nodes.values()]
+    .sort((a, b) => a.turns - b.turns || a.order - b.order)
+    .find((node) => node.turns + node.remaining > SCENARIO_LIMITS.steps);
+  if (!trapped) return succeed({ walkthrough, visitors: maximum, positions: nodes.size });
+
+  const route: Step[] = [];
+  let root = trapped;
+  for (; root.from; root = root.from.node) route.push(root.from.step);
+  // A persona a binding names may start the game; others start as the first visitor.
+  const [starter] = root.position.guests;
+  if (starter !== names[0]) route.push({ visitor: starter!, start: true });
+  route.reverse();
+  const { position, message } = describe(policy, trapped);
+  return failed(
+    {
+      code: "TRAPPED",
+      path: "game.visitors",
+      message: `${message} Route: ${route.map((step) => told(policy, step)).join(", ") || "none"}.`,
+    },
+    { position, route },
+  );
+}
+
+function thingName(policy: PrivateGameDefinition["policy"], id: string) {
+  const item = policy.entities.find(
+    (entity) => id === entity.id || id === visitorHandle(policy, entity),
+  );
+  return item?.name ?? id;
+}
+
+function placeName(policy: PrivateGameDefinition["policy"], id: string | undefined) {
+  return policy.spaces.find((space) => space.id === id)?.name ?? String(id);
+}
+
+function describe(policy: PrivateGameDefinition["policy"], { position, turns }: Node) {
+  const { turn, guests } = position;
+  const holderOf = new Map(
+    turn.possessions.flatMap(({ objectId, holder }) =>
+      holder.kind === "persona" ? [[objectId as string, String(holder.personaId)] as const] : [],
+    ),
+  );
+  const visitors = [...guests].sort().map((visitor) => ({
+    visitor,
+    spaceId: turn.places.get(visitor)!,
+    holding: [...holderOf].flatMap(([id, by]) => (by === visitor ? [id] : [])).sort(),
+  }));
+  const things = turn.state.entities.flatMap((entity) => {
+    if (entity.containment?.kind !== "object") return [];
+    if (!policy.entities.some(({ id }) => id === entity.objectId)) return [];
+    const heldBy = holderOf.get(entity.objectId);
+    return [{ id: entity.objectId, spaceId: entity.spaceId, ...(heldBy && { heldBy }) }];
+  });
+  const parts = [
+    ...visitors.map(
+      ({ visitor, spaceId, holding }) =>
+        `${visitor} in ${placeName(policy, spaceId)} holding ${holding.map((id) => thingName(policy, id)).join(" and ") || "nothing"}`,
+    ),
+    ...things.map(({ id, spaceId, heldBy }) =>
+      heldBy
+        ? `${thingName(policy, id)} held by ${heldBy}`
+        : `${thingName(policy, id)} in ${placeName(policy, spaceId)}`,
+    ),
+  ];
+  return {
+    position: { visitors, things, turns },
+    message: `The visitors who remain cannot win: ${parts.join("; ")}.`,
+  };
+}
+
+function told(policy: PrivateGameDefinition["policy"], step: Step) {
+  if ("join" in step) return `${step.visitor} joins`;
+  if ("leave" in step) return `${step.visitor} leaves`;
+  if ("start" in step) return `${step.visitor} starts`;
+  const { action } = step;
+  const name = (id: string) => thingName(policy, id);
+  const deed = (() => {
+    switch (action.kind) {
+      case "move":
+        return `moves ${action.exit}`;
+      case "pickup":
+        return `takes ${name(action.objectId)}`;
+      case "drop":
+        return `drops ${name(action.objectId)}`;
+      case "touch":
+        return "touches";
+      case "listen":
+        return "listens";
+      case "light":
+        return `lights ${name(action.target)}`;
+      case "extinguish":
+        return `puts out ${name(action.target)}`;
+      case "referee":
+        return action.ruling && "kind" in action.ruling && action.ruling.kind === "found"
+          ? "asks the referee and finds"
+          : `asks the referee to ${action.action}`;
+      case "recall":
+        return `recalls ${name(action.objectId)}`;
+      case "give":
+        return `gives ${name(action.objectId)} to ${action.characterId}`;
+      case "put":
+        return `puts ${name(action.objectId)} in ${name(action.containerId)}`;
+      case "use":
+        return `uses ${name(action.toolId)} on ${name(action.targetId)}`;
+      default:
+        return action.kind;
+    }
+  })();
+  return `${step.visitor} ${deed}`;
+}

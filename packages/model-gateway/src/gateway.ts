@@ -62,7 +62,10 @@ export interface ModelGatewayOptions {
   readonly now?: () => number;
   /** Decision aliases and the adapters that serve them; absent, `decide` refuses its alias. */
   readonly decisionAliases?: readonly DecisionAliasDefinition[];
-  /** A Node cave host shares its own session account with the Worker, isolated from other hosts. */
+  /**
+   * A Node host shares its own session account with the Worker, isolated from other hosts: its
+   * decisions and its Vercel AI Gateway generations reserve and settle there.
+   */
   readonly decisionSpend?: LocalSpendService;
   readonly decisionAdapters?: Readonly<Partial<Record<ProviderKind, DecisionAdapter>>>;
   /**
@@ -648,12 +651,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     // Admitting the half-open route's one trial is `open>half_open`; the trial's own end answers it.
     moved(admission.move, started);
     const local =
-      hasLocalSpend() && route.provider === "vercel-ai-gateway"
+      (options.decisionSpend || hasLocalSpend()) && route.provider === "vercel-ai-gateway"
         ? await reserveLocal(
             route.model,
             inputBound,
             alias.maxOutputTokens,
-            undefined,
+            options.decisionSpend,
             request.spendFor,
           )
         : undefined;

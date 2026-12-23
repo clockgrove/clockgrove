@@ -1,0 +1,32 @@
+{
+  "test/adapters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.9,
+    "claim": "The Rekognition, Anthropic, OpenAI and gateway judge adapters map recorded answers offline to exact findings, words and costs, send the bytes under a neutral name, reject on abort, and stay replaceable behind their ports."
+  },
+  "test/cleaning.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Real iPhone HEIC and Voice Memos samples come out as fresh copies with no location, device, time, thumbnail, edit history or name, upright and in sRGB, and blurred boxes change only inside them."
+  },
+  "test/intake.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "The desk takes a file only with a fresh world ticket, asks the matcher first and stops on a match, refuses photos without a working matcher, and drops a file whose check fails or times out with the category only."
+  },
+  "test/policy.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "Sexual content, bank cards, ID papers and readable personal text are refused in every mode, a child passes invited and is refused open, faces and plates are blurred only in an open world, and no option skips the checks."
+  },
+  "test/owner.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "A refused sender appeals and reads the owner's decision, a match has no appeal, the owner sees numbers-only counts behind a constant-time token, and the budget stops paid calls."
+  },
+  "test/words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "Photo descriptions and transcripts pass the engine card-number check before any model call and the personal-details judge after, with naming forbidden and evidence withheld; any hit or unjudged answer refuses the words."
+  }
+}

@@ -44,6 +44,7 @@ import {
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { openCaveBoard } from "./cave-boards.js";
 import { caveDecisions } from "./cave-decisions.js";
+import { characterTalk } from "./character-talk.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -640,6 +641,10 @@ export async function runLocalWorld(
                 : undefined),
             spend && cap !== undefined
               ? hintDecisions(scope, spend, cap, options.onRuntimeLog)
+              : undefined,
+            // Characters in an ordinary game speak only within the local spending cap.
+            spend && cap !== undefined
+              ? characterTalk(scope, spend, cap, options.onRuntimeLog)
               : undefined,
           );
           // A shared board admits a signed-in member with the world-command grant in every space.

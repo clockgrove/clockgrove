@@ -91,7 +91,8 @@ value for `game`.
 ```
 
 The check seeds the pack and explores moves, pickups, drops, placements, uses, light changes
-and senses relevant to discovery, scoring or winning from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
+and senses relevant to discovery, scoring or winning, a found condition's own `actions`
+included, and every discovery the referee could rule, from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
@@ -129,8 +130,36 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 - `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
   `result.positions` gives the number of positions checked. Such a world is never reported as
   winnable. Raise `--max-positions` or make the world smaller.
+- `TRAPPED` at path `game.visitors` comes from the shared search below.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
+Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
+remain and take every action, recall, every gift of a carried thing to a visitor beside them,
+every discovery a found condition allows and every referee ruling included. Joining and leaving take no turn. From every position reached by its
+cheapest arrival, the visitors present must still win by their own actions within the turn limit.
+Positions that differ only by who is who count as one. A persona a mobility binding names keeps
+its identity: it may start or join, and a route it starts begins with `{ visitor, start: true }`. The search
+may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
+Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
+at `game.visitors`, a `message` that names the position and route, and a `result` like this
+one, its route shortened.
+
+```json
+{
+  "position": {
+    "visitors": [{ "visitor": "guest-2", "spaceId": "cave.hut", "holding": [] }],
+    "things": [{ "id": "cave.stone", "spaceId": "cave.ledge" }],
+    "turns": 8
+  },
+  "route": [
+    { "visitor": "guest-2", "join": true },
+    { "visitor": "guest-1", "action": { "kind": "move", "exit": "mouth" } },
+    { "visitor": "guest-1", "leave": true }
+  ]
+}
+```
 
 ## Play by sound and touch
 
@@ -215,8 +244,18 @@ place, a thing, a group's collective name or another visitor of the game, ignori
 `{ ok: false, refusal }` with `single-visitor` (maximum 1, caves and expeditions),
 `game-full`, `game-finished` (won) or a name refusal. The joiner starts at the entry with
 nothing carried or found, and the journal records `{ kind: "joined", guestId, name? }`.
-`session.visitors()` lists `{ guestId, name? }` in join order and `session.visitor(guestId)`
-gives a member's own session. Each session plays as its visitor.
+`session.visitors()` lists the present visitors as `{ guestId, name? }` in join order and
+`session.visitor(guestId)` gives a present visitor's own session. Each session plays as its visitor.
+The first present visitor leads, so after the starter leaves, the earliest remaining joiner leads.
+
+`session.leave()` takes no turn. What the visitor held lies where they stood, their finds and
+remembered passages go, their seat frees and the journal records `{ kind: "left", guestId }`.
+The last visitor is refused `last-visitor`. The leading visitor's `remove(guestId)` does the same
+to another visitor and records `{ kind: "left", guestId, by }`. Anyone else is refused
+`not-starter`, and an id that is not another present visitor gets `unknown-visitor`. A departed
+session's actions, `leave` and `remove` are refused `left` ("You have left this game.") and its
+hints `no-hint` with that reason. Its reads still answer its last view, `people` as they stood
+when it left.
 
 The visitors share the world, its things where they lie, burning lights, the score, hint
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
@@ -246,7 +285,8 @@ hearings and `{ kind: "won", text }` when the game is won ("You won the game." f
 Every visitor's next answer carries `outcome: "won"`. A cave answers from its own
 `perception` entries.
 
-Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1. An
+Visitors meet by handle. Each member is `visitor-person-n`, n their join order from 1, counting
+visitors who left: a handle is never reused, so words or gifts for one who left are refused. An
 answer's `people` lists the other visitors at the caller's place, in the dark too, as
 `{ id, name, kind: "visitor" }`; a visitor without a name is "Visitor n". No answer or feed
 names another visitor's guest id.
@@ -260,7 +300,7 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
   putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
   in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
   are named as the viewer knows them, or "something". In the dark none of these come.
-- `say { text }` (refused `policy-denied` with no one else in the game) reaches everyone at
+- `say { text }` (refused `policy-denied` with no one else in the game now) reaches everyone at
   the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
 - `whisper { personId, text }` names another visitor at the same place. They get the speech
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
@@ -285,10 +325,21 @@ yours needed (a use's tool too), or else "changed something here", for example
 the Hammer and dropped it and Cal then took it, the refusal names Cal. An action already
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
+To call back a thing another present visitor holds, send `{ kind: "recall", objectId }` with its
+pack id or name at the entry; a pack id wins over a name. It takes a turn. Before anyone joins it is refused
+`policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
+nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
+to its seed place, into its seed container when that container, and every one around it, still
+lies there unheld with room, and its contents go with it. A return that would carry anything
+whose archetype is not `world`-mobile, or that a binding denies `crossSpace`, out of its room is
+`unavailable`. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
+feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."
+
 From the first join, `undo()` and `startOver()` return the current answer with
-`refusal: { code: "shared-game" }` and record nothing. After a win, actions are refused `won`
-with "The game is over: it was won." `resume` and `replay` rebuild every visitor from the
-journal. Resuming returns the starter's session; reach the others with `visitor(guestId)`.
+`refusal: { code: "shared-game" }` and record nothing, even after the others
+leave. After a win, actions are refused `won` with "The game is over: it was won." `resume`
+and `replay` rebuild every visitor from the journal. Resuming returns the starter's session,
+which only reads if the starter has left; reach present visitors with `visitor(guestId)`.
 
 ## Find a way back or list actions
 
@@ -404,7 +455,8 @@ each accepted action that started or ended in its place, oldest first. If the pl
 that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
 the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
 game the actor is always "the visitor"; in a shared game each visitor is named as the others
-know them ("Ana", or "Visitor n"). Other visitors there hear a talk as two `speech` perceptions,
+know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, and
+`characterTalkPrompt` sends each as "visitor 1", "visitor 2" and so on, so no name reaches a model. Other visitors there hear a talk as two `speech` perceptions,
 the question (when there is one) and the reply; visitors elsewhere hear neither. Things
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
