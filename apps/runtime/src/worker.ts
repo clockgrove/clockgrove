@@ -2868,7 +2868,13 @@ export class RuntimeWorker {
     const desk = this.bindings.mediaDesk;
     if (desk === undefined || desk === "invalid") {
       note.outcome = "unavailable";
-      return jsonResponse({ error: "media_desk_off" }, 503);
+      return jsonResponse(
+        {
+          error: "media_desk_off",
+          reason: "This world has no media desk, so it can't take files.",
+        },
+        503,
+      );
     }
     try {
       const identified = await this.authenticator.identify(request.clone());

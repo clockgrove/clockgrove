@@ -208,6 +208,7 @@ import {
   mediaDeskConfig,
   mediaDeskSigner,
   PostgreSqlMediaItems,
+  PostgreSqlMediaTickets,
 } from "./media-desk.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
@@ -494,6 +495,10 @@ function mediaDeskPort(
     items: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
+      ),
+    tickets: (operation) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        operation(new PostgreSqlMediaTickets(client)),
       ),
     fetch: (input, init) => fetch(input, init),
   };
