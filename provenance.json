@@ -106,6 +106,18 @@
       "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/CC-BY-3.0.txt",
       "license": "CC-BY-3.0",
       "reason": "Complete standard license terms accompanying bundled dependency redistribution notices."
+    },
+    {
+      "path": "apps/media-desk/test/fixtures/heic-iphone7.heic",
+      "source": "exifr test fixture test/fixtures/heic-iphone7.heic (https://github.com/MikeKovarik/exifr/blob/master/test/fixtures/heic-iphone7.heic)",
+      "license": "MIT",
+      "reason": "A real iPhone HEIC sample the media desk cleaning test checks (issue 1926)."
+    },
+    {
+      "path": "apps/media-desk/test/fixtures/voice-memo.m4a",
+      "source": "music-metadata test sample test/samples/mp4/Apple  voice memo.m4a (https://github.com/Borewit/music-metadata/blob/master/test/samples/mp4/Apple%20%20voice%20memo.m4a)",
+      "license": "MIT",
+      "reason": "A real iPhone voice memo sample the media desk cleaning test checks (issue 1926)."
     }
   ]
 }

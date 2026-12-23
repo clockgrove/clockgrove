@@ -112,3 +112,16 @@ precedence = "override"
 path = "packages/create-clockgrove/release/notices/audio-resample-polyphase-1.1.1.LICENSE"
 SPDX-FileCopyrightText = "Dmitry Iv"
 SPDX-License-Identifier = "MIT"
+
+# Real iPhone samples from the exifr and music-metadata test suites; see provenance.json.
+[[annotations]]
+precedence = "override"
+path = "apps/media-desk/test/fixtures/heic-iphone7.heic"
+SPDX-FileCopyrightText = "2020 Mike Kovařík, Mutiny.cz"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+precedence = "override"
+path = "apps/media-desk/test/fixtures/voice-memo.m4a"
+SPDX-FileCopyrightText = "2026 Borewit"
+SPDX-License-Identifier = "MIT"
