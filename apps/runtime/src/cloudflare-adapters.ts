@@ -1415,13 +1415,15 @@ export class SpaceDO extends OwnerAdapter {
     const quiet = async (measured: OwnerActivation, journal: PostgreSqlPlaceJournal) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
       if (scope === undefined || journal.alarmFacts(scope) === undefined) return false;
+      // An alarm that failed part-way left its activation, which only a full one settles.
+      if (await this.state.storage.get("clock-alarm-activation")) return false;
+      measured.scope = scope;
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       const plan = await this.withOwner((owner) =>
         owner.clockAlarmPlan(scope, this.now(), generation, journal),
       );
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow()) return false;
-      measured.scope = scope;
       await this.reconcile(scope, generation, plan);
       await lateness(scope);
       return true;
