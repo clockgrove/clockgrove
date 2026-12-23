@@ -17,6 +17,7 @@ import {
   mediaModality,
   type PerceivedCognition,
   type PerceptionSourceEvent,
+  perceiveVisitorSpeech,
   perceiveVisitorUse,
   perceiveWorldCognition,
   type RecordedPerception,
@@ -28,6 +29,7 @@ import {
   relationshipIdOf,
   reviseWorldBeliefs,
   reviseWorldRelationships,
+  type SpeechSource,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 
@@ -42,6 +44,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SPEECH,
   VISITOR_USE,
   WORLD_KERNEL_EVENT_TYPES,
 } from "./event-registry.js";
@@ -56,7 +59,12 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { decodeVisitorMedia, replayCommons, type VisitorMediaPayload } from "./visitor-command.js";
+import {
+  decodeVisitorMedia,
+  decodeVisitorSpeech,
+  replayCommons,
+  type VisitorMediaPayload,
+} from "./visitor-command.js";
 import { replayMobility } from "./visitor-mobility.js";
 import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
 import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
@@ -624,7 +632,38 @@ type PhysicalSource =
       readonly commandId: string;
       /** The recorded event's time: live perception was evaluated there. */
       readonly simulationTime: bigint;
-    };
+    }
+  | { readonly speech: SpeechSource; readonly simulationTime: bigint };
+
+/**
+ * Who perceives a visitor's say, emote or whisper to a character: each recorded witness, by ear for a say
+ * and by eye otherwise, and a character whisper's recipient by ear unless it is recorded unheard. A
+ * whisper to a persona has none.
+ */
+export function visitorSpeechSource(
+  speech: {
+    readonly kind: string;
+    readonly spaceId: string;
+    readonly witnesses: readonly string[];
+    readonly recipientActorId?: string;
+    readonly recipientUnheard?: true;
+  },
+  eventId: string,
+  commandId: string,
+): SpeechSource {
+  const modality = speech.kind === "say" ? "sound" : "sight";
+  const recipient = speech.recipientActorId;
+  // A persona whisper records no witnesses; a character whisper's witnesses are onlookers.
+  const observers: SpeechSource["observers"][number][] = speech.witnesses.map((observerId) => ({
+    observerId,
+    modality,
+    reasonCode: "space-contents",
+  }));
+  // An unheard recipient caught no words; it is among the witnesses when it saw the whisper.
+  if (recipient !== undefined && speech.recipientUnheard !== true)
+    observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });
+  return { eventId, commandId, spaceId: speech.spaceId, observers };
+}
 
 export function physicalSources(
   page: readonly {
@@ -660,6 +699,13 @@ export function physicalSources(
         media: decodeVisitorMedia(event),
         eventId: event.eventId,
         commandId: event.commandId,
+        simulationTime: BigInt(event.simulationTime),
+      });
+    } else if (VISITOR_SPEECH === event.type) {
+      if (event.simulationTime === undefined)
+        throw new PartitionStateIntegrityError("malformed-document");
+      sources.push({
+        speech: visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId),
         simulationTime: BigInt(event.simulationTime),
       });
     } else if (KERNEL_EVENT_TYPES.has(event.type))
@@ -722,9 +768,8 @@ export function perceivePage(
         ),
       );
       last = source;
-    } else if ("media" in source) {
+    } else if ("media" in source || "speech" in source) {
       flush();
-      const { objectId, spaceId, kind } = source.media;
       // Perceive at the recorded event's time, as live did, without advancing physical state.
       if (source.simulationTime < state.simulationTime)
         throw new PartitionStateIntegrityError("revision-mismatch");
@@ -732,6 +777,12 @@ export function perceivePage(
         ...state,
         simulationTime: source.simulationTime as WorldState["simulationTime"],
       });
+      if ("speech" in source) {
+        perceptions.push(...perceiveVisitorSpeech(at, source.speech, policy, options));
+        last = source.speech;
+        continue;
+      }
+      const { objectId, spaceId, kind } = source.media;
       perceptions.push(
         ...perceiveVisitorUse(
           at,

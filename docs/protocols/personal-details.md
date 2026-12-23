@@ -84,6 +84,18 @@ earlier judge is cleared, or a timeline whose stored kind is `branch`, whose liv
 bindings are withheld) nothing is judged. With models on, a judge that cannot be reached holds
 heard text as unjudged.
 
+The judge's model call is [usage-admitted](usage.md#admission-before-spend) per space just before it
+is made, within the 3 seconds: the world mode, the space's player and world `model_call` budgets,
+then its hook, with source `personal_details`. Session budgets do not apply. An admitted call holds
+one call against the world and player budgets until it settles, then adds its calls and tokens to
+their tallies (an unknown quantity marks the tally unknown); a call admitted but not made releases
+its hold. No usage event is written; the call's cost also stays in the operator's feature call
+records. An admission that answers after the deadline never reaches the judge and is counted once,
+as unavailable. A refused or unreachable admission leaves the text unjudged: heard text is held as
+`personal-details-unavailable`, sender-only text goes ahead, and the refusal is counted as
+`personal_details_unadmitted` by cause. Models off, a branch or no text asks nothing. The exact
+checks run first regardless.
+
 A world sets these in its environment manifest: `personalDetails` (`"on"` or `"opt-out"`) and its
 judge as `moderationJudge`. The deploy refuses a world with models off (no `modelGateway` or no
 `moderationJudge`) that does not state `"opt-out"`. The opt-out waives only the confirmable kinds:
@@ -134,10 +146,5 @@ the ticket names can use it.
   `apps/runtime/src/worker.ts`; the world's names and the open rule:
   `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
 
-## Not yet
-
-The rule for the words the engine's own models write already ships; see
-[the model gateway](../../packages/model-gateway/docs/model-gateway.md). A later part of issue 1889
-adds:
-
-- Usage admission of the judge's call, as [usage](usage.md) asks of each shadow's model call.
+The rule for the words the engine's own models write is in
+[the model gateway](../../packages/model-gateway/docs/model-gateway.md).

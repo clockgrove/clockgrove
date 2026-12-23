@@ -24,7 +24,10 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { HINT_PASS_DEADLINE_MS, PostgreSqlCommandOwner } from "./world-commands.js";
 
-/** Only the scoped system reader may cross private positions, which arrive without payloads. */
+/**
+ * Only the scoped system reader may cross private positions, which arrive without payloads. It reads
+ * the perception projection, which also carries the public visitor media and room speech characters perceive.
+ */
 export function physicalRecoveryReader(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -35,6 +38,7 @@ export function physicalRecoveryReader(
         client,
         authorization,
         authorization.principalId.slice(prefix.length),
+        true,
       )
     : new JournalRangeReader(
         new PostgreSqlJournalRangeSource(client, authorization),

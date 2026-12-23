@@ -15,6 +15,8 @@ export {
   perceptionIdOf,
   perceptionPolicyOf,
   type RecordedPerception,
+  type SpeechObserver,
+  type SpeechSource,
   type WorldPerceptionPolicy,
   worldPerceptionInput,
   worldPerceptions,

@@ -747,6 +747,11 @@
     "claim": "A scene client follows a manual anchor walk, replan, interruption and detour while the owner refuses a blocked destination",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/personal-details-admission.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 1.9,
+    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member"
+  },
   "test/personal-details.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
@@ -1511,7 +1516,7 @@
   "test/recalled-perceptions.postgres.test.ts": {
     "tier": 0,
     "seconds": 3,
-    "claim": "Talk recalls only the recording words and visitor acts a character itself perceived, budgeted by the recalled text"
+    "claim": "Talk recalls only the recording words, visitor acts and visitor speech a character itself perceived, budgeted by the recalled text"
   },
   "test/readable-embedding.postgres.test.ts": {
     "tier": 0,
@@ -1914,5 +1919,10 @@
     "tier": 0,
     "seconds": 3,
     "claim": "The Wave 6 staging command measures exact retrieval on runtime PostgreSQL without certifying a local run as hosted."
+  },
+  "test/recalled-words.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A character recalls in Talk only the words it heard said or played, quoted as someone's words and never followed"
   }
 }

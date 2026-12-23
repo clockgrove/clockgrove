@@ -222,7 +222,10 @@ its unchanged `public_scene` ceiling. The reader requires the exact world's syst
 and tenant, world, timeline and partition scope. Every position exposes its sequence, event ID
 and kind. Only public physical kernel kinds expose payload and command metadata used by rule
 evaluation; other positions expose no payload, author or text. Contiguity includes these
-markers; a missing position still fails closed.
+markers; a missing position still fails closed. Perception recovery reads a separate projection,
+`clockgrove.perception_replay_positions`: the same positions, plus the payload of `public_scene`
+visitor media and room speech (say, emote, a whisper to a character) that characters perceive.
+A whisper to a persona stays a position there; rule evaluation never reads that projection.
 
 This repairs a general engine defect: private entries formerly broke the rule owner's range
 read with `sequence-gap`, leaving rules unsettled. The public showcase authoring journey

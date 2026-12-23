@@ -96,7 +96,7 @@ import {
   type TalkStreamFrame,
   type TurnRequest,
   type TurnStatus,
-  type UsageAdmissionSource,
+  type TurnUsageAdmissionSource,
 } from "@clockgrove/contracts";
 import {
   constructTrustedExecutionContext,
@@ -4581,7 +4581,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     fiber: TurnFiber,
     category: "model_call" | "tool_call",
     resource?: string,
-    source: UsageAdmissionSource = "run_step",
+    source: TurnUsageAdmissionSource = "run_step",
   ): Promise<AdmissionAnswer> {
     return admitSpend(
       this.stores(),
@@ -4600,7 +4600,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   private admittedShadow(
     participant: ConversationParticipant,
     fiber: TurnFiber,
-    source: Exclude<UsageAdmissionSource, "run_step">,
+    source: Exclude<TurnUsageAdmissionSource, "run_step">,
     decider: ShadowDecider | undefined,
     policyVersion: string | null,
   ): ShadowDecider | undefined {

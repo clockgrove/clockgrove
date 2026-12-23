@@ -7,8 +7,11 @@ import {
   type PersonalDetailsJudgement,
   type PersonalDetailsPolicy,
   personalDetailsVerdict,
+  SHADOW_NO_CALL,
   type ShadowDecider,
+  type ShadowUsage,
 } from "@clockgrove/application";
+import { USAGE_REFUSAL_CAUSES, type UsageRefusalCause } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import {
   AiSdkDecisionAdapter,
@@ -26,6 +29,7 @@ import { type FeatureConnection, featureAccounting } from "./model-accounting.js
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { RuntimeScope } from "./types.js";
+import type { SpendAdmission } from "./usage-admission.js";
 
 /** The longest heard text waits for the judge; a later answer leaves it unjudged. */
 export const PERSONAL_DETAILS_DEADLINE_MS = 3000;
@@ -52,6 +56,18 @@ export interface PersonalDetailsPort {
    * `world`, which reads its stored kind.
    */
   judges(scope: RuntimeScope): boolean;
+  /**
+   * Usage admission for one judge call, per space (source `personal_details`). Asked only when the
+   * call is about to be made; a refusal, or an admission that throws, leaves the text unjudged.
+   */
+  admit(scope: RuntimeScope, context: TrustedContext, call: string): Promise<SpendAdmission>;
+  /**
+   * Settles an admitted call once: releases its hold and adds what it used to the space's budget
+   * tallies (no usage event). A call admission let through but never made settles `SHADOW_NO_CALL`.
+   */
+  settle?(scope: RuntimeScope, context: TrustedContext, call: string, usage: ShadowUsage): void;
+  /** Counts a judge call admission did not let through, by its closed cause. */
+  count?(scope: RuntimeScope, cause: UsageRefusalCause): void;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
   decider(scope: RuntimeScope, context: TrustedContext): ShadowDecider | undefined;
   readonly policy: PersonalDetailsPolicy | undefined;
@@ -116,24 +132,100 @@ function bound(port: PersonalDetailsPort, door: Pick<Door, "scope" | "context">)
 /** Text on a branch timeline: models are off there, so nothing is judged and it goes ahead. */
 const OFF = "off";
 
+/** A refusal's closed cause: a hook's `usage_admission_refused:<reason>` keeps its prefix. */
+function unadmittedCause(cause: string): UsageRefusalCause {
+  const head = cause.split(":")[0];
+  return USAGE_REFUSAL_CAUSES.find((known) => known === head) ?? "usage_admission_unavailable";
+}
+
+/** One judge call's progress against its deadline. */
+interface Attempt {
+  readonly call: string;
+  /** The deadline has passed: the text was answered without this judgement. */
+  late: boolean;
+  /** Admission was asked and has not answered. */
+  asking: boolean;
+  /** A refusal was counted; each attempt counts at most one. */
+  counted: boolean;
+}
+
+function countUnadmitted(
+  door: Pick<Door, "scope">,
+  port: PersonalDetailsPort,
+  attempt: Attempt,
+  cause: UsageRefusalCause,
+) {
+  if (attempt.counted) return;
+  attempt.counted = true;
+  try {
+    port.count?.(door.scope, cause);
+  } catch {
+    // A lost count changes nothing.
+  }
+}
+
+function settle(
+  door: Pick<Door, "scope" | "context">,
+  port: PersonalDetailsPort,
+  attempt: Attempt,
+  usage: ShadowUsage,
+) {
+  try {
+    port.settle?.(door.scope, door.context, attempt.call, usage);
+  } catch {
+    // An unsettled hold expires; the budget then misses this call's usage.
+  }
+}
+
+/**
+ * Whether the judge call may be made; a refusal is counted and leaves the text unjudged. An answer
+ * after the deadline never lets the call through: the deadline counted it as unavailable, and an
+ * admitted hold is released.
+ */
+async function admitted(
+  door: Pick<Door, "scope" | "context">,
+  port: PersonalDetailsPort,
+  attempt: Attempt,
+) {
+  attempt.asking = true;
+  const admission = await port
+    .admit(door.scope, door.context, attempt.call)
+    .catch((): SpendAdmission => ({ admitted: false, cause: "usage_admission_unavailable" }));
+  attempt.asking = false;
+  // A refusal may follow the database's admission (the hook's), so its hold is released too.
+  if (!admission.admitted || attempt.late) settle(door, port, attempt, SHADOW_NO_CALL);
+  if (attempt.late) return false;
+  if (admission.admitted) return true;
+  countUnadmitted(door, port, attempt, unadmittedCause(admission.cause));
+  return false;
+}
+
 async function judged(
   door: Pick<Door, "scope" | "context">,
   judge: NonNullable<ReturnType<typeof bound>>,
   message: string,
 ): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | typeof OFF | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const attempt: Attempt = {
+    call: `personal-details:${crypto.randomUUID()}`,
+    late: false,
+    asking: false,
+    counted: false,
+  };
   const judgement = async () => {
     const world = await judge.port.world(door.scope, door.context);
     if (world.branch === true) return OFF;
+    if (attempt.late || !(await admitted(door, judge.port, attempt))) return undefined;
     const answer = await judgePersonalDetails({
       text: message,
       world: { names: world.names, places: world.places },
       policy: judge.policy,
       decider: judge.decider,
-      callId: `personal-details:${crypto.randomUUID()}`,
+      callId: attempt.call,
       // A world that opted out is never asked about the confirmable kinds.
       kinds: judge.port.optOut ? ALWAYS_REFUSED_PERSONAL_DETAILS : PERSONAL_DETAIL_KINDS,
     });
+    settle(door, judge.port, attempt, answer.usage);
     return { ...answer, open: world.open };
   };
   try {
@@ -141,7 +233,13 @@ async function judged(
       // A world that cannot be read leaves the text unjudged, as a failed call does.
       judgement().catch(() => undefined),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), PERSONAL_DETAILS_DEADLINE_MS);
+        timer = setTimeout(() => {
+          attempt.late = true;
+          // An admission still outstanding at the deadline is counted as unavailable, once.
+          if (attempt.asking)
+            countUnadmitted(door, judge.port, attempt, "usage_admission_unavailable");
+          resolve(undefined);
+        }, PERSONAL_DETAILS_DEADLINE_MS);
       }),
     ]);
   } finally {
@@ -349,7 +447,7 @@ async function readTicket(
 
 /**
  * The personal-details judge for one caller's text, or undefined without the world gateway's key.
- * It reuses the moderation judge's policy and is not usage-admitted: it guards the world's history.
+ * It reuses the moderation judge's policy; the door asks usage admission before each call.
  */
 export function personalDetailsDecider(
   environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
