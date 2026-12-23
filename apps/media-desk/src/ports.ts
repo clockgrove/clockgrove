@@ -87,6 +87,70 @@ export interface Transcriber extends CostCeiling {
   transcribe(m4a: Uint8Array, options: CallOptions): Promise<{ readonly text: string } & Costed>;
 }
 
+/**
+ * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
+ * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
+ */
+export const DEFAULT_READER = "google/gemini-3-flash";
+/** A picture or sound in memory. */
+export interface MadeMedia {
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+}
+/** A picture a making call follows: `piece` for identity, `style` for rendering, `layout` for places. */
+export interface MakeReference extends MadeMedia {
+  readonly role: "piece" | "style" | "layout";
+  readonly label?: string;
+}
+export type MakeKind = "image" | "sound-effect" | "ambience" | "music";
+export interface MakeRequest {
+  readonly kind: MakeKind;
+  readonly prompt: string;
+  readonly style?: string;
+  readonly references?: readonly MakeReference[];
+  readonly size?: string;
+  readonly seed?: number;
+  readonly durationS?: number;
+}
+/** A second model reads `picture` into a form; `decode` turns its JSON answer into that form. */
+export interface ReadRequest<T> {
+  readonly picture: MadeMedia;
+  readonly prompt: string;
+  readonly maxOutputTokens: number;
+  readonly decode: (value: unknown) => T;
+}
+/** What a making call cost: µUSD, or `"unknown"` when no receipt came back. */
+export type MakeCost = number | "unknown";
+export type MakeFailure = "invalid" | "cap" | "aborted" | "provider" | "output";
+export type MakeAnswer<T> =
+  | { readonly ok: true; readonly value: T; readonly costMicrousd: MakeCost }
+  | { readonly ok: false; readonly error: MakeFailure; readonly costMicrousd: MakeCost };
+/**
+ * Makes a picture or a sound, and has a second model read a picture. The reader is never the
+ * painter. Each call is one attempt that costs at most `maxCostMicrousd` for its kind; a call that
+ * aborts stops waiting. The adapter logs nothing it was given.
+ */
+export interface Maker {
+  readonly painter: string;
+  readonly reader: string;
+  maxCostMicrousd(call: MakeKind | "read"): number;
+  make(request: MakeRequest, options: CallOptions): Promise<MakeAnswer<MadeMedia>>;
+  read<T>(request: ReadRequest<T>, options: CallOptions): Promise<MakeAnswer<T | null>>;
+}
+/** The desk's answer to a making call: the maker's, or why the desk made no call. */
+export type Making<T> =
+  | MakeAnswer<T>
+  | {
+      readonly ok: false;
+      /**
+       * `off`: making is not turned on, or the desk is closing. `budget`: the owner's budget can't
+       * cover the call, or its reservation couldn't be saved; no call went out. `player-media`: a reference or picture is a file a player sent.
+       * `cancelled`: the caller's signal aborted; any late result was dropped.
+       */
+      readonly error: "off" | "budget" | "player-media" | "cancelled";
+      readonly costMicrousd: MakeCost;
+    };
+
 /** The engine's judge, with the most one of its calls can cost (the gateway's reservation). */
 export interface Judge extends ShadowDecider, CostCeiling {}
 export const MAX_INSTRUCTION_BYTES = 2048;
@@ -163,6 +227,11 @@ export interface LedgerState {
   readonly counts: DeskCounts;
   readonly spentMicrousd: number;
   readonly appeals: readonly Appeal[];
+  /**
+   * The SHA-256 of each file the desk kept from a player, saved before the item is finished so a
+   * desk started later still refuses it as a reference. A ledger saved before this field has none.
+   */
+  readonly playerMedia?: readonly string[];
 }
 export interface Ledger {
   load(): Promise<LedgerState | undefined>;
