@@ -271,32 +271,34 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
-  /** Tenant membership and the stamp a remembered world authority is checked against (#1970). */
+  /**
+   * Tenant membership and, given the caller's external identity, the stamp a remembered world
+   * authority is checked against (#1970); without one, or without a stamp, nothing is remembered.
+   */
   callerStanding(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
+    externalIdentityId?: string,
   ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
-    return this.readStanding(authorization, scope, !scope.timelineId.startsWith("branch:")).catch(
-      (error: unknown) => {
-        // A database still on the release before the stamp (deploys run code ahead of the
-        // upgrade) has no such function: the act then authorizes cold, remembering nothing.
-        if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
-        return this.readStanding(authorization, scope, false);
-      },
-    );
+    return this.readStanding(authorization, scope, externalIdentityId).catch((error: unknown) => {
+      // A database still on the release before the stamp (deploys run code ahead of the
+      // upgrade) has no such function: the act then authorizes cold, remembering nothing.
+      if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
+      return this.readStanding(authorization, scope, undefined);
+    });
   }
 
   private readStanding(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
-    stamped: boolean,
+    externalIdentityId: string | undefined,
   ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT EXISTS (SELECT 1 FROM clockgrove.tenant_principals
                          WHERE tenant_id = $1 AND principal_id = $2) AS tenant_member,
-                ${stamped ? "clockgrove.caller_membership_stamp($1, $3, $4, $5, $2)" : "NULL::text"} AS standing`,
-        !stamped
+                ${externalIdentityId === undefined ? "NULL::text" : "clockgrove.caller_membership_stamp($1, $3, $4, $5, $2, $6)"} AS standing`,
+        externalIdentityId === undefined
           ? [scope.tenantId, authorization.principalId]
           : [
               scope.tenantId,
@@ -304,6 +306,7 @@ export class PostgreSqlWorldOwnerReader {
               scope.worldId,
               scope.timelineId,
               scope.spaceId,
+              externalIdentityId,
             ],
       );
       const row = record(result.rows[0], "caller standing");

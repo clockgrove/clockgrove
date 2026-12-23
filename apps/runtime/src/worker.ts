@@ -497,6 +497,8 @@ export interface RuntimeOwnerBindings {
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
+      /** The caller's external identity: with it, `standing` is read (issue 1970). */
+      externalIdentityId?: string,
     ): Promise<{
       readonly ready: boolean;
       readonly tenantMember: boolean;
@@ -1789,7 +1791,10 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { correlationId: metadata.correlationId },
+            {
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         } catch (error) {
           if (
@@ -1856,7 +1861,12 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { revision: true, priorPrincipal: true, correlationId: metadata.correlationId },
+            {
+              revision: true,
+              priorPrincipal: true,
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         let notGranted = false;
         if (decoded.action === "refund") {
@@ -1979,7 +1989,13 @@ export class RuntimeWorker {
       note.routingEpoch = input.epochs.routingEpoch;
       const bindings = this.bindings.worldCommands;
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
-      const prepared = decoded.prepared ?? (await bindings.prepare(input, identified.principalId));
+      const prepared =
+        decoded.prepared ??
+        (await bindings.prepare(
+          input,
+          identified.principalId,
+          identified.identity.externalIdentityId,
+        ));
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");

@@ -48,6 +48,8 @@ export interface AuthenticatedRuntimePrincipal {
   readonly correlationHeader: string | null;
   /** The remembered caller's key (a digest of its token), set only by `identifyAct`. */
   readonly caller?: string;
+  /** The identity and principal came from memory, not from the token and Management just now. */
+  readonly remembered?: true;
 }
 
 /** An authenticated request: a verified identity mapped to its principal, before authorization. */
@@ -122,6 +124,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       principalId: known.principalId,
       correlationHeader: request.headers.get("x-correlation-id"),
       caller,
+      remembered: true,
       scope,
       commandId,
     };
@@ -178,8 +181,9 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   /**
    * Authorization: refuses with AuthorizationRefusedError, carrying its denial when recordable.
    * `standing` is the caller's membership stamp the act's own transaction read (`callerStanding`):
-   * for a caller from `identifyAct` on a live timeline, facts resolved under the same stamp are
-   * reused, and any other stamp resolves afresh. Every check below runs either way.
+   * for a caller from `identifyAct`, facts resolved for the same scope and branch use under the same
+   * stamp are reused, and any other stamp resolves afresh, mapping a remembered identity again.
+   * Every check below runs either way.
    */
   async authorize(
     identified: IdentifiedRuntimeRequest,
@@ -204,12 +208,29 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         : undefined;
     const memory = this.dependencies.memory;
     const caller = identified.caller;
-    const remembering =
-      memory !== undefined &&
-      caller !== undefined &&
-      standing !== undefined &&
-      !identified.scope.timelineId.startsWith("branch:");
-    const known = remembering ? memory.authority(caller, identified.scope, standing) : undefined;
+    const remembering = memory !== undefined && caller !== undefined && standing !== undefined;
+    const known = remembering
+      ? memory.authority(caller, identified.scope, branchUse, standing)
+      : undefined;
+    // A remembered identity whose authority is not confirmed by this act's stamp is mapped again,
+    // so a revoked identity link or principal refuses the act at once, as a fresh token would.
+    if (known === undefined && identified.remembered === true && caller !== undefined) {
+      const principalId = await resolveRuntimePrincipal(
+        identified.identity,
+        this.dependencies.mapping,
+      ).catch((error: unknown) => {
+        memory?.forget(caller);
+        throw error;
+      });
+      if (principalId !== identified.principalId) {
+        memory?.forget(caller);
+        throw new TokenRefusedError("unmapped-identity");
+      }
+    }
+    const base = {
+      workspace: this.dependencies.workspace,
+      world: branchWorld ?? this.dependencies.world,
+    };
     const resolved: { -readonly [Key in keyof RememberedAuthority]?: RememberedAuthority[Key] } =
       {};
     const ports =
@@ -218,22 +239,19 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
             workspace: { resolveWorkspace: async () => known.workspace },
             world: { resolveWorld: async () => known.world },
           }
-        : branchWorld === undefined
+        : remembering
           ? {
               workspace: {
                 resolveWorkspace: async (
                   ...args: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>
-                ) =>
-                  (resolved.workspace = await this.dependencies.workspace.resolveWorkspace(
-                    ...args,
-                  )),
+                ) => (resolved.workspace = await base.workspace.resolveWorkspace(...args)),
               },
               world: {
                 resolveWorld: async (...args: Parameters<WorldAuthorizationPort["resolveWorld"]>) =>
-                  (resolved.world = await this.dependencies.world.resolveWorld(...args)),
+                  (resolved.world = await base.world.resolveWorld(...args)),
               },
             }
-          : { workspace: this.dependencies.workspace, world: branchWorld };
+          : base;
     const authority = await authorizeRuntimePrincipal(
       identified.identity,
       identified.principalId,
@@ -247,6 +265,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       memory.rememberAuthority(
         caller,
         identified.scope,
+        branchUse,
         standing,
         identified.identity.authentication.expiresAt,
         { workspace: resolved.workspace, world: resolved.world },

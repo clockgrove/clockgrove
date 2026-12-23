@@ -48,6 +48,11 @@ const entries = new Map<string, Entry>();
 export class CallerAuthorityMemory {
   constructor(private readonly partition: string) {}
 
+  /** The same memory narrowed to a further partition, such as the settings that verify tokens. */
+  within(partition: string): CallerAuthorityMemory {
+    return new CallerAuthorityMemory(JSON.stringify([this.partition, partition]));
+  }
+
   /** The caller's key for a bearer token. */
   async caller(credential: string): Promise<string> {
     const digest = await crypto.subtle.digest(
@@ -72,24 +77,31 @@ export class CallerAuthorityMemory {
     });
   }
 
-  /** The scope's facts, only if they were resolved under the same stamp. */
+  /** Drops the caller's remembered identity, as when its link or principal no longer maps. */
+  forget(caller: string): void {
+    entries.delete(`${caller}|identity`);
+  }
+
+  /** The scope's facts for one branch use, only if they were resolved under the same stamp. */
   authority(
     caller: string,
     scope: RuntimeAuthorizationScope,
+    use: string | undefined,
     standing: string,
   ): RememberedAuthority | undefined {
-    const entry = live(authorityKey(caller, scope));
+    const entry = live(authorityKey(caller, scope, use));
     return entry?.kind === "authority" && entry.standing === standing ? entry.value : undefined;
   }
 
   rememberAuthority(
     caller: string,
     scope: RuntimeAuthorizationScope,
+    use: string | undefined,
     standing: string,
     tokenExpiresAt: number,
     value: RememberedAuthority,
   ): void {
-    remember(authorityKey(caller, scope), {
+    remember(authorityKey(caller, scope, use), {
       kind: "authority",
       expiresAt: until(tokenExpiresAt),
       standing,
@@ -98,8 +110,12 @@ export class CallerAuthorityMemory {
   }
 }
 
-function authorityKey(caller: string, scope: RuntimeAuthorizationScope): string {
-  return `${caller}|authority|${JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId])}`;
+function authorityKey(
+  caller: string,
+  scope: RuntimeAuthorizationScope,
+  use: string | undefined,
+): string {
+  return `${caller}|authority|${JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, use ?? null])}`;
 }
 
 function until(tokenExpiresAt: number): number {

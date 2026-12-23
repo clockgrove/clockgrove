@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -130,6 +131,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(unconfirmed).toEqual(fresh);
       await accepted(player);
 
+      // A revoked identity link or principal refuses the very next act, as it refuses a fresh token.
+      for (const table of ["identity_links", "principals"]) {
+        await accepted(player);
+        await owner.sql(`UPDATE clockgrove_management.${table} SET revoked_at = now() ${PLAYER}`);
+        expect(await act(player)).toEqual({
+          status: 401,
+          body: { error: "authentication_refused", reason: "unmapped-identity" },
+        });
+        await owner.sql(`UPDATE clockgrove_management.${table} SET revoked_at = NULL ${PLAYER}`);
+        await accepted(await owner.token());
+      }
+
       // Past 30 s the same token resolves afresh; a token past its expiry is refused, not remembered.
       await owner.clock.advance(31_000);
       expect(logins(await measured(player))).toEqual([3, 1]);
@@ -145,6 +158,63 @@ it.skipIf(!isNativeWorldOwnerChild())(
         body: { error: "authentication_refused", reason: "token-expired" },
       });
     });
+  },
+  120_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "a physical branch command is remembered under the membership its fork inherits",
+  async () => {
+    await withNativeWorldOwner(
+      async (owner) => {
+        // The fork reads the live timeline's rule carry, settled, as its author.
+        await owner.sql(`UPDATE clockgrove.world_memberships SET grants = grants || ARRAY['runtime:world-author'],
+          privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+            privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb) ${PLAYER}`);
+        const live = await owner.submit({
+          ...advanceCommand(owner.world, "before-cut", 0n, null),
+          type: "world.weather.set",
+          payload: { schemaVersion: 2, rainIntensity: 0 },
+        });
+        expect(live.status, JSON.stringify(live.body)).toBe(200);
+        const query = new URLSearchParams(owner.scope);
+        expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+          settled: true,
+        });
+        const { branchTimelineId } = await forkFixtureWorld(owner, "remembered-branch");
+        let acts = 0;
+        const act = (credential: string) => {
+          const command = advanceCommand(owner.world, `branch-act-${++acts}`, 0n, null);
+          return owner.submit(
+            {
+              ...command,
+              target: { ...command.target, timelineId: branchTimelineId },
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 0 },
+            },
+            { timelineId: branchTimelineId },
+            credential,
+          );
+        };
+        const player = await owner.token();
+        const first = await act(player);
+        expect(first.status, JSON.stringify(first.body)).toBe(200);
+        await owner.sql("TRUNCATE public.logins");
+        const again = await act(player);
+        expect(again.status, JSON.stringify(again.body)).toBe(200);
+        expect(
+          await owner.sql(
+            `SELECT count(*) FROM public.logins WHERE role IN ('${READERS.join("','")}')`,
+          ),
+        ).toBe("0");
+        // A right revoked on the live timeline refuses the next branch act.
+        await owner.sql(
+          `UPDATE clockgrove.world_memberships SET grants = array_remove(grants, 'runtime:world-command') ${PLAYER}`,
+        );
+        expect((await act(player)).status).toBe(403);
+      },
+      { ruleExecution: "on" },
+    );
   },
   120_000,
 );

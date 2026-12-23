@@ -324,6 +324,8 @@ export interface PrepareBuiltOptions {
    * replays it rather than reusing its command ID (purchases).
    */
   readonly priorPrincipal?: true;
+  /** The caller's external identity: with it, `standing` carries the caller's stamp (issue 1970). */
+  readonly externalIdentityId?: string;
 }
 
 // Keep private receipt attribution local to preparation. It is never part of the wire result.
@@ -724,6 +726,7 @@ export class PostgreSqlCommandOwner {
     const { tenantMember, standing: stamp } = await this.reader.callerStanding(
       authorization,
       scope,
+      options.externalIdentityId,
     );
     if (!tenantMember) return { tenantMember: false, ready: false };
     const standing = stamp === undefined ? {} : { standing: stamp };

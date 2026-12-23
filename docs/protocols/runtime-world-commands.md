@@ -161,18 +161,19 @@ Tenant nonmembers receive no world data or readiness. Until ready, members recei
 
 ### Who is asking, remembered
 
-An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) on a live timeline remembers
-who is asking in the Worker isolate (`apps/runtime/src/caller-authority.ts`): the token's identity
-and principal, and per scope the workspace and world facts, keyed by the token's SHA-256, never
-the token. An entry lives until the earlier of the token's expiry and 30 seconds; an isolate keeps
-at most 1,000.
+An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
+the Worker isolate (`apps/runtime/src/caller-authority.ts`): the token's identity and principal,
+and per scope and branch use the workspace and world facts, keyed by the SHA-256 of the
+databases, issuer settings and keys, and token. An entry lives until the earlier of the token's
+expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
+nothing.
 
-Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp` with its tenant
-membership. Remembered facts serve only the same stamp; a ban, revocation, changed right or
-readiness changes it, so the next act resolves afresh and is refused. Every grant, ban and scope
-check still runs. A revoked identity link or principal, or changed workspace membership, reaches
-acts within 30 seconds; other routes resolve each request. Branch timelines and refusals are never
-remembered; a check that cannot be made refuses, as before.
+Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp`: the scope's
+membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
+principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
+serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
+so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
+runs. Refusals are never remembered; a check that cannot be made refuses, as before.
 
 ## Result and retry identity
 

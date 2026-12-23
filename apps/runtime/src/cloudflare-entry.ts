@@ -2207,13 +2207,30 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
+  const guest = guestIssuer(env);
+  const provider = composeTrustedIssuers(env, supplied.identityLinks, { guest });
+  const { memory, ...authentication } = supplied.authentication;
   const injected = {
     ...supplied,
     ...(hosted && { researchConfiguration: hosted.researchConfiguration }),
     logger: composedLogger(supplied, env),
     authentication: {
-      ...supplied.authentication,
-      provider: composeTrustedIssuers(env, supplied.identityLinks, { guest: guestIssuer(env) }),
+      ...authentication,
+      provider,
+      // A remembered identity holds only under the verification settings it was verified with
+      // (issue 1970); a provider that refuses every token remembers nothing.
+      ...(memory === undefined || provider === refusingAuthenticationProvider
+        ? {}
+        : {
+            memory: memory.within(
+              JSON.stringify([
+                env.TRUSTED_ISSUERS ?? "",
+                env.TRUSTED_ISSUER_KEYS ?? "",
+                env.PROVIDER_ENVIRONMENT ?? "",
+                guest?.issuer ?? "",
+              ]),
+            ),
+          }),
     },
   };
   // The world MCP server needs the runtime's own origin and identity links to admit anyone.
@@ -2808,14 +2825,13 @@ function defaultRuntimeComposition(
             ),
         ),
     },
-    // Acts remember who is asking per composition's databases and issuers (issue 1970).
+    // Acts remember who is asking per composition's databases (issue 1970); `composeRuntime`
+    // narrows it to the issuers that verify tokens, or drops it when none can.
     memory: new CallerAuthorityMemory(
       JSON.stringify([
         env.HYPERDRIVE?.connectionString ?? "",
         env.MANAGEMENT_DATABASE_URL ?? "",
         env.WORLD_AUTHORIZATION_DATABASE_URL ?? "",
-        env.TRUSTED_ISSUERS ?? "",
-        env.PROVIDER_ENVIRONMENT ?? "",
       ]),
     ),
     codeVersion: "wave0",
@@ -3704,7 +3720,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               eventIds,
             ),
           ),
-        prepare: (input, principalId) =>
+        prepare: (input, principalId, externalIdentityId) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
             const authorization = {
               tenantId: input.scope.tenantId,
@@ -3715,6 +3731,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             const { tenantMember, standing } = await owner.reader.callerStanding(
               authorization,
               input.scope,
+              externalIdentityId,
             );
             if (!tenantMember) return { tenantMember: false, ready: false };
             const stamp = standing === undefined ? {} : { standing };

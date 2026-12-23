@@ -111,25 +111,32 @@ END;
 $$;
 
 -- The caller's membership stamp (issue 1970): only the runtime role runs it, only for its own
--- tenant and principal, and it moves with a ban, a revocation or a grant change, and with nothing else.
+-- tenant, principal and identity link. It moves with a ban, a revocation, a grant change, a workspace
+-- change or a link's change, never comes back after a change is undone, and is NULL whenever the
+-- caller holds nothing a remembered answer could stand on.
 DO $$
 DECLARE
-  stamp CONSTANT text := $q$SELECT clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a')$q$;
+  stamp CONSTANT text := $q$SELECT clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a')$q$;
+  signature CONSTANT text := 'clockgrove.caller_membership_stamp(text,text,text,text,text,text)';
   stranger text;
   base text;
   again text;
   granted text;
+  restored text;
+  workspace text;
+  unlinked text;
+  relinked text;
+  gone text;
   revoked text;
   banned text;
 BEGIN
   SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
    WHERE rolname LIKE 'clockgrove\_%' AND NOT rolsuper
      AND rolname NOT IN ('clockgrove_runtime', 'clockgrove_migrator')
-     AND has_function_privilege(oid, 'clockgrove.caller_membership_stamp(text,text,text,text,text)', 'EXECUTE');
+     AND has_function_privilege(oid, signature, 'EXECUTE');
   IF stranger IS NOT NULL OR EXISTS (
        SELECT 1 FROM pg_proc, aclexplode(proacl) AS acl
-        WHERE oid = 'clockgrove.caller_membership_stamp(text,text,text,text,text)'::regprocedure
-          AND acl.grantee = 0) THEN
+        WHERE oid = signature::regprocedure AND acl.grantee = 0) THEN
     RAISE EXCEPTION 'a role other than the runtime may read the membership stamp: %', coalesce(stranger, 'PUBLIC');
   END IF;
   FOREACH stranger IN ARRAY ARRAY['clockgrove_world_reader', 'clockgrove_management_reader'] LOOP
@@ -145,12 +152,13 @@ BEGIN
   PERFORM set_config('app.tenant_id', 'tenant-a', true), set_config('app.principal_id', 'principal-a', true);
   SET LOCAL ROLE clockgrove_runtime;
   EXECUTE stamp INTO base;
-  IF base !~ '^[0-9a-f]{64}$' THEN
+  IF base IS NULL OR base !~ '^[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'the runtime got no stamp for its own membership: %', base;
   END IF;
-  IF clockgrove.caller_membership_stamp('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a') IS NOT NULL
-     OR clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a2') IS NOT NULL THEN
-    RAISE EXCEPTION 'the runtime read a stamp for another tenant or principal than its own';
+  IF clockgrove.caller_membership_stamp('tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a') IS NOT NULL
+     OR clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a2', 'identity-a') IS NOT NULL
+     OR clockgrove.caller_membership_stamp('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-b') IS NOT NULL THEN
+    RAISE EXCEPTION 'the runtime read a stamp for another tenant, principal or identity than its own';
   END IF;
   RESET ROLE;
 
@@ -163,11 +171,44 @@ BEGIN
     RAISE EXCEPTION 'the stamp moved without a change to the caller''s standing';
   END IF;
 
+  -- A right granted and taken back again leaves a new stamp: an answer read in between stays apart.
   UPDATE clockgrove.world_memberships SET grants = grants || 'runtime:other'::text
    WHERE membership_id = 'world-membership-a';
   SET LOCAL ROLE clockgrove_runtime;
   EXECUTE stamp INTO granted;
   RESET ROLE;
+  UPDATE clockgrove.world_memberships SET grants = array_remove(grants, 'runtime:other')
+   WHERE membership_id = 'world-membership-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO restored;
+  RESET ROLE;
+  UPDATE clockgrove_management.workspace_memberships SET grants = grants || 'runtime:other'::text
+   WHERE tenant_id = 'tenant-a' AND principal_id = 'principal-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO workspace;
+  RESET ROLE;
+  IF granted IS NULL OR restored IS NULL OR workspace IS NULL OR granted = base
+     OR restored = base OR restored = granted OR workspace = restored THEN
+    RAISE EXCEPTION 'a grant change, its undoing or a workspace change left the stamp in place';
+  END IF;
+
+  UPDATE clockgrove_management.identity_links SET revoked_at = now() WHERE external_identity_id = 'identity-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO unlinked;
+  RESET ROLE;
+  UPDATE clockgrove_management.identity_links SET revoked_at = NULL WHERE external_identity_id = 'identity-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO relinked;
+  RESET ROLE;
+  UPDATE clockgrove_management.principals SET revoked_at = now() WHERE principal_id = 'principal-a';
+  SET LOCAL ROLE clockgrove_runtime;
+  EXECUTE stamp INTO gone;
+  RESET ROLE;
+  UPDATE clockgrove_management.principals SET revoked_at = NULL WHERE principal_id = 'principal-a';
+  IF unlinked IS NOT NULL OR gone IS NOT NULL OR relinked IS NULL OR relinked = workspace THEN
+    RAISE EXCEPTION 'a revoked identity link or principal kept a stamp, or relinking restored one';
+  END IF;
+
   UPDATE clockgrove.world_memberships SET revoked_at = statement_timestamp()
    WHERE membership_id = 'world-membership-a';
   SET LOCAL ROLE clockgrove_runtime;
@@ -178,9 +219,8 @@ BEGIN
   SET LOCAL ROLE clockgrove_runtime;
   EXECUTE stamp INTO banned;
   RESET ROLE;
-  IF granted = base OR revoked = granted OR banned = revoked OR banned = granted
-     OR revoked IS NULL OR banned IS NULL THEN
-    RAISE EXCEPTION 'a grant change, revocation or ban left the stamp in place';
+  IF revoked IS NOT NULL OR banned IS NULL OR banned = relinked THEN
+    RAISE EXCEPTION 'a revocation kept a stamp, or a ban left the stamp in place';
   END IF;
 END;
 $$;
