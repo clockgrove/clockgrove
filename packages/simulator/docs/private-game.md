@@ -218,6 +218,9 @@ starts with the thing's or the place's description, and `touch`, `smell` and `li
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
 
+A thing with a `mass` and a `material` cracks, breaks into pieces and is mended through
+`hit`, `drop`, `put` and `mend`; see [breakage](breakage.md).
+
 ## Placement and resume
 
 To put a held object in an open container, send `{ kind: "put", objectId, containerId }`.
