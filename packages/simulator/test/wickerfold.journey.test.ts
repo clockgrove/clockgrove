@@ -94,19 +94,28 @@ const tradingDay = () => {
   ]));
 };
 
-it("builds 24 owned plots of seeded crops beside a well, rain barrels and weather", async () => {
+it("builds 24 owned plots and 4 open plots on the green of seeded crops beside a well, rain barrels and weather", async () => {
   const plots = policy.plots!.entries;
-  expect(plots.length).toBe(24);
-  expect(new Set(plots.map((plot) => plot.ownerActorId)).size).toBe(24);
+  const owned = plots.filter((plot) => plot.ownerActorId !== undefined);
+  expect(owned.length).toBe(24);
+  expect(new Set(owned.map((plot) => plot.ownerActorId)).size).toBe(24);
+  expect(plots.filter((plot) => plot.ownerActorId === undefined)).toMatchObject(
+    [1, 2, 3, 4].map((n) => ({
+      id: `wick.plot-green-${n}`,
+      plantId: `wick.crop-green-${n}`,
+      waterObjectId: `wick.can-green-${n}`,
+      foodObjectId: `wick.basket-green-${n}`,
+    })),
+  );
   const plants = policy.ecology!.plants;
-  expect(plants.length).toBe(24);
+  expect(plants.length).toBe(28);
   expect(plants.every((plant) => plant.stages[0]!.name === "seed")).toBe(true);
   expect(policy.environment!.weatherSegments.map((segment) => segment.rainIntensity)).toEqual([
     0, 10000,
   ]);
   const run = await execute([until("tick", 200_000n)]);
   const state = run.finalState;
-  expect(state.ecology!.plants.filter((plant) => plant.stage === 0).length).toBe(24);
+  expect(state.ecology!.plants.filter((plant) => plant.stage === 0).length).toBe(28);
   const water = state.entities.filter((entity) => entity.resource?.kind === "water");
   expect(water.filter((entity) => !entity.objectId.startsWith("wick.can-"))).toMatchObject([
     { objectId: "wick.barrel-lane", resource: { quantity: 0 } },
@@ -150,10 +159,10 @@ it("grows a watered crop to ripe and spoiled while dry crops wait, every unit wi
     violation: null,
   });
   expect(summary.resources).toEqual([
-    { kind: "food", initial: 0n, causes: [{ type: "growth.stage-changed", quantity: 21n }] },
+    { kind: "food", initial: 0n, causes: [{ type: "growth.stage-changed", quantity: 27n }] },
     {
       kind: "water",
-      initial: 1440n,
+      initial: 1480n,
       causes: [
         { type: "plot.watered", quantity: -10n },
         { type: "resource.weather-integrated", quantity: 60n },
@@ -345,6 +354,6 @@ it("replays the thirty-day month to the committed final state", async () => {
   const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "49650b8ca433b141eab08eec0d3dc841d0bcd1327b07d972d8f9a715ccaf0264",
+    "24d4e4ed9d7e4be39a081e3a5547359ffcf70893c2bafc67a947d08d52aadeae",
   );
 });
