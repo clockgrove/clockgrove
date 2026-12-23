@@ -180,6 +180,7 @@ import {
   nextLifecycleTime,
   planLifecycleAt,
 } from "./lifecycle/plan.js";
+import type { RowAccessReport } from "./live-world/rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
 import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
 import type { ContinuousSystem } from "./scheduler/catch-up.js";
@@ -381,6 +382,8 @@ export interface WorldKernelResult
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly continuation?: WorldContinuation;
+  /** The rows the act read and changed, on an act over a `LiveWorld`; recorded, decides nothing. */
+  readonly access?: RowAccessReport;
 }
 /** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
 export type WorldKernelOutcome =
@@ -750,11 +753,21 @@ export function dispatchWorldDecision(
   return dispatched as ScheduledKernelInput<"world.decision", WorldScheduledPayload>;
 }
 
-function decodeScheduledInput(input: WorldKernelInput): WorldState {
+/**
+ * The partition's state: the live state when the owner handed one over (the input must carry that
+ * very state), else the input's state decoded and validated.
+ */
+function partitionState(input: WorldKernelInput, live: WorldState | undefined): WorldState {
+  if (live === undefined) return createWorldState(input.partition.state);
+  if (input.partition.state !== live) return invalid("partition.state");
+  return live;
+}
+
+function decodeScheduledInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;
   let state: WorldState;
   try {
-    state = createWorldState(input.partition.state);
+    state = partitionState(input, live);
   } catch (error) {
     return invalid(
       error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
@@ -846,9 +859,9 @@ function decodeScheduledInput(input: WorldKernelInput): WorldState {
   return state;
 }
 
-function decodeWorldInput(input: WorldKernelInput): WorldState {
+function decodeWorldInput(input: WorldKernelInput, live: WorldState | undefined): WorldState {
   const stimulus = input.input;
-  if (stimulus.kind === "scheduled") return decodeScheduledInput(input);
+  if (stimulus.kind === "scheduled") return decodeScheduledInput(input, live);
   if (stimulus.kind !== "command") return invalid("input.kind");
   const command = stimulus.command;
   const registeredType: string = command.type;
@@ -868,8 +881,9 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
     return invalid("input.branchAuthoringAuthorized");
   let state: WorldState;
   try {
-    state = createWorldState(input.partition.state);
+    state = partitionState(input, live);
   } catch (error) {
+    if (error instanceof RefusalSignal) throw error;
     return invalid(
       error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
     );
@@ -5401,7 +5415,7 @@ function buildWorldKernel(): WorldKernelCreation {
 }
 
 const WORLD_KERNEL: WorldKernelCreation = buildWorldKernel();
-const PRODUCTION: ExecuteOptions = Object.freeze({ mode: "production" });
+const PRODUCTION: ExecuteOptions<WorldState> = Object.freeze({ mode: "production" });
 
 /** Sorted command/event/reducer/check identities of the production world registry. */
 export function worldRegistryIdentity(): Readonly<{
@@ -5534,7 +5548,8 @@ export function executeWorldKernel(
     | TeachKernelInput
     | LeadKernelInput
     | DemonstrateKernelInput,
-  options: ExecuteOptions = PRODUCTION,
+  /** `live`: the world its owner keeps live; see `LiveWorld`. */
+  options: ExecuteOptions<WorldState> = PRODUCTION,
 ): WorldKernelOutcome {
   const input = candidate as WorldKernelInput;
   try {

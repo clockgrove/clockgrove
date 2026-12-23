@@ -1,4 +1,4 @@
-import type { PersonalityState } from "@clockgrove/domain";
+import type { PersonalityState, WorldState } from "@clockgrove/domain";
 import type { ExecuteOptions } from "../execute/executor.js";
 import { refusal } from "../execute/refusal.js";
 import {
@@ -96,7 +96,7 @@ function trustAt(input: WorldKernelInput, choice: TeachingChoiceInput, actorId: 
 export function executeTeachingChoice(
   input: WorldKernelInput,
   choice: TeachingChoiceInput,
-  options?: ExecuteOptions,
+  options?: ExecuteOptions<WorldState>,
 ): TeachingChoiceOutcome {
   const invalid = (path: string): TeachingChoiceOutcome => ({
     choice: null,

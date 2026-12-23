@@ -42,6 +42,7 @@ import {
   evaluateRules,
   executeWorldKernel,
   foldWorldCognition,
+  LiveWorld,
   learnedCognition,
   learningOn,
   PERCEIVABLE_EVENT_TYPES,
@@ -416,6 +417,8 @@ export function createPlanExecution(
   });
 
   let state: WorldState = seed.state;
+  // The world the pure kernel's calls run on, kept live between them; built once per run.
+  let live: LiveWorld | undefined;
   let schedules: unknown = seed.schedules;
   let random: NamedRandomState = restoreNamedRandomState(seed.randomState);
   const randomBefore = describeRandom(random);
@@ -1292,10 +1295,15 @@ export function createPlanExecution(
     let outcome = reused;
     if (outcome === undefined) {
       lookedAhead = [];
+      if (driver === undefined && live?.state !== state) {
+        // The run's state came from elsewhere (a look-ahead, a restart): keep it live from here.
+        live = LiveWorld.from(state);
+        state = live.state;
+      }
       const input = kernelInput(command, continuation, by, { state, schedules, random });
       outcome =
         driver === undefined
-          ? executeWorldKernel(input)
+          ? executeWorldKernel(input, { mode: "production", live: live! })
           : runningFiring === undefined
             ? await driver.call(input)
             : await driver.call(input, { ruleFiringId: runningFiring });
