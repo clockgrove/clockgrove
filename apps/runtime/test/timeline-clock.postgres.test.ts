@@ -452,6 +452,11 @@ describe("journal-backed native timeline clock", () => {
             `SELECT simulation_time||'|'||(SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%') FROM clockgrove.partition_states`,
           ),
         ).toBe(`${earned}|1`);
+        const steps = () =>
+          sql(
+            "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
+          );
+        const stepsAtEarned = Number(await steps());
         // More than 8 deadlines overdue: refused retryably, the command not recorded.
         await configureAutonomousOwner(owner, wall + 10_000_000_000n, 4, false);
         expect(await owner.submit(weather("too-far-behind"))).toEqual({
@@ -459,17 +464,18 @@ describe("journal-backed native timeline clock", () => {
           body: { error: "world_catching_up" },
         });
         expect(await commandCounts(sql, "too-far-behind")).toBe("0|0|0");
+        // Its 8 steps ran on the place's memory: they are saved in the next batches, not lost with it.
+        await expect
+          .poll(async () => Number(await steps()) - stepsAtEarned, { timeout: 30_000 })
+          .toBe(8);
         // A world ten times larger: each step takes 600 ms. The latency budget refuses the command
         // after the first step, long before the mailbox deadline.
-        const steps = () =>
-          sql(
-            "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
-          );
         const stepsBefore = Number(await steps());
         await sql(
           "CREATE FUNCTION clockgrove.slow_step_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.6); RETURN NEW; END $$; CREATE TRIGGER slow_step_test BEFORE INSERT ON clockgrove.command_receipts FOR EACH ROW WHEN (NEW.command_id LIKE 'trusted:advance:%') EXECUTE FUNCTION clockgrove.slow_step_test()",
         );
         try {
+          await owner.hibernateSpace();
           const started = performance.now();
           expect(await owner.submit(weather("slow-steps"))).toEqual({
             status: 503,
