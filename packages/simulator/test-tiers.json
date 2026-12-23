@@ -24,6 +24,11 @@
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
   },
+  "test/cli/shared-winnability.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
+  },
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
@@ -206,6 +211,11 @@
     "seconds": 13.4,
     "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
     "reason": "Measured 13.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+  },
+  "test/visitor-leave.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A visitor of a shared private game can leave, leaving what they held where they stood; the leading visitor can remove another; a thing another visitor holds can be called back at the entry; and the game replays exactly"
   },
   "test/shared-private-game.journey.test.ts": {
     "tier": 0,
