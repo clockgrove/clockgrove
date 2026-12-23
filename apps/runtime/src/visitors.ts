@@ -1,5 +1,5 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
-import type { MediaKind } from "@clockgrove/contracts";
+import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -24,6 +24,11 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
 /** The media kinds the world's visitor policy allows; none without a policy or a declaration. */
 export function allowedMediaOf(policies: readonly unknown[]): readonly MediaKind[] {
   return visitorPolicyOf(policies)?.allowedMedia ?? [];
+}
+
+/** What the world's visitor policy lets visitors bring; undefined when it declares nothing. */
+export function bringingOf(policies: readonly unknown[]): BringingPolicy | undefined {
+  return visitorPolicyOf(policies)?.bringing;
 }
 
 export function installedVisitors(installed: InstalledWorldResources): InstalledVisitorPolicy {
