@@ -54,9 +54,11 @@ async function world(
   game: Record<string, unknown>,
   facts: readonly PlainFactRecord[] = [],
   edit = (entity: Entity) => entity,
+  carrying = false,
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
+    ...(carrying && { carrying: true as const }),
     entities: policy.entities.map(edit),
     game,
     mobility: {
@@ -487,6 +489,28 @@ it("weighs a mend into the pieces, loads any mass, keeps seals, secrets and cont
       (piece) => told(broke, piece, "mass")?.words,
     ),
   ).toEqual(["It is heavy.", "It is heavy.", "It is heavy."]);
+  expect(game.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});
+
+it("weighs what a visitor carries as it is now: a mended thing's pieces load by their live mass", async () => {
+  const { world: game, issuer } = await world(
+    {},
+    [fact("beacon.chair", "condition", "cracked")],
+    undefined,
+    true,
+  );
+  const session = game.start(issuer);
+  const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
+  play(session, { kind: "pickup", objectId: hammer! });
+  // The 30 kg desk mends the 6 kg chair to 36 kg; broken, each board weighs 14.4 kg, not 2.4 kg.
+  play(session, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  let answer = session.read();
+  for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
+    answer = play(session, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  expect(here(answer)).toContain("beacon.chair.piece-1");
+  play(session, { kind: "drop", objectId: hammer! });
+  const lifted = play(session, { kind: "pickup", objectId: id("beacon.chair.piece-1") });
+  expect(lifted.load?.band).toBe("heavy");
   expect(game.replay(session.snapshot().journal)).toEqual(session.snapshot());
 });
 

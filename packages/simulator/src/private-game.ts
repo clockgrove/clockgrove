@@ -7,8 +7,10 @@ import {
 import { validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
   audibleStandingSounds,
+  bodyOf,
   burningSpaces,
   canonicalBytes,
+  carriedLoad,
   decideVisitorAction,
   decideVisitorMobility,
   decideVisitorReferee,
@@ -17,7 +19,12 @@ import {
   decideVisitorUse,
   describeUseCondition,
   emptyVisitorSenses,
+  fitDenial,
+  type LadenEffects,
   type LiveDecisionRecord,
+  LOAD_WORDS,
+  type Load,
+  type LoadBand,
   lookAsVisitor,
   type MobilityState,
   nameReading,
@@ -27,6 +34,7 @@ import {
   resolveVisitorTarget,
   type SoundHearing,
   standingSoundChanges,
+  VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorSenseFact,
   type VisitorSenses,
@@ -45,6 +53,8 @@ import {
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameCharacter,
   type PrivateGameRules,
+  playedCharacter,
+  playedCharacterMessage,
   VISITOR_BODY,
 } from "@clockgrove/world-pack-sdk";
 import {
@@ -566,6 +576,16 @@ export interface GameAnswer extends Guest {
   readonly facts?: readonly KnownFact[];
   /** In a game that allows harm, how hurt the visitor's own body is. */
   readonly hurt?: "bruised" | "hurt";
+  /** In a world that carries by body and thing: how laden the visitor is, and what it does. */
+  readonly load?: {
+    readonly band: LoadBand;
+    readonly words: string;
+    readonly effects: LadenEffects;
+  };
+}
+
+function loadAnswer(load: Load): NonNullable<GameAnswer["load"]> {
+  return { band: load.band, words: LOAD_WORDS[load.band], effects: load.effects };
 }
 
 export interface GameSnapshot extends GameAnswer, MobilityState {
@@ -596,6 +616,8 @@ export interface PrivateGameSession {
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
    */
   contested?(action: GameAction): boolean;
+  /** A cave's talk request for one of the pack's characters, as `PlayableGameSession` says. */
+  characterTalk?: PlayableGameSession["characterTalk"];
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -724,10 +746,14 @@ function caveSession(
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
-    characterTalk: () => ({
-      ok: false,
-      refusal: { code: "policy-denied", reason: "This game's characters answer by its own rules." },
-    }),
+    characterTalk: (input) =>
+      cave.characterTalk?.(input) ?? {
+        ok: false,
+        refusal: {
+          code: "policy-denied",
+          reason: "This game's characters answer by its own rules.",
+        },
+      },
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),
@@ -976,6 +1002,9 @@ export function createPrivateGameWorld(
     );
     const why = characterEntityMovable(entity, policy.mobility?.bindings, archetype);
     if (why) throw new Error(movableCharacterMessage(entity, why));
+    // Nor one a cave or an expedition plays by its own rules, such as an item a visitor carries.
+    const played = policy.game && playedCharacter(policy.game, id);
+    if (played) throw new Error(playedCharacterMessage(entity, played));
   }
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
@@ -1413,12 +1442,14 @@ export function createPrivateGameWorld(
 
   /**
    * `now` with the thing `objectId`, and everything inside it, back where the seed had it: in its
-   * seed container when that still lies there, unheld, with room, and loose otherwise.
+   * seed container when that still lies there, unheld, with room and (carrying) where it fits, and
+   * loose otherwise.
    */
   function recalled(
     now: WorldState,
     possessions: MobilityState["possessions"],
     objectId: string,
+    book: Book,
   ): WorldState | undefined {
     const seed = state.entities.find((entity) => entity.objectId === objectId);
     if (!seed) return undefined;
@@ -1470,7 +1501,17 @@ export function createPrivateGameWorld(
       container.spaceId === seed.spaceId &&
       around.every((id) => !moving.has(id) && !possessions.some((held) => held.objectId === id)) &&
       now.entities.filter((entity) => entity.containment?.containerId === home).length <
-        container.containment.capacity;
+        container.containment.capacity &&
+      // In a carrying world it must fit by size and mass too, else it returns loose.
+      !(
+        policy.carrying &&
+        fitDenial(
+          { ...policy, facts: liveFacts(book) },
+          now,
+          decodeOpaqueId(objectId, "ObjectId"),
+          home,
+        )
+      );
     const entities = now.entities.map((entity) => {
       if (!moving.has(entity.objectId)) return entity;
       const { locationId: _location, movement: _route, ...item } = entity;
@@ -1795,6 +1836,15 @@ export function createPrivateGameWorld(
         });
       return { ...look, entities, exits };
     }
+    function loadOf(state: WorldState, possessions: MobilityState["possessions"], book: Book) {
+      const body = bodyOf(policy, VISITOR_BODY_KIND);
+      return carriedLoad(
+        { ...policy, facts: liveFacts(book) },
+        state,
+        body,
+        visitorInventory(possessions, personaId),
+      );
+    }
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
@@ -1847,6 +1897,7 @@ export function createPrivateGameWorld(
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
+        ...(policy.carrying && { load: loadAnswer(loadOf(state, possessions, current().book)) }),
       };
       const { book } = current();
       const facts = policy.facts?.length
@@ -2132,6 +2183,8 @@ export function createPrivateGameWorld(
     function decide(input: GameAction) {
       if (departed) return { ok: false, ...gone() } as const;
       const before = current();
+      // A carrying world weighs things as they are now: broken into pieces, worn or mended.
+      const carrier = policy.carrying ? { ...policy, facts: liveFacts(before.book) } : policy;
       const stop = blocked();
       if (stop) return { ok: false, ...stop } as const;
       const { kind } = input;
@@ -2217,7 +2270,7 @@ export function createPrivateGameWorld(
       switch (kind) {
         case "move": {
           action = { kind, exit: input.exit };
-          const route = decideVisitorAction(policy, spaceId, action, {
+          const route = decideVisitorAction(carrier, spaceId, action, {
             ...visitor,
             state,
           });
@@ -2226,10 +2279,11 @@ export function createPrivateGameWorld(
           if (visitorInventory(possessions, personaId).length) {
             const space = policy.spaceDefinitions.find((space) => space.id === spaceId);
             if (!space) throw new Error("Missing destination frame");
-            const crossing = decideVisitorMobility(policy, before, visitor, {
+            const crossing = decideVisitorMobility(carrier, before, visitor, {
               kind: "crossSpace",
               spaceId,
               frameId: decodeOpaqueId(space.frame.frameId, "SpatialFrameId"),
+              exit: input.exit,
             });
             if (!crossing.ok) return crossing;
             ({ state, possessions } = crossing);
@@ -2240,7 +2294,10 @@ export function createPrivateGameWorld(
               personaId,
             });
           event = { kind: "moved", spaceId };
-          deed = { kind: "move" };
+          deed =
+            policy.carrying && loadOf(before.state, before.possessions, before.book).band !== "easy"
+              ? { kind: "move", laden: true }
+              : { kind: "move" };
           break;
         }
         case "put": {
@@ -2250,7 +2307,7 @@ export function createPrivateGameWorld(
           if (!container.ok) return container;
           const bar = barOf(before, container.objectId);
           if (bar) return barred(container.objectId, bar);
-          const result = decideVisitorMobility(policy, before, visitor, {
+          const result = decideVisitorMobility(carrier, before, visitor, {
             kind: "placeInContainer",
             objectId: object.objectId,
             containerId: container.objectId,
@@ -2294,7 +2351,7 @@ export function createPrivateGameWorld(
           const bar = containerId && barOf(before, containerId);
           if (containerId && bar) return barred(containerId, bar);
           const result = decideVisitorMobility(
-            policy,
+            carrier,
             before,
             visitor,
             containerId
@@ -2595,7 +2652,7 @@ export function createPrivateGameWorld(
               reason: `${capitalized(theThing(target.objectId))} has nothing to bar shut.`,
             } as const;
           if (holds(board.objectId)) {
-            const laid = decideVisitorMobility(policy, { state, possessions }, visitor, {
+            const laid = decideVisitorMobility(carrier, { state, possessions }, visitor, {
               kind: "drop",
               objectId: board.objectId,
             });
@@ -2731,7 +2788,7 @@ export function createPrivateGameWorld(
           if (!object.ok) return object;
           const present = others(spaceId).map((member) => member.personaId);
           const result = decideVisitorMobility(
-            policy,
+            carrier,
             before,
             { ...visitor, presentPersonas: present },
             {
@@ -2876,7 +2933,7 @@ export function createPrivateGameWorld(
             });
           if (held?.holder.kind !== "persona") return { ok: false, ...refuse("not-held") } as const;
           possessions = possessions.filter((possession) => possession !== held);
-          const returned = recalled(state, possessions, held.objectId);
+          const returned = recalled(state, possessions, held.objectId, book);
           if (!returned)
             return {
               ok: false,

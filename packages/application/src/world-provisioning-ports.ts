@@ -29,6 +29,12 @@ export interface PackAuthoringDeclarations {
     readonly class: string;
     readonly classified: boolean;
   }[];
+  /** The built pack's plain facts, which a carrying world's visitors are weighed by. */
+  readonly facts?: readonly {
+    readonly subject: string;
+    readonly fact: string;
+    readonly value?: unknown;
+  }[];
 }
 
 /** The identity and content digests of a built world pack artifact. */

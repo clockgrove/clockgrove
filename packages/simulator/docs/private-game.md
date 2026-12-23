@@ -199,15 +199,16 @@ carry none.
 
 | Subject | sight | touch | smell | hearing |
 | --- | --- | --- | --- | --- |
-| thing | size, material, condition, heldBy, restsOn | mass, size, material, condition | material, condition | none |
+| thing | size, material, condition, heldBy, restsOn, bears, moves | mass, size, material, condition | material, condition | none |
 | visitor body | hands, reach, strength | none | none | none |
-| place | light, weather, ground, passages | ground | weather | weather, passages |
+| place | light, weather, ground, passages, footing | ground, footing | weather | weather, passages |
 
 Sight reaches nothing in a place dark to the visitor. Things in view and carried things
 reach sight, touch and smell; other visitors' bodies reach sight. A group tells nothing.
 If the `visitor` body declares `senses`, the senses it lacks reach nothing. Mass is told
 as it feels, from `featherlight` to `immovable`, never in grams, one band lighter for a
-strong body and one heavier for a weak one.
+strong body and one heavier for a weak one. A container's `bears` is told the same way, as
+what it would hold.
 
 A secret fact is never told by a sense. A `pickup` of a thing still carried or in view
 afterwards adds its secret mass, size, material and condition to that answer only, with
@@ -217,6 +218,25 @@ afterwards adds its secret mass, size, material and condition to that answer onl
 starts with the thing's or the place's description, and `touch`, `smell` and `listen` say
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
+
+## Carrying
+
+In a world with `carrying: true`, every answer of an ordinary game carries `load`:
+
+- `band`: `easy`, `heavy` or `too-much`.
+- `words`: the band in plain words.
+- `effects`: `{noise, climb, squeeze}`.
+
+A move passes its exit to the crossing, so the exit's way is read against what the visitor
+carries. Pickups, puts and gifts are weighed against the body
+([carrying](../../kernel/docs/carrying.md)). Each refusal (`too-much`, `does-not-fit`,
+`too-laden`, `too-wide`, `no-footing`, `too-heavy-for-way`) says why and names one thing that
+would work.
+
+A heavily laden visitor is loud. Other visitors who cannot see the move hear it: a visitor in
+a dark room the mover enters or leaves, and a visitor in a room next to where the mover
+arrives. Each gets a `heard` perception: "You hear someone heavily laden come in.", "... leave."
+or "... moving nearby.".
 
 A thing with a `mass` and a `material` cracks, breaks into pieces and is mended through
 `hit`, `drop`, `put` and `mend`; see [breakage](breakage.md).
@@ -333,7 +353,8 @@ pack id or name at the entry; a pack id wins over a name. It takes a turn. Befor
 `policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
 nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
 to its seed place, into its seed container when that container, and every one around it, still
-lies there unheld with room, and its contents go with it. A return that would carry anything
+lies there unheld with room (in a carrying world, room it fits by size and mass); otherwise
+it lies loose. Its contents go with it. A return that would carry anything
 whose archetype is not `world`-mobile, or that a binding denies `crossSpace`, out of its room is
 `unavailable`. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
 feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."
@@ -483,7 +504,12 @@ resumed.view().commands; // includes "go seep"
 `world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
 of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
 describes. Its journal records each action with the expedition command it played, so resume and
-replay rebuild the game and refuse a journal whose commands differ.
+replay rebuild the game and refuse a journal whose commands differ. A character the pack lists in
+`game.characters` beside the expedition stands in its seeded place, is listed in `people` there
+and answers `talk` with `characterTalk` and the same reply, journal and replay as in an ordinary
+game. The talk takes a turn but burns no light, cancels a pending warning as any other action
+does, and undo never takes it back. The character remembers each active turn that began or ended
+in its place, all seen, as expedition places are daylit.
 
 The pack places a light at the entry and a treasure at the hazard. Text commands use item
 names and exit names, so `world.expedition` needs both items visible and distinctly named. The
@@ -719,7 +745,15 @@ unknown or misplaced target is refused with `unknown-target`, any other tool or
 use with `target-unsupported`. Each accepted action adds the cave's own sentence
 for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit the
 …"); talk and give answer in `speech`. A solo game takes each action as a typed move
-by its ids, never by matching a name. Talking to the hermit asks her for help;
+by its ids, never by matching a name. A character the pack lists in `game.characters` beside the
+cave stands in its seeded room and answers `talk` as in an ordinary game, with
+`characterTalk` and the same reply, journal and replay; the turn leaves the cave unchanged and
+asks for no cave choice. It remembers each of the player's active turns that began or ended in its
+room, seen where the room is daylit or the player's lantern burns there, else heard, and a talk to
+the hermit or tinker there with their answer: the hermit's speech, or the tinker's response when
+cornered. A topic over 1000 characters is refused
+`invalid-action`. `characterTalk` refuses the hermit and the tinker with `policy-denied`, as
+they answer by the cave's own rules. Talking to the hermit asks her for help;
 talking to the tinker corners him. Only the hermit takes a gift, and only her
 fork, which earns her clue. `put` and `touch` are refused with
 `policy-denied`. An unknown character is refused with `unknown-character`, an

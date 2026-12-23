@@ -51,7 +51,9 @@ there. Its bars go, and its claim passes to the pieces. By kind:
 
 Masses are whole grams, and the remainder goes to the first piece, so the pieces' masses add up
 to the whole (`piecesOf`). A thing whose mass changed in play, by a mend, breaks into pieces that
-share the mass it has then, in the same proportions (`shares`). Each piece has the whole's
+share the mass it has then, in the same proportions (`shares`). In a world that
+[carries](../../kernel/docs/carrying.md), loads, fits and laden moves weigh each thing by this live
+mass, not the pack's. Each piece has the whole's
 material and one size smaller (`fixed` and `two-person` give `armful`), and keeps any of the
 whole's facts the author made `secret`. Pieces are derived when the world is created, two levels
 deep, with ids `<thing>.piece-<n>` and `<thing>.heap`. Where the pack already uses one of those

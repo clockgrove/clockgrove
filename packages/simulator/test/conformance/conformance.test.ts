@@ -34,8 +34,7 @@ const RUNTIME_TIMEOUT = 240000;
  * Per PR the small packs run every scenario; the other packs run this fixed set, which covers every
  * scenario step kind (command, advance live and fast-forward, retry, ask; restart is in the fixture pack's
  * rule-chain). Nightly, conformance.long-run.test.ts replays every scenario in Node and a fixed set
- * in workerd, and `pnpm run goldens:regenerate` sets CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO to run
- * them all here.
+ * in workerd.
  */
 const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   reference: ["food-decay-and-conservation", "memory-answers", "porch-testimony"],
@@ -44,7 +43,6 @@ const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   tallowmere: ["tallowmere-hub"],
   wickerfold: ["wickerfold-day"],
 };
-const everyScenario = process.env.CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO === "1";
 
 describe("pack conformance", () => {
   it("discovers every committed pack under worlds/ (none is a pass)", async () => {
@@ -121,7 +119,7 @@ describe("pack conformance", () => {
 
       const name = basename(directory);
       const workers = SMALL_PACKS.includes(name);
-      const selected = workers || everyScenario ? undefined : (PR_SCENARIOS[name] ?? []);
+      const selected = workers ? undefined : (PR_SCENARIOS[name] ?? []);
       it(
         workers
           ? "runs every scenario identically in Node and workerd and matches its golden"
@@ -136,8 +134,7 @@ describe("pack conformance", () => {
             expect(scenarios.map((scenario) => scenario.name)).toEqual(selected);
           await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), { workers });
         },
-        // Regeneration runs all 21 reference scenarios in this case. Replays alone can take 247s.
-        everyScenario && name === "reference" ? 300_000 : RUNTIME_TIMEOUT,
+        RUNTIME_TIMEOUT,
       );
     });
   }

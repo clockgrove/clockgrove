@@ -434,6 +434,12 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** Only for a pack with carrying: how laden the visitor is, and what that does. */
+    load: fields({
+      band: choice("easy", "heavy", "too-much"),
+      words: string,
+      effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
+    }),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
     changes: list(

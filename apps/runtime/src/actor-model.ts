@@ -271,6 +271,8 @@ type SceneVisit = {
   readonly spaceId: string;
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
+  /** The visitor crossed heavily laden, loudly. */
+  readonly laden?: true;
   readonly quote?: ActorScene["quote"];
   readonly witnessed?: "pickup" | "drop" | "give";
 } | null;
@@ -344,6 +346,11 @@ function listScene(
         digest += "\nYou saw the visitor speaking to you leave.";
       if (visit.arrivals.includes(actor.objectId))
         digest += "\nYou saw the visitor speaking to you arrive.";
+      if (
+        visit.laden &&
+        (visit.arrivals.includes(actor.objectId) || visit.departures.includes(actor.objectId))
+      )
+        digest += "\nYou heard them move noisily, heavily laden.";
       if (visit.witnessed === "pickup")
         digest += "\nYou saw the visitor speaking to you pick up an object.";
       if (visit.witnessed === "drop")
