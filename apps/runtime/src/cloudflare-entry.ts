@@ -239,6 +239,7 @@ import {
   qualificationOwner,
   qualifyArtifactSpill,
   qualifyDeployment,
+  qualifyPlacement,
   qualifyRoutes,
 } from "./qualification.js";
 import { liveDemoScope, qualifyDemo } from "./qualification-demo.js";
@@ -1894,6 +1895,7 @@ export interface RuntimeEnvironment {
         Pick<
           SpaceDO,
           | "qualificationLoad"
+          | "qualificationPlacement"
           | "qualificationRoute"
           | "qualificationService"
           | "catchUp"
@@ -3047,7 +3049,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
   const startRoutes =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
+  const placement = pathname === "/v1/runtime/qualification/busy-place/placement";
   if (
+    placement ||
     load ||
     wave8 ||
     services ||
@@ -3073,6 +3077,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     )
       return Response.json({ error: "qualification_refused" }, { status: 403 });
     try {
+      if (placement)
+        return Response.json(
+          {
+            ...(await qualifyPlacement(owner, (name) => durableObject(env, env.SPACE_DO, name))),
+            locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
       if (load || services || wave8) {
         const candidate = request.headers.get("x-qualification-candidate");
         const version = serviceVersion(env);
