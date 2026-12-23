@@ -67,6 +67,7 @@ import {
 import {
   authoredStep,
   blowSteps,
+  CONDITION_STEPS,
   type ConditionStep,
   canBar,
   conditionValue,
@@ -112,7 +113,13 @@ import {
   witnessed as remembered,
   visitorName,
 } from "./private-game-characters.js";
-import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
+import {
+  type FeedObserver,
+  placeLight,
+  type WitnessedDeed,
+  witness,
+  witnessNamed,
+} from "./private-game-feed.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
@@ -386,6 +393,8 @@ export type GameEvent =
       /** In a shared ordinary game: the visitor who perceived it. */
       readonly for?: string;
       readonly perception: PrivateGameFeedPerception;
+      /** Of an act that changed a thing: the ids this perception named to its observer then. */
+      readonly named?: readonly string[];
     }
   /** Another visitor's win, told to the visitor `for`. */
   | {
@@ -460,7 +469,8 @@ export interface ThingChange {
   /** The person handle of the visitor who acted. */
   readonly by: string;
   readonly how: DamageChange["how"];
-  readonly from: string;
+  /** The condition before: told to a visitor other than the owner and claimer only if they saw it. */
+  readonly from?: string;
   readonly to: string;
   readonly pieces?: readonly string[];
   readonly spilled?: readonly string[];
@@ -2230,20 +2240,46 @@ export function createPrivateGameWorld(
         return undefined;
       };
       /**
-       * A pack's own use that marks or breaks a thing is damage too: guarded like a blow, on
-       * record, and a thing it broke is a wreck the world's owner can put back.
+       * A pack's own use that marks or breaks a thing is damage too: any change to its mark or
+       * break, a stronger mark on a marked thing included, is guarded like a blow and on record.
+       * A thing with a mass and a material that it breaks goes through `strain` to broken, like a
+       * blow: its pieces replace it, what it held spills, and its claim, bars and `restore` follow.
+       * A thing with no mass or material has nothing to make pieces from: it stays as the pack's
+       * broken thing, a wreck with no pieces that the world's owner can still put back.
        */
       const usedOn = (id: string, was: WorldState) => {
-        const stepIn = (world: WorldState) => {
-          const condition = world.entities.find(({ objectId }) => objectId === id)?.useCondition;
-          return condition?.broken ? "broken" : condition?.mark ? "marked" : "whole";
-        };
-        const from = stepIn(was);
-        const to = stepIn(state);
-        if (from === to) return undefined;
+        const conditionIn = (world: WorldState) =>
+          world.entities.find(({ objectId }) => objectId === id)?.useCondition;
+        const stepOf = (condition: ReturnType<typeof conditionIn>) =>
+          condition?.broken ? "broken" : condition?.mark ? "marked" : "whole";
+        const previous = conditionIn(was);
+        const next = conditionIn(state);
+        if (previous?.mark === next?.mark && !previous?.broken === !next?.broken) return undefined;
         const refusal = guarded(book, id);
         if (refusal) return refusal;
+        const from = stepOf(previous);
+        const to = stepOf(next);
         const entity = was.entities.find(({ objectId }) => objectId === id)!;
+        if (to === "broken" && matterOf(book, id)) {
+          // It breaks as it was before the use: the wreck puts back the thing it was.
+          const unbroken = {
+            ...state,
+            entities: state.entities.map((item) => (item.objectId === id ? entity : item)),
+          };
+          const result = strain(
+            { book, state: unbroken, possessions },
+            id,
+            CONDITION_STEPS.length,
+            "blow",
+            kind,
+            guestId,
+          );
+          if (result.changed) {
+            ({ book, state, possessions } = result);
+            changed.push(result.changed);
+            return undefined;
+          }
+        }
         const claim = book.claims.get(id);
         const allowed = book.allowed.get(id);
         book = {
@@ -3273,6 +3309,13 @@ export function createPrivateGameWorld(
         deed,
         ...(changed.length && { changed }),
       };
+      // An act that changed a thing keeps, with each perception of it, the ids that perception
+      // named to its observer then: what they learned of the change is fixed when it happened.
+      const made = book.changes.slice(before.book.changes.length);
+      const revealed = made.flatMap((change) => [
+        ...(change.pieces ?? []),
+        ...(change.spilled ?? []),
+      ]);
       members.forEach((member) => {
         if (member.guestId === guestId) return;
         const observer = {
@@ -3281,8 +3324,9 @@ export function createPrivateGameWorld(
           id: personOf(member).id,
         };
         const after = { state, senses };
-        for (const perception of witness(policy, observer, {
+        for (const { perception, named } of witnessNamed(policy, observer, {
           ...witnessed,
+          revealed,
           before,
           after,
         }))
@@ -3291,6 +3335,7 @@ export function createPrivateGameWorld(
             cause,
             for: member.guestId,
             perception,
+            ...(made.length && named && { named }),
           });
       });
       if (won && together()) {
@@ -3338,15 +3383,6 @@ export function createPrivateGameWorld(
       }));
       return remember(cause, read(undefined, found, own, ruling, speech));
     }
-    /** Whether this visitor's own act, or their perception of another's, is at `cause`. */
-    function knew(cause: number) {
-      const entry = journal[cause - 1];
-      const starter = journal[0]?.kind === "started" ? journal[0].guestId : guestId;
-      if (entry?.kind === "action" && (entry.by ?? starter) === guestId) return true;
-      return journal.some(
-        (entry) => entry.kind === "perception" && entry.cause === cause && entry.for === guestId,
-      );
-    }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
       const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
@@ -3363,11 +3399,12 @@ export function createPrivateGameWorld(
       // The claimer keeps their claim on a thing while it lies broken, and so its whole record.
       const claimed = objectId !== undefined && claimerOf(book, objectId) === guestId;
       const whole = owner || claimed;
-      // Any other visitor reads a change only through what they know: their own act, or one
-      // their feed perceived on a thing they can name. It cites their own journal's positions,
-      // and names only the pieces and spilled things they have seen.
+      // Any other visitor reads their own changes, and another's only as they learned it when it
+      // happened: a perception of the act that named the thing to them. That perception's ids
+      // bound the pieces, spilled things and tool they are told of; the earlier condition only if
+      // they saw it. Their positions are their own journal's.
       const { at } = ownJournal(journal, guestId);
-      // A thing they can name: one they have seen, or one neither hidden from them nor grouped.
+      // A thing they can name now: one they have seen, or one neither hidden from them nor grouped.
       const { senses } = current();
       const known = (id: string) => {
         if (seen.names.has(id) || members.some((member) => personOf(member).id === id)) return true;
@@ -3379,30 +3416,46 @@ export function createPrivateGameWorld(
         const starter = journal[0]?.kind === "started" ? journal[0].guestId : guestId;
         return entry?.kind === "action" && (entry.by ?? starter) === guestId;
       };
-      const position = (cause: number) => {
-        if (own(cause)) return at(cause);
-        const index = journal.findIndex(
-          (entry) => entry.kind === "perception" && entry.cause === cause && entry.for === guestId,
-        );
-        return index < 0 ? undefined : at(index + 1);
-      };
       const changes = book.changes
         .filter((change) => !chain || chain.has(change.thing))
         .flatMap(({ by, ...change }): ThingChange[] => {
           const told = { ...change, by: personFor(by).id };
           if (whole) return [told];
-          const cause = knew(change.cause) ? position(change.cause) : undefined;
-          if (cause === undefined || !(own(change.cause) || known(change.thing))) return [];
-          const pieces = change.pieces?.filter(known);
-          const spilled = change.spilled?.filter(known);
-          const { pieces: _pieces, spilled: _spilled, used, ...rest } = told;
+          const { pieces, spilled, used, from, ...rest } = told;
+          if (own(change.cause)) {
+            const piecesKnown = pieces?.filter(known);
+            const spilledKnown = spilled?.filter(known);
+            return [
+              {
+                ...rest,
+                from,
+                cause: at(change.cause)!,
+                ...(piecesKnown?.length && { pieces: piecesKnown }),
+                ...(spilledKnown?.length && { spilled: spilledKnown }),
+                ...(used !== undefined && known(used) && { used }),
+              },
+            ];
+          }
+          const index = journal.findIndex(
+            (entry) =>
+              entry.kind === "perception" &&
+              entry.cause === change.cause &&
+              entry.for === guestId &&
+              !!entry.named?.includes(change.thing),
+          );
+          const entry = journal[index];
+          if (entry?.kind !== "perception") return [];
+          const named = new Set(entry.named);
+          const piecesNamed = pieces?.filter((id) => named.has(id));
+          const spilledNamed = spilled?.filter((id) => named.has(id));
           return [
             {
               ...rest,
-              cause,
-              ...(pieces?.length && { pieces }),
-              ...(spilled?.length && { spilled }),
-              ...(used !== undefined && known(used) && { used }),
+              ...(entry.perception.kind === "act" && { from }),
+              cause: at(index + 1)!,
+              ...(piecesNamed?.length && { pieces: piecesNamed }),
+              ...(spilledNamed?.length && { spilled: spilledNamed }),
+              ...(used !== undefined && named.has(used) && { used }),
             },
           ];
         });

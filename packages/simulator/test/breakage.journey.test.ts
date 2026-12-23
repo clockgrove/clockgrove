@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import {
   buildWorldPack,
   decodeResource,
@@ -47,6 +48,8 @@ const FACTS: PlainFactRecord[] = [
   fact("visitor", "mends", ["wood"]),
 ];
 
+type WorldEntity = WorldState["entities"][number];
+
 type Entity = Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
 
 /** The lighthouse with FACTS, each `facts` entry in place of FACTS' own for that subject and fact. */
@@ -55,6 +58,7 @@ async function world(
   facts: readonly PlainFactRecord[] = [],
   edit = (entity: Entity) => entity,
   carrying = false,
+  place = (entity: WorldEntity) => entity,
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
@@ -85,8 +89,9 @@ async function world(
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  const { state } = seeded.value.bundle;
   const definition = {
-    state: seeded.value.bundle.state,
+    state: { ...state, entities: state.entities.map(place) },
     policy: {
       ...policy,
       spaceDefinitions: validated.value.spaces,
@@ -603,4 +608,79 @@ it("tells a visitor of a change only on a thing they can name", async () => {
   expect(bo.thingHistory!().changes).toEqual([]);
   expect(bo.thingHistory!("beacon.chair").changes).toEqual([]);
   expect(ada.thingHistory!("beacon.chair").changes.map(({ to }) => to)).toEqual(["cracked"]);
+  // Finding the chair by touch afterwards tells Bo what it shows now, never the crack Bo heard.
+  expect(play(bo, { kind: "touch" }).found).toHaveLength(1);
+  const later = bo.thingHistory!("beacon.chair");
+  expect(later.changes).toEqual([]);
+  expect(later.shows).toBe("It is cracked.");
+  expect(bo.thingHistory!().changes).toEqual([]);
+});
+
+it("tells a visitor who saw a named thing crack of the change, with both conditions", async () => {
+  const { world: game, issuer } = await world({ visitors: { maximum: 2 } });
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const hammer = id("beacon.hammer");
+  play(ada, { kind: "pickup", objectId: hammer });
+  play(ada, { kind: "hit", toolId: hammer, targetId: "beacon.chair" });
+  expect(JSON.stringify(bo.perceptions())).toContain("Chair cracked.");
+  expect(bo.thingHistory!("beacon.chair").changes).toEqual([
+    expect.objectContaining({ thing: "beacon.chair", from: "whole", to: "cracked" }),
+  ]);
+});
+
+it("breaks a claimed thing by a pack's own strike only with the claimer's yes, into pieces she can put back", async () => {
+  const { world: game, issuer } = await world(
+    { visitors: { maximum: 2 } },
+    [],
+    undefined,
+    false,
+    (entity) =>
+      entity.objectId === "beacon.desk" ? { ...entity, useCondition: { mark: 1 } } : entity,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const [hammer, glass, desk] = ["beacon.hammer", "beacon.glass", "beacon.desk"].map(id);
+  play(ada, { kind: "claim", objectId: glass! });
+  play(ada, { kind: "claim", objectId: desk! });
+  play(bo, { kind: "pickup", objectId: hammer! });
+
+  // Bo's strike on Ada's glass is refused; with her yes it leaves pieces whose masses add up.
+  const strike = { kind: "use", toolId: hammer!, targetId: glass!, use: "strike" } as const;
+  expect(bo.act(strike).refusal?.code).toBe("not-yours");
+  play(ada, { kind: "allow", objectId: glass!, personId: "visitor-person-2" });
+  const struck = play(bo, strike);
+  const { records } = derivePieces(
+    [{ id: "beacon.glass", name: "Glass" }],
+    [fact("beacon.glass", "mass", 200), fact("beacon.glass", "material", "glass")],
+  );
+  // The glass's own pieces, not the pieces each of them would break into in turn.
+  const pieces = records.filter(
+    ({ subject, fact }) => fact === "mass" && /^beacon\.glass\.[^.]+$/.test(subject),
+  );
+  expect(here(struck)).not.toContain("beacon.glass");
+  expect(here(struck)).toEqual(expect.arrayContaining(pieces.map(({ subject }) => subject)));
+  expect(pieces.reduce((sum, { value }) => sum + (value as number), 0)).toBe(200);
+  const broke = ada.thingHistory!("beacon.glass").changes.at(-1);
+  expect(broke).toEqual(
+    expect.objectContaining({ act: "use", how: "blow", to: "broken", by: "visitor-person-2" }),
+  );
+  expect(broke?.pieces).toEqual(pieces.map(({ subject }) => subject));
+  play(ada, { kind: "restore", objectId: "beacon.glass" });
+  expect(here(ada.read())).toContain("beacon.glass");
+  expect(here(ada.read())).not.toContain(pieces[0]!.subject);
+
+  // A stronger mark on Ada's marked desk is damage: refused without her yes, recorded with it.
+  const mark = { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" } as const;
+  expect(bo.act(mark).refusal?.code).toBe("not-yours");
+  play(ada, { kind: "allow", objectId: desk!, personId: "visitor-person-2" });
+  play(bo, mark);
+  expect(ada.thingHistory!("beacon.desk").changes).toEqual([
+    expect.objectContaining({ act: "use", how: "blow", from: "marked", to: "marked" }),
+  ]);
+  expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
 });

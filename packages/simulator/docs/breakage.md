@@ -6,9 +6,12 @@ world. Packs without both facts play exactly as before. A game's characters are 
 they have no pieces, and a `hit` on one is refused `no-harm`. Caves and expeditions take none of
 these acts.
 
-A pack's own `use` (or a referee's mark) that marks or breaks a thing is damage too. It is guarded
-like a blow and on record (`how: "blow"`). A thing it broke stays in place, broken, and the
-world's owner can put it back.
+A pack's own `use` (or a referee's mark) that changes a thing's mark or breaks it is damage too,
+a stronger mark on a marked thing included (`marked` to `marked`). It is guarded like a blow and on
+record (`how: "blow"`). A thing with a mass and a material that it breaks goes to `broken` like a
+blow: pieces replace it and what it held spills. The pack's words, events and points still follow
+the act. A thing with no mass or material has nothing to make pieces from: it stays in place, broken,
+and the world's owner can put it back.
 
 ## Condition
 
@@ -113,10 +116,12 @@ change in the game.
 - **Who reads every change:** the visitor who started the game, and a thing's claimer for that
   thing. A claimer keeps the claim while the thing lies broken. Their `cause` is the position in
   `snapshot().journal`.
-- **Any other visitor:** only the changes their own acts made or their feed perceived, on a thing
-  they can name (one not hidden from them). `cause` is the position in their own journal
-  (`history()`), and `pieces`, `spilled` and `used` name only things they can name. They also get
-  `shows`, the condition words the thing shows them now.
+- **Any other visitor:** their own changes, and another's only if, when it happened, their
+  perception of the act named the thing. That perception keeps the ids it named in its journal
+  entry (`named`), and `pieces`, `spilled` and `used` list only those. `from` is there only if
+  they saw it happen. `cause` is the position in their own journal (`history()`). Finding the thing
+  later never names a past change. They also get `shows`, the condition words the thing shows
+  them now.
 
 Onlookers who can see the act read it in their feed: "Bo hit the Chair with the Hammer. The Chair
 cracked."

@@ -56,6 +56,8 @@ export interface WitnessedAct {
   readonly deed: WitnessedDeed;
   /** The things the act moved to another condition step, a break included. */
   readonly changed?: readonly { readonly objectId: string; readonly step: string }[];
+  /** Things the act brought into view without naming them in its words: pieces, spilled things. */
+  readonly revealed?: readonly string[];
   readonly before: World;
   readonly after: World;
 }
@@ -87,7 +89,25 @@ export function witness(
   observer: FeedObserver,
   act: WitnessedAct,
 ): Witnessed[] {
-  const { person, from, to, deed, before, after, changed = [] } = act;
+  return witnessNamed(policy, observer, act).map(({ perception }) => perception);
+}
+
+/** A perception, and the ids of the things and people it named to its observer, when it saw them. */
+export interface NamedPerception {
+  readonly perception: Witnessed;
+  readonly named?: readonly string[];
+}
+
+/**
+ * `witness`, with the ids each perception named to the observer at the moment it happened: the
+ * things and people its words named, and what it brought into view that the observer could name.
+ */
+export function witnessNamed(
+  policy: VisitorMap,
+  observer: FeedObserver,
+  act: WitnessedAct,
+): NamedPerception[] {
+  const { person, from, to, deed, before, after, changed = [], revealed = [] } = act;
   const here = observer.spaceId;
   const was = placeLight(policy, here, before);
   const now = placeLight(policy, here, after);
@@ -98,14 +118,16 @@ export function witness(
       item &&
       visitorItem(policy, { personaId: observer.personaId, senses: after.senses }, item, lit);
     if (!view) return "something";
+    named.add(id);
     const { proper, article } = view as { proper?: true; article?: string };
     return proper ? view.name : `${article ?? "the"} ${view.name}`;
   };
   const who = person.name;
-  const seen: Witnessed[] = [];
+  const named = new Set<string>();
+  const seen: NamedPerception[] = [];
   if (deed.kind === "move") {
-    if (to === here && now !== "dark") seen.push({ kind: "arrived", person });
-    if (from === here && was !== "dark") seen.push({ kind: "left", person });
+    if (to === here && now !== "dark") seen.push({ perception: { kind: "arrived", person } });
+    if (from === here && was !== "dark") seen.push({ perception: { kind: "left", person } });
     // A heavy load is loud: heard where the mover is not seen, and through the ways next door.
     const near = (id: string) =>
       policy.spaces.some(
@@ -114,23 +136,26 @@ export function witness(
           (space.id === id && space.exits.some((exit) => exit.to === here)),
       );
     if (deed.laden) {
-      const heard = (text: string) => seen.push({ kind: "heard", text });
+      const heard = (text: string) => seen.push({ perception: { kind: "heard", text } });
       if (to === here && now === "dark") heard("You hear someone heavily laden come in.");
       else if (from === here && was === "dark") heard("You hear someone heavily laden leave.");
       else if (to !== here && from !== here && near(to))
         heard("You hear someone heavily laden moving nearby.");
     }
   } else if (from === here && to === here) {
-    if (deed.kind === "say") seen.push({ kind: "speech", speaker: person, text: deed.text });
+    if (deed.kind === "say")
+      seen.push({ perception: { kind: "speech", speaker: person, text: deed.text } });
     else if (deed.kind === "talk") {
-      if (deed.topic) seen.push({ kind: "speech", speaker: person, text: deed.topic });
-      seen.push({ kind: "speech", speaker: deed.character, text: deed.reply });
+      if (deed.topic)
+        seen.push({ perception: { kind: "speech", speaker: person, text: deed.topic } });
+      seen.push({ perception: { kind: "speech", speaker: deed.character, text: deed.reply } });
     } else if (deed.kind === "whisper")
-      seen.push(
-        observer.id === deed.recipient.id
-          ? { kind: "speech", speaker: person, text: deed.text, private: true }
-          : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
-      );
+      seen.push({
+        perception:
+          observer.id === deed.recipient.id
+            ? { kind: "speech", speaker: person, text: deed.text, private: true }
+            : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
+      });
     else if (lit) {
       const text = told();
       const became = changed.flatMap(({ objectId, step }) => {
@@ -139,7 +164,14 @@ export function witness(
         const name = thing(objectId);
         return [` ${name[0]!.toUpperCase()}${name.slice(1)} ${verb}.`];
       });
-      if (text) seen.push({ kind: "act", person, text: `${who} ${text}.${became.join("")}` });
+      if (text) {
+        for (const id of revealed) thing(id);
+        if (deed.kind === "hit" && deed.person) named.add(deed.person.id);
+        seen.push({
+          perception: { kind: "act", person, text: `${who} ${text}.${became.join("")}` },
+          named: [...named].sort(),
+        });
+      }
     }
   }
   function told() {
@@ -182,9 +214,11 @@ export function witness(
   }
   if (was !== now)
     seen.push({
-      kind: "light",
-      light: now,
-      text: now === "dark" ? "It is dark here now." : "Light reaches you now.",
+      perception: {
+        kind: "light",
+        light: now,
+        text: now === "dark" ? "It is dark here now." : "Light reaches you now.",
+      },
     });
   return seen;
 }
