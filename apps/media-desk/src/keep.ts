@@ -79,18 +79,40 @@ async function eraseName(files: FileStore, name: string): Promise<void> {
 }
 
 /**
- * Deletes each blob in `hashes` that no entry uses any more, then resolves only when no entry is
- * under `name` and none of those blobs is left unshared. A blob delete that failed after its entry
- * went is done here, from the hashes the caller kept.
+ * Sweeps `hash` alone: its expired entries and every marker whose entry is gone, then its blob once
+ * nothing live names it. GroveStore's sweep keeps no journal: a step that fails leaves a marker or a
+ * blob, which the next sweep lists again.
+ */
+async function sweepHash(files: FileStore, hash: string): Promise<void> {
+  const next = BigInt(`0x${hash}`) + 1n;
+  const before = next < 1n << 256n ? next.toString(16).padStart(64, "0") : undefined;
+  for await (const _ of files.sweep({
+    from: hash,
+    ...(before === undefined ? {} : { before }),
+    delete: true,
+    checkMarkers: true,
+    keepWrittenWithinMs: 0,
+    ...limit(),
+  }));
+}
+
+/**
+ * Resolves only when no entry is under `name` and each blob in `hashes` is gone, unless a live entry
+ * under another name still uses it. GroveStore writes a blob's marker before its name, so a failed
+ * name write leaves a marker whose entry is gone: the sweep of that hash removes such markers and
+ * then the blob, a blob delete that failed after its entry went included. Every kept file's bytes
+ * are the cleaner's own, so in the desk no other entry names them.
  */
 async function confirmGone(files: FileStore, store: BlobStore, name: string, hashes: Set<string>) {
   if ((await collect(files.byName(name, limit()))).length > 0)
     throw new Error("The store still holds an entry for this item");
   for (const hash of hashes) {
-    if ((await collect(files.withHash(hash, limit()))).length > 0) continue;
-    if (await store.has(hash, limit()))
-      await store.removeIf?.(hash, { notWrittenAfter: ANY_TIME }, limit());
-    if (await store.has(hash, limit())) throw new Error("The store still holds this item's bytes");
+    await sweepHash(files, hash);
+    const users = await collect(files.withHash(hash, limit()));
+    if (users.some((user) => user.name === name))
+      throw new Error("The store still holds an entry for this item");
+    if (users.length === 0 && (await store.has(hash, limit())))
+      throw new Error("The store still holds this item's bytes");
   }
 }
 
@@ -120,7 +142,9 @@ export interface GroveStores {
  * gone. Every kept file's bytes are its own (the cleaner adds fresh random bytes), so no other
  * item names its blob. Before an erase removes any entry it records the blobs those entries name
  * under `erasing/<id>`, and drops the record only once each blob is confirmed gone, so a blob whose
- * delete failed is found again after a restart. `tidy` also looks through the kept store: it
+ * delete failed is found again after a restart. A record is written already expired, so it is
+ * dropped by a sweep of its own hash, which keeps no journal; an erase that dropped it never leaves
+ * a removal behind that no name leads to. `tidy` also looks through the kept store: it
  * finishes every recorded erase, erases each `items/<id>` that isn't a kept item, and deletes every
  * blob no entry uses (a write that landed without its name, a replaced ledger) and every marker no
  * item needs.
@@ -152,19 +176,19 @@ export function groveKeeper(stores: GroveStores): Keeper {
     return entry;
   }
 
-  /** The hashes earlier erases of `id` recorded, and the ids of their records. */
-  async function recorded(id: string): Promise<{ hashes: string[]; ids: string[] }> {
+  /** The hashes earlier erases of `id` recorded, and the hashes of their records. */
+  async function recorded(id: string): Promise<{ hashes: string[]; records: string[] }> {
     const hashes: string[] = [];
-    const ids: string[] = [];
+    const records: string[] = [];
     for (const entry of await collect(keptFiles.byName(erasingName(id), limit()))) {
-      ids.push(entry.id);
+      records.push(entry.hash);
       const saved = JSON.parse(
         new TextDecoder().decode(await readAll(await keptFiles.read(entry, limit()))),
       ) as { hashes?: unknown };
       for (const hash of Array.isArray(saved.hashes) ? saved.hashes : [])
         if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) hashes.push(hash);
     }
-    return { hashes, ids };
+    return { hashes, records };
   }
 
   /**
@@ -188,9 +212,10 @@ export function groveKeeper(stores: GroveStores): Keeper {
       const entry = await keptFiles.put(JSON.stringify({ hashes: [...hashes] }), {
         name: erasingName(id),
         contentType: "application/json",
+        expiresAt: new Date(),
         ...limit(),
       });
-      before.ids.push(entry.id);
+      before.records.push(entry.hash);
     }
     await eraseName(holdFiles, heldName(id));
     await eraseName(keptFiles, keptName(id));
@@ -198,9 +223,8 @@ export function groveKeeper(stores: GroveStores): Keeper {
     await confirmGone(keptFiles, kept, keptName(id), hashes);
     if ((await kept.has(token(id), limit())) || (await kept.has(key(id), limit())))
       throw new Error("The store still holds this item's markers");
-    // Every blob is confirmed gone, so the record of them can go too.
-    for (const recordId of before.ids)
-      await keptFiles.erase(recordId, { keepWrittenWithinMs: 0, ...limit() });
+    // Every blob is confirmed gone, so the record of them can go too: by a sweep, never a journal.
+    for (const record of before.records) await sweepHash(keptFiles, record);
   }
 
   /** Finishes recorded erases and erases unfinished items, then deletes what no entry uses. */
@@ -223,6 +247,9 @@ export function groveKeeper(stores: GroveStores): Keeper {
       else if (entry.storedAt.getTime() < oldest) erasing.add(id);
     }
     for (const id of erasing) await eraseAll(id);
+    // The sweep below also drops every erase record (each is written expired). One whose erase is
+    // still running or failed just now loses nothing: its blobs, once no entry names them, are
+    // unused, and this sweep or the next deletes them.
     const tokens = new Set<string>();
     for await (const entry of holdFiles.find({ prefix: "held/" }, limit())) {
       const id = idOf(entry.name, "held/");
@@ -349,10 +376,16 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function parseLedger(bytes: Uint8Array): LedgerState {
+/** A snapshot's state, and the ids of the entries it carries for retiring. */
+function parseLedger(bytes: Uint8Array): { state: LedgerState; retiring: string[] } {
   // `snapshot` is the random value that keeps two snapshots from sharing a blob.
-  const { snapshot: _, ...state } = JSON.parse(new TextDecoder().decode(bytes)) as LedgerState & {
+  const {
+    snapshot: _,
+    retiring,
+    ...state
+  } = JSON.parse(new TextDecoder().decode(bytes)) as LedgerState & {
     snapshot?: string;
+    retiring?: unknown;
   };
   const counts = state?.counts;
   const ok =
@@ -372,7 +405,8 @@ function parseLedger(bytes: Uint8Array): LedgerState {
         typeof appeal.category === "string",
     );
   if (!ok) throw new Error("The stored ledger is not a desk ledger");
-  return state;
+  const ids = Array.isArray(retiring) ? retiring : [];
+  return { state, retiring: ids.filter((id): id is string => typeof id === "string") };
 }
 
 const EPOCH_DIGITS = 12;
@@ -400,27 +434,22 @@ export class LedgerFenced extends Error {}
  * claim before it reads the ledger, and a save lists the claims after it wrote, so either the later
  * desk reads that save or the save sees the later claim: two desks never both spend against one
  * balance. Two desks that claim the same epoch at once both refuse to start. Only a save that saw no
- * later claim tidies, so a fenced desk erases nothing a later desk may still read.
+ * later claim erases, so a fenced desk erases nothing a later desk may still read.
+ *
+ * Every save lists what it replaces: this epoch's other snapshots and every older epoch's entries,
+ * so a displaced desk's late snapshot goes at the next save. GroveStore drops an entry's removal
+ * journal last, and once the name is gone only the entry's id leads to it. So the new snapshot
+ * carries the id of each entry it retires, and of each earlier one not yet confirmed gone, before
+ * any erase starts; a later save, or the next desk after a restart, erases them again.
  */
 export function groveLedger(store: BlobStore): Ledger {
   const files = openFiles(store);
   const ledgerName = (epoch: number) => `desk/ledger/${epochName(epoch)}`;
   let epoch: number | undefined;
-  let tidied = false;
   let fenced = false;
+  /** Ids this desk retires whose erase isn't confirmed yet. */
+  let retiring = new Set<string>();
 
-  /**
-   * Erases each entry, its blob first: every snapshot and claim holds a random value, so no other
-   * entry shares its blob. An erase that fails leaves the entry, which the next save lists and
-   * erases again.
-   */
-  const eraseEach = async (entries: Iterable<FileEntry>) => {
-    for (const old of entries)
-      await (async () => {
-        await store.removeIf?.(old.hash, { notWrittenAfter: ANY_TIME }, limit());
-        await files.erase(old.id, { keepWrittenWithinMs: 0, ...limit() });
-      })().catch(() => undefined);
-  };
   const older = async (mine: number) =>
     [
       ...(await epochsUnder(files, "desk/ledger/")),
@@ -441,7 +470,9 @@ export function groveLedger(store: BlobStore): Ledger {
         // Fails closed: an earlier desk saved, so its snapshot must be read, or the desk won't start.
         const latest = await files.latest(ledgerName(saved));
         if (latest === undefined) throw new Error("An earlier desk's ledger can't be read");
-        return parseLedger(await readAll(await files.read(latest)));
+        const read = parseLedger(await readAll(await files.read(latest)));
+        retiring = new Set(read.retiring);
+        return read.state;
       }
       return undefined;
     },
@@ -449,31 +480,46 @@ export function groveLedger(store: BlobStore): Ledger {
     async save(state) {
       if (epoch === undefined) throw new Error("Load the ledger before saving it");
       if (fenced) throw new LedgerFenced("A later desk holds the ledger");
-      const entry = await files.put(JSON.stringify({ ...state, snapshot: randomUUID() }), {
-        name: ledgerName(epoch),
-        contentType: "application/json",
-        ...limit(),
-      });
+      const listed = [
+        ...(await collect(files.byName(ledgerName(epoch), limit()))),
+        ...(await older(epoch)),
+      ];
+      const pending = new Set(retiring);
+      for (const old of listed) {
+        pending.add(old.id);
+        // A displaced desk's snapshot carries ids it never finished retiring: they are ours now.
+        if (old.name !== ledgerName(epoch) && old.name?.startsWith("desk/ledger/"))
+          for (const id of await files
+            .read(old, limit())
+            .then(readAll)
+            .then((bytes) => parseLedger(bytes).retiring)
+            .catch(() => []))
+            pending.add(id);
+      }
+      await files.put(
+        JSON.stringify({ ...state, snapshot: randomUUID(), retiring: [...pending] }),
+        { name: ledgerName(epoch), contentType: "application/json", ...limit() },
+      );
       const claims = await epochsUnder(files, "desk/epochs/");
       if ((claims.keys().next().value ?? 0) > epoch) {
         fenced = true;
         throw new LedgerFenced("A later desk holds the ledger");
       }
-      // Every other snapshot under this epoch, found by listing: one an earlier tidy missed too.
-      const mine = await collect(files.byName(ledgerName(epoch), limit()));
-      await eraseEach(mine.filter((old) => old.id !== entry.id));
-      if (!tidied) {
-        // Older epochs are read no more once this one has saved.
-        await eraseEach(await older(epoch));
-        tidied = (await older(epoch)).length === 0;
-      }
+      // An erase that fails, at any step, stays pending and is carried by the next snapshot.
+      for (const id of pending)
+        await files
+          .erase(id, { keepWrittenWithinMs: 0, ...limit() })
+          .then(() => pending.delete(id))
+          .catch(() => undefined);
+      retiring = pending;
     },
   };
 }
 
 /**
  * Used token ids, shared by every desk on the store and kept across restarts until each token
- * expires. GroveStore has no conditional put, so a claim writes its own entry and then lists the
+ * expires. Each claim is written with its token's expiry, and an expired claim is dropped by a sweep
+ * of its own hash, which keeps no journal. GroveStore has no conditional put, so a claim writes its own entry and then lists the
  * token's place: it wins only if its entry is the only one there. Two claims at the same moment
  * can both lose, which refuses one honest request; a token is never accepted twice.
  */
@@ -494,9 +540,9 @@ export function groveUsedTokens(
     },
 
     async sweep(atMs) {
-      for await (const entry of files.find({ prefix: "used/" }))
+      for await (const entry of files.find({ prefix: "used/" }, limit()))
         if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
-          await files.erase(entry.id, { keepWrittenWithinMs: 0 });
+          await sweepHash(files, entry.hash);
     },
   };
 }

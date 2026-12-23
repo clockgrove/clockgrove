@@ -10,7 +10,7 @@ import {
   type StoreAdapter,
   type StoreBackend,
 } from "@clockgrove/grovestore";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
 import { emptyLedgerState } from "../src/ledger.js";
@@ -40,12 +40,22 @@ function gate(matches: (key: string) => boolean, answers = false) {
 }
 type Gate = ReturnType<typeof gate>;
 
+/** A record write or removal that fails once, as a bucket's transient error would. */
+type RecordFault = { op: "put" | "remove"; match: (key: string) => boolean };
+function faulted(faults: RecordFault[], op: RecordFault["op"], key: string) {
+  const at = faults.findIndex((fault) => fault.op === op && fault.match(key));
+  if (at === -1) return;
+  faults.splice(at, 1);
+  throw new Error("The bucket is briefly out");
+}
+
 /** A `file` store that can share (as a bucket store can) and whose gated writes never answer. */
 async function folderStore(
   gates: Gate[] = [],
   failDelete: Set<string> = new Set(),
   at = join(tmpdir(), "media-desk-store-"),
   beforeRead?: () => Promise<void>,
+  failRecord: RecordFault[] = [],
 ): Promise<{ store: BlobStore; dir: string }> {
   const dir = at.endsWith("-") ? await mkdtemp(at) : at;
   const late = async (key: string, write: () => Promise<unknown>) => {
@@ -94,11 +104,18 @@ async function folderStore(
           if (property === "records" && records)
             return {
               ...records,
-              put: (key: string, ...rest: unknown[]) =>
-                late(key, () => (records.put as (...a: unknown[]) => Promise<void>)(key, ...rest)),
+              put: async (key: string, ...rest: unknown[]) => {
+                faulted(failRecord, "put", key);
+                return late(key, () =>
+                  (records.put as (...a: unknown[]) => Promise<void>)(key, ...rest),
+                );
+              },
               get: records.get.bind(records),
               list: records.list.bind(records),
-              remove: records.remove.bind(records),
+              remove: async (key: string, ...rest: unknown[]) => {
+                faulted(failRecord, "remove", key);
+                return (records.remove as (...a: unknown[]) => Promise<void>)(key, ...rest);
+              },
             };
           const value = Reflect.get(target, property, target);
           return typeof value === "function" ? value.bind(target) : value;
@@ -110,9 +127,22 @@ async function folderStore(
   return { store, dir };
 }
 
-async function stores(gates: { hold?: Gate[]; kept?: Gate[]; failDelete?: Set<string> } = {}) {
+async function stores(
+  gates: {
+    hold?: Gate[];
+    kept?: Gate[];
+    failDelete?: Set<string>;
+    failRecord?: RecordFault[];
+  } = {},
+) {
   const hold = await folderStore(gates.hold);
-  const kept = await folderStore(gates.kept, gates.failDelete);
+  const kept = await folderStore(
+    gates.kept,
+    gates.failDelete,
+    undefined,
+    undefined,
+    gates.failRecord,
+  );
   const books = await folderStore();
   return {
     hold,
@@ -315,8 +345,14 @@ describe("what the desk remembers survives a restart and a second desk", () => {
       /used/,
     );
 
-    // Claims go once their tokens have expired.
-    await groveUsedTokens(store).sweep(Date.now() + 3_600_000);
+    // Claims go once their tokens have expired, by a sweep that keeps no removal journal.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await groveUsedTokens(store).sweep(Date.now());
+    } finally {
+      vi.useRealTimers();
+    }
     expect(await scan((store.uri as string).replace(/^folder:\/\//, ""))).toEqual([]);
   });
 
@@ -583,3 +619,70 @@ describe("what the review found the store can leave behind", () => {
     }
   });
 });
+
+describe("what the third review found a failed step can leave behind", () => {
+  it("an erase sweeps a blob whose only marker lost its entry when the name write failed", async () => {
+    const id = randomUUID();
+    const failRecord: RecordFault[] = [
+      { op: "put", match: (key) => key.startsWith(`names/items/${id}/`) },
+    ];
+    const place = await stores({ failRecord });
+    await place.keeper.keep(id, "sound", sound);
+    await expect(place.keeper.finish(id)).rejects.toThrow();
+    expect(failRecord).toEqual([]);
+    await place.keeper.erase(id);
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("a displaced desk's snapshot written after its successor tidied goes at the successor's next save", async () => {
+    const { store } = await folderStore();
+    const state = (passed: number) => ({
+      ...emptyLedgerState(),
+      counts: { held: passed, passed, matched: 0, refused: {} },
+    });
+    const first = groveLedger(store);
+    await first.load();
+    await first.save(state(1));
+    const second = groveLedger(store);
+    await second.load();
+    await second.save(state(2));
+    // The displaced desk writes its snapshot, then sees the later claim.
+    await expect(first.save(state(99))).rejects.toThrow(LedgerFenced);
+    await second.save(state(3));
+    expect(await collectAll(openFiles(store).find({ prefix: "desk/ledger/000000000001" }))).toEqual(
+      [],
+    );
+    expect(await groveLedger(store).load()).toEqual(state(3));
+  });
+
+  it("a snapshot removal whose journal outlived its name is finished, even by a restarted desk", async () => {
+    const failRecord: RecordFault[] = [];
+    const { store, dir } = await folderStore([], new Set(), undefined, undefined, failRecord);
+    const state = (passed: number) => ({
+      ...emptyLedgerState(),
+      counts: { held: passed, passed, matched: 0, refused: {} },
+    });
+    const ledger = groveLedger(store);
+    await ledger.load();
+    await ledger.save(state(1));
+    const once = (await scan(dir)).length;
+    failRecord.push({
+      op: "remove",
+      match: (key) => key.startsWith("removing/names/desk/ledger/"),
+    });
+    await ledger.save(state(2));
+    expect(failRecord).toEqual([]);
+    // GroveStore removed the name before its journal, so no listing of names leads to it.
+    expect((await scan(dir)).length).toBe(once + 1);
+    const restarted = groveLedger(store);
+    expect(await restarted.load()).toEqual(state(2));
+    await restarted.save(state(3));
+    expect((await scan(dir)).length).toBe(once);
+  });
+});
+
+async function collectAll<T>(items: AsyncIterable<T>): Promise<T[]> {
+  const all: T[] = [];
+  for await (const item of items) all.push(item);
+  return all;
+}
