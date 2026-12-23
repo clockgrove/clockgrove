@@ -1,7 +1,9 @@
 // One replay worker of `pnpm run goldens:regenerate` (scripts/regenerate-goldens.mjs), forked with an IPC
 // channel. It replays one unit per message, as the simulator's tests replay it, and answers
-// `{ ok: true, reference? }` or `{ ok: false, fatal, messages }`: `fatal` is a failure that is no
-// conformance check (a refused or failing long run, a crash). Every simulation the command runs, runs
+// `{ ok: true, reference?, intents?, ruleIds? }` or `{ ok: false, fatal, messages }`: `fatal` is a
+// failure that is no conformance check (a refused or failing long run, a crash). A scenario answers the
+// ids of the rules that emitted an intent in it and a pack's checks the ids of its rules, so the command
+// checks each pack's rule-intent coverage over all its scenarios. Every simulation the command runs, runs
 // here; scripts/lib/golden-proofs.mjs digests the code this module loads.
 import "../../packages/simulator/cli/typescript-hooks.mjs";
 
@@ -20,14 +22,22 @@ const { readFile } = await import("node:fs/promises");
 
 class LongRunFailure extends Error {}
 
-/** A scenario of a pack: Node, and workerd parity when `workers`; no pack-wide rule-intent check. */
+/**
+ * A scenario of a pack: Node, and workerd parity when `workers`. The pack-wide rule-intent check needs
+ * every scenario, so the command makes it from the rule ids each scenario's runs emitted an intent for.
+ */
 async function replayScenario(unit) {
   const pack = await loadPack(unit.directory);
   const scenarios = pack.scenarios.filter((scenario) => scenario.name === unit.scenario);
-  await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), {
+  const { evidence } = await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), {
     workers: unit.workers,
     ruleIntents: false,
   });
+  const intents = new Set();
+  for (const item of evidence)
+    for (const run of item.bundle.runs ?? [])
+      for (const intent of run.rules?.intents ?? []) intents.add(String(intent.ruleId));
+  return { intents: [...intents].sort() };
 }
 
 /** The pack-level checks of conformance.test.ts, each run even when another failed. */
@@ -56,6 +66,7 @@ async function packChecks(unit) {
     error.name = "ConformanceFailure";
     throw error;
   }
+  return { ruleIds: [...new Set(await checks.packRuleIds(pack))].sort() };
 }
 
 /** A Wave 1 long run in Node: its reference bytes, or a LongRunFailure. */
@@ -84,15 +95,14 @@ async function longRun(unit) {
     throw new LongRunFailure(
       `long run ${unit.label} failed its long-run checks: ${failed.join(", ")}`,
     );
-  return Buffer.from(referenceBytes(scenarioReference(bytes))).toString("base64");
+  return { reference: Buffer.from(referenceBytes(scenarioReference(bytes))).toString("base64") };
 }
 
 const replays = { scenario: replayScenario, "pack-checks": packChecks, "long-run": longRun };
 
 process.on("message", async (unit) => {
   try {
-    const reference = await replays[unit.kind](unit);
-    process.send({ ok: true, reference });
+    process.send({ ok: true, ...(await replays[unit.kind](unit)) });
   } catch (error) {
     const conformance = error?.name === "ConformanceFailure";
     process.send({

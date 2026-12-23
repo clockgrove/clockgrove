@@ -176,15 +176,15 @@ and names the differing parts, or says the difference is in what the database ho
 
 ### Golden review workflow
 
-1. After the change (not before), run `pnpm run goldens:regenerate`. It prints `replay` or `skip`, with
-   the reason, for each unit. It moves each `*.actual.json` a `golden-match` failure names over its
-   reference, rewrites differing long-run references and replays those units again; it exits 0 only if
+1. After the change (not before), run `pnpm run goldens:regenerate`. It prints `replay` or `skip`
+   with reasons, accepts each differing reference and replays those units; it exits 0 only if
    they pass. Any other failure exits non-zero and leaves every reference as it was.
 2. Read the changed parts in the failure lines or reference diffs, or diff two outputs with
    `simulate diff <expected> <actual>` ([CLI](cli.md#simulate-diff-a-b)). For one scenario's base
-   output, run `pnpm run goldens:regenerate --scenario=<name>` on the base commit in the same checkout
-   (`git stash`, `git switch --detach <base>`, then back). It replays only that scenario, whatever is
-   recorded, and keeps its output beside the change's in `.scenario-outputs/worlds/<dir>/<name>/`.
+   output, run `pnpm run goldens:regenerate --scenario=<pack>/<name>` on the base commit
+   (`git stash`, `git switch --detach <base>`, then back), the pack as its `replay` line prints it
+   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run). It replays just that,
+   keeping its output beside the change's in `.scenario-outputs/`.
 
 Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
 regenerate.
@@ -194,8 +194,9 @@ regenerate.
 A unit is a scenario, a pack's checks, a long run or a frozen fixture scenario. Its inputs are four digests: the pack (`manifest.json` and
 `resources/`), the scenario, the committed reference, and the simulation code (each file esbuild bundles
 from `scripts/lib/golden-replay-worker.mjs` and `cli/worker.ts`, plus tool versions). A unit whose digests match a proof in the git-ignored ledger
-(`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped. Others replay, with the reason
-(the parts that changed, or `never proven with this ledger`). Proofs are keyed by content, so checkouts may share a ledger.
+(`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped; others replay, with the reason.
+A proof holds the digests read before its replay, kept only if unchanged at the end. A `worlds/`
+scenario's proof names the rules that emitted an intent, so every run checks `rule-intent-coverage`.
 
 Replays run side by side, longest first, at most `os.availableParallelism()` or available memory at
 1.5 GiB each (934 MiB, the largest Node budget in `qualify-wave1-long-runs.mjs`,

@@ -10,11 +10,16 @@
 // long-run reference whose bytes differ is rewritten; the failed units are replayed again. Any other
 // failure, a refused, crashed or failing long run (one that fails a check of
 // scripts/ci/qualify-wave1-long-run-checks.mjs) or a second failure leaves every reference exactly as
-// it was. Options: --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays just
-// that scenario (or long run), whatever is recorded; --proofs=<dir> names the
+// it was. Each pack under the worlds root must have some rule emit an intent in some scenario; that
+// rule-intent check is made over every scenario, from the replays and the proofs of the rest. A proof
+// is recorded with the inputs as they were when the unit was replayed, and only while they still are.
+// Options: --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario
+// or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
+// <pack>/long-runs/<name> for a long run) just that one, whatever is recorded; --proofs=<dir> names the
 // ledger, by default .scenario-outputs/goldens-proofs/. The full outputs stay under the
 // checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -32,6 +37,8 @@ import {
   decide,
   directoryDigest,
   fileDigest,
+  namesDigest,
+  PARTS,
   packDigest,
   recordProof,
   replayLimit,
@@ -235,21 +242,28 @@ function recordedSize(file) {
   }
 }
 
+const slashed = (path) => path.split(sep).join("/");
+
 /**
- * Every unit: `{ id, label, phase, name, request, golden, estimate, parts }`. `request` is what the
- * worker replays, `golden` the reference file a long run's bytes are compared with, and `parts()` the
- * digests of what the unit depends on but the code.
+ * Every unit: `{ id, label, phase, selectors, coverage, needs, request, golden, estimate, parts }`.
+ * `selectors` are the --scenario values that name it, `coverage` the worlds pack whose rule-intent
+ * check it feeds (null for none) and `needs` the facts its proof must hold for that check. `request` is
+ * what the worker replays, `golden` the reference file a long run's bytes are compared with, and
+ * `parts()` the digests of what the unit depends on but the code.
  */
 function units() {
   const found = [];
   const scenario = (root, tag, directory, name, workers, phase) => {
-    const pack = relative(root, directory).split(sep).join("/");
+    const pack = slashed(relative(root, directory));
+    const shown = tag === "worlds" ? pack : slashed(relative(REPO_ROOT, directory));
     const golden = join(directory, "goldens", `${name}.json`);
     found.push({
       id: `${tag} ${pack} scenario ${name} ${workers ? "node+workerd" : "node"}`,
-      label: `${tag === "worlds" ? pack : relative(REPO_ROOT, directory)} scenario ${name}`,
+      label: `${shown} scenario ${name}`,
       phase,
-      name,
+      selectors: [name, `${shown}/${name}`],
+      coverage: tag === "worlds" ? directory : null,
+      needs: tag === "worlds" ? ["intents"] : [],
       request: { kind: "scenario", directory, scenario: name, workers },
       estimate: recordedSize(golden),
       parts: () => ({
@@ -260,18 +274,21 @@ function units() {
     });
   };
   for (const directory of discoverPacks(WORLDS)) {
-    const pack = relative(WORLDS, directory).split(sep).join("/");
+    const pack = slashed(relative(WORLDS, directory));
     found.push({
       id: `worlds ${pack} pack checks`,
       label: `${pack} pack checks`,
       phase: "conformance",
-      name: null,
+      selectors: [],
+      coverage: directory,
+      needs: ["ruleIds"],
       request: { kind: "pack-checks", directory },
       estimate: 0,
+      // The pack's checks read which references exist (the layout check), not their bytes.
       parts: () => ({
         pack: packDigest(directory),
         scenario: directoryDigest(join(directory, "scenarios")),
-        reference: directoryDigest(join(directory, "goldens"), (name) => name.endsWith(ACTUAL)),
+        reference: namesDigest(join(directory, "goldens"), (name) => name.endsWith(ACTUAL)),
       }),
     });
     const workers = SMALL_PACKS.includes(basename(directory));
@@ -285,12 +302,14 @@ function units() {
     const scenarioFile = at(item.scenarioFile);
     const referenceFile = at(item.referenceFile);
     if (!existsSync(scenarioFile)) continue;
-    const label = relative(WORLDS, scenarioFile).split(sep).join("/");
+    const label = slashed(relative(WORLDS, scenarioFile));
     found.push({
       id: `worlds long run ${label}`,
       label: `long run ${label}`,
       phase: "long runs",
-      name: basename(scenarioFile, ".json"),
+      selectors: [basename(scenarioFile, ".json"), label.slice(0, -".json".length)],
+      coverage: null,
+      needs: [],
       request: { kind: "long-run", packDirectory, scenarioFile, label },
       golden: referenceFile,
       estimate: recordedSize(referenceFile),
@@ -322,33 +341,45 @@ function killWorkers() {
 }
 
 /**
- * A worker's answer for one unit, sent once the worker said it is ready; a worker that exits first
- * answers with a fatal failure.
+ * A worker's answer for one unit, sent once the worker said it is ready; a worker that exits first, or
+ * that cannot be started or sent the unit, answers with a fatal failure.
  */
 function send(child, request) {
   return new Promise((resolveAnswer) => {
+    const settle = (answer) => {
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+      child.off("error", onError);
+      resolveAnswer(answer);
+    };
+    const crashed = (message) => {
+      // A worker that failed is never asked again; kill it (and its workerd) in case it still runs.
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+      settle({ ok: false, fatal: true, crashed: true, messages: [message] });
+    };
+    const onError = (error) => crashed(`the replay worker failed: ${error?.message ?? error}`);
+    const onExit = (code, signal) =>
+      crashed(`the replay worker exited (${signal ?? `exit ${code}`})`);
+    const deliver = () =>
+      child.send(request, (error) => {
+        if (error) onError(error);
+      });
     const onMessage = (message) => {
       if (message?.ready) {
         child.ready = true;
-        child.send(request);
+        deliver();
         return;
       }
-      child.off("exit", onExit);
-      child.off("message", onMessage);
-      resolveAnswer(message);
-    };
-    const onExit = (code, signal) => {
-      child.off("message", onMessage);
-      resolveAnswer({
-        ok: false,
-        fatal: true,
-        crashed: true,
-        messages: [`the replay worker exited (${signal ?? `exit ${code}`})`],
-      });
+      settle(message);
     };
     child.on("message", onMessage);
-    child.once("exit", onExit);
-    if (child.ready) child.send(request);
+    child.on("exit", onExit);
+    child.on("error", onError);
+    if (child.ready) deliver();
   });
 }
 
@@ -376,6 +407,8 @@ async function replay(list, jobs) {
           stdio: ["ignore", "inherit", "inherit", "ipc"],
           env: { ...process.env, CLOCKGROVE_CONFORMANCE_WORLDS: WORLDS },
         });
+        // An error between two units has no request to fail; the next send() reports the dead worker.
+        child.on("error", () => {});
         children.add(child);
       }
       const answer = await send(child, unit.request);
@@ -445,12 +478,32 @@ function phaseTimes(answers, pass) {
     log(`phase ${pass}, ${phase}: ${span.count} unit(s) in ${seconds(span.from, span.to)}`);
 }
 
-let proven = [];
-let codeDigestValue = null;
+/**
+ * The units a replay proved, each with the digests of the inputs that replay checked (taken before it
+ * started) and the facts it found. A proof is recorded only while those inputs are still as they were:
+ * a file edited during the run, or a reference that restore() put back, is replayed next time.
+ */
+const proven = [];
+let code = null;
+const factsOf = (answer) =>
+  Object.fromEntries(
+    ["intents", "ruleIds"].filter((key) => key in answer).map((key) => [key, answer[key]]),
+  );
+function prove(unit, digests, answer) {
+  proven.push({ unit, digests, facts: factsOf(answer) });
+}
 function recordProven() {
-  for (const unit of proven) {
+  for (const { unit, digests, facts } of proven.splice(0)) {
     try {
-      recordProof(PROOFS, unit.id, { ...unit.parts(), code: codeDigestValue });
+      const now = unit.parts();
+      const moved = PARTS.filter((part) => part !== "code" && now[part] !== digests[part]);
+      if (moved.length > 0) {
+        log(
+          `not recording the proof of ${unit.label}: its ${moved.join(", ")} changed since it was replayed`,
+        );
+        continue;
+      }
+      recordProof(PROOFS, unit.id, digests, facts);
     } catch (error) {
       log(`could not record the proof of ${unit.label} in ${PROOFS}: ${error.message}`);
     }
@@ -471,35 +524,80 @@ for (const signal of ["SIGINT", "SIGTERM"])
     process.exit();
   });
 
+/**
+ * The rule-intent check conformance.test.ts makes on each pack under the worlds root: some rule of the
+ * pack emits an intent in some scenario. Each scenario's rule ids come from its replay in this run or
+ * from its proof; a pack with a scenario that has neither (one --scenario left out and never proven)
+ * is named as not checked.
+ */
+function checkRuleIntents(all, answered) {
+  const packs = new Map();
+  for (const unit of all) {
+    if (unit.coverage === null) continue;
+    const pack = packs.get(unit.coverage) ?? { ruleIds: undefined, emitted: new Set(), unknown: 0 };
+    packs.set(unit.coverage, pack);
+    const facts = answered.get(unit) ?? unit.proof;
+    if (unit.request.kind === "pack-checks") pack.ruleIds = facts?.ruleIds;
+    else if (!Array.isArray(facts?.intents)) pack.unknown += 1;
+    else for (const id of facts.intents) pack.emitted.add(id);
+  }
+  const failing = [];
+  const unchecked = [];
+  for (const [directory, pack] of packs) {
+    const name = slashed(relative(WORLDS, directory));
+    if (pack.ruleIds === undefined || pack.unknown > 0) unchecked.push(name);
+    else if (pack.ruleIds.length > 0 && !pack.ruleIds.some((id) => pack.emitted.has(id)))
+      failing.push(
+        `  - ${name} (check rule-intent-coverage): no rule of the pack emits an intent in any committed scenario`,
+      );
+  }
+  if (unchecked.length > 0)
+    log(
+      `rule-intent coverage not checked for ${unchecked.join(", ")}: some scenarios were neither replayed nor proven`,
+    );
+  if (failing.length > 0)
+    throw new Failure(
+      `a pack failed a check other than a golden mismatch:\n${failing.join("\n")}`,
+      1,
+    );
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
 async function main() {
   if (unknown.length > 0) throw new Failure(`unknown argument ${unknown.join(" ")}`, 1);
   if (requestedJobs !== undefined && !/^[1-9][0-9]*$/.test(requestedJobs))
     throw new Failure(`--jobs takes a positive whole number, not ${requestedJobs}`, 1);
   const planning = performance.now();
-  const code = await codeDigest(REPO_ROOT);
-  codeDigestValue = code.digest;
+  code = await codeDigest(REPO_ROOT);
   log(`simulation code ${code.digest.slice(0, 12)} over ${code.files.length} source files`);
   const all = units();
   if (SELECTED.size > 0) {
-    const missing = [...SELECTED].filter((name) => !all.some((unit) => unit.name === name));
-    if (missing.length > 0) throw new Failure(`no scenario or long run is named ${missing}`, 1);
+    const missing = [...SELECTED].filter(
+      (name) => !all.some((unit) => unit.selectors.includes(name)),
+    );
+    if (missing.length > 0)
+      throw new Failure(`no scenario or long run is named ${missing.join(", ")}`, 1);
   }
   const chosen = [];
   for (const unit of all) {
-    const digests = { ...unit.parts(), code: code.digest };
+    unit.digests = { ...unit.parts(), code: code.digest };
+    const decision = decide(PROOFS, unit.id, unit.digests, unit.needs);
+    unit.proof = decision.proof;
     if (SELECTED.size > 0) {
-      if (SELECTED.has(unit.name)) {
-        log(`replay ${unit.label}: named by --scenario`);
+      const named = unit.selectors.filter((selector) => SELECTED.has(selector));
+      if (named.length > 0) {
+        log(`replay ${unit.label}: named by --scenario=${named.join(", --scenario=")}`);
         chosen.push(unit);
       }
       continue;
     }
-    const decision = decide(PROOFS, unit.id, digests);
     log(`${decision.replay ? "replay" : "skip"} ${unit.label}: ${decision.reason}`);
     if (decision.replay) chosen.push(unit);
   }
   log(`phase plan: ${seconds(planning)}`);
   if (chosen.length === 0) {
+    checkRuleIntents(all, new Map());
     log(
       `nothing to replay: all ${all.length} unit(s) are proven for their current inputs (${seconds(started)} in all).`,
     );
@@ -519,9 +617,12 @@ async function main() {
     ([unit, answer]) =>
       answer.ok && unit.golden !== undefined && !sameBytes(unit.golden, answer.reference),
   );
-  proven = [...first]
-    .filter(([unit, answer]) => answer.ok && !longRuns.some(([other]) => other === unit))
-    .map(([unit]) => unit);
+  const answered = new Map();
+  for (const [unit, answer] of first)
+    if (answer.ok && !longRuns.some(([other]) => other === unit)) {
+      answered.set(unit, answer);
+      prove(unit, unit.digests, answer);
+    }
   if (failures.length > 0 && !onlyGoldenMismatches(failures))
     throw new Failure(
       `a replay failed for a reason other than a golden mismatch:\n${summary(failures)}`,
@@ -540,16 +641,22 @@ async function main() {
     const { unit } = failures.find((failure) => failure.actuals.includes(actual));
     rewrite(golden, unit.phase, () => renameSync(actual, golden));
   }
-  for (const [unit, answer] of longRuns)
+  for (const [unit, answer] of longRuns) {
+    const bytes = Buffer.from(answer.reference, "base64");
     rewrite(unit.golden, unit.phase, () => {
       mkdirSync(dirname(unit.golden), { recursive: true });
-      writeFileSync(unit.golden, Buffer.from(answer.reference, "base64"));
+      writeFileSync(unit.golden, bytes);
     });
-  proven.push(...longRuns.map(([unit]) => unit));
+    answered.set(unit, answer);
+    // Proven for the reference it wrote; restore() putting the old one back leaves it unrecorded.
+    prove(unit, { ...unit.digests, reference: sha256(bytes) }, answer);
+  }
 
   if (failures.length > 0) {
     const confirming = performance.now();
     const again = failures.map((failure) => failure.unit);
+    // The confirming replay checks the references just accepted: its proof records them.
+    const checked = new Map(again.map((unit) => [unit, { ...unit.parts(), code: code.digest }]));
     const second = await replay(again, limit.jobs);
     log(`phase confirm: ${seconds(confirming)}`);
     const still = failuresOf(second);
@@ -558,9 +665,13 @@ async function main() {
         `a replay still fails after accepting the references:\n${summary(still)}`,
         1,
       );
-    proven.push(...again);
+    for (const [unit, answer] of second) {
+      answered.set(unit, answer);
+      prove(unit, checked.get(unit), answer);
+    }
     for (const path of actualFiles().keys()) rmSync(path, { force: true });
   }
+  checkRuleIntents(all, answered);
   recordProven();
   log(
     goldens.size === 0

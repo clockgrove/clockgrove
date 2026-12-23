@@ -106,6 +106,26 @@ export function directoryDigest(directory, skip = () => false) {
 }
 
 /**
+ * The names directly in `directory` (goldens/ for a pack's checks, which read only which references
+ * exist), a directory's name marked with a trailing slash.
+ */
+export function namesDigest(directory, skip = () => false) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return "absent";
+    throw error;
+  }
+  return namedDigest(
+    entries
+      .filter((entry) => !skip(entry.name))
+      .map((entry) => [`${entry.name}${entry.isFile() ? "" : "/"}`, Buffer.alloc(0)])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+}
+
+/**
  * The simulation code: every source file esbuild bundles from the replay worker and the workerd entry
  * (workspace sources and third-party modules, by path and bytes), the Node version, and the manifests
  * of the esbuild that compiles the sources and of the Wrangler, Miniflare and workerd that run workerd.
@@ -166,23 +186,29 @@ function readProofs(directory, id) {
 const same = (a, b) => PARTS.every((part) => a[part] === b[part]);
 
 /**
- * Whether a unit with these digests must be replayed, and why: `{ replay: false, reason }` when a run
- * recorded the same digests, else `{ replay: true, reason }` naming what changed since its last proof.
+ * Whether a unit with these digests must be replayed, and why: `{ replay: false, reason, proof }` when a
+ * run recorded the same digests (and each fact named in `needs`, such as the rule ids a scenario emitted
+ * an intent for), else `{ replay: true, reason }` naming what changed since its last proof.
  */
-export function decide(directory, id, digests) {
+export function decide(directory, id, digests, needs = []) {
   const proofs = readProofs(directory, id);
-  if (proofs.some((proof) => same(proof, digests)))
-    return { replay: false, reason: "unchanged since it was last proven" };
+  const proof = proofs.find((entry) => same(entry, digests));
+  if (proof !== undefined && needs.every((fact) => Array.isArray(proof[fact])))
+    return { replay: false, reason: "unchanged since it was last proven", proof };
+  if (proof !== undefined) return { replay: true, reason: "its proof records no rule intents" };
   if (proofs.length === 0) return { replay: true, reason: "never proven with this ledger" };
   const last = proofs[0];
   const changed = PARTS.filter((part) => last[part] !== digests[part]).map((part) => CHANGED[part]);
   return { replay: true, reason: changed.join(", ") };
 }
 
-/** Records that a replay proved the unit with these digests; newest first, at most eight. */
-export function recordProof(directory, id, digests) {
+/**
+ * Records that a replay proved the unit with these digests, with the facts it found (`intents`,
+ * `ruleIds`); newest first, at most eight.
+ */
+export function recordProof(directory, id, digests, facts = {}) {
   mkdirSync(directory, { recursive: true });
-  const entry = Object.fromEntries(PARTS.map((part) => [part, digests[part]]));
+  const entry = { ...Object.fromEntries(PARTS.map((part) => [part, digests[part]])), ...facts };
   const proofs = [entry, ...readProofs(directory, id).filter((proof) => !same(proof, entry))];
   const file = ledgerFile(directory, id);
   const temporary = `${file}.${process.pid}.tmp`;

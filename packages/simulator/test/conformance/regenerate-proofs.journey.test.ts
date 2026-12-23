@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -13,8 +13,28 @@ import { REPO_ROOT } from "./pack-source.js";
 
 const RUN_TIMEOUT = 240_000;
 const PACKS = ["east", "west"];
-// Shared engine code every simulation loads: a kernel source the replay worker bundles.
-const ENGINE_SOURCE = join(REPO_ROOT, "packages/kernel/src/index.ts");
+// Shared engine code every simulation loads: a kernel source the replay worker bundles, edited in the
+// test's own copy of the command and the sources it loads, never in the checkout.
+const ENGINE_SOURCE = "packages/kernel/src/index.ts";
+// Vite's caches are no source; everything else of these is copied, the workspace links as they are.
+const CACHES = new Set([".vite", ".vite-temp", ".scenario-outputs"]);
+
+/**
+ * A copy of the command and the sources it loads under `into`: scripts/ and packages/ with their
+ * relative workspace links, so `@clockgrove/kernel` resolves to the copy, and the checkout's
+ * third-party node_modules linked in.
+ */
+async function copySources(into: string): Promise<void> {
+  for (const directory of ["scripts", "packages"])
+    await cp(join(REPO_ROOT, directory), join(into, directory), {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (source) => !CACHES.has(basename(source)),
+    });
+  for (const file of ["package.json", "tsconfig.base.json"])
+    await cp(join(REPO_ROOT, file), join(into, file));
+  await symlink(join(REPO_ROOT, "node_modules"), join(into, "node_modules"));
+}
 
 async function snapshot(root: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
@@ -57,19 +77,22 @@ it(
     const root = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-proofs-")));
     const worlds = join(root, "worlds");
     const serial = join(root, "serial");
-    const engine = await readFile(ENGINE_SOURCE);
+    const source = join(root, "source");
+    const engineSource = join(source, ENGINE_SOURCE);
     const run = (on: string, proofs: string, ...options: string[]) =>
       promisify(execFile)(
         process.execPath,
         [
-          join(REPO_ROOT, "scripts/regenerate-goldens.mjs"),
+          join(source, "scripts/regenerate-goldens.mjs"),
           `--worlds=${on}`,
           `--proofs=${join(root, proofs)}`,
           ...options,
         ],
-        { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024, timeout: RUN_TIMEOUT },
+        { cwd: source, maxBuffer: 64 * 1024 * 1024, timeout: RUN_TIMEOUT },
       );
     try {
+      await copySources(source);
+      const engine = await readFile(engineSource);
       for (const pack of PACKS) {
         await writeFixturePack(worlds, pack);
         await writeFile(join(worlds, pack, "scenarios/hall-evening.json"), evening(480000n));
@@ -121,7 +144,8 @@ it(
         proven["east/goldens/hall-evening.json"],
       );
 
-      // A reference edited by hand is replayed and put right.
+      // A reference edited by hand is replayed and put right; the pack's checks read only which
+      // references exist.
       const westDay = join(worlds, "west/goldens/hall-day.json");
       const edited = await readFile(westDay);
       edited[100] = edited[100]! ^ 1;
@@ -129,7 +153,7 @@ it(
       const west = await run(worlds, "proofs");
       expect(decisions(west.stdout)).toEqual(
         units((label) =>
-          label === "west pack checks" || label === "west scenario hall-day"
+          label === "west scenario hall-day"
             ? "replay: reference changed"
             : "skip: unchanged since it was last proven",
         ),
@@ -137,9 +161,8 @@ it(
       expect(await snapshot(worlds)).toEqual(changed);
 
       // Shared engine code changed: every golden replays, none is skipped.
-      await writeFile(ENGINE_SOURCE, Buffer.concat([engine, Buffer.from("\n// probe\n")]));
+      await writeFile(engineSource, Buffer.concat([engine, Buffer.from("\n// probe\n")]));
       const shared = await run(worlds, "proofs");
-      await writeFile(ENGINE_SOURCE, engine);
       expect(decisions(shared.stdout)).toEqual(units(() => "replay: simulation code changed"));
       expect(await snapshot(worlds)).toEqual(changed);
 
@@ -158,7 +181,6 @@ it(
       });
       expect(await snapshot(worlds)).toEqual(broken);
     } finally {
-      await writeFile(ENGINE_SOURCE, engine);
       await rm(root, { recursive: true, force: true });
       for (const tree of [worlds, serial])
         for (const pack of PACKS)

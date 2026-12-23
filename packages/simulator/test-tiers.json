@@ -164,6 +164,12 @@
     "claim": "Regenerates a wrong or missing reference in place and leaves worlds unchanged otherwise",
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },
+  "test/conformance/regenerate-coverage.journey.test.ts": {
+    "tier": 2,
+    "seconds": 15.0,
+    "claim": "Regenerating goldens replays just the scenario a pack-qualified --scenario names, and fails a pack whose rules emit no intent in any scenario, changing nothing",
+    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through four full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
+  },
   "test/conformance/regenerate-proofs.journey.test.ts": {
     "tier": 2,
     "seconds": 33.0,
