@@ -11,8 +11,8 @@
 // failure, a refused, crashed or failing long run (one that fails a check of
 // scripts/ci/qualify-wave1-long-run-checks.mjs) or a second failure leaves every reference exactly as
 // it was. Options: --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays just
-// that scenario (or long run), whatever is recorded; --proofs=<dir> (or CLOCKGROVE_GOLDENS_PROOFS)
-// names the ledger, by default .scenario-outputs/goldens-proofs/. The full outputs stay under the
+// that scenario (or long run), whatever is recorded; --proofs=<dir> names the
+// ledger, by default .scenario-outputs/goldens-proofs/. The full outputs stay under the
 // checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
 import { fork } from "node:child_process";
 import {
@@ -69,9 +69,7 @@ const WORLDS = resolve(worldsArgument ?? join(REPO_ROOT, "worlds"));
 const FIXTURES = worldsArgument === undefined ? join(SIMULATOR, "test", "fixtures") : null;
 const ROOTS = FIXTURES === null ? [WORLDS] : [WORLDS, FIXTURES];
 const PROOFS = resolve(
-  option("proofs").at(-1) ??
-    (process.env.CLOCKGROVE_GOLDENS_PROOFS ||
-      join(REPO_ROOT, ".scenario-outputs", "goldens-proofs")),
+  option("proofs").at(-1) ?? join(REPO_ROOT, ".scenario-outputs", "goldens-proofs"),
 );
 const requestedJobs = option("jobs").at(-1);
 const SELECTED = new Set(option("scenario"));
