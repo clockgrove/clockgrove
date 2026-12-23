@@ -7,6 +7,11 @@ import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 /** At most this many open offers in a world; a further `trade.offer` is refused. */
 export const MAX_OPEN_TRADES = 64;
+/**
+ * At most this many of the open offers are one visitor's, so no visitor fills a world's offers.
+ * Decision: an eighth of `MAX_OPEN_TRADES`, room for an offer to each of a few neighbours and growers.
+ */
+export const MAX_VISITOR_OFFERS = 8;
 const name = z
   .string()
   .min(1)

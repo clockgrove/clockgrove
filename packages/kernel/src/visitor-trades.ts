@@ -4,6 +4,7 @@ import {
   DomainValidationError,
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
+  MAX_VISITOR_OFFERS,
   reduceWorldEvent,
   type TradeOffer,
   type VisitorTradeFact,
@@ -152,6 +153,14 @@ function offer(
   if (wantObjectId === undefined)
     return refuse("unknown-party", `They carry nothing that holds ${action.want}.`);
   const tradeId = `visitor-offer-${state.revision + 1n}`;
+  const mine = state.trades!.filter(
+    (entry) => isVisitorTradeOffer(entry) && entry.personaId === personaId,
+  ).length;
+  if (mine >= MAX_VISITOR_OFFERS)
+    return refuse(
+      "offers-full",
+      `You already have ${MAX_VISITOR_OFFERS} open offers; withdraw one first.`,
+    );
   if (
     state.trades!.some((entry) => entry.tradeId === tradeId) ||
     state.trades!.length >= MAX_OPEN_TRADES

@@ -83,7 +83,7 @@ replays a `VisitorTradeFact` without policy.
 | `not-here` | the visitor is not where its plot grows |
 | `invalid-quantity` | a quantity is not a whole number of at least one |
 | `unknown-party` | `to` is neither a grower nor a visitor holding a plot there, or the grower carries nothing of that kind |
-| `offers-full` | 64 offers are open |
+| `offers-full` | 64 offers are open, or 8 of them are this visitor's (`MAX_VISITOR_OFFERS`) |
 | `unknown-offer` | no open visitor offer has that id |
 | `not-yours` | the visitor may not withdraw or answer that offer |
 | `out-of-reach` | the two plots are in different places |
