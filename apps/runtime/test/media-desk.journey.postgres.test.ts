@@ -131,7 +131,12 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
         )
       ).trim();
 
-    // The ticket: the claims the desk requires, exactly; the lighthouse is open to strangers.
+    // The member says yes to the notice (issue 1929), then gets a ticket: the claims the desk
+    // requires, exactly; the lighthouse is open to strangers.
+    const { notice } = (await media("status", {})).body as unknown as {
+      notice: { version: string };
+    };
+    expect((await media("consent", { agree: notice.version })).status).toBe(200);
     const ticket = await media("ticket", { kind: "photo" });
     expect(ticket.status).toBe(200);
     expect(ticket.body).toMatchObject({
@@ -156,7 +161,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
     // A kind the world's bringing rules don't name gets no ticket.
     expect(await media("ticket", { kind: "sound" })).toEqual({
       status: 403,
-      body: { error: "media_not_allowed" },
+      body: { error: "media_not_allowed", reason: "This world doesn't take this kind of file." },
     });
 
     // Receipts: only the desk's, for this world and this member, with exactly the desk's claims.
