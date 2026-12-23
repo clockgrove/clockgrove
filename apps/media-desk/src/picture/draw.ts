@@ -91,14 +91,42 @@ function styled(view: View, look: Look): string | undefined {
     entries: readonly T[],
     slots: readonly Point[],
     key: (entry: T) => string,
+    unseen = 0,
   ) => {
     entries.slice(0, slots.length).forEach((entry, index) => {
       token(key(entry), slots[index] as Point, entry.new);
     });
-    const more = entries.length - slots.length;
+    const more = Math.max(0, entries.length - slots.length) + unseen;
     const last = slots.at(-1);
     if (more > 0 && last !== undefined)
       body.push(label(last[0] + look.token[0], last[1] + 5, `+${more}`, "start"));
+  };
+  /**
+   * Things here: a held thing sits on the token of the thing at the bottom of its holders,
+   * stacked by half a token; one whose bottom holder has no slot counts among those that do not fit.
+   */
+  const things = (slots: readonly Point[]) => {
+    const byId = new Map(view.things.map((entry) => [entry.id, entry]));
+    // Containment has no cycles: the engine refuses them.
+    const bottom = (entry: SeenThing): SeenThing => {
+      const holder = entry.holder && byId.get(entry.holder.id);
+      return holder === undefined ? entry : bottom(holder);
+    };
+    const own = view.things.filter((entry) => bottom(entry) === entry);
+    const at = new Map(own.slice(0, slots.length).map(({ id }, index) => [id, slots[index]!]));
+    const held = view.things.filter((entry) => bottom(entry) !== entry);
+    const unseen = held.filter((entry) => !at.has(bottom(entry).id)).length;
+    // The holders first, so a held thing is drawn over its holder.
+    row(own, slots, thingKey, unseen);
+    const stacked = new Map<string, number>();
+    for (const entry of held) {
+      const root = bottom(entry);
+      const base = at.get(root.id);
+      if (base === undefined) continue;
+      const height = (stacked.get(root.id) ?? 0) + 1;
+      stacked.set(root.id, height);
+      token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
+    }
   };
   row(
     view.people,
@@ -106,7 +134,7 @@ function styled(view: View, look: Look): string | undefined {
     (person: SeenPerson) => `person.${person.kind}`,
   );
   token("you", relative(look.slots.you), false);
-  row(view.things, look.slots.things.map(relative), thingKey);
+  things(look.slots.things.map(relative));
   row(view.carried, look.slots.carried, thingKey);
   return svg(width, height, body);
 }
