@@ -1,0 +1,61 @@
+{
+  "kind": "map",
+  "style": "Chalk on a slate board: soft white strokes on dark grey, signs in coloured chalk.",
+  "size": [640, 420],
+  "tile": [200, 110],
+  "token": [28, 28],
+  "sign": [60, 22],
+  "places": {
+    "Lighthouse hall": {
+      "at": [320, 270],
+      "short": "Hall",
+      "sign": "sign.hall"
+    },
+    "Chart gallery": {
+      "at": [320, 100],
+      "short": "Charts",
+      "sign": "sign.gallery"
+    },
+    "Oil store": {
+      "at": [530, 270],
+      "short": "Oil",
+      "sign": "sign.store"
+    },
+    "Lantern room": {
+      "at": [110, 100],
+      "short": "Lantern",
+      "sign": "sign.lantern"
+    }
+  },
+  "slots": {
+    "you": [-16, 24],
+    "things": [
+      [-80, -20],
+      [-48, -20],
+      [-16, -20],
+      [16, -20],
+      [48, -20],
+      [80, -20],
+      [-80, 20],
+      [80, 20]
+    ],
+    "people": [[16, 24], [48, 24]],
+    "carried": [[40, 390], [76, 390], [112, 390], [148, 390]]
+  },
+  "pieces": {
+    "new": "pieces/new.svg",
+    "person.inhabitant": "pieces/person-inhabitant.svg",
+    "person.visitor": "pieces/person-visitor.svg",
+    "place.dark": "pieces/place-dark.svg",
+    "place.daylight": "pieces/place-daylight.svg",
+    "place.lantern": "pieces/place-lantern.svg",
+    "place.near": "pieces/place-near.svg",
+    "sign.gallery": "pieces/sign-gallery.svg",
+    "sign.hall": "pieces/sign-hall.svg",
+    "sign.lantern": "pieces/sign-lantern.svg",
+    "sign.store": "pieces/sign-store.svg",
+    "thing": "pieces/thing.svg",
+    "thing.lit": "pieces/thing-lit.svg",
+    "you": "pieces/you.svg"
+  }
+}

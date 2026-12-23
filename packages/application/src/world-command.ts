@@ -47,6 +47,7 @@ import {
   decideCommons,
   decideVisitorMedia,
   decideVisitorPlot,
+  decideVisitorTrade,
   decideVisitorUse,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -132,6 +133,7 @@ import {
   type InstalledVisitorPolicy,
   isVisitorCommand,
   isVisitorPlotAction,
+  isVisitorTradeAction,
   recordedVisitorFact,
   visitorAction,
   witnessedSpeech,
@@ -1571,15 +1573,18 @@ function runKernel(
         { ...settlement, action: result.sense },
       );
     if (result.commons) {
-      // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
+      // Plot and trade actions need no commons policy or role: any joined visitor may farm an
+      // open plot and trade its goods.
       const decision = isVisitorPlotAction(result.commons)
         ? decideVisitorPlot(behavior.policy, state, { personaId, spaceId }, result.commons)
-        : decideCommons(
-            policy,
-            state.commons,
-            { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
-            result.commons,
-          );
+        : isVisitorTradeAction(result.commons)
+          ? decideVisitorTrade(behavior.policy, state, { personaId, spaceId }, result.commons)
+          : decideCommons(
+              policy,
+              state.commons,
+              { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
+              result.commons,
+            );
       // The journal records a commons refusal as a policy denial; the caller gets its own code.
       if (!decision.ok) return { ...visitorRefusal(decision), visitorDenial: "policy-denied" };
       const next = createWorldState({
@@ -1849,6 +1854,7 @@ function runKernel(
           locked.visitorAnchor!,
           action,
           senses,
+          result.transition?.kind === "moved" ? result.transition.exit : undefined,
         )
       : undefined;
     if (movement && !movement.ok)
@@ -1867,7 +1873,13 @@ function runKernel(
       request,
       locked,
       VISITOR_TRANSITION,
-      result.transition && witnessedVisit(result.transition, state),
+      result.transition &&
+        witnessedVisit(
+          movement?.laden && result.transition.kind === "moved"
+            ? { ...result.transition, laden: true }
+            : result.transition,
+          state,
+        ),
       undefined,
       result.spaceId,
       state.simulationTime,

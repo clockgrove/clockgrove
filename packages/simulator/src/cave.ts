@@ -24,6 +24,8 @@ export interface CaveState {
   readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
+  /** Things lying where a visitor who left the game held them: anyone at home can recall them. */
+  readonly left?: readonly string[];
 }
 
 export type CaveEvent =
@@ -39,7 +41,7 @@ export type CaveEvent =
     }
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
-  | { kind: "recall"; itemId: string; holder: string };
+  | { kind: "recall"; itemId: string; holder?: string };
 
 // In shared exploration, movement and conversation project to the same board
 // as waiting. Only one visitor needs to wait or recall at home.
@@ -250,16 +252,17 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         }
         if (!shared || shared.recall)
           s.locations.forEach((loc, i) => {
-            if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
             const id = items[i]!.id;
+            const holder = typeof loc === "object" && "holder" in loc ? loc.holder : undefined;
+            if (holder === actor || (holder === undefined && !s.left?.includes(id))) return;
             const exchanged = s.collected.includes(id);
             moves.push({
               action: `recall ${name(id)}`,
               key: `recall:${id}`,
-              move: { actor: loc.holder, place: home },
+              ...(holder !== undefined && { move: { actor: holder, place: home } }),
               item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
-              event: { kind: "recall", holder: loc.holder, itemId: id },
-              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}. Its holder returns home.`,
+              event: { kind: "recall", itemId: id, ...(holder !== undefined && { holder }) },
+              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}.${holder === undefined ? "" : " Its holder returns home."}`,
             });
           });
       }
@@ -355,6 +358,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         .with(index.get(exchange.itemId)!, { room: tinker.choir })
         .with(index.get(exchange.trinketId)!, { room: place });
     }
+    // Taken, recalled or traded, a thing is no longer lying where a visitor left it.
+    const moved = m.item && items[m.item.index]!.id;
+    const left = s.left?.filter((id) => id !== moved && id !== exchange?.itemId);
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
@@ -363,6 +369,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       lit:
         m.action === "light" ||
         (s.lit && m.action !== "extinguish" && m.item?.index !== index.get(lightId)),
+      ...(left?.length && { left }),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
       opened: m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b),
       won: treasures.every((id) => {

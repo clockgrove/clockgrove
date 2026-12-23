@@ -7,6 +7,7 @@ import {
   replayLiveDecision,
   resolveLiveDecision,
 } from "@clockgrove/kernel";
+import type { PrivateGameCharacter } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave, type CaveState, type CaveTurn } from "./cave.js";
 import { called, capitalized } from "./cave-commands.js";
@@ -33,7 +34,15 @@ import type {
   PrivateGameSession,
   Refusal,
 } from "./private-game.js";
-import { ordinalOf, ownJournal, personOf } from "./private-game-visitors.js";
+import {
+  CHARACTER_MEMORY_LINES,
+  CHARACTER_TEXT_LIMIT,
+  type CharacterTalkRequest,
+  characterReply,
+  journaledReply,
+  witnessed as remembered,
+} from "./private-game-characters.js";
+import { ordinalOf, ownJournal, personOf, rememberedNames } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -52,6 +61,8 @@ interface Plan {
   readonly key: string;
   readonly refused?: (reason: string) => Refusal;
   readonly said?: string;
+  /** A talk to one of the pack's own characters, answered outside the cave's rules. */
+  readonly character?: PrivateGameCharacter;
 }
 
 const deny = (code: string, reason: string): Refusal => ({ code, reason });
@@ -127,8 +138,10 @@ export function caveSessions(
   };
   const The = (id: string) => capitalized(the(id));
   const collector = The(tinker.actorId);
+  // The pack's own characters stand where it seeded them and answer talk from what they perceived.
+  const speakers = new Map((policy.game?.characters ?? []).map((c) => [c.id, c]));
   const characters = policy.entities
-    .filter(({ id }) => id === hermit.actorId || id === tinker.actorId)
+    .filter(({ id }) => id === hermit.actorId || id === tinker.actorId || speakers.has(id))
     .map(
       (entity): PrivateGamePerson => ({
         id: entity.id,
@@ -318,6 +331,20 @@ export function caveSessions(
           return deny("unknown-character", "No one here answers to that name.");
         if (roomOf(s, characterId) !== where)
           return deny("not-present", `${The(characterId)} is not here.`);
+        const character = speakers.get(characterId);
+        if (character) {
+          if (
+            topic !== undefined &&
+            (typeof topic !== "string" || topic.length > CHARACTER_TEXT_LIMIT)
+          )
+            return deny("invalid-action", `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`);
+          return {
+            action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
+            event: { kind: "talked", characterId },
+            key: "wait",
+            character,
+          };
+        }
         return {
           action: { kind: "talk", characterId, ...(topic === undefined ? {} : { topic }) },
           event: { kind: "talked", characterId },
@@ -343,7 +370,8 @@ export function caveSessions(
       case "recall": {
         const { objectId } = input;
         const loc = index.has(objectId) ? s.locations[index.get(objectId)!] : undefined;
-        if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor)
+        const callable = typeof loc === "object" && "holder" in loc && loc.holder !== actor;
+        if (!callable && !s.left?.includes(objectId))
           return deny("unknown-target", "No one else is carrying that.");
         if (where !== home) return policyDenied("You can call things back only from home.");
         return {
@@ -368,6 +396,14 @@ export function caveSessions(
       case "touch":
       case "refill":
       case "whisper":
+      // Two together is the ordinary game's; a cave plays by its own rules.
+      case "lift":
+      case "hold":
+      case "leg-up":
+      case "steady":
+      case "accept":
+      case "decline":
+      case "let-go":
         return policyDenied("This cave does not allow that.");
       case "referee":
         return deny("referee-off", "The referee is off for this game.");
@@ -461,16 +497,15 @@ export function caveSessions(
   /** What a character perceived of the visitors' acts in its own place, in `table`'s active turns. */
   function perceivedBy(table: Table, characterId: string) {
     const lines: string[] = [];
-    for (const [index, turn] of table.turns.entries()) {
-      const { actor } = turn;
-      const before = table.turns[index - 1]?.state;
+    for (const turn of table.turns) {
       const entry = table.journal[turn.action - 1];
-      if (!before || actor === undefined || entry?.kind !== "action") continue;
+      if (!turn.act || entry?.kind !== "action") continue;
+      const { actor, before, after } = turn.act;
       const room = roomOf(before, characterId);
       const was = place(before, actor) === room;
-      const is = place(turn.state, actor) === room;
+      const is = place(after, actor) === room;
       if (!was && !is) continue;
-      const who = litIn(before, room) || litIn(turn.state, room) ? table.persons.get(actor)! : null;
+      const who = litIn(before, room) || litIn(after, room) ? table.persons.get(actor)! : null;
       lines.push(`${who ? who.name : "Someone"} ${deed(entry.action, characterId, was, is)}.`);
     }
     return lines;
@@ -621,6 +656,9 @@ export function caveSessions(
     const s = top.state;
     const where = place(s, guestId);
     const lantern = s.locations[index.get(lightId)!];
+    // What they held can be called back from home, so a leaver never takes the win with them.
+    const held = items.filter(({ id }) => holds(s, guestId, id)).map(({ id }) => id);
+    const left = [...(s.left ?? []), ...held];
     const state: CaveState = {
       ...s,
       visitors: s.visitors.filter((visitor) => visitor.actor !== guestId),
@@ -632,6 +670,7 @@ export function caveSessions(
       lit:
         s.lit &&
         !(typeof lantern === "object" && "holder" in lantern && lantern.holder === guestId),
+      ...(left.length && { left }),
     };
     table.turns.push({ ...top, state });
     const position = table.journal.push({ kind: "left", guestId, ...(by !== undefined && { by }) });
@@ -672,7 +711,7 @@ export function caveSessions(
       return clonePlain({
         gameId,
         guestId: actor,
-        turn: turns.filter((turn) => turn.actor === actor).length,
+        turn: turns.filter((turn) => turn.act?.actor === actor).length,
         score: earned.length,
         maximumScore: treasures.length,
         outcome: s.won ? "won" : "playing",
@@ -715,6 +754,10 @@ export function caveSessions(
       const before = current();
       const planned = prepare(input, before.state);
       if ("code" in planned) return read(planned);
+      if (planned.character) {
+        if (live?.length) throw new Error("Unused live decision");
+        return talkTo(planned, planned.character, input, before);
+      }
       const { result, decisions } = run(
         cave.typedSteps(before.state, planned.key, actor, member.person.name),
         (point, i) => {
@@ -784,7 +827,12 @@ export function caveSessions(
             for: other.guestId,
             text: other === member ? "You won the game." : `${member.person.name} won the game.`,
           });
-      turns.push({ state: result.state, action: cause, earned, actor });
+      turns.push({
+        state: result.state,
+        action: cause,
+        earned,
+        act: { actor, before: before.state, after: result.state },
+      });
       reasons.set(cause, given);
       stamp(table, cause);
       const speech = spoken(perceptions);
@@ -827,7 +875,7 @@ export function caveSessions(
     async function decide(input: GameAction, choose: CaveChooser) {
       const { state: s } = current();
       const planned = prepare(input, s);
-      if ("code" in planned) return [];
+      if ("code" in planned || planned.character) return [];
       return choices(cave.typedSteps(s, planned.key, actor, member.person.name), (point) =>
         choose(point, {
           visitor: member.person.name,
@@ -836,6 +884,131 @@ export function caveSessions(
       );
     }
 
+    /**
+     * A talk to one of the pack's characters: the cave stands still, and the reply is the
+     * caller's answer resolved as an ordinary game resolves it, or the journaled one on replay.
+     */
+    function talkTo(
+      planned: Plan,
+      character: PrivateGameCharacter,
+      input: GameAction,
+      before: Turn,
+    ) {
+      const asked = input as Extract<GameAction, { kind: "talk" }>;
+      const reply =
+        asked.reply === undefined
+          ? characterReply(character, asked.answer)
+          : journaledReply(asked.reply);
+      if (!reply) return read(deny("invalid-action", "That reply is not a character's answer."));
+      const by = together() ? { by: actor } : {};
+      const cause = journal.push({
+        kind: "action",
+        ...by,
+        action: { ...(planned.action as typeof asked), reply },
+        event: planned.event,
+      });
+      const speaker = person(character.id);
+      const perception: PrivateGamePerception = { kind: "speech", speaker, text: reply.text };
+      const mine = together() ? { for: actor } : {};
+      journal.push({ kind: "perception", cause, ...mine, perception });
+      // Every other visitor in the character's place hears it too.
+      for (const other of members)
+        if (other !== member && place(before.state, other.guestId) === character.placeId)
+          journal.push({ kind: "perception", cause, for: other.guestId, perception });
+      const { state, earned } = before;
+      turns.push({ state, action: cause, earned, act: { actor, before: state, after: state } });
+      reasons.set(cause, { player: [], operator: [] });
+      stamp(table, cause);
+      return read(undefined, { speech: [{ speaker, text: reply.text }] });
+    }
+    /**
+     * What `character` perceived of the visitors' active turns, oldest first: each that began or
+     * ended in its room, seen where the room is daylit or a lantern burned there, else heard.
+     * Things are named only as the cave reads them, and visitors only once someone has joined.
+     */
+    function memories(character: PrivateGameCharacter) {
+      const where = character.placeId;
+      const names = together() ? rememberedNames(journal) : [];
+      const lines = turns.flatMap((turn) => {
+        const entry = journal[turn.action - 1];
+        if (entry?.kind !== "action" || !turn.act) return [];
+        const { actor: visitor, before, after } = turn.act;
+        const from = place(before, visitor);
+        if (from !== where && place(after, visitor) !== where) return [];
+        const sight = litIn(from === where ? before : after, where);
+        const { action } = entry;
+        const answered =
+          action.kind === "talk" && !action.reply
+            ? caveAnswer(turn.action, visitor, action.characterId)
+            : undefined;
+        const recipient =
+          action.kind === "give"
+            ? action.characterId === character.id
+              ? "me"
+              : the(action.characterId)
+            : undefined;
+        // Only the lantern lights in a cave, so a light or a put-out names it.
+        return remembered(
+          entry,
+          character,
+          sight,
+          (id) => the(id ?? lightId),
+          action.kind === "use" ? action.toolId : undefined,
+          names[ordinalOf(journal, visitor) - 1],
+          recipient,
+          answered,
+        );
+      });
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+    }
+    /**
+     * What the cave's own character said or did in answer to the talk at `cause`: the hermit's
+     * speech, or the tinker's response when cornered, the first act the turn records of him.
+     */
+    function caveAnswer(cause: number, visitor: string, characterId: string) {
+      const told = journal.filter(
+        (line): line is Extract<GameEvent, { kind: "perception" }> =>
+          line.kind === "perception" &&
+          line.cause === cause &&
+          (line.for === undefined || line.for === visitor),
+      );
+      const said = told.flatMap(({ perception: p }) =>
+        p.kind === "speech" && p.speaker.id === characterId ? [p.text] : [],
+      );
+      if (said.length) return said.join(" ");
+      const acted = told.find(
+        ({ perception: p }) => p.kind === "act" && p.person.id === characterId,
+      );
+      return acted?.perception.kind === "act" ? acted.perception.text : undefined;
+    }
+    function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
+      const { characterId, topic } = input;
+      const { state: s } = current();
+      const talk = { kind: "talk", characterId, ...(topic !== undefined && { topic }) } as const;
+      const planned = prepare(talk, s);
+      if ("code" in planned)
+        return { ok: false, refusal: { code: planned.code, reason: planned.reason } } as const;
+      const { character } = planned;
+      if (!character)
+        return {
+          ok: false,
+          refusal: {
+            code: "policy-denied",
+            reason: "This game's characters answer by its own rules.",
+          },
+        } as const;
+      const request: CharacterTalkRequest = {
+        characterId,
+        name: person(characterId).name,
+        persona: character.persona,
+        speech: character.speech,
+        knew: [...(character.knew ?? [])],
+        memories: memories(character),
+        question: topic ?? "",
+        ...(together() && { visitors: rememberedNames(journal) }),
+      };
+      return clonePlain({ ok: true, request } as const);
+    }
     function undo() {
       if (member.departed) return read(gone());
       if (together()) return read(refusals.shared);
@@ -857,6 +1030,7 @@ export function caveSessions(
       const { state: s } = current();
       const planned = prepare(input, s);
       if ("code" in planned) return false;
+      if (planned.character) return true;
       return run(cave.typedSteps(s, planned.key, actor, member.person.name), (point) =>
         resolveLiveDecision(point, undefined),
       ).result.ok;
@@ -868,6 +1042,7 @@ export function caveSessions(
       act,
       accepts,
       decide,
+      characterTalk,
       explanations: (position: number, view: ReasonView = "player") => {
         const shared = own().entries[position - 1];
         if (shared?.entry.kind !== "action") return undefined;
@@ -1000,7 +1175,8 @@ interface Turn {
   readonly state: CaveState;
   readonly action: number;
   readonly earned: readonly EarnedPoint[];
-  readonly actor?: string;
+  /** Who acted, from what to what: a later departure changes `state`, never this. */
+  readonly act?: { readonly actor: string; readonly before: CaveState; readonly after: CaveState };
 }
 
 interface Member extends GameVisitor {

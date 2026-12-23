@@ -183,6 +183,23 @@ it("accepts the test issuer's token in the staging Worker configuration the depl
 
   const staging = composedProvider(env);
   expect(staging).not.toBe(refusingAuthenticationProvider);
+  // A caller is remembered (issue 1970) only under the issuer keys that verified it, and a
+  // provider that refuses every token remembers no one.
+  const memory = (settings: object) =>
+    native.composeRuntime(settings as unknown as native.RuntimeEnvironment).authentication.memory;
+  expect(memory(withoutKeys)).toBeUndefined();
+  const rotated = {
+    ...env,
+    TRUSTED_ISSUER_KEYS: JSON.stringify({
+      [testOwner.issuer]: randomBytes(32).toString("base64url"),
+    }),
+  };
+  const remembered = await memory(env)?.caller("token");
+  expect(remembered).toMatch(/^[0-9a-f]{64}$/u);
+  expect(await memory(env)?.caller("token")).toBe(remembered);
+  const rotatedMemory = memory(rotated);
+  expect(rotatedMemory).toBeDefined();
+  expect(await rotatedMemory?.caller("token")).not.toBe(remembered);
   // A world names its own environments: its production composes as staging does; a malformed name
   // leaves no identity links, so every token is refused.
   expect(composedProvider({ ...env, PROVIDER_ENVIRONMENT: "production" })).not.toBe(

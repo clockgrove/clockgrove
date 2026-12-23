@@ -31,8 +31,13 @@ node packages/simulator/cli/clockgrove.mjs pack winnability --pack examples/worl
 Build and [seed the pack](../../../packages/simulator/docs/genesis.md).
 Use its state, visitor policy and validated spaces to
 [create a game world](../../../packages/simulator/docs/private-game.md#declare-a-game).
-Keep `const cave = world.cave(issuer)` on the host. Both characters use fixed
-decisions and require no model.
+Keep `const cave = world.cave(issuer)` on the host. The hermit and the tinker
+use fixed decisions and require no model.
+
+An old drover sits in the drowned kiln. In a private game, `talk` to him there
+(`characterId` `bellwater.drover`), with a question if you like. He tells only his own side: what he saw by your lantern or heard in
+the dark, and what you said to him. With no model he pokes the ashes and says
+nothing. Talking to him never moves a thing or earns a point.
 
 [Host the cave](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
 with `cave.start()` per game. Serialize turns and save each accepted record before

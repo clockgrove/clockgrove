@@ -15,7 +15,7 @@ import { explore, type Position } from "../../src/walkthrough.js";
 import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, sha256Hex } from "../fixtures/lamp-hall.js";
 import { editVisitorPolicy, lighthouseSource } from "../fixtures/winnability.js";
-import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
 
 const orchard = "packages/simulator/test/fixtures/orchard";
 const move = (exit: string) => ({ kind: "move", exit });
@@ -37,6 +37,8 @@ it("finds the shortest win through a nine-room orchard with loops", async () => 
   expect(run.exitCode).toBe(0);
   expect(run.result).toEqual({
     walkthrough: ["east", "east", "south", "west", "west", "south", "east", "east"].map(move),
+    // Every route to each of the orchard's goals, all of them checked.
+    routes: { ...unguarded("hives", "pond", "cellar", "press"), checked: 158 },
   });
 });
 
@@ -57,11 +59,39 @@ it("reports the shortest route into a well with no way out", async () => {
   const failure = await winnability(path);
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
+  // Every way into the well, once each, and what it loses for good.
+  const all = ["hives", "pond", "cellar", "press"];
+  const into = (from: string, name: string, route: string[], points = all) => {
+    const quoted = points.map((goal) => `"${goal}"`);
+    const never = `You can never get back to ${name}.`;
+    const how = {
+      lost: [...points.map((goal) => ({ goal, kind: "point" })), { goal: "win", kind: "win" }],
+      lasting: [never],
+      words: `After it, the points ${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)} and the win can no longer be reached. ${never}`,
+    };
+    return { spaceId: from, step: move(route.at(-1)!), route: route.map(move), how };
+  };
+  const gate = into("orchard.gate", "Gate", ["south"]);
   expect(failure.result).toEqual({
     spaceId: "orchard.well",
     step: move("south"),
     route: [move("south")],
     goals: [],
+    how: gate.how,
+    traps: [
+      gate,
+      into("orchard.green", "Green", ["east", "south", "west"]),
+      into(
+        "orchard.pond",
+        "Pond",
+        ["east", "south", "south", "west", "north"],
+        ["hives", "cellar", "press"],
+      ),
+    ],
+    routes: {
+      ...unguarded("hives", "pond", "cellar", "press"),
+      checked: expect.any(Number),
+    },
   });
 });
 

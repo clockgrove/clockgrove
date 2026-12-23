@@ -140,7 +140,8 @@ it("grows a watered crop to ripe and spoiled while dry crops wait, every unit wi
     until("day-3", 259_100_000n),
     until("day-8", 691_300_000n),
   ];
-  const run = await execute(steps);
+  // The crop spoils on day 6, the last thing the full record shows; the summary covers all eight.
+  const run = await execute([...steps.slice(0, 3), until("day-6", 460_000_000n)]);
   const stages = events(run)
     .filter((event) => event.type === "growth.stage-changed")
     .map(({ simulationTime, payload }) => `${simulationTime} ${JSON.stringify(payload)}`);
@@ -310,6 +311,31 @@ it("settles a trade and pays a sale from the Exchange's finite purse, never from
   ]);
   expect(held(short, ["basket-bettany", "can-bettany"])).toEqual([1, 12]);
 });
+it("settles no trade the answering grower could pay only from what the trade brings it", async () => {
+  const steps = day.steps as Rec[];
+  const harvested = steps.findIndex((step) => step.key === "owner-harvests");
+  const run = await execute([
+    ...steps.slice(0, harvested + 1),
+    tend("food-for-food", "trade.offer", "bettany", {
+      tradeId: "wick.trade-food",
+      toActorId: "wick.corwin",
+      give: { objectId: "wick.basket-bettany", kind: "food", quantity: 2 },
+      want: { objectId: "wick.basket-corwin", kind: "food", quantity: 2 },
+      receiveObjectId: "wick.basket-bettany",
+    }),
+    tend("corwin-accepts", "trade.accept", "corwin", {
+      tradeId: "wick.trade-food",
+      receiveObjectId: "wick.basket-corwin",
+    }),
+  ]);
+  // Corwin holds 1 food: he cannot pay 2, though Bettany's 2 would have reached him first.
+  expect(outcomes(run).slice(-2)).toEqual([
+    "food-for-food accepted",
+    "corwin-accepts trade.quantity@1",
+  ]);
+  expect(held(run, ["basket-corwin", "basket-bettany"])).toEqual([1, 2]);
+});
+
 it("tells Bettany what happened on her plot during a day away", async () => {
   const run = await tradingDay();
   const report = plotAwayReport({
@@ -354,6 +380,6 @@ it("replays the thirty-day month to the committed final state", async () => {
   const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "24d4e4ed9d7e4be39a081e3a5547359ffcf70893c2bafc67a947d08d52aadeae",
+    "72a7ad5404b7f6a68c04c2a84663fb5915c3a9ae55448f2802108ae09488961f",
   );
 });

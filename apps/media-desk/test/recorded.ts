@@ -7,7 +7,14 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { memoryLedger } from "../src/ledger.js";
-import type { ImageFindings, Keeper, MediaKind, WorldMode } from "../src/ports.js";
+import type {
+  ImageFindings,
+  Keeper,
+  MediaFilters,
+  MediaKeep,
+  MediaKind,
+  WorldMode,
+} from "../src/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 
@@ -84,10 +91,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   const world = await generateKeyPair("EdDSA", { extractable: true });
   const forger = await generateKeyPair("EdDSA");
   const deskKey = await generateKeyPair("EdDSA", { extractable: true });
-  const tickets = createTicketBook({
-    worldKey: await exportJWK(world.publicKey),
-    deskKey: await exportJWK(deskKey.privateKey),
-  });
+  const worldKey = await exportJWK(world.publicKey);
+  const deskPrivateKey = await exportJWK(deskKey.privateKey);
+  const tickets = createTicketBook({ worldKey, deskKey: deskPrivateKey });
   const { keeper, items } = memoryKeeper();
   const deps: DeskDeps = {
     tickets,
@@ -127,27 +133,58 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   };
 
   type Key = Parameters<SignJWT["sign"]>[0];
-  const sign = (claims: Record<string, unknown>, typ: string, key: Key) => {
+  const sign = (claims: Record<string, unknown>, typ: string, key: Key, sender = "player-7") => {
     const iat = Math.floor(Date.now() / 1000);
     return new SignJWT(claims)
       .setProtectedHeader({ alg: "EdDSA", typ })
       .setIssuer("wickerfold")
       .setAudience("clockgrove-media-desk")
-      .setSubject("player-7")
+      .setSubject(sender)
       .setIssuedAt(iat)
       .setExpirationTime(iat + 300)
       .setJti(crypto.randomUUID())
       .sign(key);
   };
-  const worldTicket = (ticket: { kind: MediaKind; mode: WorldMode; forged?: boolean }) =>
+  const worldTicket = (ticket: {
+    kind: MediaKind;
+    mode: WorldMode;
+    /** `null`: a ticket that says nothing of what may be kept. */
+    keep?: MediaKeep | null;
+    /** The author's filters; all off by default. */
+    filters?: MediaFilters;
+    forged?: boolean;
+  }) =>
     sign(
-      { kind: ticket.kind, mode: ticket.mode },
+      {
+        kind: ticket.kind,
+        mode: ticket.mode,
+        ...(ticket.keep === null ? {} : { keep: ticket.keep ?? "file" }),
+        filters: ticket.filters ?? { violence: false, hate: false, words: null },
+      },
       "media-ticket+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
-  return { deps, calls, reports, items, tickets, worldTicket, worldRequest };
+  /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
+  const answerRequest = (ticket: string, sender?: string, forged = false) =>
+    sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
+  /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
+  const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
+  return {
+    deps,
+    calls,
+    reports,
+    items,
+    tickets,
+    worldTicket,
+    worldRequest,
+    answerRequest,
+    worldPass,
+    worldKey,
+    worldSigningKey: await exportJWK(world.privateKey),
+    deskKey: deskPrivateKey,
+  };
 }
 
 export const OWNER_TOKEN = "owner-token-for-recorded-journeys";

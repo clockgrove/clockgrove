@@ -1,13 +1,13 @@
 # Pure kernel
 
 `@clockgrove/kernel` is the deterministic, side-effect-free part of the world simulation. It binds
-registered commands, events, reducers, preconditions and invariants into an executor, and holds the
-pure subsystems built on it. It reads no clock, entropy or environment, and returns refusals
+registered commands, events, reducers, preconditions and invariants into an executor, with the
+pure subsystems on it. It reads no clock, entropy or environment, and returns refusals
 instead of throwing.
 
 ## Usage
 
-Import from `@clockgrove/kernel` (entry `src/index.ts`). Main entrypoints:
+Import from `@clockgrove/kernel` (`src/index.ts`):
 
 | Function | Purpose |
 | --- | --- |
@@ -24,13 +24,14 @@ Import from `@clockgrove/kernel` (entry `src/index.ts`). Main entrypoints:
 - [Component evidence](docs/evidence.md): component fixtures and evidence report files.
 - [Executor, reducers and invariants](docs/executor.md): registries, revision policy, refusal codes.
 - [Containment and resource conservation](docs/containment.md): objects, containers, resource totals.
+- [Carrying](docs/carrying.md) and [together](docs/together.md): bodies, loads, ways and help.
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.
 - [Commons](docs/commons.md): building, making, votes.
 - [Salience](docs/salience.md): model-scored episodes.
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes.
-- [Compiled skill policies](../../docs/protocols/learning.md) evaluate governed skills without a model call.
+- [Compiled skill policies](../../docs/protocols/learning.md): governed skills without a model call.
 - [Relationship update policy](docs/relationships.md): one-way relationships revised from perception.
 - [Scheduler and offline aggregation](docs/scheduler.md): bounded catch-up of schedules.
 - [Environment](docs/environment.md): day/night, weather and exposure.

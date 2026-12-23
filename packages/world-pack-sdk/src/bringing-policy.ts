@@ -18,6 +18,9 @@ const RULE_KEYS = {
   recording: ["becomes", "needsPlayer", "perVisitor", "worldTotal"],
 } as const;
 const FILTER_KEYS = ["violence", "hate", "badLanguage"];
+// Decision: the world signs the list into each media-desk upload ticket, which the desk takes only
+// up to 4,096 characters; 2,048 bytes of list leave room for the other claims at their longest.
+const MAX_WORDS_JSON_BYTES = 2048;
 
 // Every refusal here is INVALID_POLICY, so keys are checked locally rather than with `exact`.
 function record(value: unknown, path: string, allowed: readonly string[], refuse: string): Rec {
@@ -77,13 +80,20 @@ function words(value: unknown, path: string): string[] {
   if (!Array.isArray(list) || list.length === 0)
     fail("INVALID_POLICY", `${path}.words`, "expected at least one word");
   const seen = new Set<string>();
-  return list.map((item, i) => {
+  const checked = list.map((item, i) => {
     const word = text(item, `${path}.words[${i}]`, "INVALID_POLICY");
     const key = word.toLowerCase();
     if (seen.has(key)) fail("INVALID_POLICY", `${path}.words[${i}]`, "duplicate word");
     seen.add(key);
     return word;
   });
+  if (new TextEncoder().encode(JSON.stringify(checked)).byteLength > MAX_WORDS_JSON_BYTES)
+    fail(
+      "INVALID_POLICY",
+      `${path}.words`,
+      `expected at most ${MAX_WORDS_JSON_BYTES} bytes of words as JSON`,
+    );
+  return checked;
 }
 
 function filters(value: unknown, path: string): BringFilters {

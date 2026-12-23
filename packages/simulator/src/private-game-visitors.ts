@@ -1,6 +1,7 @@
 import { nameReading, type VisitorSenseFact } from "@clockgrove/kernel";
 import type { GameFact } from "@clockgrove/world-pack-sdk";
 import type { GameEvent, PrivateGameDefinition, PrivateGamePerson } from "./private-game.js";
+import { visitorName } from "./private-game-characters.js";
 
 /** A visitor as the others perceive them: a handle for this game and their name or ordinal. */
 export function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
@@ -18,6 +19,22 @@ export function ordinalOf(journal: readonly GameEvent[], guestId: string) {
       .filter((entry) => entry.kind === "started" || entry.kind === "joined")
       .findIndex((entry) => entry.guestId === guestId) + 1
   );
+}
+
+/**
+ * Each visitor's name as a character's memories hold it, in join order from 1, those who
+ * left too (`visitorName`). A name an earlier visitor already had is followed by the
+ * visitor's join number, so each line, and each alias the prompt gives it, is one visitor's.
+ */
+export function rememberedNames(journal: readonly GameEvent[]): readonly string[] {
+  const names: string[] = [];
+  for (const entry of journal) {
+    if (entry.kind !== "started" && entry.kind !== "joined") continue;
+    const ordinal = names.length + 1;
+    const name = visitorName(personOf({ ...entry, ordinal }).name);
+    names.push(names.includes(name) ? `${name} (${ordinal})` : name);
+  }
+  return names;
 }
 
 /** Whose an entry is: the starter's, unless it names another visitor or follows one's request. */
@@ -148,6 +165,8 @@ export function didTo(
       return `called back ${thing}`;
     case "gave":
       return `gave away ${thing}`;
+    case "received":
+      return `took ${thing}`;
     default:
       return "changed something here";
   }

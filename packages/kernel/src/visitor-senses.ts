@@ -31,6 +31,12 @@ export interface VisitorSenses {
   readonly burning: readonly ObjectId[];
   readonly discoveries: readonly Discovery[];
   readonly crossings: readonly Crossing[];
+  /**
+   * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
+   * carried, outside it now. In the light each reads as an ordinary thing to everyone; in the dark
+   * it stays hidden from those who have not found it. Only a shared game sets it.
+   */
+  readonly shown?: readonly ObjectId[];
 }
 
 export const emptyVisitorSenses: VisitorSenses = { burning: [], discoveries: [], crossings: [] };
@@ -113,6 +119,16 @@ function discoveries(visitor: VisitorObserver): ReadonlySet<string> {
 
 function discovered(visitor: VisitorObserver | undefined, id: string) {
   return visitor && discoveries(visitor).has(id);
+}
+
+/** Whether a thing carried out of its hiding room reads to everyone as ordinary here: in the light. */
+function shownLit(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
+  return lit && !!visitor?.senses.shown?.some((shown) => shown === id);
+}
+
+/** Whether a hidden thing is known to this visitor here: found, or shown and seen in the light. */
+function seenHidden(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
+  return discovered(visitor, id) || shownLit(visitor, id, lit);
 }
 
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
@@ -245,6 +261,85 @@ function indexed(policy: VisitorMap): PolicyIndex {
   return index;
 }
 
+/**
+ * The pack's items describing the things `ids`, in pack order: found through the pack's index, so
+ * the work is the number of things, not of the pack's items.
+ */
+export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): readonly Item[] {
+  const { position } = indexed(policy);
+  const itemsOf = itemsById(policy);
+  const items: Item[] = [];
+  for (const id of ids) {
+    visit();
+    for (const item of op(itemsOf.get(id)) ?? []) items.push(item);
+  }
+  return items.sort((left, right) => op(position.get(left))! - op(position.get(right))!);
+}
+
+const byThing = new WeakMap<VisitorMap, ReadonlyMap<string, readonly Item[]>>();
+
+/** Every item describing each thing, in pack order; built once per pack, when a look first asks. */
+function itemsById(policy: VisitorMap): ReadonlyMap<string, readonly Item[]> {
+  let index = op(byThing.get(policy));
+  if (index) return index;
+  const built = new Map<string, Item[]>();
+  for (const item of policy.entities) {
+    visit();
+    const items = op(built.get(item.id));
+    if (items) items.push(item);
+    else op(built.set(item.id, [item]));
+  }
+  index = built;
+  op(byThing.set(policy, index));
+  return index;
+}
+
+/**
+ * Builds a pack's look indexes (its spaces, and its items by thing and in pack order), once per
+ * pack. They belong to the pack, not to any state: a host builds them when it loads the pack, and a
+ * look that finds them missing builds them itself.
+ */
+export function indexVisitorMap(policy: VisitorMap): void {
+  indexed(policy);
+  itemsById(policy);
+}
+
+/** The pack's space `id`, found through the pack's index. */
+export function visitorSpace(
+  policy: VisitorMap,
+  id: string,
+): VisitorMap["spaces"][number] | undefined {
+  return op(indexed(policy).spaces.get(id));
+}
+
+/**
+ * Who holds each possessed thing, by the thing's id. The owner of the possessions keeps it and
+ * changes only the entries an act changed, so a look reads only the things in view.
+ */
+export type HolderLookup = ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>;
+
+const holderMaps = new WeakMap<
+  readonly MobilityState["possessions"][number][],
+  ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>
+>();
+
+/**
+ * Who holds each possessed thing, built once per possessions list (a read-only list: a change
+ * makes a new one), so a look finds a thing's holder without walking every possession.
+ */
+function holdersOf(possessions: MobilityState["possessions"]): HolderLookup {
+  let holders = op(holderMaps.get(possessions));
+  if (holders) return holders;
+  const built = new Map<string, MobilityState["possessions"][number]["holder"]>();
+  for (const p of possessions) {
+    visit();
+    op(built.set(p.objectId, p.holder));
+  }
+  holders = built;
+  op(holderMaps.set(possessions, holders));
+  return holders;
+}
+
 /** The public handle a visitor names an item by. */
 export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
@@ -284,8 +379,8 @@ export function visitorItem(
   item: Item,
   lit: boolean,
 ) {
-  if (item.group && lit) return groupView(policy, item.group);
-  if (item.discoverBy && !discovered(visitor, item.id)) return;
+  if (item.group && lit && !shownLit(visitor, item.id, lit)) return groupView(policy, item.group);
+  if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
   return {
     id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
     name: item.name,
@@ -307,12 +402,9 @@ function inView(
   current: MobilityState,
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
+  lookup?: HolderLookup,
 ) {
-  const holders = new Map<string, MobilityState["possessions"][number]["holder"]>();
-  for (const p of current.possessions) {
-    visit();
-    op(holders.set(p.objectId, p.holder));
-  }
+  const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
   const contents = new Map<ObjectId, WorldEntity[]>();
   for (const entity of current.state.entities) {
@@ -339,11 +431,29 @@ function inView(
     visit();
     if (archetype.container?.open) op(open.add(archetype.id));
   }
+  // A fastening's lid says whether its container stands open, whatever its archetype says.
+  const lids = policy.mobility?.lids?.length ? new Map<string, boolean>() : undefined;
+  const containers = new Set<string>();
+  if (lids) {
+    for (const archetype of policy.mobility?.archetypes ?? []) {
+      visit();
+      if (archetype.container) op(containers.add(archetype.id));
+    }
+    for (const { objectId, open } of policy.mobility?.lids ?? []) {
+      visit();
+      op(lids.set(objectId, open));
+    }
+  }
   const { byId } = indexed(policy);
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
-    if (!op(byId.has(entity.objectId)) || !op(open.has(entity.archetypeId.split("@")[0]!)))
+    const kind = entity.archetypeId.split("@")[0]!;
+    const lid = lids && op(lids.get(entity.objectId));
+    if (
+      !op(byId.has(entity.objectId)) ||
+      !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
+    )
       continue;
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
@@ -369,11 +479,13 @@ export function visitorInView(
   current: MobilityState,
   visitor: { readonly personaId: WorldPersonaId } | undefined,
   spaceId: string,
+  /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
+  holders?: HolderLookup,
 ): ReadonlyMap<string, InView> | undefined {
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms);
+  return inView(policy, current, visitor?.personaId, rooms, holders);
 }
 
 type Media = NonNullable<Item["media"]>;
@@ -417,9 +529,11 @@ export function visibleVisitorMedia(
     const { objectId, spaceId } = seen.entity;
     const dark = light.dark(spaceId);
     if (mediumNeedsSight(item.media) && dark) continue;
-    // In the light a grouped thing is seen only as its group, as looking and reaching have it.
-    if (item.group && !dark) continue;
-    const noticed = !item.discoverBy || op(known.has(item.id));
+    // In the light a grouped thing is seen only as its group, as looking and reaching have it,
+    // unless it was carried out of its hiding room: then it reads as an ordinary thing.
+    const shown = shownLit(visitor, item.id, !dark);
+    if (item.group && !dark && !shown) continue;
+    const noticed = !item.discoverBy || op(known.has(item.id)) || shown;
     listed.push({ objectId, spaceId, kind: item.media.kind, noticed });
   }
   return listed;
@@ -454,9 +568,9 @@ export function visitorTargetDenial(
 ) {
   const item = indexed(policy).byId.get(objectId);
   if (!item) return;
-  if (item.group && !visitorDark(policy, spaceId, state, visitor?.senses))
-    return groupDenial(item.group);
-  if (item.discoverBy && !discovered(visitor, objectId)) return unknown;
+  const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
+  if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
 }
 
@@ -479,12 +593,12 @@ export function resolveVisitorTarget(
     if (!entity) continue;
     const view = visitorItem(policy, visitor, item, lit);
     if (!view) continue;
-    if (item.group && lit) {
-      const known = !item.discoverBy || discovered(visitor, item.id);
+    if (item.group && lit && !shownLit(visitor, item.id, lit)) {
+      const named = !item.discoverBy || seenHidden(visitor, item.id, lit);
       if (
         target === view.name ||
         target === view.id ||
-        (known && [item.name, item.id, visitorHandle(policy, item)].includes(target))
+        (named && [item.name, item.id, visitorHandle(policy, item)].includes(target))
       )
         return groupDenial(item.group);
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);

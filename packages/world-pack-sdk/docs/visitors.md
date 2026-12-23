@@ -65,7 +65,9 @@ positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The deployment can only lower the level and the counts
+replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
+bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 
 Pack validation refuses with `INVALID_POLICY`, naming the field, a `level` of `off` with a kind or a
@@ -135,6 +137,13 @@ on either exit to the return exit's name. Each exit can have only one partner.
 
 Set `light: true` on an entity to make it a light source. Set `discoverBy` to
 `listen` or `touch` to withhold an individual identity until that visitor finds it.
+In a shared game, a hidden thing a visitor carried out of the room it was hidden in is seen
+in the light by everyone, by its name, even when it has a `group`. Back in that room, or in the
+dark, it stays hidden from those who have not found it. Taking it, or being given it, in the
+light outside that room finds it. A recall at the entry never
+names, finds or moves a hidden thing for a visitor who has not found it. It does call back a thing
+whose last carrier has left, so neither the light nor the find leaves the game with them
+([private games](../../simulator/docs/private-game.md)).
 Give indistinguishable members the same collective `group` name, such as "stones".
 In light, the group shows once, with its first member's description. Requests for one member receive a collective answer. Policies using either
 feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
@@ -205,6 +214,12 @@ uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 
+In an ordinary private game, a use that marks or breaks a thing is damage
+([breakage](../../simulator/docs/breakage.md)). A stronger mark counts too: it
+needs a claimer's yes and is on record. A thing with `mass` and `material` facts
+that a use breaks leaves pieces, like a blow. A thing without them stays broken
+in place and can still be put back.
+
 ## Found media
 
 An entity can hold a found recording, photograph or film in an optional `media`
@@ -246,6 +261,31 @@ units falls back to that generic description. If both names cannot fit, keep the
 actor’s name if possible, otherwise the target’s, using neutral words for oversized
 names. If the type leaves too little room for even neutral words, replace it with
 “An event” and apply the same name choices again.
+
+## Carrying
+
+`carrying: true` opts the world into [carrying](../../kernel/docs/carrying.md): what a body
+holds depends on its hands, its strength and each thing's mass and size, read from the pack's
+[plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
+`INVALID_POLICY` at `.carrying`.
+
+An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
+
+- `width` is `tight`, `ordinary` (the default) or `wide`.
+- `bears` is the positive integer grams the way takes.
+- `climb: true` marks a way that must be climbed.
+- `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
+- `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
+  Someone must steady it.
+
+`high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
+whether or not it carries. The space a `high` or `steady` way leaves must have another way out,
+and the space it reaches a way back, that one person can take alone, so a friend leaving strands
+nobody. That way out must lead to a space without `denyEntry`. Validation refuses a pack
+without one with `INVALID_POLICY` at the exit's `way`.
+
+A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
+and firm footing.
 
 ## Object mobility
 
@@ -361,6 +401,10 @@ An ordinary game or a `cave` can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
 game takes no `visitors`.
 
+Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
+every player must agree to harm when they start or join, or they are refused
+([breakage](../../simulator/docs/breakage.md)). Any other value is refused.
+
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
 nonnegative score thresholds up to the maximum. The highest attained threshold gives
@@ -377,6 +421,35 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
+
+### Rounds
+
+An ordinary game can be played in [rounds](../../simulator/docs/rounds.md) of secret orders
+settled together. Declare them in `game.rounds`:
+
+```json
+"rounds": {
+  "orderers": "everyone",
+  "orders": { "maximum": 2, "kinds": ["say", "drop", "pickup", "move"] },
+  "sequence": ["say", "drop", "pickup", "move"],
+  "conflicts": "seat",
+  "waitMinutes": 1440,
+  "missing": "hold"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `orderers` | Who gives orders: `everyone` present when a round opens (default), or the `leader` alone |
+| `orders.maximum` | Orders per visitor per round, 1 to 16 |
+| `orders.kinds` | The actions orders may contain, each once: `move`, `pickup`, `drop`, `put`, `use`, `give`, `say`, `whisper`, `wait`, `listen`, `touch`, `light`, `extinguish` |
+| `sequence` | The same kinds in the order a step settles them; defaults to `orders.kinds` |
+| `conflicts` | What happens when orders in a step name the same thing: `none` (none of them happens, the default), `seat` (the earliest-joined visitor's does) or `lot` (a seeded draw picks one) |
+| `waitMinutes` | How long a round waits for orders, 1 to 43,200 (30 days) |
+| `missing` | What happens to an orderer who gave none in time: `hold` (default) or `leave` |
+
+Sixteen orders keep 8 visitors' rounds well within a game's 256 turns. A round that sits
+longer than 30 days is abandoned. Both limits are decisions of #1973.
 
 ### Hints
 
@@ -406,8 +479,14 @@ shown when the next step requires something the guest has yet to perceive.
 
 ### Characters
 
-An ordinary game can list `characters` that visitors talk to. A `cave` or
-`expedition` game takes none.
+An ordinary game, a `cave` or an `expedition` can list `characters` that
+visitors talk to. Beside `cave`, a character cannot be the cave's lantern, one
+of its items, its hermit, its tinker or a guard's target, and beside
+`expedition` it cannot be the light or the treasure: the game plays those by
+its own rules. Validation and `createPrivateGameWorld` refuse such a pack with
+a message naming the character and its entity, such as `character
+bellwater.key stands as entity "key" (bellwater.key), which is an item the
+cave lets a visitor carry; …`.
 
 ```json
 [
@@ -435,14 +514,102 @@ Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
 
+A character may add `declines: {help, line}`. `help` lists the help it will not give:
+`lift`, `leg-up`, `hold` or `steady`. `line` is what it says when asked, in at most 500
+characters. Asked for other help, it helps when its kind's body can, by the same rules as a
+visitor ([together](../../kernel/docs/together.md)).
+
 The runtime builds each answer only from what the character perceived in the
 game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+### Fastenings
+
+An ordinary game can list `fastenings`: what holds a door, a passage, a
+container's lid, or a thing to another thing. The simulator's
+[private games](../../simulator/docs/private-game.md#fastenings) play them.
+
+```json
+[
+  {
+    "id": "blue-door",
+    "kind": "lock",
+    "on": { "spaceId": "hall", "exit": "north" },
+    "keyId": "hammer",
+    "withstands": 60
+  },
+  { "id": "chair-chain", "kind": "chain", "on": { "entityId": "chair" }, "to": "desk", "withstands": 50 }
+]
+```
+
+- `id` is distinct. `kind` is `lock`, `latch`, `bar`, `wedge`, `chain` or `nail`.
+- `on` is an exit, `{ spaceId, exit }`, or a listed entity, `{ entityId }`. An exit
+  fastens its door: the exit and its return, paired as a remembered passage is: the
+  exit's `reverse`, else the exit back that names it as its `reverse`, else the only
+  way back when no other way joins the two places. One door, or one thing, carries at
+  most one fastening.
+- `to` names the entity a thing is held to, by a `chain`, `nail` or `lock`. A
+  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
+  container stands shut while it is fastened and open once it is opened or broken,
+  whatever its archetype's `container.open` says.
+- `keyId` names the entity whose carrying opens and fastens it, and `word`
+  (one line, at most 64 characters, matched ignoring case and spacing) the word
+  that does. Either works from both sides. A fastening with neither opens by hand
+  only from its `on.spaceId` side, its inside.
+- `withstands` is the force it stands before it breaks, a positive integer in
+  kilogram-force.
+- `fastened` is `false` for one that starts open; the default is `true`.
+- `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
+  and no force breaks it. Seal a fastening to close a route you did not write:
+  [`pack winnability`](../../simulator/docs/private-game.md#routes-traps-and-seals)
+  lists each route the seal closes.
+
+Faults refuse the pack with `INVALID_POLICY` at the field.
+
+A character can also hold know-how from before the game in `knows`, each entry
+naming a `knowHow` id of this game and how the character came by it (`cause`:
+`taught`, `read` or `worked-out`), for example
+`"knows": [{ "knowHow": "simple-locks", "cause": "worked-out" }]`.
+
+### Know-how
+
+People grow by what they learn, never by levels. An ordinary game can list 1
+to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
+characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
+use of a thing that only someone with this know-how can perform. The pack's
+`toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
+at all. A use two kinds open takes both, and a referee's mark takes what a
+strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
+optional `workedOutBy` is an event, written like a point's `when`, that teaches
+it to whoever does it.
+
+```json
+{
+  "id": "simple-locks",
+  "name": "picking a simple lock",
+  "opens": [{ "use": "open", "targetId": "beacon.desk" }],
+  "readIn": ["beacon.chest"],
+  "workedOutBy": { "kind": "use", "use": "pry", "targetId": "beacon.chest" }
+}
+```
+
+Know-how is held or not, with the cause that gave it: taught, read, or worked
+out by doing. Doing a thing again, or any number of times, adds nothing. No
+attribute or know-how can be bought: a purchase grants only a thing
+([usage events](../../../docs/protocols/usage.md#purchase-grants)).
+
+### Tiredness
+
+An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
+limit from 1 to 8, and optional `warm`, a list of places of this policy where
+rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-and-tiredness)
+for how it rises and passes. A `cave` or `expedition` game takes neither
+`knowHow` nor `tiredness`.
+
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and `visitors` when several may play it together. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters` and `visitors`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

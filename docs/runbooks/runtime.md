@@ -228,24 +228,28 @@ its kind, enqueue order and time, deadline and start time, plus:
 
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
+- **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
+  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls,
+  and due work an act or alarm finds, batch. Other entries wait.
+
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
 - **Deadline.** A client request still waiting after `requestDeadlineMs` is dropped with 503
   `owner_mailbox_expired` (no kernel call, no write). One already running answers 503
   `owner_mailbox_timeout` but runs on and may commit; its exact retry returns the stored receipt. If it
   then fails, the owner logs `world_owner_failed`.
-- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome even if
-  the caller disconnects. No settled entry strands its successors.
+- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome,
+  caller or not, and strands no successor.
 - **Clock work** has no deadline and takes no client slot: a 503 from the engine's clock is
-  false back-pressure. A request joins a waiting entry of its kind and target: at most one alarm,
-  reconciliation per scope, and catch-up prepare and step per run wait.
+  false back-pressure. A request joins a waiting entry of its kind and target: one alarm,
+  reconciliation per scope, and catch-up prepare and step per run wait at most.
 - **Retry hint.** Every mailbox answer carries `Retry-After` and `retryAfterSeconds`.
 - **State.** Depth, oldest age, active entry and admission state (`open` or `full`) live in memory
-  (`mailboxState()`), never persisted; a replaced owner starts empty. Wait and service time are the
-  `mailbox_wait_ms` and `mailbox_service_ms` [metrics](#metrics).
+  (`mailboxState()`), never persisted; a replaced owner starts empty. Wait and service time are
+  [metrics](#metrics).
 
-The bounds are `SPACE_MAILBOX_BOUNDS`. The [load curves](#runtime-budgets-and-load-curves) measure
-where each trips.
+The bounds are `SPACE_MAILBOX_BOUNDS`; the [load curves](#runtime-budgets-and-load-curves) measure
+them.
 
 | Bound | Default | Source |
 | --- | --- | --- |
@@ -634,73 +638,65 @@ stay with the validation deployment.
 
 The hot-space curve above, measured on staging. Dispatch Qualification with
 `hosted: qualify:busy-place:staging`. The `hosted` job waits for the `staging` environment's approval
-and uses only the secrets that environment already has. It retains `busy-place.json` in the run's
+and uses only that environment's secrets. It retains `busy-place.json` in the run's
 `hosted-evidence` artifact, under `out/`.
 
 `scripts/ci/qualify-busy-place-staging.mjs` provisions a world of its own: a copy of the fixture
 pack renamed `clockgrove.disposable.r<run>-<attempt>`, owned by the environment's test owner. It
 links 128 client principals to that world.
 Staging's request budget is 60 a minute for each caller, so acts are charged to the principals in
-turn. `scripts/ci/busy-place.mjs` then measures:
+turn. `scripts/ci/busy-place.mjs` measures:
 
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
 | Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
-| 1,000 acts | 8 closed-loop clients until 1,000 commit, in at most 2,000 acts; fewer ends `incomplete` | every provider meter below |
+| 1,000 acts | 8 closed-loop clients until 1,000 commit, 2,000 are sent or the hour asleep would no longer fit; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 
 **Placement.** The record holds the colo the world's owner observes itself in: its SpaceDO answers
 `/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner. Beside it
-are the location hint requested, the database's region from config and the region Neon reports. It also holds the owner's median database round trip:
+are the location hint requested, the database's region from config and from Neon, and the owner's median database round trip:
 `lock_wait_ms`, one `begin_command` round trip, at one client. Under `NEAR_DATABASE_MS` (10 ms) the
 owner is `near` the database; above it, `far`. A far owner is badly placed. A near one
 long in the lane is slow.
 
 **Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
-A figure a provider refuses, or reports no row for, is left out, with the reason and the permission
-it needs. It is never estimated; a reported zero is kept.
+A figure a provider refuses, or reports no row for, is left out with the reason and the permission
+it needs, never estimated; a reported zero is kept.
 
 | Adapter | Figures | Needs |
 | --- | --- | --- |
-| `cloudflareAnalytics` (GraphQL) | Worker and Durable Object requests, Durable Object awake time (`activeTime`), SQLite rows written | Account Analytics: Read on `CLOUDFLARE_API_TOKEN` |
-| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, weighted by `_sample_interval` | as above |
+| `cloudflareAnalytics` (GraphQL) | Worker and Durable Object requests, Durable Object awake time (`activeTime`), SQLite rows written | Account Analytics: Read and Workers Scripts: Read on `CLOUDFLARE_API_TOKEN` |
+| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, weighted by `_sample_interval` | Account Analytics: Read |
 | `neonConsumption` | the project's region, active time, compute (database) time, data written, in hourly buckets | Neon's consumption API on `NEON_API_KEY`: an organization key on a plan that offers it (Scale or above) |
 | `postgresStatistics` | transactions, rows written, statement time (`pg_stat_database.active_time`), from readings as each window opens and closes | the migration role |
 
 Cloudflare's and PostgreSQL's figures cover the whole Worker and database, including crons, the
 fixture world and the run's readings.
 
-**Limits.** The run ends by itself. It sends at most 7,000 acts and ends, clean-up included, 100
-minutes after it first reads the world, below the hosted command's 110. Every act passes both limits
-first. Acts stop 15 minutes early; the meter reads get 10 and the clean-up 5, which it always
-keeps: every reading and wait is bounded by the time left. A late meter read is left out. An hour
-asleep that no longer fits, or whose reading is late, is never shortened: it is recorded as not
-measured, with the reason, and the run ends `incomplete`. A run that reaches a limit ends `limit`.
+**Limits.** The run sends at most 7,000 acts and ends, clean-up included, within 100 minutes. The
+meter reads keep 10 of them and the clean-up 5. A late meter read is left out. An hour asleep that
+no longer fits, or whose reading is late, is never shortened: it is recorded as not measured, with
+the reason, and the run ends `incomplete`. A run that reaches a limit ends `limit`.
 
 **Refusal and clean-up.** Before any act, the run reads the world's ready provisioning case back
 from PostgreSQL. It refuses, sending nothing and cleaning nothing, unless the pack id starts with
 `clockgrove.disposable.`. On success, failure or a limit, it archives the world and revokes every
 principal, identity link and membership it made, in one transaction. That covers a failed
-provisioning or a failed read of the mark too. The clean-up reads the provisioning case first and
-changes nothing for a world not marked disposable. The journal stays, since canonical history is immutable. The command exits 0
+provisioning or a failed read of the mark too. The journal stays, since canonical history is immutable. The command exits 0
 only when the run passed, cleaned up and committed acts at one client.
 `tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
 refusal offline, with an in-memory world and recorded provider answers.
 
-**Results.** Fill one row per run from its `busy-place.json`, beside the local
-figures above:
-
-- `startedAt` gives the date. The run's `hosted-evidence.json` names the commit staging ran.
-- The sizes are the staging environment's `budgets.databaseMinCu` and `databaseMaxCu`, and the
-  fixture pack.
-- Take `curve[]` at 1, 16 and 96 clients, `placement` and `roundTrip`.
-- Take `windows.thousandActs` and `windows.asleep` for the meters. Write "left out" with the
-  permission for each figure in `leftOut`.
+**Results.** Fill one row per run from its `busy-place.json`; `hosted-evidence.json` names the
+commit staging ran. The sizes are the staging environment's `budgets.databaseMinCu` and
+`databaseMaxCu`, and the pack. Take `curve[]` at 1, 16 and 96 clients, or the last point. Write
+"left out", with the permission, for each figure in `leftOut`.
 
 | Date | Commit | Sizes | Acts/s at 1 / 16 / 96 clients | Client wait p50 at 1 / 96 (ms) | Lane p50 (ms) | DB round trips per act | Client round trip p50 (ms) | Owner colo and hint, DB region, owner DB round trip (verdict) | 1,000 acts: requests, awake, rows written, DB time | Hour asleep: requests, awake, rows written, DB time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Not yet run | | | | | | | | | | |
+| [2026-12-23](https://github.com/clockgrove/clockgrove/actions/runs/51313560483) | `42be4454` | 0.25 to 1 CU, fixture | 0.23 / 0.21, 12 of 22 unanswered / stopped at 16; best 0.37 at 8 | 3954 / 21134 at 8 | 3331 at 1, 2725 over 1,000 acts | 35 | 171 | DFW, `wnam`; us-west-2; 102 ms (far) | 1,000 in 45 min: PostgreSQL 45,950 transactions, 26,010 rows, 39.8 s; left out: Cloudflare (wrong filter), Neon (organization key, Scale plan) | Not measured |
 
 ## Metrics
 
@@ -719,7 +715,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | Metric | Emitted at | Label | `value` / `count` |
 | --- | --- | --- | --- |
 | `journal_latency_ms` | world-command transaction end (`postgres-world-command.ts`) | family: `world`, `clock`, `autonomous` | ms / 0 |
-| `lock_wait_ms` | `begin_command` round trip | family | ms / 0 |
+| `lock_wait_ms` | `begin_command` round trip (unbatched) | family | ms / 0 |
 | `command_events_written` | each command whose step committed (committed or rejected) | family | events / kernel inputs dispatched (none for clock or rejected commands) |
 | `command_projection_rows_written` | as above | family | 1, or 0 when rejected / 0 |
 | `command_schedules_written` | as above | family | schedule rows completed plus put / 0 |
@@ -746,7 +742,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
 | `activation_commands` | as above | entry kind | transactions run / autonomous ones |
 | `activation_journal_ms` | as above | entry kind | summed `journal_latency_ms` / events |
-| `activation_db_transactions` | as above | entry kind | `BEGIN`s / statements sent |
+| `activation_db_transactions` | as above, place journal connections included | entry kind | transactions (`BEGIN`s and lone statements) / statements sent |
 
 - Metrics add no queries/round trips. Alarm lateness reads local-storage `clock-alarm-at`, stored
   beside the owner’s alarm.
@@ -1012,10 +1008,12 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 | Case | During the outage | After |
 | --- | --- | --- |
 | Command before commit | 503 `database_unavailable`, also on retry; nothing written | the exact retry commits once |
-| Command after commit, before response | 503 `database_unavailable` | the exact retry returns the stored receipt |
+| Command after commit | answered from the commit | the exact retry returns the stored receipt |
 | Recovery alarm | fails | completes and reconciles |
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
+
+`place-owner-outage.postgres.test.ts`: 5 s away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
 
 ## Actor model route
 

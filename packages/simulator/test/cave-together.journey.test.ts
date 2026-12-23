@@ -68,3 +68,74 @@ it("asks a character by the acting visitor's name with only what it perceived, a
     cy.session.perceptions(),
   );
 });
+
+it("lets whoever stays call back what a leaver held, and a pack character tell visitors apart", async () => {
+  const { definition } = await caveFixture();
+  const guide = {
+    id: "cave.guide",
+    placeId: "cave.hut",
+    persona: "A guide.",
+    speech: "Short.",
+    unavailable: "The guide nods.",
+  };
+  const { state, policy } = definition;
+  const hermit = state.entities.find(({ objectId }) => objectId === "cave.hermit")!;
+  const together = {
+    state: {
+      ...state,
+      entities: [
+        ...state.entities,
+        {
+          ...hermit,
+          objectId: decodeOpaqueId(guide.id, "ObjectId"),
+          spaceId: decodeOpaqueId(guide.placeId, "SpaceId"),
+        },
+      ],
+    },
+    policy: {
+      ...policy,
+      entities: [...policy.entities, { id: guide.id, name: "guide", description: "A guide." }],
+      game: { ...policy.game, characters: [guide], visitors: { maximum: 3 } },
+    },
+  };
+  const guests = ["guest-ada", "guest-bo", "guest-cy"];
+  const issuer = { issue: () => ({ gameId: "game-left", guestId: guests.shift()! }) };
+  const world = createPrivateGameWorld(together, issuer);
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = world.join(issuer, ada, { name: "Bo" });
+  const cy = world.join(issuer, ada, {});
+  if (!bo.ok || !cy.ok) throw new Error("Expected two more seats");
+  const key = decodeOpaqueId("cave.key", "ObjectId");
+  const go = { kind: "move", exit: "mouth" } as const;
+  const talk = { kind: "talk", characterId: guide.id } as const;
+
+  // Bo talks to the guide, carries the only key through the way it guards and leaves with it.
+  for (const action of [talk, { kind: "pickup", objectId: key } as const, go])
+    expect(bo.session.act(action).refusal).toBeUndefined();
+  expect(cy.session.perceptions().map(({ perception }) => perception)).toContainEqual({
+    kind: "speech",
+    speaker: { id: guide.id, name: "guide", kind: "inhabitant" },
+    text: guide.unavailable,
+  });
+  expect(bo.session.leave().refusal).toBeUndefined();
+  expect(ada.act(go).refusal?.code).toBe("entry-denied");
+  expect(ada.act({ kind: "recall", objectId: key }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "recall", objectId: key }).refusal?.code).toBe("unknown-target");
+  expect(ada.act({ kind: "pickup", objectId: key }).refusal).toBeUndefined();
+  expect(ada.act(go).refusal).toBeUndefined();
+
+  // The guide still tells Bo, who left, from Ada.
+  const asked = cy.session.characterTalk(talk);
+  if (!asked.ok) throw new Error(asked.refusal.reason);
+  expect(asked.request.visitors).toEqual(['"Ada"', '"Bo"', '"Visitor 3"']);
+  expect(asked.request.memories).toEqual([
+    '"Bo" spoke to me.',
+    "I answered: «The guide nods.»",
+    'I saw "Bo" take the key.',
+    'I saw "Bo" leave, going mouth.',
+    'I saw "Ada" call back the key.',
+    'I saw "Ada" take the key.',
+    'I saw "Ada" leave, going mouth.',
+  ]);
+  expect(world.resume(issuer, ada.snapshot().journal).snapshot()).toEqual(ada.snapshot());
+});

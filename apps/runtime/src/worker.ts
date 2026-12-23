@@ -72,6 +72,7 @@ import {
   type BringingPolicy,
   type BrowserScope,
   type ChangeViewedSpace,
+  type ClientPresents,
   type ClientViewTrace,
   CONNECTION_TICKET_ROUTE,
   type CommandId,
@@ -152,6 +153,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  MEDIA_KINDS,
+  type MediaEntitlements,
   type MediaKind,
   mediaEntitlements,
   type PairedPreviewAdvanceRequest,
@@ -176,6 +179,8 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
   type SceneInterest,
+  type SettingsReadRequest,
+  type SettingsRequest,
   type SettingsTargetRequest,
   type StartAuthoringWorkflowRequest,
   type UsageAdmissionHookRegistration,
@@ -287,6 +292,14 @@ import {
   type McpRuntimeAction,
   type McpRuntimePort,
 } from "./mcp.js";
+import {
+  answerMedia,
+  decodeMediaRequest,
+  deskBudgetSpent,
+  MEDIA_ROUTES,
+  type MediaDeskPort,
+  type MediaRoute,
+} from "./media-desk.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
 import {
@@ -375,6 +388,7 @@ import {
   type WorldCommandInput,
   WorldOwnerFailedError,
   WorldOwnerUnavailableError,
+  worldAuthorization,
   worldCommandGrant,
 } from "./world-commands.js";
 
@@ -420,6 +434,8 @@ export interface RuntimeOwnerBindings {
   ) => Promise<BringingPolicy | undefined>;
   /** The deployment's bringing cap (`BRING_MEDIA`); `invalid` reports level off. */
   readonly bringingCap?: BringingCap | "invalid" | undefined;
+  /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
+  readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
@@ -503,12 +519,16 @@ export interface RuntimeOwnerBindings {
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
+      /** The caller's external identity: with it, `standing` is read (issue 1970). */
+      externalIdentityId?: string,
     ): Promise<{
       readonly ready: boolean;
       readonly tenantMember: boolean;
       readonly stored?: WorldCommandResult;
       /** The space's mode, read for a command not yet decided (0085). */
       readonly mode?: WorldModeState;
+      /** The caller's membership stamp, read with its tenant membership (issue 1970). */
+      readonly standing?: string;
     }>;
     submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
     /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
@@ -1178,6 +1198,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.settings(request, note, url.pathname),
       );
+    if (request.method === "POST" && Object.hasOwn(MEDIA_ROUTES, url.pathname))
+      return this.answer("scene_observation_answered", (note) =>
+        this.media(request, note, MEDIA_ROUTES[url.pathname] as MediaRoute),
+      );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
         this.conversation(request, note, url.pathname as ConversationRoute),
@@ -1813,7 +1837,10 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { correlationId: metadata.correlationId },
+            {
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         } catch (error) {
           if (
@@ -1880,7 +1907,12 @@ export class RuntimeWorker {
                 context: fields.context ?? metadata,
                 issuedAt: fields.issuedAt ?? issuedAt,
               }),
-            { revision: true, priorPrincipal: true, correlationId: metadata.correlationId },
+            {
+              revision: true,
+              priorPrincipal: true,
+              correlationId: metadata.correlationId,
+              externalIdentityId: identified.identity.externalIdentityId,
+            },
           );
         let notGranted = false;
         if (decoded.action === "refund") {
@@ -1959,7 +1991,7 @@ export class RuntimeWorker {
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified = await this.authenticator.identifyAct(request.clone());
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -2003,7 +2035,13 @@ export class RuntimeWorker {
       note.routingEpoch = input.epochs.routingEpoch;
       const bindings = this.bindings.worldCommands;
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
-      const prepared = decoded.prepared ?? (await bindings.prepare(input, identified.principalId));
+      const prepared =
+        decoded.prepared ??
+        (await bindings.prepare(
+          input,
+          identified.principalId,
+          identified.identity.externalIdentityId,
+        ));
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
@@ -2021,6 +2059,7 @@ export class RuntimeWorker {
           },
           options.grant ?? worldCommandGrant(input),
           physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
+          prepared.standing,
         );
       } catch (error) {
         if (
@@ -2167,7 +2206,7 @@ export class RuntimeWorker {
       );
     // Server failures: the commit outcome may be unknown, so retry with the same accepted bytes.
     if (error instanceof WorldOwnerUnavailableError)
-      return failure(note, error, "owner_unavailable", 503);
+      return failure(note, error, "owner_unavailable", 503, {}, UNAVAILABLE_RETRY);
     // The cause stays in the server log; the response names only the stable code and, to an
     // operator, the cause's fixed-vocabulary detail (`runtimeFailureDetail`). A relayed owner
     // failure was logged by the owner that caught it. PostgreSQL unreachable, here or in the
@@ -2175,7 +2214,7 @@ export class RuntimeWorker {
     // same accepted bytes later, as for `owner_unavailable`.
     const response =
       runtimeFailureClass(error) === "database_unavailable"
-        ? failure(note, error, "database_unavailable", 503)
+        ? failure(note, error, "database_unavailable", 503, {}, UNAVAILABLE_RETRY)
         : failure(
             note,
             error,
@@ -2439,6 +2478,27 @@ export class RuntimeWorker {
     }
   }
 
+  /**
+   * Each media kind gated by the installed pack, the token's grant, what the caller's app presents
+   * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
+   * world's signed pass for the desk to check before it makes anything.
+   */
+  private async mediaRead(
+    scope: SettingsRequest,
+    presents: ClientPresents,
+    context: TrustedContext,
+  ): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
+    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
+    const granted = context.facts.media;
+    const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+    const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
+    const desk = this.bindings.mediaDesk;
+    if (open.length === 0 || desk === undefined || desk === "invalid") return { media: before };
+    if (await deskBudgetSpent(desk, scope, context.principalId))
+      return { media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }) };
+    return { media: before, mediaPass: await desk.signer.pass(scope, context.principalId, open) };
+  }
+
   private async settings(request: Request, note: RequestNote, path: string): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -2464,8 +2524,9 @@ export class RuntimeWorker {
         const bringing = await this.bindings.bringing?.(input, context);
         const cap = this.bindings.bringingCap;
         const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
+        const { presents, ...scope } = input as SettingsReadRequest;
         result = {
-          ...input,
+          ...scope,
           privacyCeiling: context.privacyCeiling,
           safety: {
             rules,
@@ -2476,10 +2537,7 @@ export class RuntimeWorker {
                   ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                   : { status: "allowed" },
           },
-          media: mediaEntitlements(
-            (await this.bindings.allowedMedia?.(input, context)) ?? [],
-            context.facts.media,
-          ),
+          ...(await this.mediaRead(scope, presents ?? "text", context)),
           ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {
@@ -2830,6 +2888,36 @@ export class RuntimeWorker {
    * explicit action made it speak. Distinct from Talk: it needs no `conversation` category and is
    * never stored in a session.
    */
+  /** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
+  private async media(request: Request, note: RequestNote, route: MediaRoute): Promise<Response> {
+    const desk = this.bindings.mediaDesk;
+    if (desk === undefined || desk === "invalid") {
+      note.outcome = "unavailable";
+      return jsonResponse(
+        {
+          error: "media_desk_off",
+          reason: "This world has no media desk, so it can't take files.",
+        },
+        503,
+      );
+    }
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const input = decodeMediaRequest(route, await request.json());
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...input.scope, ...metadata };
+      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      assertContextScope(context, input.scope);
+      if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
+      note.authorization = "authorized";
+      const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
+      note.outcome = answer.status < 400 ? "read" : "refused";
+      return jsonResponse(answer.body, answer.status);
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
+  }
+
   private async say(request: Request, note: RequestNote): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -4037,6 +4125,13 @@ function refusal(note: RequestNote, code: RuntimeResponseCode, status: number): 
   note.code = code;
   return jsonResponse({ error: code }, status);
 }
+
+/**
+ * When to retry a world command PostgreSQL or its owner could not take (issue 1968). Decision: the
+ * 1 s hint `world_catching_up` and the owner mailbox already give; a retry during an outage is
+ * refused again without a durable effect, so a short hint costs a refused request, not work.
+ */
+const UNAVAILABLE_RETRY = { "retry-after": "1" } as const;
 
 /** A conflict, unavailability or server failure answered with its stable code and its class. */
 function failure(

@@ -83,5 +83,10 @@
     "tier": 0,
     "seconds": 0,
     "claim": "Strict grounding envelopes require all fields and refuse interpreted private cognition"
+  },
+  "test/purchases.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A purchase request names only a thing to grant, never know-how or an attribute"
   }
 }

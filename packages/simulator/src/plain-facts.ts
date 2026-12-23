@@ -25,22 +25,31 @@ const THING: readonly PlainFactName[] = [
   "condition",
   "heldBy",
   "restsOn",
+  "bears",
+  "moves",
 ];
 const BODY: readonly PlainFactName[] = ["hands", "reach", "strength", "senses"];
-const PLACE: readonly PlainFactName[] = ["light", "weather", "ground", "passages"];
+const PLACE: readonly PlainFactName[] = [
+  "light",
+  "weather",
+  "ground",
+  "grip",
+  "passages",
+  "footing",
+];
 const TRIED: readonly PlainFactName[] = ["mass", "size", "material", "condition"];
 
 const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly PlainFactName[]>> = {
   thing: {
-    sight: ["size", "material", "condition", "heldBy", "restsOn"],
+    sight: ["size", "material", "condition", "heldBy", "restsOn", "bears", "moves"],
     touch: ["mass", "size", "material", "condition"],
     smell: ["material", "condition"],
     hearing: [],
   },
   body: { sight: ["hands", "reach", "strength"], touch: [], smell: [], hearing: [] },
   place: {
-    sight: ["light", "weather", "ground", "passages"],
-    touch: ["ground"],
+    sight: ["light", "weather", "ground", "grip", "passages", "footing"],
+    touch: ["ground", "grip", "footing"],
     smell: ["weather"],
     hearing: ["weather", "passages"],
   },
@@ -73,6 +82,20 @@ const PLAIN: Partial<Record<PlainFactName, Readonly<Record<string, string>>>> = 
     ordinary: "They look of ordinary strength.",
     strong: "They look strong.",
   },
+  grip: {
+    slick: "The ground here is slick underfoot.",
+    loose: "The ground here shifts underfoot.",
+    firm: "The ground here is firm underfoot.",
+  },
+  moves: {
+    carried: "It is carried.",
+    rolled: "It rolls on wheels.",
+  },
+  footing: {
+    firm: "The ground here is firm underfoot.",
+    soft: "The ground here is soft underfoot.",
+    rough: "The ground here is rough underfoot.",
+  },
   light: {
     dark: "It is dark here.",
     dim: "The light here is dim.",
@@ -102,6 +125,10 @@ function told(
   fact: PlainFactName,
   value: PlainFactValue,
 ): { value: PlainFactValue; words: string } {
+  if (fact === "bears" && typeof value === "number") {
+    const [, word] = MASS_BANDS[MASS_BANDS.findIndex(([most]) => value <= most)]!;
+    return { value: word, words: `It would hold something ${word.replace("-", " ")}.` };
+  }
   if (fact === "mass" && typeof value === "number") {
     let band = MASS_BANDS.findIndex(([most]) => value <= most);
     const strength = bodyValue(policy, "strength");

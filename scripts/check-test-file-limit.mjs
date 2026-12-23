@@ -3,8 +3,7 @@
 // stay within the default ceiling; the owner can raise a named file limit. Long runs (*.long-run.test.*) are exempt as a class, and the limit
 // module must declare the same pattern as this check. The long-run and load-curve configs, which nightly Qualification runs, load the
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation
-// configs (scripts/*.vitest.config.ts), which no CI test run uses (goldens-regenerate.vitest.config.ts
-// runs conformance.test.ts for `pnpm run goldens:regenerate` only), do not.
+// configs (scripts/*.vitest.config.ts), which no CI test run uses, do not.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

@@ -161,10 +161,14 @@ const FRESH_SESSIONS: Readonly<Record<string, string>> = {
     "it counts every clockgrove_runtime session in pg_stat_activity, idle ones included",
   "apps/runtime/test/canonical-outage.postgres.test.ts":
     "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
+  "apps/runtime/test/place-owner-outage.postgres.test.ts":
+    "its outage refuses new runtime logins (CONNECTION LIMIT 0) and terminates the open sessions",
   "apps/runtime/test/durable-catch-up.postgres.test.ts":
     "its outage turns the clockgrove_runtime role's login off",
   "apps/runtime/test/load-curves.long-run.test.ts":
     "its curves measure the runtime with a session per connection up to the bridge's limit",
+  "apps/runtime/test/caller-authority.journey.postgres.test.ts":
+    "it counts each reader role's logins per act and turns the world reader's login off",
 };
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
@@ -335,6 +339,8 @@ export async function runNativeWorldOwnerProcess(
     connections = undefined as number | undefined,
     /** Runs only the child's tests whose names match (Vitest's `-t`); every test by default. */
     testNamePattern = undefined as string | undefined,
+    /** Server settings (`name=value`), on a server of the file's own. */
+    settings = [] as string[],
   } = {},
 ): Promise<void> {
   // Read before the first await: concurrent tests share the runner's current test.
@@ -506,6 +512,7 @@ export async function runNativeWorldOwnerProcess(
         {
           deadlineMs: timeoutMs + 30_000,
           template: { name: `world-${packName}-${provision ? "provisioned" : "seeded"}`, build },
+          settings,
           ...(connections === undefined ? {} : { maxConnections: connections + 16 }),
         },
       );
@@ -1354,6 +1361,20 @@ export async function waitForOwnerSql(
   await untilFact(async () => (await sql(query)) === expected, backstopMs);
   expect(await sql(query)).toBe(expected);
 }
+
+/** SQL that holds the runtime's next place write (a revision change) open for `seconds`, once. */
+export const holdNextPlaceWrite = (name: string, seconds: number) =>
+  `CREATE SEQUENCE public.${name}; GRANT USAGE ON SEQUENCE public.${name} TO clockgrove_runtime;
+   CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+     IF NEW.revision <> OLD.revision THEN
+       IF nextval('public.${name}') = 1 THEN PERFORM pg_sleep(${seconds}); END IF;
+     END IF;
+     RETURN NEW;
+   END $$;
+   CREATE TRIGGER ${name} BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION public.${name}()`;
+/** How many runtime sessions sleep in a held write. */
+export const HELD_PLACE_WRITES =
+  "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'";
 
 /** Observe real provider completion; the backstop only stops a workflow that never gets there. */
 export async function waitForNativeWorkflow(

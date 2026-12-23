@@ -29,7 +29,7 @@ export async function editVisitorPolicy(
   return source;
 }
 
-async function writePack(path: string, { manifest, resources }: FixtureSource) {
+export async function writePack(path: string, { manifest, resources }: FixtureSource) {
   for (const [name, bytes] of Object.entries(resources)) {
     const file = join(path, "resources", name);
     await mkdir(dirname(file), { recursive: true });
@@ -40,7 +40,8 @@ async function writePack(path: string, { manifest, resources }: FixtureSource) {
 
 /**
  * The expedition's map as an ordinary game for `maximum` visitors who can carry the lantern and the
- * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there.
+ * stone. "cave": a hum in the hut, heard three places down, is silenced by a light burning there;
+ * only the lantern is carried.
  * "trap": the gallery is dark and its stone is found by touch, felt for only in the dark, or by
  * `found` when given; dropping it wins. "carry": the trap with the stone in plain sight. `deny`
  * names a persona a binding forbids to pick anything up. "gift": reaching the mouth wins, the
@@ -56,7 +57,8 @@ export async function writeSharedCave(
     found = ["touch"],
     deny,
     group,
-  }: { found?: string[]; deny?: string; group?: string } = {},
+    alike,
+  }: { found?: string[]; deny?: string; group?: string; alike?: boolean } = {},
 ) {
   const source = (await loadPack(join(import.meta.dirname, "expedition")))
     .source as unknown as FixtureSource;
@@ -90,7 +92,7 @@ export async function writeSharedCave(
     ({ game: _expedition, ...policy }) => ({
       ...policy,
       mobility: {
-        archetypes: [{ id: "cave.portable", mobility: gift ? "space" : "world" }],
+        archetypes: [{ id: "cave.portable", mobility: gift && !alike ? "space" : "world" }],
         acceptsGifts: [],
         bindings: [
           {
@@ -115,7 +117,13 @@ export async function writeSharedCave(
                   policyVersion: "1",
                   scopeType: "persona",
                   scopeId: "guest-2",
-                  rules: { pickup: "deny", drop: "deny", placeInContainer: "deny" },
+                  rules: {
+                    pickup: "deny",
+                    drop: "deny",
+                    placeInContainer: "deny",
+                    // `alike` holds the lantern in the hut by guest-2's own rule instead.
+                    ...(alike && { crossSpace: "deny" }),
+                  },
                 },
               ]
             : []),
@@ -137,6 +145,14 @@ export async function writeSharedCave(
             entities: policy.entities.flatMap((item) =>
               item.id === "cave.lantern" ? [item] : group ? [{ ...item, group }] : [],
             ),
+            // `alike` names the mouth as the hut is named, two rooms the visitor tells apart only by id.
+            ...(alike && {
+              spaces: policy.spaces.map((space) =>
+                space.id === "cave.mouth"
+                  ? { ...space, name: policy.spaces.find(({ id }) => id === "cave.hut")!.name }
+                  : space,
+              ),
+            }),
             game: {
               visitors: { maximum },
               points: [{ id: "out", when: { kind: "moved", spaceId: "cave.mouth" } }],
@@ -170,6 +186,8 @@ export async function writeSharedCave(
             },
           }
         : {
+            // The stone plays no part in the hum, so only the lantern is a visitor's to carry.
+            entities: policy.entities.filter((item) => item.id === "cave.lantern"),
             standingSounds: [
               {
                 id: "hum",
