@@ -49,7 +49,10 @@ export function gatewayJudge(
       const accounting = {
         model: record.model,
         latencyMs: record.latencyMs,
-        costMicrousd: record.costMicrousd,
+        // A call the provider took but whose cost is unknown (a timeout) is charged its whole
+        // reservation by the gateway, so the desk's budget counts that too.
+        costMicrousd:
+          record.costMicrousd ?? (record.providerCalled ? (record.reservedMicrousd ?? null) : null),
         reservedMicrousd: record.reservedMicrousd,
         usage: {
           calls: record.providerCalled ? (1 as const) : (0 as const),

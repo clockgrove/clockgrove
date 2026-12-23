@@ -92,4 +92,36 @@ describe("the desk's refusals hold in every world, and children, faces and plate
     expect(await desk.intake(ticket, photo.slice())).toEqual(refused("sexual-content"));
     expect(recorded.calls).toEqual(["matcher", "classifier"]);
   });
+
+  it("refuses an open-world photo with a face or plate it can't place, and passes it when invited", async () => {
+    const unlocated = { left: 0, top: 0, width: 0, height: 0 };
+    for (const [mode, expected] of [
+      ["open", "check-failed"],
+      ["invited", "passed"],
+    ] as const) {
+      const recorded = await recordedDeps("clear", {
+        classifier: {
+          classify: async () => ({
+            findings: {
+              sexualContent: false,
+              bankCard: false,
+              idDocument: false,
+              child: false,
+              faces: [],
+              plates: [unlocated],
+              text: [],
+            },
+            costMicrousd: 0,
+          }),
+        },
+      });
+      const desk = await createDesk(recorded.deps);
+      const answer = await desk.intake(
+        await recorded.worldTicket({ kind: "photo", mode }),
+        photo.slice(),
+      );
+      if (expected === "passed") expect(answer).toMatchObject({ status: "passed" });
+      else expect(answer).toEqual(refused(expected));
+    }
+  });
 });

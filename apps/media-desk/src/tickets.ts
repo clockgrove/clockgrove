@@ -43,6 +43,28 @@ export interface AppealClaims {
 }
 export class TicketError extends Error {}
 
+/**
+ * Remembers the id of each world-signed token until it expires. `claim` is atomic: it answers
+ * true once only for an id, for every desk instance that shares the store and across restarts.
+ */
+export interface UsedTokens {
+  claim(jti: string, expS: number, atMs: number): Promise<boolean>;
+}
+
+/** One process's memory: enough for a single desk; a durable shared store survives restarts. */
+export function memoryUsedTokens(): UsedTokens {
+  // jti → exp (s); entries leave once expired, so it holds only tokens live right now.
+  const used = new Map<string, number>();
+  return {
+    async claim(jti, expS, atMs) {
+      for (const [id, until] of used) if (until * 1000 <= atMs) used.delete(id);
+      if (used.has(jti)) return false;
+      used.set(jti, expS);
+      return true;
+    },
+  };
+}
+
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
   verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
@@ -82,6 +104,7 @@ export function createTicketBook(options: {
   readonly worldKey: JWK;
   readonly deskKey: JWK;
   readonly now?: () => number;
+  readonly used?: UsedTokens;
 }): TicketBook {
   const now = options.now ?? Date.now;
   const worldKey = importJWK(options.worldKey, ALG);
@@ -90,8 +113,7 @@ export function createTicketBook(options: {
     Object.fromEntries(Object.entries(options.deskKey).filter(([name]) => name !== "d")),
   );
   const deskVerify = importJWK(deskPublicKey, ALG);
-  // jti → exp (s); entries leave once expired, so it holds only tickets live right now.
-  const used = new Map<string, number>();
+  const used = options.used ?? memoryUsedTokens();
 
   async function verify(
     token: string,
@@ -132,10 +154,8 @@ export function createTicketBook(options: {
     return { jti: text(payload.jti, "jti"), exp };
   }
 
-  function useOnce(jti: string, exp: number, at: number): void {
-    for (const [id, until] of used) if (until * 1000 <= at) used.delete(id);
-    if (used.has(jti)) throw new TicketError("token already used");
-    used.set(jti, exp);
+  async function useOnce(jti: string, exp: number, at: number): Promise<void> {
+    if (!(await used.claim(jti, exp, at))) throw new TicketError("token already used");
   }
 
   async function verifyWorldSigned(
@@ -169,7 +189,7 @@ export function createTicketBook(options: {
         jti,
         exp,
       };
-      useOnce(jti, exp, at);
+      await useOnce(jti, exp, at);
       return ticket;
     },
 
@@ -191,7 +211,7 @@ export function createTicketBook(options: {
         jti,
         exp,
       };
-      useOnce(jti, exp, at);
+      await useOnce(jti, exp, at);
       return request;
     },
 

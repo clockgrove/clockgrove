@@ -38,6 +38,13 @@ export function anthropicDescriber(
       const text = message.content
         .flatMap((block) => (block.type === "text" ? [block.text] : []))
         .join("\n");
+      // Only a description the model finished counts: a refusal, a cut-off or an empty answer is a
+      // failed check, never a photo with no words.
+      if (
+        (message.stop_reason !== "end_turn" && message.stop_reason !== "stop_sequence") ||
+        text.trim() === ""
+      )
+        throw new Error(`The describer gave no finished description (${message.stop_reason})`);
       const { input_tokens, output_tokens } = message.usage;
       return {
         text,

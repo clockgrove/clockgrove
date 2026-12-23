@@ -20,7 +20,12 @@
       "status": "completed",
       "label": "allow_clean",
       "confidence": 0.9,
-      "answers": { "full_name": false, "email": false },
+      "answers": {
+        "full_name": false,
+        "email": false,
+        "sexual_content": false,
+        "names_person": false
+      },
       "model": "recorded",
       "latencyMs": 4,
       "costMicrousd": 30

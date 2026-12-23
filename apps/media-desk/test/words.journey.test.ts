@@ -42,7 +42,9 @@ const clean = "A red bicycle leans against a stone wall beside a pot of yellow f
 describe("media words pass the engine's card-number and personal-details checks", () => {
   it("passes a clean description with its text and summed cost, judged with evidence withheld", async () => {
     const { describer, instructions } = recordedDescriber(clean);
-    const { decider, requests } = recordedDecider(judged({ full_name: false, email: false }));
+    const { decider, requests } = recordedDecider(
+      judged({ full_name: false, email: false, sexual_content: false, names_person: false }),
+    );
     expect(await photoWords(jpeg, { describer, decider }, options())).toEqual({
       status: "clear",
       text: clean,
@@ -66,8 +68,44 @@ describe("media words pass the engine's card-number and personal-details checks"
         "full_name",
         "password",
         "government_id",
+        "sexual_content",
+        "names_person",
       ]),
     );
+  });
+
+  it("refuses a description that names someone the engine's full-name question lets through", async () => {
+    const { describer } = recordedDescriber(
+      "Sam is standing by the window, a name badge on his coat.",
+    );
+    for (const [answers, category] of [
+      [{ full_name: false, sexual_content: false, names_person: true }, "words"],
+      [{ full_name: false, sexual_content: false }, "words"],
+      [{ full_name: false, sexual_content: true, names_person: false }, "sexual-content"],
+    ] as const) {
+      const { decider } = recordedDecider(judged(answers));
+      expect(await photoWords(jpeg, { describer, decider }, options())).toMatchObject({
+        status: "refused",
+        category,
+      });
+    }
+  });
+
+  it("refuses a recording with sexual content and no personal details, and reports each call's cost", async () => {
+    const transcriber = recordedTranscriber("A whispered description of a sexual act.");
+    for (const answers of [
+      { full_name: false, sexual_content: true },
+      { full_name: false, sexual_content: false, sexual_minors: true },
+    ]) {
+      const { decider, requests } = recordedDecider(judged(answers));
+      const costs: (number | null)[] = [];
+      const account = (cost: number | null) => void costs.push(cost);
+      expect(
+        await soundWords(new Uint8Array([1]), { transcriber, decider }, { ...options(), account }),
+      ).toEqual({ status: "refused", category: "sexual-content", costMicrousd: 830 });
+      expect(Object.keys(requests[0]?.questions ?? {})).not.toContain("names_person");
+      expect(costs).toEqual([800, 30]);
+    }
   });
 
   it("refuses a description holding a card number without any judge call", async () => {
@@ -75,6 +113,7 @@ describe("media words pass the engine's card-number and personal-details checks"
     const { decider, requests } = recordedDecider(judged({}));
     expect(await photoWords(jpeg, { describer, decider }, options())).toEqual({
       status: "refused",
+      category: "words",
       costMicrousd: 1200,
     });
     expect(requests).toHaveLength(0);
@@ -85,6 +124,7 @@ describe("media words pass the engine's card-number and personal-details checks"
     const transcriber = recordedTranscriber("Hi, this is Morwenna Pryce calling about the boat.");
     expect(await soundWords(new Uint8Array([1]), { transcriber, decider }, options())).toEqual({
       status: "refused",
+      category: "words",
       costMicrousd: 830,
     });
     expect(requests).toHaveLength(1);
@@ -95,6 +135,7 @@ describe("media words pass the engine's card-number and personal-details checks"
     const { decider } = recordedDecider({ status: "failed", code: "timeout", ...call });
     expect(await photoWords(jpeg, { describer, decider }, options())).toEqual({
       status: "refused",
+      category: "words",
       costMicrousd: 1230,
     });
   });

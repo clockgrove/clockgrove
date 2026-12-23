@@ -128,15 +128,19 @@ export function componentLicenses(
   verified = verifiedLicenses,
   corrected = correctedLicenses,
 ) {
-  if (metadata.license) {
-    const correction = corrected.get(key);
-    return [
-      {
-        expression:
-          correction?.declared === metadata.license ? correction.license : metadata.license,
-      },
-    ];
-  }
+  // A correction is a review of one exact version's declaration: another version of that package,
+  // or the same version declaring something else, fails until someone reviews it again, whatever
+  // licence the registry now names.
+  const name = key.slice(0, key.lastIndexOf("@"));
+  const correction = corrected.get(key);
+  const reviewed = [...corrected.keys()].filter(
+    (corrected) => corrected.slice(0, corrected.lastIndexOf("@")) === name,
+  );
+  if (reviewed.length > 0 && correction?.declared !== metadata.license)
+    throw new Error(
+      `${key}: license correction reviewed only for ${reviewed.join(", ")} declaring ${reviewed.map((reviewedKey) => corrected.get(reviewedKey).declared).join(", ")}; review this version`,
+    );
+  if (metadata.license) return [{ expression: correction ? correction.license : metadata.license }];
   const legacy = metadata.licenses;
   if (
     Array.isArray(legacy) &&

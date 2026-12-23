@@ -9,6 +9,7 @@ import {
 import type { Box, ImageClassifier } from "../ports.js";
 
 // Rekognition's own default when MinConfidence is left out (DetectModerationLabels, DetectLabels).
+// Fixed: a higher floor would hide findings the desk must refuse, so no setting changes it.
 const MIN_CONFIDENCE = 50;
 
 // List price per image, Group 2 APIs (DetectModerationLabels, DetectFaces, DetectLabels,
@@ -37,15 +38,15 @@ const ID_DOCUMENT_LABELS = new Set(["Id Cards", "Passport", "Driving License"]);
 
 const ADULT_AGE = 18;
 
+/** A region with no usable box comes back zero-sized; the desk refuses it in an open world. */
+const UNLOCATED: Box = { left: 0, top: 0, width: 0, height: 0 };
+
 function box(b: BoundingBox | undefined): Box {
   return { left: b?.Left ?? 0, top: b?.Top ?? 0, width: b?.Width ?? 0, height: b?.Height ?? 0 };
 }
 
-export function rekognitionClassifier(
-  client: RekognitionClient,
-  options: { readonly minConfidence?: number } = {},
-): ImageClassifier {
-  const minConfidence = options.minConfidence ?? MIN_CONFIDENCE;
+export function rekognitionClassifier(client: RekognitionClient): ImageClassifier {
+  const minConfidence = MIN_CONFIDENCE;
   return {
     async classify(jpeg, { signal }) {
       signal.throwIfAborted();
@@ -76,7 +77,9 @@ export function rekognitionClassifier(
           plates: (labels.Labels ?? [])
             .filter((label) => label.Name === PLATE_LABEL)
             .flatMap((label) =>
-              (label.Instances ?? []).map((instance) => box(instance.BoundingBox)),
+              (label.Instances ?? []).length === 0
+                ? [UNLOCATED]
+                : (label.Instances ?? []).map((instance) => box(instance.BoundingBox)),
             ),
           text: (text.TextDetections ?? [])
             .filter((detection) => detection.Type === "LINE" && detection.DetectedText)

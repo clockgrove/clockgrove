@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { createDesk } from "../src/desk.js";
 import { REFUSAL_REASONS } from "../src/refusals.js";
-import { fixture, OWNER_TOKEN, smallPhoto, startDesk } from "./recorded.js";
+import { createDeskServer } from "../src/server.js";
+import { fixture, OWNER_TOKEN, recordedDeps, smallPhoto, startDesk } from "./recorded.js";
 
 let photo: Uint8Array;
 const sound = fixture("voice-memo.m4a");
@@ -92,7 +94,7 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
   });
 
   it("refuses the item that would start once spending reaches the budget, before any paid call", async () => {
-    const desk = await startDesk("clear", { budgetMicrousd: 5_000 });
+    const desk = await startDesk("clear", { budgetMicrousd: 8_000, itemReserveMicrousd: 3_530 });
     for (let sent = 0; sent < 2; sent += 1)
       expect((await desk.send("photo", "invited", photo)).status).toBe(200);
     const paid = desk.calls.length;
@@ -104,5 +106,38 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     expect(desk.calls.length).toBe(paid);
     expect(desk.desk.counts().refused).toEqual({ budget: 1 });
     await desk.close();
+  });
+
+  it("reserves each item's spending before paid work, so items checked at once stay in budget", async () => {
+    const desk = await startDesk("clear", { budgetMicrousd: 2_000, itemReserveMicrousd: 830 });
+    const answers = await Promise.all([1, 2, 3].map(() => desk.send("sound", "invited", sound)));
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 200, 402]);
+    expect(desk.desk.counts().spentMicrousd).toBe(2 * 830);
+    await desk.close();
+  });
+
+  it("counts a finished transcription and holds the reservation of a judge call still running", async () => {
+    const desk = await startDesk("clear", {
+      budgetMicrousd: 3_000,
+      itemReserveMicrousd: 1_000,
+      decider: { pick: () => new Promise(() => undefined) },
+      deadlineMs: 200,
+    });
+    for (const spent of [800, 1_600]) {
+      expect((await desk.send("sound", "invited", sound)).status).toBe(504);
+      expect(desk.desk.counts().spentMicrousd).toBe(spent);
+    }
+    expect((await desk.send("sound", "invited", sound)).status).toBe(402);
+    await desk.close();
+  });
+
+  it("refuses to start with an empty or short owner token, and never takes a missing bearer", async () => {
+    const desk = await createDesk((await recordedDeps("clear")).deps);
+    for (const ownerToken of ["", "   ", "short"])
+      expect(() => createDeskServer(desk, { ownerToken })).toThrow("owner token");
+    const running = await startDesk("clear");
+    const response = await fetch(`${running.url}/owner/counts`);
+    expect(response.status).toBe(401);
+    await running.close();
   });
 });

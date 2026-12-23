@@ -26,7 +26,7 @@ export const REFUSAL_REASONS: Readonly<Record<RefusalCategory, string>> = {
   "photos-off": "Photos can't be accepted right now, so nothing was kept.",
   "not-accepted": "This photo can't be accepted, so it was deleted and nothing was kept.",
   "sexual-content":
-    "This photo shows nudity or sexual content, so it was deleted and nothing was kept.",
+    "This file shows or describes nudity or sexual content, so it was deleted and nothing was kept.",
   "bank-card": "This photo shows a bank card, so it was deleted and nothing was kept.",
   "id-document": "This photo shows an identity document, so it was deleted and nothing was kept.",
   "personal-text":

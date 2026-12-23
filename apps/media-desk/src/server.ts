@@ -29,8 +29,15 @@ function sendRefusal(response: ServerResponse, refused: Refusal): void {
   send(response, REFUSAL_STATUS[refused.category], refused);
 }
 
-/** Reads the body up to `cap` bytes; undefined once it grows past the cap (read bytes zeroed). */
-function readCapped(request: IncomingMessage, cap: number): Promise<Uint8Array | undefined> {
+/**
+ * Reads the body up to `cap` bytes; undefined once it grows past the cap (read bytes zeroed).
+ * Rejects when the sender disconnects first or `signal` aborts.
+ */
+function readCapped(
+  request: IncomingMessage,
+  cap: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array | undefined> {
   if (Number(request.headers["content-length"]) > cap) return Promise.resolve(undefined);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -42,6 +49,8 @@ function readCapped(request: IncomingMessage, cap: number): Promise<Uint8Array |
       request.off("data", onData);
       request.off("end", onEnd);
       request.off("error", onError);
+      request.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
@@ -71,9 +80,14 @@ function readCapped(request: IncomingMessage, cap: number): Promise<Uint8Array |
       zero();
       reject(error);
     };
+    const onClose = () => onError(new Error("The sender disconnected"));
+    const onAbort = () => onError(new Error("The deadline passed before the file arrived"));
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
     request.on("data", onData);
     request.on("end", onEnd);
     request.on("error", onError);
+    request.on("close", onClose);
   });
 }
 
@@ -95,10 +109,20 @@ function field(body: Record<string, unknown> | undefined, name: string): string 
   return typeof value === "string" ? value : "";
 }
 
+/** An owner token shorter than this is refused: it guards the counts and appeal decisions. */
+export const MIN_OWNER_TOKEN_LENGTH = 16;
+
 export function createDeskServer(desk: Desk, options: { readonly ownerToken: string }): Server {
+  if (
+    typeof options.ownerToken !== "string" ||
+    options.ownerToken.trim().length < MIN_OWNER_TOKEN_LENGTH
+  )
+    throw new Error(`The owner token must be at least ${MIN_OWNER_TOKEN_LENGTH} characters`);
   const ownerDigest = digest(options.ownerToken);
-  const isOwner = (request: IncomingMessage) =>
-    timingSafeEqual(digest(bearer(request)), ownerDigest);
+  const isOwner = (request: IncomingMessage) => {
+    const presented = bearer(request);
+    return presented !== "" && timingSafeEqual(digest(presented), ownerDigest);
+  };
 
   async function intake(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const admitted = await desk.admit(bearer(request));
@@ -107,7 +131,19 @@ export function createDeskServer(desk: Desk, options: { readonly ownerToken: str
       response.setHeader("connection", "close");
       return sendRefusal(response, admitted);
     }
-    const body = await readCapped(request, MAX_BYTES[admitted.kind]);
+    // The admission holds one of the desk's slots while the body arrives, so no more than its
+    // bound of files is ever buffered; a disconnect or the deadline gives the slot back.
+    let body: Uint8Array | undefined;
+    try {
+      body = await readCapped(request, MAX_BYTES[admitted.kind], admitted.signal);
+    } catch (error) {
+      desk.release(admitted);
+      if (!admitted.signal.aborted) throw error;
+      response.setHeader("connection", "close");
+      // Expired: the desk answers `timeout` and counts it.
+      const expired = await desk.check(admitted, "too-large");
+      return "error" in expired ? sendRefusal(response, expired) : send(response, 200, expired);
+    }
     if (body === undefined) response.setHeader("connection", "close");
     const result = await desk.check(admitted, body ?? "too-large");
     if ("error" in result) return sendRefusal(response, result);

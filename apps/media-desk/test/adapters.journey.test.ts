@@ -78,6 +78,18 @@ async function photoNeedsBlur(classifier: ImageClassifier): Promise<number> {
 }
 
 describe("production adapters, offline against recorded answers", () => {
+  it("Rekognition marks a plate found with no region as unlocated, so an open world can't pass it", async () => {
+    const labels = recorded.rekognition["RekognitionService.DetectLabels"].Labels[0];
+    const instances = labels.Instances;
+    labels.Instances = [];
+    try {
+      const { findings } = await rekognitionClassifier(rekognition().client).classify(jpeg, live());
+      expect(findings.plates).toEqual([{ left: 0, top: 0, width: 0, height: 0 }]);
+    } finally {
+      labels.Instances = instances;
+    }
+  });
+
   it("Rekognition maps the four recorded answers to findings, with the image bytes sent", async () => {
     const { client, targets, images } = rekognition();
     const result = await rekognitionClassifier(client).classify(jpeg, live());
@@ -179,6 +191,17 @@ describe("production adapters, offline against recorded answers", () => {
       media_type: "image/jpeg",
       data: "/9j/4AECA//Z",
     });
+    const refusing = anthropicDescriber(
+      new Anthropic({
+        apiKey: "k",
+        maxRetries: 0,
+        fetch: recordedFetch({ ...recorded.anthropic, content: [], stop_reason: "refusal" }, []),
+      }),
+      { model: "claude-sonnet-4-5", inputMicrousdPerToken: 3, outputMicrousdPerToken: 15 },
+    );
+    await expect(
+      refusing.describe(jpeg, { ...live(), instructions: "Never name anyone." }),
+    ).rejects.toThrow("no finished description (refusal)");
   });
 
   it("OpenAI transcribes the M4A sent under a neutral name and prices the reported seconds", async () => {
@@ -241,6 +264,25 @@ describe("production adapters, offline against recorded answers", () => {
     expect(asked[0]?.questions).toEqual({
       full_name: { type: "boolean", instructions: "Is a full name present?" },
     });
+
+    const timedOut = gatewayJudge(
+      {
+        decide: async () => ({
+          status: "failed",
+          code: "timeout",
+          record: { ...recorded.gateway.record, costMicrousd: null, outcome: "failed" },
+        }),
+      } as never,
+      { tenantId: "tenant-1", worldId: "world-1", actorId: "media-desk" },
+    );
+    const charged = await timedOut.pick({
+      alias: "personal-details",
+      callId: "media-desk:words:2",
+      state: "A wooden table.",
+      options: { none: "No personal details" },
+      instructions: "Judge.",
+    });
+    expect([charged.status, charged.costMicrousd]).toEqual(["failed", 400]);
   });
 
   it("the shipped known-image matcher is not ready, so a desk accepts no photos", async () => {

@@ -1,7 +1,11 @@
-import { importJWK, jwtVerify } from "jose";
+import { request as httpRequest } from "node:http";
+import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
+import { createDesk } from "../src/desk.js";
 import { REFUSAL_REASONS, type RefusalCategory } from "../src/refusals.js";
-import { fixture, smallPhoto, startDesk } from "./recorded.js";
+import { createDeskServer } from "../src/server.js";
+import { createTicketBook, memoryUsedTokens } from "../src/tickets.js";
+import { fixture, memoryKeeper, recordedDeps, smallPhoto, startDesk } from "./recorded.js";
 
 const DESCRIBED = "A red bicycle leans against a stone wall beside a pot of yellow flowers.";
 const TRANSCRIBED = "Meet me by the old mill when the bell rings.";
@@ -125,5 +129,145 @@ describe("the desk takes a file only with a world ticket and drops it when a che
     expect((await desk.send("sound", "invited", sound)).body.status).toBe("passed");
     expect(desk.calls).toEqual(["transcriber", "decider", "keeper"]);
     await desk.close();
+  });
+});
+
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("an admission is single-use, bounded and leaves nothing behind", () => {
+  it("uses one admission once and refuses an admission the desk never gave", async () => {
+    const set = await recordedDeps("clear");
+    const desk = await createDesk(set.deps);
+    const admitted = await desk.admit(await set.worldTicket({ kind: "sound", mode: "invited" }));
+    if ("error" in admitted) throw new Error("the ticket is valid");
+    expect(await desk.check(admitted, sound.slice())).toMatchObject({ status: "passed" });
+    const again = sound.slice();
+    expect(await desk.check(admitted, again)).toEqual(refused("ticket", false));
+    expect(again.every((byte) => byte === 0)).toBe(true);
+    const made = { kind: "sound" as const, signal: new AbortController().signal };
+    expect(await desk.check(made, sound.slice())).toEqual(refused("ticket", false));
+    expect(set.calls).toEqual(["transcriber", "decider", "keeper"]);
+  });
+
+  it("holds no more than its bound of admissions, freeing one that is released or disconnects", async () => {
+    const set = await recordedDeps("clear", { maxHeld: 1 });
+    const desk = await createDesk(set.deps);
+    const ticket = () => set.worldTicket({ kind: "sound", mode: "invited" });
+    const first = await desk.admit(await ticket());
+    expect("error" in first).toBe(false);
+    expect(await desk.admit(await ticket())).toEqual(refused("busy", false));
+    if (!("error" in first)) desk.release(first);
+
+    const server = createDeskServer(desk, { ownerToken: "owner-token-for-recorded-journeys" });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const slow = httpRequest({
+      port,
+      method: "POST",
+      path: "/intake",
+      headers: { authorization: `Bearer ${await ticket()}`, "content-length": sound.length },
+    });
+    slow.on("error", () => undefined);
+    slow.write(sound.subarray(0, 100));
+    await later(100);
+    expect(await desk.admit(await ticket())).toEqual(refused("busy", false));
+    slow.destroy();
+    await later(100);
+    const next = await desk.admit(await ticket());
+    expect("error" in next).toBe(false);
+    if (!("error" in next)) desk.release(next);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it("zeroes the sent bytes when it refuses before any check", async () => {
+    const set = await recordedDeps("clear", {
+      matcher: {
+        ready: false,
+        match: async () => ({ status: "clear", costMicrousd: 0 }),
+        report: async () => undefined,
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const bytes = photo.slice();
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "photo", mode: "open" }), bytes),
+    ).toEqual(refused("photos-off", false));
+    expect(bytes.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("erases a file kept after the deadline or when its receipt can't be signed", async () => {
+    const { keeper, items } = memoryKeeper();
+    const late = await recordedDeps("clear", {
+      deadlineMs: 300,
+      keeper: {
+        ...keeper,
+        keep: async (kind, bytes) => (await later(500), keeper.keep(kind, bytes)),
+      },
+    });
+    const lateDesk = await createDesk(late.deps);
+    const answer = await lateDesk.intake(
+      await late.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(answer).toEqual(refused("timeout"));
+    await later(400);
+    expect(items.size).toBe(0);
+
+    const unsigned = await recordedDeps("clear");
+    const desk = await createDesk({
+      ...unsigned.deps,
+      tickets: { ...unsigned.tickets, signReceipt: () => Promise.reject(new Error("no key")) },
+    });
+    const refusedReceipt = await desk.intake(
+      await unsigned.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(refusedReceipt).toEqual(refused("check-failed"));
+    expect(unsigned.calls).toContain("keeper");
+    expect(unsigned.items.size).toBe(0);
+  });
+
+  it("answers a match within the deadline when reporting never ends", async () => {
+    const set = await recordedDeps("match", {
+      deadlineMs: 200,
+      matcher: {
+        ready: true,
+        match: async () => ({ status: "match", costMicrousd: 0 }),
+        report: () => new Promise(() => undefined),
+      },
+    });
+    const desk = await createDesk(set.deps);
+    const started = Date.now();
+    expect(
+      await desk.intake(await set.worldTicket({ kind: "photo", mode: "open" }), photo.slice()),
+    ).toEqual(refused("not-accepted", false));
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(desk.counts()).toMatchObject({ matched: 1, refused: {} });
+  });
+
+  it("refuses a world-signed token replayed to a second desk that shares the used-token store", async () => {
+    const world = await generateKeyPair("EdDSA", { extractable: true });
+    const deskKey = await generateKeyPair("EdDSA", { extractable: true });
+    const used = memoryUsedTokens();
+    const book = async () =>
+      createTicketBook({
+        worldKey: await exportJWK(world.publicKey),
+        deskKey: await exportJWK(deskKey.privateKey),
+        used,
+      });
+    const iat = Math.floor(Date.now() / 1000);
+    const token = await new SignJWT({ item: "item-1" })
+      .setProtectedHeader({ alg: "EdDSA", typ: "media-link+jwt" })
+      .setIssuer("wickerfold")
+      .setAudience("clockgrove-media-desk")
+      .setSubject("player-7")
+      .setIssuedAt(iat)
+      .setExpirationTime(iat + 300)
+      .setJti(crypto.randomUUID())
+      .sign(world.privateKey);
+    await expect((await book()).verifyWorldRequest(token, "link")).resolves.toMatchObject({
+      item: "item-1",
+    });
+    await expect((await book()).verifyWorldRequest(token, "link")).rejects.toThrow("already used");
   });
 });

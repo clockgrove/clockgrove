@@ -4,7 +4,8 @@ import {
   ALL_FORMATS,
   BufferSource,
   BufferTarget,
-  Conversion,
+  EncodedAudioPacketSource,
+  EncodedPacketSink,
   Input,
   Mp4OutputFormat,
   Output,
@@ -165,21 +166,28 @@ export async function cleanSound(
   let m4a: ArrayBuffer | null;
   try {
     const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
-    if ((await input.getAudioTracks()).length === 0) throw new CleanError("No audio track");
+    const [track] = await input.getAudioTracks();
+    if (track === undefined) throw new CleanError("No audio track");
+    const codec = await track.getCodec();
+    const decoderConfig = await track.getDecoderConfig();
+    if (codec === null || decoderConfig === null) throw new CleanError("No usable audio track");
     const target = new BufferTarget();
     const output = new Output({ format: new Mp4OutputFormat(), target });
-    const conversion = await Conversion.init({
-      input,
-      output,
-      video: { discard: true },
-      audio: { forceTranscode: false },
-      // An explicit object replaces the input's tags; null writes a zero creation time.
-      tags: { creationTime: null },
-      showWarnings: false,
-    });
-    if (!conversion.isValid || conversion.utilizedTracks.length === 0)
-      throw new CleanError("No usable audio track");
-    await conversion.execute();
+    const source = new EncodedAudioPacketSource(codec);
+    // The packets are copied into a track built from the codec alone: a conversion would copy the
+    // input track's name, language and disposition, and a name can carry a device or file name.
+    output.addAudioTrack(source);
+    // No tags at all; null writes a zero creation time.
+    output.setMetadataTags({ creationTime: null });
+    await output.start();
+    let packets = 0;
+    for await (const packet of new EncodedPacketSink(track).packets()) {
+      await source.add(packet, packets === 0 ? { decoderConfig } : undefined);
+      packets += 1;
+    }
+    if (packets === 0) throw new CleanError("No audio packets");
+    source.close();
+    await output.finalize();
     m4a = target.buffer;
   } catch (error) {
     if (error instanceof CleanError) throw error;

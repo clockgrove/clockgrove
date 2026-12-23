@@ -1,6 +1,16 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import exifr from "exifr";
+import {
+  ALL_FORMATS,
+  BufferSource,
+  BufferTarget,
+  EncodedAudioPacketSource,
+  EncodedPacketSink,
+  Input,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
 import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
@@ -153,6 +163,42 @@ describe("the desk keeps a fresh copy made from the picture or sound itself", ()
     for (const trace of ["iPhone", "VoiceMemos", "Test sample", uuid, "voice-memo"]) {
       expect(text(out.m4a)).not.toContain(trace);
     }
+  });
+
+  it("drops a track name that carries a device and file name", async () => {
+    const name = "iPhone van Maarten voice-memo.m4a";
+    const input = new Input({
+      source: new BufferSource(fixture("voice-memo.m4a")),
+      formats: ALL_FORMATS,
+    });
+    const [track] = await input.getAudioTracks();
+    if (track === undefined) throw new Error("the sample has an audio track");
+    const target = new BufferTarget();
+    const output = new Output({ format: new Mp4OutputFormat(), target });
+    const source = new EncodedAudioPacketSource("aac");
+    output.addAudioTrack(source, { name, languageCode: "nld" });
+    await output.start();
+    let first = true;
+    for await (const packet of new EncodedPacketSink(track).packets()) {
+      await source.add(
+        packet,
+        first ? { decoderConfig: (await track.getDecoderConfig()) ?? undefined } : undefined,
+      );
+      first = false;
+    }
+    source.close();
+    await output.finalize();
+    const named = new Uint8Array(target.buffer ?? new ArrayBuffer(0));
+    expect(text(named)).toContain(name);
+
+    const out = await cleanSound(named);
+    expect(text(out.m4a)).not.toContain("iPhone");
+    expect(text(out.m4a)).not.toContain("voice-memo");
+    const [cleaned] = await new Input({
+      source: new BufferSource(out.m4a),
+      formats: ALL_FORMATS,
+    }).getAudioTracks();
+    expect([await cleaned?.getName(), await cleaned?.getLanguageCode()]).toEqual([null, "und"]);
   });
 
   it("refuses input it cannot decode", async () => {
