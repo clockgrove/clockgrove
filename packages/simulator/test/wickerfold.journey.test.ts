@@ -354,6 +354,6 @@ it("replays the thirty-day month to the committed final state", async () => {
   const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "24d4e4ed9d7e4be39a081e3a5547359ffcf70893c2bafc67a947d08d52aadeae",
+    "72a7ad5404b7f6a68c04c2a84663fb5915c3a9ae55448f2802108ae09488961f",
   );
 });
