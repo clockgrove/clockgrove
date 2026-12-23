@@ -45,6 +45,7 @@ import {
 import { actionScene, type availableActions, type SceneThing, visitedRooms } from "./assists.js";
 import { bytesEqual } from "./canonical-decode.js";
 import { bindCave } from "./cave.js";
+import { called, capitalized } from "./cave-commands.js";
 import { caveSessions } from "./cave-game.js";
 import { type CaveChooser, caveGames } from "./cave-session.js";
 import { bindExpedition } from "./expedition.js";
@@ -59,7 +60,6 @@ import {
   observations,
   selectHint,
 } from "./hints.js";
-import { called, capitalized } from "./cave-commands.js";
 import {
   CHARACTER_MEMORY_LINES,
   CHARACTER_TEXT_LIMIT,
