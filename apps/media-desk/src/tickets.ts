@@ -2,7 +2,7 @@
 // requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
 // world signs is accepted once only. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
-import type { MediaKind, WorldMode } from "./ports.js";
+import type { MediaKeep, MediaKind, WorldMode } from "./ports.js";
 import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
 
 const DESK = "clockgrove-media-desk";
@@ -25,6 +25,8 @@ export interface UploadTicket {
   readonly sender: string;
   readonly kind: MediaKind;
   readonly mode: WorldMode;
+  /** Set by the world from its bringing rules; under `words` no file is ever kept. */
+  readonly keep: MediaKeep;
   readonly jti: string;
   readonly exp: number;
 }
@@ -73,6 +75,7 @@ export interface TicketBook {
     readonly sender: string;
     readonly item: string;
     readonly kind: MediaKind;
+    readonly keep: MediaKeep;
     readonly words: string;
   }): Promise<string>;
   signAppeal(appeal: AppealClaims): Promise<string>;
@@ -179,13 +182,14 @@ export function createTicketBook(options: {
         token,
         UPLOAD_TYPE,
         UPLOAD_LIFETIME_S,
-        ["iss", "aud", "sub", "kind", "mode", "iat", "exp", "jti"],
+        ["iss", "aud", "sub", "kind", "mode", "keep", "iat", "exp", "jti"],
       );
       const ticket: UploadTicket = {
         world: text(payload.iss, "iss"),
         sender: text(payload.sub, "sub"),
         kind: oneOf(payload.kind, ["photo", "sound"], "kind"),
         mode: oneOf(payload.mode, ["invited", "open"], "mode"),
+        keep: oneOf(payload.keep, ["file", "words"], "keep"),
         jti,
         exp,
       };
@@ -217,7 +221,12 @@ export function createTicketBook(options: {
 
     async signReceipt(receipt) {
       const iat = Math.floor(now() / 1000);
-      return new SignJWT({ item: receipt.item, kind: receipt.kind, words: receipt.words })
+      return new SignJWT({
+        item: receipt.item,
+        kind: receipt.kind,
+        keep: receipt.keep,
+        words: receipt.words,
+      })
         .setProtectedHeader({ alg: ALG, typ: RECEIPT_TYPE })
         .setIssuer(DESK)
         .setAudience(receipt.world)
