@@ -970,6 +970,15 @@ same `vendor/model` id and price, direct Anthropic routes are dropped, and a cap
 its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
+### Capping what visitors may bring
+
+A world's pack says what visitors may bring (`visitorPolicy.bringing`); the owner may cap it with
+`"bringing": { "level": "words", "photograph": { "perVisitor": 2 } }` in `deploy/environments/<name>.json`,
+published as `BRING_MEDIA`. The Worker uses the lower of the pack's and the cap's level and of each
+kind's `perVisitor` and `worldTotal`, so a higher cap changes nothing and `"level": "off"` turns
+bringing off. The search reach and filters are the pack's alone, never deployment settings; an
+unreadable `BRING_MEDIA` turns bringing off.
+
 ## Recoverable scene streams
 
 `/v1/projection` resumes from the acknowledged attachment and PostgreSQL. The
