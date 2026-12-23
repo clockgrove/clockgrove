@@ -66,7 +66,7 @@ Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editabl
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
 replaced. The deployment can only lower the level and the counts
-([runtime](../../../docs/runbooks/runtime.md#capping-what-visitors-may-bring)).
+([Settings](../../../docs/protocols/settings.md)).
 
 Pack validation refuses with `INVALID_POLICY`, naming the field, a `level` of `off` with a kind or a
 filter, a `words` or `full` level with neither kind, and a key of the other kind, such as
