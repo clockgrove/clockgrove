@@ -29,6 +29,7 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { fail } from "../errors.js";
+import { characterEntityMovable, movableCharacterMessage } from "../game.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
 import {
@@ -1036,6 +1037,22 @@ export async function validateWorldPackSource(
       }
       checkVisitorReferences(visitor.spaces, spaces, `${policy.loc}.spaces`);
       checkVisitorReferences(visitor.entities, actors, `${policy.loc}.entities`);
+      // A character's entity whose archetype a visitor may carry is something a visitor can move.
+      visitor.game?.characters?.forEach((character, i) => {
+        const actor = actors.find((item) => item.entry.id === character.id);
+        const record = actor && decode(actor);
+        const archetypeId =
+          isRecord(record) && isRecord(record.archetype) ? record.archetype.id : undefined;
+        const profile = visitor.mobility?.archetypes.find(({ id }) => id === archetypeId);
+        const entity = visitor.entities.find(({ id }) => id === character.id)!;
+        const why = characterEntityMovable(entity, visitor.mobility?.bindings, profile);
+        if (why)
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.game.characters[${i}].id`,
+            movableCharacterMessage(entity, why),
+          );
+      });
       return;
     }
     if (isRecord(decoded) && decoded.type === "clockgrove.death-policy") {

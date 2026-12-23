@@ -13,21 +13,8 @@ import {
 } from "@clockgrove/application";
 import { USAGE_REFUSAL_CAUSES, type UsageRefusalCause } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import {
-  AiSdkDecisionAdapter,
-  type DecisionAdapter,
-  decisionAlias,
-  decisionAliasThroughGateway,
-  InMemoryModelBudget,
-  type ModelGateway,
-} from "@clockgrove/model-gateway";
 import { jwtVerify, SignJWT } from "jose";
 import { now, nowDate } from "./clock.js";
-import { gatewayShadowDecider } from "./decision-shadow.js";
-import { engineGateway } from "./engine-telemetry.js";
-import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
-import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
-import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import type { RuntimeScope } from "./types.js";
 import type { SpendAdmission } from "./usage-admission.js";
 
@@ -46,10 +33,13 @@ export interface PersonalDetailsSpace {
   readonly branch?: boolean;
 }
 
+/** The caller the text is judged for: the runtime's trusted context, or a private-game player. */
+type PersonalDetailsCaller = { readonly principalId: string };
+
 /** The personal-details door (issue 1889); absent, nothing is judged. */
-export interface PersonalDetailsPort {
+export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = TrustedContext> {
   /** Read as the caller. */
-  world(scope: RuntimeScope, context: TrustedContext): Promise<PersonalDetailsSpace>;
+  world(scope: RuntimeScope, context: Caller): Promise<PersonalDetailsSpace>;
   /**
    * Whether text in this timeline may be judged: false with models off for this check, that is
    * without the world gateway's key or a configured judge. A branch timeline is known only from
@@ -60,16 +50,16 @@ export interface PersonalDetailsPort {
    * Usage admission for one judge call, per space (source `personal_details`). Asked only when the
    * call is about to be made; a refusal, or an admission that throws, leaves the text unjudged.
    */
-  admit(scope: RuntimeScope, context: TrustedContext, call: string): Promise<SpendAdmission>;
+  admit(scope: RuntimeScope, context: Caller, call: string): Promise<SpendAdmission>;
   /**
    * Settles an admitted call once: releases its hold and adds what it used to the space's budget
    * tallies (no usage event). A call admission let through but never made settles `SHADOW_NO_CALL`.
    */
-  settle?(scope: RuntimeScope, context: TrustedContext, call: string, usage: ShadowUsage): void;
+  settle?(scope: RuntimeScope, context: Caller, call: string, usage: ShadowUsage): void;
   /** Counts a judge call admission did not let through, by its closed cause. */
   count?(scope: RuntimeScope, cause: UsageRefusalCause): void;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
-  decider(scope: RuntimeScope, context: TrustedContext): ShadowDecider | undefined;
+  decider(scope: RuntimeScope, context: Caller): ShadowDecider | undefined;
   readonly policy: PersonalDetailsPolicy | undefined;
   /** The world lets the confirmable kinds through (`PERSONAL_DETAILS=opt-out`). */
   readonly optOut: boolean;
@@ -105,25 +95,34 @@ export type PersonalDetailsAnswer =
       readonly body: { readonly error: "personal-details-unavailable"; readonly reason: string };
     };
 
-interface Door {
-  readonly port: PersonalDetailsPort | undefined;
+interface Door<Caller extends PersonalDetailsCaller = TrustedContext> {
+  readonly port: PersonalDetailsPort<Caller> | undefined;
   readonly texts: readonly string[];
   readonly scope: RuntimeScope;
-  readonly context: TrustedContext;
+  readonly context: Caller;
   readonly ticket: string | null;
 }
 
 /** Whether this request's text is judged at all: a bound door, models on, some text. */
-export function personalDetailsJudged(
-  port: PersonalDetailsPort | undefined,
+export function personalDetailsJudged<Caller extends PersonalDetailsCaller = TrustedContext>(
+  port: PersonalDetailsPort<Caller> | undefined,
   scope: RuntimeScope,
   texts: readonly string[],
-): port is PersonalDetailsPort {
+): port is PersonalDetailsPort<Caller> {
   return port !== undefined && texts.some((text) => text.trim() !== "") && port.judges(scope);
 }
 
+interface Judge<Caller extends PersonalDetailsCaller> {
+  readonly port: PersonalDetailsPort<Caller>;
+  readonly policy: PersonalDetailsPolicy;
+  readonly decider: ShadowDecider;
+}
+
 /** The judge and its policy, or undefined when models are on but no judge can be reached. */
-function bound(port: PersonalDetailsPort, door: Pick<Door, "scope" | "context">) {
+function bound<Caller extends PersonalDetailsCaller>(
+  port: PersonalDetailsPort<Caller>,
+  door: Pick<Door<Caller>, "scope" | "context">,
+): Judge<Caller> | undefined {
   if (port.policy === undefined) return undefined;
   const decider = port.decider(door.scope, door.context);
   return decider === undefined ? undefined : { port, policy: port.policy, decider };
@@ -149,9 +148,9 @@ interface Attempt {
   counted: boolean;
 }
 
-function countUnadmitted(
-  door: Pick<Door, "scope">,
-  port: PersonalDetailsPort,
+function countUnadmitted<Caller extends PersonalDetailsCaller>(
+  door: Pick<Door<Caller>, "scope">,
+  port: PersonalDetailsPort<Caller>,
   attempt: Attempt,
   cause: UsageRefusalCause,
 ) {
@@ -164,9 +163,9 @@ function countUnadmitted(
   }
 }
 
-function settle(
-  door: Pick<Door, "scope" | "context">,
-  port: PersonalDetailsPort,
+function settle<Caller extends PersonalDetailsCaller>(
+  door: Pick<Door<Caller>, "scope" | "context">,
+  port: PersonalDetailsPort<Caller>,
   attempt: Attempt,
   usage: ShadowUsage,
 ) {
@@ -182,9 +181,9 @@ function settle(
  * after the deadline never lets the call through: the deadline counted it as unavailable, and an
  * admitted hold is released.
  */
-async function admitted(
-  door: Pick<Door, "scope" | "context">,
-  port: PersonalDetailsPort,
+async function admitted<Caller extends PersonalDetailsCaller>(
+  door: Pick<Door<Caller>, "scope" | "context">,
+  port: PersonalDetailsPort<Caller>,
   attempt: Attempt,
 ) {
   attempt.asking = true;
@@ -200,9 +199,9 @@ async function admitted(
   return false;
 }
 
-async function judged(
-  door: Pick<Door, "scope" | "context">,
-  judge: NonNullable<ReturnType<typeof bound>>,
+async function judged<Caller extends PersonalDetailsCaller>(
+  door: Pick<Door<Caller>, "scope" | "context">,
+  judge: Judge<Caller>,
   message: string,
 ): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | typeof OFF | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -257,7 +256,9 @@ const UNAVAILABLE: PersonalDetailsAnswer = {
  * confirmation request or the unavailable answer. No answer echoes the text or the detail. With
  * models on, a judge that is not configured, fails or is late holds the text.
  */
-export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAnswer | undefined> {
+export async function personalDetailsDoor<Caller extends PersonalDetailsCaller = TrustedContext>(
+  door: Door<Caller>,
+): Promise<PersonalDetailsAnswer | undefined> {
   const { port } = door;
   if (!personalDetailsJudged(port, door.scope, door.texts)) return undefined;
   const message = door.texts.join("\n");
@@ -342,7 +343,9 @@ export async function personalDetailsDoor(door: Door): Promise<PersonalDetailsAn
  * Text only its sender sees is judged in the background and never held: a hit logs one
  * contentless line. The work is kept alive past the response; every fault is swallowed.
  */
-export function personalDetailsSeen(door: Omit<Door, "ticket">): void {
+export function personalDetailsSeen<Caller extends PersonalDetailsCaller = TrustedContext>(
+  door: Omit<Door<Caller>, "ticket">,
+): void {
   const { port } = door;
   if (!personalDetailsJudged(port, door.scope, door.texts)) return;
   const judge = bound(port, door);
@@ -443,60 +446,4 @@ async function readTicket(
   } catch {
     return undefined;
   }
-}
-
-/**
- * The personal-details judge for one caller's text, or undefined without the world gateway's key.
- * It reuses the moderation judge's policy; the door asks usage admission before each call.
- */
-export function personalDetailsDecider(
-  environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
-  policy: PersonalDetailsPolicy,
-  scope: RuntimeScope,
-  attribution: { readonly principalId: string; readonly personaId?: string },
-  connect: FeatureConnection,
-  adapter?: DecisionAdapter,
-): ShadowDecider | undefined {
-  const choice = worldModelGateway(environment);
-  if (!adapter && !choice.key) return undefined;
-  const alias = decisionAliasThroughGateway(
-    decisionAlias({
-      alias: policy.modelAlias,
-      model: policy.model,
-      maxCostMicrousd: policy.maxCostMicrousd,
-    }),
-    choice.name,
-  );
-  const gateway = engineGateway("personal-details", {
-    aliases: [],
-    adapters: {},
-    decisionAliases: [alias],
-    decisionAdapters: {
-      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
-    },
-    budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: featureAccounting(connect, scope, "personal-details"),
-    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
-    now,
-  });
-  // The call is for the space the text is sent in, not an actor; the shadow adapter only takes an
-  // actor's attribution, so the space's replaces it on the way to the gateway.
-  const spaceGateway: Pick<ModelGateway, "decide"> = {
-    decide: (request) =>
-      gateway.decide({
-        ...request,
-        attribution: {
-          ...request.attribution,
-          actorId: null,
-          audience: { kind: "space", id: scope.spaceId },
-        },
-      }),
-  };
-  return gatewayShadowDecider(spaceGateway, {
-    tenantId: scope.tenantId,
-    worldId: scope.worldId,
-    actorId: "",
-    principalId: attribution.principalId,
-    ...(attribution.personaId === undefined ? {} : { personaId: attribution.personaId }),
-  });
 }

@@ -6,7 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { MobilityState } from "./mobility.js";
-import { reachesLight, standingSoundActive } from "./standing-sounds.js";
+import { standingSoundActive } from "./standing-sounds.js";
 import type { VisitorMap, VisitorTransition } from "./visitors.js";
 
 type Discovery = {
@@ -62,10 +62,57 @@ export function remembersPassage(
   );
 }
 
+/**
+ * The listing's own work: `visited` counts each record a loop goes through, `lookups` each read
+ * or write of a Map, Set or WeakMap. Both are counted where they happen.
+ */
+export interface ListingSteps {
+  visited: number;
+  lookups: number;
+}
+let counting: ListingSteps | undefined;
+/** One record visited. */
+function visit() {
+  if (counting) counting.visited += 1;
+}
+/** One Map, Set or WeakMap read or write: `op(map.get(key))` passes the result through. */
+function op<T>(value: T): T {
+  if (counting) counting.lookups += 1;
+  return value;
+}
+
+/** Runs `run`, counting the listing steps it takes. Tests measure growth with it, not the clock. */
+export function countListingSteps<T>(run: () => T): { result: T; steps: ListingSteps } {
+  const steps = { visited: 0, lookups: 0 };
+  const outer = counting;
+  counting = steps;
+  try {
+    return { result: run(), steps };
+  } finally {
+    counting = outer;
+  }
+}
+
+const known = new WeakMap<VisitorSenses, Map<string, Set<string>>>();
+
+/** The things this persona has discovered, grouped once per senses value. */
+function discoveries(visitor: VisitorObserver): ReadonlySet<string> {
+  let byPersona = op(known.get(visitor.senses));
+  if (!byPersona) {
+    byPersona = new Map();
+    for (const d of visitor.senses.discoveries) {
+      visit();
+      const set = op(byPersona.get(d.personaId)) ?? new Set();
+      op(set.add(d.objectId));
+      op(byPersona.set(d.personaId, set));
+    }
+    op(known.set(visitor.senses, byPersona));
+  }
+  return op(byPersona.get(visitor.personaId)) ?? new Set();
+}
+
 function discovered(visitor: VisitorObserver | undefined, id: string) {
-  return visitor?.senses.discoveries.some(
-    (d) => d.personaId === visitor.personaId && d.objectId === id,
-  );
+  return visitor && discoveries(visitor).has(id);
 }
 
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
@@ -98,10 +145,55 @@ function exposed(entity: WorldEntity) {
 }
 
 export function burningSpaces(state: WorldState, senses: VisitorSenses) {
-  const burning = new Set(senses.burning);
-  return state.entities
-    .filter((entity) => burning.has(entity.objectId) && exposed(entity))
-    .map((entity) => entity.spaceId);
+  const burning = new Set<string>();
+  for (const id of senses.burning) {
+    visit();
+    op(burning.add(id));
+  }
+  const spaces: SpaceId[] = [];
+  for (const entity of state.entities) {
+    visit();
+    if (op(burning.has(entity.objectId)) && exposed(entity)) spaces.push(entity.spaceId);
+  }
+  return spaces;
+}
+
+/** Rooms whose darkness each call judges against the flames burning at that moment. */
+function lighting(policy: VisitorMap, state: WorldState, senses: VisitorSenses) {
+  let flames: Set<string> | undefined;
+  let lit: Set<string> | undefined;
+  const burning = () => {
+    if (flames) return flames;
+    flames = new Set();
+    for (const id of burningSpaces(state, senses)) {
+      visit();
+      op(flames.add(id));
+    }
+    return flames;
+  };
+  return {
+    burning,
+    dark(spaceId: string) {
+      if (!op(indexed(policy).spaces.get(spaceId))?.dark) return false;
+      if (!lit) {
+        const flaming = burning();
+        lit = new Set();
+        for (const id of flaming) {
+          visit();
+          op(lit.add(id));
+        }
+        for (const space of policy.spaces) {
+          visit();
+          if (!op(flaming.has(space.id))) continue;
+          for (const id of space.lights ?? []) {
+            visit();
+            op(lit.add(id));
+          }
+        }
+      }
+      return !op(lit.has(spaceId));
+    },
+  };
 }
 
 export function visitorDark(
@@ -110,16 +202,53 @@ export function visitorDark(
   state: WorldState | undefined,
   senses: VisitorSenses = emptyVisitorSenses,
 ) {
-  if (!policy.spaces.find((s) => s.id === spaceId)?.dark) return false;
-  return !state || !reachesLight(policy, spaceId, new Set(burningSpaces(state, senses)));
+  if (!state) return !!op(indexed(policy).spaces.get(spaceId))?.dark;
+  return lighting(policy, state, senses).dark(spaceId);
 }
 
 type Item = VisitorMap["entities"][number];
+type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
+
+interface PolicyIndex {
+  readonly byId: ReadonlyMap<string, Item>;
+  readonly position: ReadonlyMap<Item, number>;
+  readonly firstOfGroup: ReadonlyMap<string, number>;
+  readonly spaces: ReadonlyMap<string, VisitorMap["spaces"][number]>;
+  readonly found: ReadonlyMap<string, Condition>;
+}
+const indexes = new WeakMap<VisitorMap, PolicyIndex>();
+
+function indexed(policy: VisitorMap): PolicyIndex {
+  let index = op(indexes.get(policy));
+  if (index) return index;
+  const byId = new Map<string, Item>();
+  const position = new Map<Item, number>();
+  const firstOfGroup = new Map<string, number>();
+  for (const [i, item] of policy.entities.entries()) {
+    visit();
+    if (!op(byId.has(item.id))) op(byId.set(item.id, item));
+    if (!op(position.has(item))) op(position.set(item, i));
+    if (item.group && !op(firstOfGroup.has(item.group))) op(firstOfGroup.set(item.group, i));
+  }
+  const spaces = new Map<string, VisitorMap["spaces"][number]>();
+  for (const space of policy.spaces) {
+    visit();
+    if (!op(spaces.has(space.id))) op(spaces.set(space.id, space));
+  }
+  const found = new Map<string, Condition>();
+  for (const row of policy.stateConditions ?? []) {
+    visit();
+    if (row.state === "found" && !op(found.has(row.entityId))) op(found.set(row.entityId, row));
+  }
+  index = { byId, position, firstOfGroup, spaces, found };
+  op(indexes.set(policy, index));
+  return index;
+}
 
 /** The public handle a visitor names an item by. */
 export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
-    ? `visitor-object-${policy.entities.indexOf(item)}`
+    ? `visitor-object-${indexed(policy).position.get(item) ?? -1}`
     : item.id;
 }
 
@@ -134,7 +263,7 @@ export function nameReading(x: { readonly proper?: true; readonly article?: stri
 }
 
 function groupView(policy: VisitorMap, name: string) {
-  const first = policy.entities.findIndex((e) => e.group === name);
+  const first = indexed(policy).firstOfGroup.get(name) ?? -1;
   return {
     id: decodeOpaqueId(`visitor-group-${first}`, "ObjectId"),
     name,
@@ -165,43 +294,147 @@ export function visitorItem(
   };
 }
 
+/** A thing in view: `loose` when in no container, `held` when this visitor carries it. */
+export interface InView {
+  readonly entity: WorldEntity;
+  readonly loose: boolean;
+  readonly held: boolean;
+}
+
+/** What is in view across `rooms`, in one pass over the world's entities. */
+function inView(
+  policy: VisitorMap,
+  current: MobilityState,
+  personaId: WorldPersonaId | undefined,
+  rooms: ReadonlySet<string>,
+) {
+  const holders = new Map<string, MobilityState["possessions"][number]["holder"]>();
+  for (const p of current.possessions) {
+    visit();
+    op(holders.set(p.objectId, p.holder));
+  }
+  const view = new Map<string, InView>();
+  const contents = new Map<ObjectId, WorldEntity[]>();
+  for (const entity of current.state.entities) {
+    visit();
+    if (
+      !op(rooms.has(entity.spaceId)) ||
+      (entity.lifecycle && entity.lifecycle.status !== "active")
+    )
+      continue;
+    const holder = op(holders.get(entity.objectId));
+    const held = holder?.kind === "persona" && holder.personaId === personaId;
+    if (holder && !held) continue;
+    const parent = entity.containment?.containerId;
+    if (!parent) op(view.set(entity.objectId, { entity, loose: true, held }));
+    else if (!holder) {
+      const children = op(contents.get(parent)) ?? [];
+      children.push(entity);
+      op(contents.set(parent, children));
+    }
+  }
+  if (!contents.size) return view;
+  const open = new Set<string>();
+  for (const archetype of policy.mobility?.archetypes ?? []) {
+    visit();
+    if (archetype.container?.open) op(open.add(archetype.id));
+  }
+  const { byId } = indexed(policy);
+  // Map iteration also visits newly reached open containers. A cycle has no reachable root.
+  for (const { entity } of view.values()) {
+    visit();
+    if (!op(byId.has(entity.objectId)) || !op(open.has(entity.archetypeId.split("@")[0]!)))
+      continue;
+    for (const child of op(contents.get(entity.objectId)) ?? []) {
+      visit();
+      if (child.spaceId === entity.spaceId)
+        op(view.set(child.objectId, { entity: child, loose: false, held: false }));
+    }
+  }
+  return view;
+}
+
+function enterable(policy: VisitorMap, spaceId: string) {
+  const room = op(indexed(policy).spaces.get(spaceId));
+  return room !== undefined && room.denyEntry === undefined;
+}
+
+/**
+ * The one rule for what a visitor could perceive in a room: active things there not held by
+ * someone else, loose or inside open installed containers at any depth. Darkness and discovery
+ * are left to the caller. Undefined for an unknown or `denyEntry` room.
+ */
+export function visitorInView(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: { readonly personaId: WorldPersonaId } | undefined,
+  spaceId: string,
+): ReadonlyMap<string, InView> | undefined {
+  if (!enterable(policy, spaceId)) return;
+  const rooms = new Set<string>();
+  op(rooms.add(spaceId));
+  return inView(policy, current, visitor?.personaId, rooms);
+}
+
+type Media = NonNullable<Item["media"]>;
+
+/** Whether making a medium out takes light: photographs, films and `needsLight` recordings. */
+export function mediumNeedsSight(media: Media) {
+  return media.kind !== "recording" || media.needsLight === true;
+}
+
+/** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
+export type VisibleMediaScope = { readonly room: SpaceId } | "world";
+
+/**
+ * Media in view in one room, or in every room the visitor may enter, in pack order. Undiscovered
+ * media are listed with `noticed: false`; sight media in a room dark for this visitor are not, nor
+ * is a grouped medium in a lit room, which shows only as its group.
+ */
+export function visibleVisitorMedia(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: VisitorObserver,
+  scope: VisibleMediaScope,
+) {
+  const rooms = new Set<string>();
+  if (scope !== "world") {
+    if (enterable(policy, scope.room)) op(rooms.add(scope.room));
+  } else
+    for (const space of policy.spaces) {
+      visit();
+      if (space.denyEntry === undefined) op(rooms.add(space.id));
+    }
+  const view = inView(policy, current, visitor.personaId, rooms);
+  const light = lighting(policy, current.state, visitor.senses);
+  const known = discoveries(visitor);
+  const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
+    [];
+  for (const item of policy.entities) {
+    visit();
+    const seen = item.media && op(view.get(item.id));
+    if (!item.media || !seen) continue;
+    const { objectId, spaceId } = seen.entity;
+    const dark = light.dark(spaceId);
+    if (mediumNeedsSight(item.media) && dark) continue;
+    // In the light a grouped thing is seen only as its group, as looking and reaching have it.
+    if (item.group && !dark) continue;
+    const noticed = !item.discoverBy || op(known.has(item.id));
+    listed.push({ objectId, spaceId, kind: item.media.kind, noticed });
+  }
+  return listed;
+}
+
 function reachable(
   policy: VisitorMap,
   current: MobilityState,
   visitor: Here,
   includeContents = false,
 ) {
-  const room = policy.spaces.find((space) => space.id === visitor.spaceId);
-  if (!room || room.denyEntry !== undefined) return;
-  const held = new Map(current.possessions.map((p) => [p.objectId, p.holder]));
+  const view = visitorInView(policy, current, visitor, visitor.spaceId);
+  if (!view) return;
   const local = new Map<string, WorldEntity>();
-  const contents = new Map<ObjectId, WorldEntity[]>();
-  for (const entity of current.state.entities) {
-    if (
-      entity.spaceId !== visitor.spaceId ||
-      (entity.lifecycle && entity.lifecycle.status !== "active")
-    )
-      continue;
-    const holder = held.get(entity.objectId);
-    if (holder && (holder.kind !== "persona" || holder.personaId !== visitor.personaId)) continue;
-    const parent = entity.containment?.containerId;
-    if (!parent) local.set(entity.objectId, entity);
-    else if (includeContents && !holder) {
-      const children = contents.get(parent) ?? [];
-      children.push(entity);
-      contents.set(parent, children);
-    }
-  }
-  if (!contents.size) return local;
-  const open = new Set(
-    policy.mobility?.archetypes.filter((a) => a.container?.open).map((a) => a.id),
-  );
-  const installed = new Set(policy.entities.map((item) => item.id));
-  // Map iteration also visits newly reached open containers. A cycle has no reachable root.
-  for (const entity of local.values()) {
-    if (!installed.has(entity.objectId) || !open.has(entity.archetypeId.split("@")[0]!)) continue;
-    for (const child of contents.get(entity.objectId) ?? []) local.set(child.objectId, child);
-  }
+  for (const [id, { entity, loose }] of view) if (includeContents || loose) local.set(id, entity);
   return local;
 }
 
@@ -219,7 +452,7 @@ export function visitorTargetDenial(
   objectId: ObjectId,
   visitor?: VisitorObserver,
 ) {
-  const item = policy.entities.find((e) => e.id === objectId);
+  const item = indexed(policy).byId.get(objectId);
   if (!item) return;
   if (item.group && !visitorDark(policy, spaceId, state, visitor?.senses))
     return groupDenial(item.group);
@@ -260,8 +493,6 @@ export function resolveVisitorTarget(
   return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
 }
 
-type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
-
 export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
@@ -270,14 +501,25 @@ export function visitorConditionDenial(
   rule: Condition,
   action: NonNullable<Condition["actions"]>[number],
 ) {
+  return conditionDenial(policy, state, spaceId, lighting(policy, state, senses), rule, action);
+}
+
+function conditionDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  light: ReturnType<typeof lighting>,
+  rule: Condition,
+  action: NonNullable<Condition["actions"]>[number],
+) {
   if (
     (rule.actions && !rule.actions.includes(action)) ||
     (rule.state === "found" &&
       !rule.actions &&
-      policy.entities.find((item) => item.id === rule.entityId)?.discoverBy !== action) ||
-    (rule.dark !== undefined && visitorDark(policy, spaceId, state, senses) !== rule.dark) ||
+      indexed(policy).byId.get(rule.entityId)?.discoverBy !== action) ||
+    (rule.dark !== undefined && light.dark(spaceId) !== rule.dark) ||
     (rule.soundId !== undefined &&
-      !standingSoundActive(policy, rule.soundId, state, new Set(burningSpaces(state, senses))))
+      !standingSoundActive(policy, rule.soundId, state, light.burning()))
   )
     return { ok: false, code: "state-condition", reason: rule.reason } as const;
   return undefined;
@@ -297,9 +539,7 @@ export function visitorDiscoveryCandidates(
     if (!item.discoverBy || (lit && item.group)) continue;
     const entity = local.get(item.id);
     if (!entity || discovered(visitor, item.id)) continue;
-    const rule = policy.stateConditions?.find(
-      (row) => row.entityId === item.id && row.state === "found",
-    );
+    const rule = indexed(policy).found.get(item.id);
     const fact: Discovery = {
       kind: "discovered",
       personaId: visitor.personaId,
@@ -347,16 +587,10 @@ export function decideVisitorSense(
       const refusal = candidates.find(({ rule }) => rule)?.rule;
       if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
     }
+    const light = lighting(policy, current.state, senses);
     for (const { item, fact, rule } of applicable) {
       if (rule) {
-        const denial = visitorConditionDenial(
-          policy,
-          current.state,
-          spaceId,
-          senses,
-          rule,
-          action.kind,
-        );
+        const denial = conditionDenial(policy, current.state, spaceId, light, rule, action.kind);
         if (denial) return denial;
       }
       facts.push(fact);

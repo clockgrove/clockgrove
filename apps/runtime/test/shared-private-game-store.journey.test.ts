@@ -48,10 +48,14 @@ function storage() {
 }
 
 /** A world serving the lighthouse game in-process, its referee answering only when released. */
-async function world(maximum: number, onTestFinished: (cleanup: () => Promise<void>) => void) {
+async function world(
+  maximum: number,
+  onTestFinished: (cleanup: () => Promise<void>) => void,
+  rules: object = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), "shared-private-game-store-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const game = { points: [], win: { kind: "moved", spaceId: "beacon.tower" } };
+  const game = { points: [], win: { kind: "moved", spaceId: "beacon.tower" }, ...rules };
   await writeLighthouseGame(directory, { ...game, visitors: { maximum } }, "cyclic");
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   let shift = 0;
@@ -354,6 +358,51 @@ it("keeps a visitor's words once in the game's row, however many hear them", asy
       expect.objectContaining({
         perception: expect.objectContaining({ kind: "speech", text: words }),
       }),
+    );
+  }
+});
+
+it("keeps a talk's question and answer once in the game's row, however many hear them", async ({
+  onTestFinished,
+}) => {
+  const unavailable = 'The Pilot only grunts, "aye".';
+  const pilot = {
+    id: "beacon.pilot",
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, who watches the gallery.",
+    speech: "Short and gruff.",
+    unavailable,
+  };
+  const { call, row } = await world(3, onTestFinished, { characters: [pilot] });
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const listeners = [];
+  for (const name of ["Bo", "Cy"]) {
+    const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
+    listeners.push((await call("/join", undefined, { invitation, name })).body);
+  }
+  for (const visitor of [ada, ...listeners])
+    expect((await call(`${id}/act`, visitor.token, { kind: "move", exit: "north" })).status).toBe(
+      200,
+    );
+  const topic = 'Where did the lens go, "pilot"?';
+  const talk = { kind: "talk", characterId: "beacon.pilot", topic };
+  expect((await call(`${id}/act`, ada.token, talk)).status).toBe(200);
+  // Each listener's speech entries take the words from Ada's act: the question and the answer.
+  const state = row(ada.answer.gameId);
+  expect(state.split(JSON.stringify(topic).slice(1, -1))).toHaveLength(2);
+  expect(state.split(JSON.stringify(unavailable).slice(1, -1))).toHaveLength(2);
+  for (const listener of listeners) {
+    const { perceptions } = (await call(`${id}/perceptions?after=0`, listener.token)).body;
+    expect(perceptions.map(({ perception }: { perception: object }) => perception)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "speech", text: topic }),
+        expect.objectContaining({
+          kind: "speech",
+          speaker: expect.objectContaining({ kind: "inhabitant" }),
+          text: unavailable,
+        }),
+      ]),
     );
   }
 });

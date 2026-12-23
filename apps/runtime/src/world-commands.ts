@@ -2107,7 +2107,7 @@ export class PostgreSqlCommandOwner {
         hook_id: string | null;
         hook_url: string | null;
         principal_id: string;
-        persona_id: string;
+        persona_id: string | null;
       };
     });
     return {

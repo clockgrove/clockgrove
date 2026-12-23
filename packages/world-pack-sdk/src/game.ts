@@ -33,6 +33,21 @@ type GameHints = {
     }
 );
 
+export interface PrivateGameCharacter {
+  readonly id: string;
+  readonly placeId: string;
+  readonly persona: string;
+  readonly speech: string;
+  readonly knew?: readonly string[];
+  readonly unavailable: string;
+}
+
+// One character per possible visitor; the text bounds keep one talk request small.
+const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
+const PERSONA_LIMIT = 2000;
+const LINE_LIMIT = 500;
+const KNEW_LIMIT = 16;
+
 export interface PrivateGameRules {
   readonly cave?: CaveRules;
   readonly expedition?: {
@@ -57,6 +72,7 @@ export interface PrivateGameRules {
   readonly ranks?: readonly { readonly score: number; readonly title: string }[];
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
+  readonly characters?: readonly PrivateGameCharacter[];
 }
 
 const code = "INVALID_POLICY";
@@ -123,6 +139,109 @@ function parseVisitors(value: unknown, path: string) {
   return { maximum };
 }
 
+function bounded(value: unknown, path: string, limit: number) {
+  const line = text(value, path, code);
+  if (line.length > limit) fail(code, path, `expected at most ${limit} characters`);
+  return line;
+}
+
+/** The parts of a visitor entity and mobility policy that say whether a visitor could move it. */
+interface MovableEntity {
+  readonly id: string;
+  readonly name: string;
+  readonly light?: boolean;
+  readonly toolUses?: readonly string[];
+  readonly visitorUses?: readonly string[];
+  readonly media?: unknown;
+}
+interface MovableBinding {
+  readonly scopeType: string;
+  readonly scopeId: string;
+  readonly rules: Readonly<Partial<Record<string, string>>>;
+}
+
+/**
+ * Why a visitor's action could pick up, put away, give, use or use up `entity`, or undefined when
+ * none could. `archetype` is the mobility profile of its seeded archetype, where one is known.
+ */
+export function characterEntityMovable(
+  entity: MovableEntity,
+  bindings: readonly MovableBinding[] = [],
+  archetype?: { readonly mobility: string; readonly container?: unknown },
+): string | undefined {
+  if (entity.light) return "a light";
+  if (entity.toolUses?.length) return "a tool";
+  if (entity.visitorUses?.length) return "something a visitor uses";
+  if (entity.media) return "media a visitor can carry";
+  if (archetype?.container) return "a container";
+  if (archetype && archetype.mobility !== "anchored") return "portable";
+  if (
+    bindings.some(
+      (binding) =>
+        binding.scopeType === "object" &&
+        binding.scopeId === entity.id &&
+        Object.values(binding.rules).includes("allow"),
+    )
+  )
+    return "portable";
+  return undefined;
+}
+
+/** The refusal for a character whose entity a visitor could move. */
+export function movableCharacterMessage(entity: MovableEntity, why: string) {
+  return `character ${entity.id} stands as entity "${entity.name}" (${entity.id}), which is ${why}; a character must be something no visitor can move or use up`;
+}
+
+function parseCharacters(
+  value: unknown,
+  path: string,
+  spaces: ReadonlySet<string>,
+  entities: ReadonlySet<string>,
+  hidden: ReadonlySet<string>,
+  described: readonly MovableEntity[],
+): PrivateGameCharacter[] {
+  const raw = list(value, path);
+  if (!raw.length || raw.length > CHARACTERS_CEILING)
+    fail(code, path, `expected 1 to ${CHARACTERS_CEILING} characters`);
+  const seen = new Set<string>();
+  return raw.map((entry, i) => {
+    const at = `${path}[${i}]`;
+    const character = exact(
+      entry,
+      ["id", "placeId", "persona", "speech", "unavailable"],
+      ["knew"],
+      at,
+      code,
+    );
+    const id = reference(character.id, `${at}.id`, entities);
+    if (seen.has(id)) fail(code, `${at}.id`, "duplicate character");
+    // People and talk name a character outright, so its identity cannot be withheld.
+    if (hidden.has(id)) fail(code, `${at}.id`, "expected an entity without discoverBy or group");
+    const entity = described.find((item) => item.id === id);
+    const why = entity && characterEntityMovable(entity);
+    if (entity && why) fail(code, `${at}.id`, movableCharacterMessage(entity, why));
+    seen.add(id);
+    const placeId = reference(character.placeId, `${at}.placeId`, spaces);
+    const persona = bounded(character.persona, `${at}.persona`, PERSONA_LIMIT);
+    const speech = bounded(character.speech, `${at}.speech`, LINE_LIMIT);
+    let knew: string[] | undefined;
+    if (Object.hasOwn(character, "knew")) {
+      const lines = list(character.knew, `${at}.knew`);
+      if (lines.length > KNEW_LIMIT)
+        fail(code, `${at}.knew`, `expected at most ${KNEW_LIMIT} lines`);
+      knew = lines.map((line, j) => bounded(line, `${at}.knew[${j}]`, LINE_LIMIT));
+    }
+    return {
+      id,
+      placeId,
+      persona,
+      speech,
+      ...(knew && { knew }),
+      unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
+    };
+  });
+}
+
 export function parseGame(
   value: unknown,
   path: string,
@@ -184,7 +303,7 @@ export function parseGame(
   const game = exact(
     value,
     [],
-    ["points", "win", "maximumScore", "ranks", "hints", "visitors"],
+    ["points", "win", "maximumScore", "ranks", "hints", "visitors", "characters"],
     path,
     code,
   );
@@ -282,6 +401,18 @@ export function parseGame(
     ...(Object.hasOwn(game, "win") && { win: win(game.win, `${path}.win`) }),
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
+    }),
+    ...(Object.hasOwn(game, "characters") && {
+      characters: parseCharacters(
+        game.characters,
+        `${path}.characters`,
+        spaces,
+        entities,
+        new Set(
+          visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : [])),
+        ),
+        visitor.entities,
+      ),
     }),
   };
 }

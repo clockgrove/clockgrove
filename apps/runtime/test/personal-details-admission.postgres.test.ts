@@ -22,6 +22,8 @@ const member = {
     allowedCategories: ["public_scene" as const, "operator_evidence" as const],
   },
 };
+// A private game's guest is no member: the world's system principal asks for them.
+const world = { ...member, principalId: decodeOpaqueId("system:world:world-a", "PrincipalId") };
 const playerCalls: UsageBudget = {
   scope: "player",
   category: "model_call",
@@ -50,14 +52,20 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
       posted.push(String(init.body));
       throw new Error("hook down");
     }) as typeof fetch;
-    const admit = async (call = "personal-details:any") =>
+    const admit = async (call = "personal-details:any", caller = member) =>
       admitSpaceSpend(
-        await owner.personalDetailsAdmission(member, scope, call),
+        await owner.personalDetailsAdmission(caller, scope, call),
         send,
         "deployment",
       );
-    const settle = (call: string, calls: 0 | 1, inputTokens = 0, outputTokens = 0) =>
-      owner.settlePersonalDetailsUsage(member, scope, call, { calls, inputTokens, outputTokens });
+    const settle = (
+      call: string,
+      calls: 0 | 1,
+      inputTokens = 0,
+      outputTokens = 0,
+      caller = member,
+    ) =>
+      owner.settlePersonalDetailsUsage(caller, scope, call, { calls, inputTokens, outputTokens });
     const worldTally = async () =>
       (
         await psqlQuery(
@@ -83,7 +91,34 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
       await settle("c3", 1, 120, 4);
       expect(await worldTally()).toBe("1,120,4");
       expect(await admit("c5")).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
+      expect(await admit("g1", world)).toEqual({
+        admitted: false,
+        cause: "usage_budget_exhausted",
+      });
       await usage.setBudget(member, scope, { ...playerCalls, scope: "world", limit: null });
+      expect(await admit("g2", world)).toEqual({ admitted: true });
+      await settle("g2", 0, 0, 0, world);
+
+      // An abandoned call's reservation, once expired, is swept by the world's next admission.
+      expect(await admit("a1", world)).toEqual({ admitted: true });
+      const held = async () =>
+        (
+          await psqlQuery(
+            fixture.tools,
+            fixture.environment,
+            "SELECT count(*) FROM clockgrove.usage_reservations WHERE source = 'personal_details'",
+          )
+        ).trim();
+      await psqlQuery(
+        fixture.tools,
+        fixture.environment,
+        "UPDATE clockgrove.usage_reservations SET expires_at = statement_timestamp() - interval '1 second' WHERE source = 'personal_details'",
+      );
+      expect(await held()).toBe("1");
+      expect(await admit("a2", world)).toEqual({ admitted: true });
+      expect(await held()).toBe("1");
+      await settle("a2", 0, 0, 0, world);
+      expect(await held()).toBe("0");
 
       await usage.setBudget(member, scope, playerCalls);
       expect(await admit()).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
@@ -114,6 +149,15 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
           },
         },
       ]);
+      posted.length = 0;
+      expect(await admit("g3", world)).toEqual({
+        admitted: false,
+        cause: "usage_admission_unavailable",
+      });
+      expect(JSON.parse(posted[0] ?? "{}").admission).toMatchObject({
+        principalId: "system:world:world-a",
+        personaId: null,
+      });
 
       await psqlQuery(
         fixture.tools,

@@ -119,6 +119,7 @@ import {
   withClientTransaction,
   withTrace,
 } from "@clockgrove/persistence";
+import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
 import { PostgreSqlActorHouseholdInspector } from "./actor-household.js";
@@ -221,7 +222,8 @@ import {
   recordCommittedPerceptions,
   recoverDeathPages,
 } from "./perceptions.js";
-import { type PersonalDetailsPort, personalDetailsDecider } from "./personal-details.js";
+import type { PersonalDetailsPort } from "./personal-details.js";
+import { personalDetailsDecider } from "./personal-details-decider.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -230,6 +232,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
+import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import {
   type ProbeBinding,
   qualificationFailure,
@@ -379,8 +382,17 @@ export function physicalCommandRoute(
   });
 }
 
-/** The personal-details door: the moderation judge's policy, through the world's model gateway. */
-function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
+/**
+ * The personal-details door: the moderation judge's policy, through the world's model gateway. Its
+ * space and the principal usage admission asks as are the caller's (`world`, `authorization`).
+ */
+function personalDetailsPort<
+  Caller extends { readonly principalId: string; readonly personaId?: string },
+>(
+  env: RuntimeEnvironment,
+  world: PersonalDetailsPort<Caller>["world"],
+  authorization: (scope: RuntimeScope, context: Caller) => RuntimeAuthorizationContext,
+): PersonalDetailsPort<Caller> {
   const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
   // The accounting row is written beside the call, so a slow insert never holds a player's text;
   // the Worker keeps the write past the response, and a write that fails after its retry is logged.
@@ -412,14 +424,11 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
             },
             connect,
           ),
-    world: (scope, context) =>
-      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-        owner.personalDetailsWorld(worldAuthorization(context), scope),
-      ),
+    world,
     admit: async (scope, context, call) =>
       admitSpaceSpend(
         await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.personalDetailsAdmission(worldAuthorization(context), scope, call),
+          owner.personalDetailsAdmission(authorization(scope, context), scope, call),
         ),
         globalThis.fetch,
         () => env.USAGE_WEBHOOK_SECRET,
@@ -428,7 +437,7 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
     settle: (scope, context, call, usage) =>
       waitUntil(
         withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.settlePersonalDetailsUsage(worldAuthorization(context), scope, call, usage),
+          owner.settlePersonalDetailsUsage(authorization(scope, context), scope, call, usage),
         ).catch(() => undefined),
       ),
     count: (scope, label) =>
@@ -445,6 +454,33 @@ function personalDetailsPort(env: RuntimeEnvironment): PersonalDetailsPort {
       ),
   };
 }
+
+/** A shared world's door: the space and admission are the calling member's. */
+const sharedPersonalDetailsPort = (env: RuntimeEnvironment) =>
+  personalDetailsPort<TrustedContext>(
+    env,
+    (scope, context) =>
+      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+        owner.personalDetailsWorld(worldAuthorization(context), scope),
+      ),
+    (_scope, context) => worldAuthorization(context),
+  );
+
+/**
+ * A private game's door (issue 1939): its players are invited and its names are the published
+ * definition's. A guest is no world member, so the world's system principal asks admission for them.
+ */
+const privateGamePersonalDetailsPort =
+  (env: RuntimeEnvironment) => (definition: PrivateGameDefinition) =>
+    personalDetailsPort<{ readonly principalId: string }>(
+      env,
+      async () => privateGamePersonalDetailsWorld(definition),
+      (scope) => ({
+        tenantId: scope.tenantId,
+        principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      }),
+    );
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
@@ -2457,7 +2493,11 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
     environment: RuntimeEnvironment,
   ) {
     super(state, environment);
-    this.host = new PrivateGameHost(state, environment);
+    this.host = new PrivateGameHost(
+      state,
+      environment,
+      privateGamePersonalDetailsPort(environment),
+    );
   }
 
   fetch(request: Request): Promise<Response> {
@@ -3207,7 +3247,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
-      personalDetails: personalDetailsPort(env),
+      personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,
       // A read under the Settings authorization: the installed pack is the world's, whatever the
       // timeline, so a branch read routes and materializes nothing.

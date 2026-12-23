@@ -760,12 +760,17 @@
   "test/personal-details-admission.postgres.test.ts": {
     "tier": 0,
     "seconds": 1.9,
-    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member"
+    "claim": "The personal-details judge's call outside any turn is admitted, refused by a spent budget, refused by an unanswering hook, and refused to a non-member; a private game's guest is admitted as the world's system principal"
   },
   "test/personal-details.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,
     "claim": "Heard text waits for the personal-details judge, asks once among invited players, is refused in an open space or for a password or id, and a correction ticket from its own sender lets it through"
+  },
+  "test/private-game-personal-details.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2.1,
+    "claim": "A private-game act others will hear waits for the personal-details door and goes ahead with its confirmation or correction ticket, over HTTP and MCP, while words only its sender hears are judged in the background"
   },
   "test/presence.journey.postgres.test.ts": {
     "tier": 0,
@@ -924,7 +929,7 @@
   "test/hosted-shared-private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 3.5,
-    "claim": "A deployed world's Worker lets a guest join a started game by invitation, each visitor acting and reading only their own perceptions."
+    "claim": "A deployed world's Worker lets a guest join a started game by invitation, each visitor acting and reading only their own perceptions; words others hear wait for the world's personal-details door."
   },
   "test/private-game-client.journey.postgres.test.ts": {
     "tier": 0,
