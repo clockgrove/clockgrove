@@ -63,19 +63,19 @@ function world(n: number, rooms: number) {
 const sizes = [1_000, 10_000, 100_000];
 const STEPS: Record<string, { visited: number; lookups: number }[]> = {
   "one room": [
-    { visited: 4_157, lookups: 13_820 },
-    { visited: 41_507, lookups: 138_020 },
-    { visited: 415_007, lookups: 1_380_020 },
+    { visited: 4_157, lookups: 13_822 },
+    { visited: 41_507, lookups: 138_022 },
+    { visited: 415_007, lookups: 1_380_022 },
   ],
   "1,000 rooms, world": [
-    { visited: 10_152, lookups: 25_806 },
-    { visited: 47_502, lookups: 150_006 },
-    { visited: 421_002, lookups: 1_392_006 },
+    { visited: 10_152, lookups: 25_808 },
+    { visited: 47_502, lookups: 150_008 },
+    { visited: 421_002, lookups: 1_392_008 },
   ],
   "1,000 rooms, one room": [
-    { visited: 7_250, lookups: 13_764 },
-    { visited: 36_512, lookups: 74_584 },
-    { visited: 329_093, lookups: 682_718 },
+    { visited: 7_250, lookups: 13_766 },
+    { visited: 36_512, lookups: 74_586 },
+    { visited: 329_093, lookups: 682_720 },
   ],
 };
 const layouts = [
