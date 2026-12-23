@@ -52,7 +52,7 @@
   "test/private-game-characters.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "A private game's character stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
+    "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
   },
   "test/plain-facts.journey.test.ts": {
     "tier": 0,

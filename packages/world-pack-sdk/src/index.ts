@@ -50,6 +50,8 @@ export {
   characterEntityMovable,
   movableCharacterMessage,
   PRIVATE_GAME_VISITORS_CEILING,
+  playedCharacter,
+  playedCharacterMessage,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";

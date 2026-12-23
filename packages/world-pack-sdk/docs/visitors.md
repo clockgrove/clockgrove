@@ -422,8 +422,14 @@ shown when the next step requires something the guest has yet to perceive.
 
 ### Characters
 
-An ordinary game can list `characters` that visitors talk to. A `cave` or
-`expedition` game takes none.
+An ordinary game, a `cave` or an `expedition` can list `characters` that
+visitors talk to. Beside `cave`, a character cannot be the cave's lantern, one
+of its items, its hermit, its tinker or a guard's target, and beside
+`expedition` it cannot be the light or the treasure: the game plays those by
+its own rules. Validation and `createPrivateGameWorld` refuse such a pack with
+a message naming the character and its entity, such as `character
+bellwater.key stands as entity "key" (bellwater.key), which is an item the
+cave lets a visitor carry; …`.
 
 ```json
 [
@@ -458,7 +464,7 @@ character says `unavailable`.
 
 ## Cave policy
 
-For a cave, supply only `cave` inside `game`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

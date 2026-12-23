@@ -52,6 +52,8 @@ import {
   PRIVATE_GAME_VISITORS_CEILING,
   type PrivateGameCharacter,
   type PrivateGameRules,
+  playedCharacter,
+  playedCharacterMessage,
 } from "@clockgrove/world-pack-sdk";
 import {
   actionScene,
@@ -541,6 +543,8 @@ export interface PrivateGameSession {
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
    */
   contested?(action: GameAction): boolean;
+  /** A cave's talk request for one of the pack's characters, as `PlayableGameSession` says. */
+  characterTalk?: PlayableGameSession["characterTalk"];
   /** A cave asks `choose` for each character choice the action meets, without changing the game. */
   decide?(action: GameAction, choose: CaveChooser): Promise<readonly LiveDecisionRecord[]>;
   /**
@@ -660,10 +664,14 @@ function caveSession(
         action.kind === "referee" ? [] : decide.call(cave, action, choose),
     }),
     referee: () => ({ ok: false, refusal: off }),
-    characterTalk: () => ({
-      ok: false,
-      refusal: { code: "policy-denied", reason: "This game's characters answer by its own rules." },
-    }),
+    characterTalk: (input) =>
+      cave.characterTalk?.(input) ?? {
+        ok: false,
+        refusal: {
+          code: "policy-denied",
+          reason: "This game's characters answer by its own rules.",
+        },
+      },
     wayBack: () => null,
     availableActions: () => [],
     scene: () => playedScene(cave, placeId),
@@ -876,6 +884,9 @@ export function createPrivateGameWorld(
     );
     const why = characterEntityMovable(entity, policy.mobility?.bindings, archetype);
     if (why) throw new Error(movableCharacterMessage(entity, why));
+    // Nor one a cave or an expedition plays by its own rules, such as an item a visitor carries.
+    const played = policy.game && playedCharacter(policy.game, id);
+    if (played) throw new Error(playedCharacterMessage(entity, played));
   }
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
