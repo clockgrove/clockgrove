@@ -102,8 +102,8 @@ answers the pack's `unavailable` line and play goes on. A local world given a ga
 game's transaction, as one world-attributed call within the cap; a keyed act already stored is
 answered from its record without a call. When the game changed what the character would be
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
-`game-changed` and nothing is stored. A local world without a key, and a hosted world for now,
-replies with that line (`off`). A reply changes nothing: no thing moves and no point is earned.
+`game-changed` and nothing is stored. A local world without a key replies with that line
+(`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -641,6 +641,16 @@ Play needs no PostgreSQL. The Worker binds the world's
 environment, as for the shared world: the judge, gateway key, `PERSONAL_DETAILS` and signing secret.
 A guest is no world member, so the judge's call is usage-admitted and settled in the world's
 PostgreSQL as the world's system principal (`system:world:<worldId>`), with no persona.
+
+A hosted game's [characters](#characters) answer `talk` through the world's model gateway
+(`MODEL_GATEWAY` and its key), with the local world's alias and bounds. Each call is
+usage-admitted first, with source `private_character`, as the world's system principal in the
+definition's first space: the world's mode, its world and player `model_call` budgets, then that
+space's [admission hook](usage.md#admission-hook). The call's calls and tokens are then
+settled into the world's tallies, and it is recorded as feature `private-character` in the
+world's model-call accounting. Without the gateway's key, models are off and the character
+answers the pack's `unavailable` line (`off`); a refused admission answers it as `budget`, and an
+admission that cannot be asked or a failed call as `failed`. Play goes on either way.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,

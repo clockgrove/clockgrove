@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
@@ -18,6 +17,7 @@ import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private
 import { redactJournal } from "../src/private-game-view.js";
 import { ADMITTED_HEADER, admitPrivateGameRequest } from "../src/request-admission.js";
 import { guestGameProbe, privateGamesNotServed } from "./guest-game-probe.js";
+import { objectStorage } from "./object-storage.js";
 
 const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
@@ -249,38 +249,6 @@ it("serves a published private game to guests across restarts, and only on its o
   worldA = await start(a, "a", { publish: false });
   expect(await client(worldA, a)(`${id}/journal`, token)).toEqual(before);
 }, 60_000);
-
-/** A Durable Object's SQL storage and alarm over node:sqlite, as `PrivateGameHost` uses them. */
-function objectStorage() {
-  const db = new DatabaseSync(":memory:");
-  let alarm: number | null = null;
-  return {
-    db,
-    sql: {
-      exec(query: string, ...bindings: unknown[]) {
-        const many = query.split(";").filter((part) => part.trim()).length > 1;
-        if (many) db.exec(query);
-        const rows = many ? [] : db.prepare(query).all(...(bindings as never[]));
-        return { toArray: () => rows as Record<string, unknown>[] };
-      },
-    },
-    transactionSync<T>(run: () => T): T {
-      db.exec("BEGIN");
-      try {
-        const result = run();
-        db.exec("COMMIT");
-        return result;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    getAlarm: async () => alarm,
-    setAlarm: async (time: number) => {
-      alarm = time;
-    },
-  };
-}
 
 it("retires a superseded definition's expired games at its alarm, with no request to it", async () => {
   const origin = "https://retired.example";

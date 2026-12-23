@@ -9,7 +9,7 @@ import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
-import { openPrivateGames } from "./private-games.js";
+import { openPrivateGames, type TalkPort } from "./private-games.js";
 import {
   admitDeferred,
   type CallerVerifier,
@@ -114,6 +114,11 @@ export class PrivateGameHost {
     private readonly personalDetails?: (
       definition: PrivateGameDefinition,
     ) => PersonalDetailsPort<{ readonly principalId: string }>,
+    /**
+     * Its characters' words for one published definition (issue 1925), composed by the Worker;
+     * absent, or undefined with models off, a character answers the pack's line.
+     */
+    private readonly talk?: (definition: PrivateGameDefinition) => TalkPort | undefined,
   ) {}
 
   private get store() {
@@ -170,8 +175,16 @@ export class PrivateGameHost {
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
-    // No identity links and no owner inspection are hosted: owner-only routes answer 501.
-    const { fetch, verifyToken } = games.bind(async () => undefined);
+    // No identity links, owner inspection, live cave choices, referee or hint judge are hosted:
+    // owner-only routes answer 501.
+    const { fetch, verifyToken } = games.bind(
+      async () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      this.talk?.(definition),
+    );
     return { digest, fetch, verify: verifyToken };
   }
 

@@ -54,6 +54,7 @@ import {
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeBringingCap,
+  decodeBrowserScope,
   decodeOpaqueId,
   decodeQueueEnvelope,
   type PrincipalId,
@@ -63,7 +64,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
-import type { DecisionAdapter } from "@clockgrove/model-gateway";
+import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
   AiSdkTranscriptionAdapter,
@@ -140,6 +141,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
+import { hostedCharacterTalk } from "./character-talk.js";
 import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
@@ -200,7 +202,7 @@ import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspec
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
-import { shadowAccountingConnection } from "./model-accounting.js";
+import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
@@ -481,6 +483,55 @@ const privateGamePersonalDetailsPort =
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       }),
     );
+
+/**
+ * A private game's characters' words (issue 1925): through the world's model gateway, each call
+ * usage-admitted and settled in the world's PostgreSQL as the world's system principal, in the
+ * definition's first space, as the personal-details door's. Without the gateway's key, models are off.
+ */
+export const privateGameTalkPort =
+  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) => {
+    const { tenantId, worldId, timelineId } = definition.state;
+    const scope = decodeBrowserScope({
+      tenantId,
+      worldId,
+      timelineId,
+      spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
+    }) as RuntimeScope;
+    const world = {
+      tenantId: scope.tenantId,
+      principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+    };
+    const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
+      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
+    const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+      waitUntil(
+        write.catch(() => {
+          console.error(JSON.stringify({ event: "private-character-accounting-failed" }));
+        }),
+      );
+    });
+    return hostedCharacterTalk({
+      scope,
+      gateway: worldModelGateway(env),
+      accounting: featureAccounting(connect, scope, "private-character"),
+      ...(adapter ? { adapter } : {}),
+      admit: async (call) =>
+        admitSpaceSpend(
+          await owner((it) => it.personalDetailsAdmission(world, scope, call, "private_character")),
+          globalThis.fetch,
+          () => env.USAGE_WEBHOOK_SECRET,
+        ),
+      // An unsettled hold expires with its reservation; the budget then misses this call's usage.
+      settle: (call, usage) =>
+        waitUntil(
+          owner((it) =>
+            it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
+          ).catch(() => undefined),
+        ),
+    });
+  };
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
@@ -2497,6 +2548,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
       state,
       environment,
       privateGamePersonalDetailsPort(environment),
+      privateGameTalkPort(environment),
     );
   }
 
