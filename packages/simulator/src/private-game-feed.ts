@@ -23,6 +23,13 @@ export type WitnessedDeed =
   | { readonly kind: "use"; readonly toolId: string; readonly targetId: string }
   | { readonly kind: "give"; readonly objectId: string; readonly recipient: PrivateGamePerson }
   | { readonly kind: "say"; readonly text: string }
+  /** A visitor's words to a character, and the character's reply. */
+  | {
+      readonly kind: "talk";
+      readonly topic?: string;
+      readonly reply: string;
+      readonly character: PrivateGamePerson;
+    }
   | { readonly kind: "whisper"; readonly text: string; readonly recipient: PrivateGamePerson };
 
 interface World {
@@ -79,7 +86,10 @@ export function witness(
     if (from === here && was !== "dark") seen.push({ kind: "left", person });
   } else if (from === here && to === here) {
     if (deed.kind === "say") seen.push({ kind: "speech", speaker: person, text: deed.text });
-    else if (deed.kind === "whisper")
+    else if (deed.kind === "talk") {
+      if (deed.topic) seen.push({ kind: "speech", speaker: person, text: deed.topic });
+      seen.push({ kind: "speech", speaker: deed.character, text: deed.reply });
+    } else if (deed.kind === "whisper")
       seen.push(
         observer.id === deed.recipient.id
           ? { kind: "speech", speaker: person, text: deed.text, private: true }

@@ -44,6 +44,11 @@
     "seconds": 1,
     "claim": "Private hints and their journal entries disclose only observed exit names"
   },
+  "test/private-game-characters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A private game's character stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
+  },
   "test/private-game.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

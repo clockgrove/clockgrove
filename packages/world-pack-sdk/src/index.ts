@@ -25,8 +25,12 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type { GameFact, PrivateGameRules } from "./game.js";
-export { PRIVATE_GAME_VISITORS_CEILING } from "./game.js";
+export type { GameFact, PrivateGameCharacter, PrivateGameRules } from "./game.js";
+export {
+  characterEntityMovable,
+  movableCharacterMessage,
+  PRIVATE_GAME_VISITORS_CEILING,
+} from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";

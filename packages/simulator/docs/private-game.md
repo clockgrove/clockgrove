@@ -275,6 +275,7 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 - `whisper { personId, text }` names another visitor at the same place. They get the speech
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
   that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
+- `give { objectId, characterId }` naming a character is refused `unknown-character`.
 - `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
   the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
 - When another's act changes the light where the visitor stands, the act's entry is followed
@@ -390,6 +391,44 @@ The journal keeps the action with its proposal, the event
 Without a ruling, the action refuses with `referee-off`. When the caller could not get one,
 send `ruling: { refused }` with `referee-off`, `referee-budget` or `referee-unavailable`.
 The action refuses with that code and takes no turn.
+
+## Talk to characters
+
+In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
+those in the visitor's place as `kind: "inhabitant"`, after any other visitors there,
+`scene().people` gives the characters' ids and names (never another visitor's), and
+`talk` is offered there. Without characters, `read().people` holds only other visitors, the scene
+has no `people` and `talk` refuses `unknown-character`.
+
+`game.characterTalk({ characterId, topic? })` changes nothing. It refuses as `talk` would:
+`unknown-character`, `not-present` for a character elsewhere, `invalid-action` for a topic over
+1000 characters, then `won` or `turn-limit`. Otherwise it returns
+`{ ok: true, request: { characterId, name, persona, speech, knew, memories, question } }`.
+`characterTalkPrompt(request)` turns that into the `{ system, prompt }` text sent to a model.
+Every player's word in it, in the question and the memories, follows `NO_AUTHORITY_MARKER`.
+`memories` hold what the character itself perceived, named as it could tell it: a thing it never
+discovered is "something". In a shared game it names each visitor, and a gift's recipient, by
+their public name on one line in double quotes.
+
+The caller then sends `{ kind: "talk", characterId, topic?, answer? }`. `answer` is the model's
+`{ text }` or `{ refused: "budget" | "failed" }`. The game trims the text, collapses its
+whitespace and cuts it to 1000 characters. A missing answer gives the character's `unavailable`
+line with `why: "off"`, a refusal gives it with that why, and an empty text with `failed`. The
+answer's `speech` holds the reply. The talk takes a turn, changes nothing and earns nothing.
+The journal keeps the action as `{ kind: "talk", characterId, topic?, reply }`, `reply` being
+`{ text, source: "model" }` or `{ text, source: "fallback", why }`, with the event
+`{ kind: "talked", characterId }`. `resume`, `replay`, undo and copies reuse the stored reply and
+never ask a model.
+
+Memories come from the active turns on demand; nothing extra is stored. A character remembers
+each accepted action that started or ended in its place, oldest first. If the place was lit for
+that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
+the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
+game the actor is always "the visitor"; in a shared game each visitor is named as the others
+know them ("Ana", or "Visitor n"). Other visitors there hear a talk as two `speech` perceptions,
+the question (when there is one) and the reply; visitors elsewhere hear neither. Things
+appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
+hold at most 1000 characters, the same limit as `say`.
 
 ## Play the humming stone cave
 

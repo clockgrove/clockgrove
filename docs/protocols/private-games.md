@@ -80,6 +80,26 @@ undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose
 lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
 stored. Answers record every choice's explanation, with models off by default.
 
+Any private game can have characters, not only a cave. A pack's
+[visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
+character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
+and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
+
+`talk` takes `characterId` and `topic`, the player's question in plain words of at most 1000
+characters; a longer one is refused `invalid-action`. Talking to a character in the player's place
+takes one turn; one elsewhere is refused `not-present`. The answer's `speech` holds the reply as
+`{speaker, text}`. The reply draws only on what that character perceived in this game and what the
+pack says they knew. A character perceives each accepted act of a visitor in its own place: by
+sight where the place is lit, by hearing in the dark. It perceives nothing elsewhere, and never a
+thing's description or what the player found. Visitors are named "the visitor"; no name or guest
+id reaches a model. The turn's journal entry stores the reply's words and their source: `model`,
+or `fallback` with why (`off`, `budget` or `failed`), as the talk action's `reply` in
+`GET /journal`; a submitted action carrying `reply` is refused. Resume, undo, copies and replay give the
+same words and never call a model. With no model, a spent budget or a failed call, the character
+answers the pack's `unavailable` line and play goes on. Until a world is set up to ask a model for
+characters, every reply is that line (`off`). A reply changes nothing: no thing moves and no point
+is earned.
+
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
 answer adds `speech`, the `{speaker, text}` lines heard during that turn, when someone spoke;
@@ -393,6 +413,16 @@ Once the player is authenticated, every string in a request body, the `Clockgrov
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422
 `sensitive-text` with no turn, refusal entry or call record ([sensitive text](sensitive-text.md)).
 
+After that screen and the body's validation, and before any referee call or store write, text
+others will hear waits for the [personal-details](personal-details.md#private-games) judge: `say`
+and `whisper` text and a `talk` topic, in a game with more than one visitor or with a character
+where the visitor is. A held act records nothing: no turn, refusal entry, journal entry, perception
+or call record, and a keyed act keeps no answer under its `actionId`, so the resend with the ticket
+goes ahead. The `actionId` stays reserved while the judge decides: a retry under it meanwhile
+answers `duplicate-action`. An `actionId` the game already committed answers `duplicate-action`
+without being judged.
+Other text, and a `referee` action's text in every game, is judged in the background.
+
 An accepted action advances exactly one turn. A legal request the game refuses still returns
 HTTP 200 with `refusal.code` and a sentence in `refusal.reason`. It appends to the refusal list without changing the turn
 or the journal. A newer engine may add codes, so `@clockgrove/client` decodes a code it does not
@@ -601,7 +631,8 @@ does not extend a game's lifetime.
 
 A deployed world's Worker serves `/v1/private-games` with the same player routes and
 answers as the local world. It handles these routes before the runtime's authentication.
-PostgreSQL is not involved.
+PostgreSQL is not involved. The deployed world does not yet bind the personal-details door for
+private games, so, as locally, nothing there is judged.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,
