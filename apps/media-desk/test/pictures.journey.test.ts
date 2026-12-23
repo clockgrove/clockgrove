@@ -89,7 +89,13 @@ describe("pictures of what a visitor perceives", () => {
       things: hallThings.map((name) => ({ id: expect.any(String), name })),
       carried: [],
       people: [{ id: "visitor-person-2", name: "Bo", kind: "visitor" }],
-      since: { relit: [], gone: [{ id: "beacon.hammer", name: "Hammer" }], left: [] },
+      since: {
+        relit: [],
+        taken: [],
+        dropped: [],
+        gone: [{ id: "beacon.hammer", name: "Hammer" }],
+        left: [],
+      },
     });
     // Bo found the axe in the same room; Ada never perceived it, so it is nowhere in hers.
     for (const planted of ["Axe", "visitor-object-9"]) {
@@ -104,8 +110,11 @@ describe("pictures of what a visitor perceives", () => {
     const moved = pictures.picture(ada2, ada1);
     if (typeof moved === "string") throw new Error(moved);
     expect(moved.view.since).toEqual({
+      moved: true,
       from: "Lighthouse hall",
       relit: [],
+      taken: [],
+      dropped: [],
       gone: hallThings.map((name) => ({ id: expect.any(String), name })),
       left: [{ id: "visitor-person-2", name: "Bo" }],
     });
@@ -128,10 +137,8 @@ describe("pictures of what a visitor perceives", () => {
       (await readBack(svg, "ink")).filter(
         (seen) => typeof seen[2] === "number" && seen[2] < 400 && seen[2] > 370,
       );
-    expect(await carried(took.svg)).toEqual([
-      ["thing", 40, 390],
-      ["new", 54, 376],
-    ]);
+    // Bo took the hammer from in front of them: it is not new to Bo.
+    expect(await carried(took.svg)).toEqual([["thing", 40, 390]]);
     expect(await carried(lit.svg)).toEqual([["thing.lit", 40, 390]]);
     expect((await readBack(took.svg, "ink")).filter(([key]) => key === "thing")).toHaveLength(9);
   });
@@ -152,7 +159,7 @@ describe("pictures of what a visitor perceives", () => {
           "no longer in view: Hammer",
         ],
       ],
-      [bo2, bo1, ["Hammer (not lit, new)", "Axe", "Ada (visitor)"]],
+      [bo2, bo1, ["You carry: Hammer (not lit).", "you took Hammer", "Axe", "Ada (visitor)"]],
       [bo3, bo2, ["You carry: Hammer (lit)", "Hammer is now lit"]],
     ] as const;
     for (const [answer, before, facts] of cases) {
@@ -174,9 +181,12 @@ describe("pictures of what a visitor perceives", () => {
     const made = createPictures(undefined).picture(bo3, bo2);
     if (typeof made === "string") throw new Error(made);
     expect(await readBack(made.svg)).toEqual([
-      ["text", "north to Chart gallery"],
-      ["text", "east to Oil store"],
-      ["text", "Lighthouse hall"],
+      ["text", "north to Chart"],
+      ["text", "gallery"],
+      ["text", "east to Oil"],
+      ["text", "store"],
+      ["text", "Lighthouse"],
+      ["text", "hall"],
       ["text", "in daylight"],
       ["text", "Keeper"],
       ["text", "Larder"],
@@ -187,8 +197,8 @@ describe("pictures of what a visitor perceives", () => {
       ["text", "With you: Ada (visitor)"],
       ["text", "Since your last look: Hammer is now lit"],
     ]);
-    expect(made.svg).toContain(`x2="320" y2="40"`);
-    expect(made.svg).toContain(`x2="560" y2="200"`);
+    expect(made.svg).toContain(`x2="320" y2="38"`);
+    expect(made.svg).toContain(`x2="530" y2="172"`);
   });
 
   it("swaps the style by the look file's style text and pieces alone", async () => {
