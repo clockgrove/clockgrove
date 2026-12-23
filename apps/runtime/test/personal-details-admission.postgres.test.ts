@@ -99,6 +99,27 @@ it("asks the space's budgets and hook before the personal-details judge's call, 
       expect(await admit("g2", world)).toEqual({ admitted: true });
       await settle("g2", 0, 0, 0, world);
 
+      // An abandoned call's reservation, once expired, is swept by the world's next admission.
+      expect(await admit("a1", world)).toEqual({ admitted: true });
+      const held = async () =>
+        (
+          await psqlQuery(
+            fixture.tools,
+            fixture.environment,
+            "SELECT count(*) FROM clockgrove.usage_reservations WHERE source = 'personal_details'",
+          )
+        ).trim();
+      await psqlQuery(
+        fixture.tools,
+        fixture.environment,
+        "UPDATE clockgrove.usage_reservations SET expires_at = statement_timestamp() - interval '1 second' WHERE source = 'personal_details'",
+      );
+      expect(await held()).toBe("1");
+      expect(await admit("a2", world)).toEqual({ admitted: true });
+      expect(await held()).toBe("1");
+      await settle("a2", 0, 0, 0, world);
+      expect(await held()).toBe("0");
+
       await usage.setBudget(member, scope, playerCalls);
       expect(await admit()).toEqual({ admitted: false, cause: "usage_budget_exhausted" });
       await usage.setBudget(member, scope, { ...playerCalls, limit: null });

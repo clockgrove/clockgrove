@@ -30,6 +30,12 @@ BEGIN
     END IF;
   END IF;
   PERFORM clockgrove.usage_admission_lock(t, w);
+  -- Each call reserves under its own key, so an abandoned one is never replaced: every admission
+  -- sweeps up to 32 of the world's expired ones, more than the one row it adds.
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.ctid = ANY (ARRAY(SELECT v.ctid FROM clockgrove.usage_reservations v
+     WHERE v.tenant_id = t AND v.world_id = w AND v.category = 'model_call'
+       AND v.source = 'personal_details' AND v.expires_at <= statement_timestamp() LIMIT 32));
   SELECT m.mode INTO md FROM clockgrove.world_modes m
    WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
