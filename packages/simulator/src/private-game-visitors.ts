@@ -16,7 +16,10 @@ function ownerOf(entry: GameEvent, owners: readonly string[], starter: string) {
     case "hearing":
       return entry.hearing.personaId as string;
     case "won":
+    case "recalled":
       return entry.for;
+    case "left":
+      return entry.guestId;
     default:
       return starter;
   }
@@ -40,6 +43,7 @@ function remap(
     case "point":
     case "hint":
     case "won":
+    case "recalled":
       return { ...entry, cause: at(entry.cause) ?? own };
     case "undo":
       return entry.action === null ? entry : { ...entry, action: at(entry.action) ?? entry.action };
@@ -116,6 +120,8 @@ export function didTo(
       return `moved ${thing}`;
     case "use":
       return `used ${thing}`;
+    case "recalled":
+      return `called back ${thing}`;
     default:
       return "changed something here";
   }

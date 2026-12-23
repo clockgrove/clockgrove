@@ -183,6 +183,7 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
       case "hint":
         return { ...entry };
       case "won":
+      case "recalled":
         return { kind, cause: entry.cause, text: entry.text };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
@@ -190,6 +191,7 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
       case "joined":
       case "undo":
       case "start-over":
+      case "left":
         return { ...entry, place };
     }
   });
