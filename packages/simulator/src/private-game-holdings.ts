@@ -8,8 +8,6 @@ export interface Holdings {
   readonly pile: readonly string[];
 }
 
-// A journal names where its shuffle began; replay draws at most this far to get there.
-const SKIPPED_DRAWS_LIMIT = 100_000;
 const SPAN = 2 ** 32;
 
 /** A uniform index below `bound`, drawing again past the largest whole multiple of it. */
@@ -35,9 +33,17 @@ function shuffle(state: NamedRandomState, rules: PrivateGameHoldings) {
   return { order, state: now };
 }
 
+/** Where a game's shuffle began: the stream's draw index and its four state words, in decimal. */
+export interface DealStart {
+  readonly draw: number;
+  readonly state: readonly string[];
+}
+
+const WORD = /^-?(0|[1-9][0-9]{0,9})$/u;
+
 /**
  * Deals a world's games from its recorded random state. `next` shuffles a new game from where the
- * last one left the stream; `at` shuffles again from the recorded state for the draw a journal names.
+ * last one left the stream and says where that was; `at` shuffles again from where a journal says.
  */
 export function holdingDealer(rules: PrivateGameHoldings, recorded: string | undefined) {
   if (recorded === undefined)
@@ -49,19 +55,32 @@ export function holdingDealer(rules: PrivateGameHoldings, recorded: string | und
   let state = genesis;
   return {
     next() {
-      const draw = Number(state[rules.stream]!.draws);
+      const now = state[rules.stream]!;
+      const deal: DealStart = {
+        draw: Number(now.draws),
+        state: now.state.map((word) => word.toString()),
+      };
       const shuffled = shuffle(state, rules);
       state = shuffled.state;
-      return { draw, pile: shuffled.order };
+      return { deal, pile: shuffled.order };
     },
-    at(draw: unknown) {
-      if (!Number.isSafeInteger(draw) || (draw as number) < first)
-        throw new Error("Inconsistent game journal");
-      const skipped = (draw as number) - first;
-      if (skipped > SKIPPED_DRAWS_LIMIT) throw new Error("Inconsistent game journal");
-      let at = genesis;
-      for (let n = 0; n < skipped; n++) at = drawNamedRandomStream(at, rules.stream).randomState;
-      return shuffle(at, rules).order;
+    at(deal: unknown) {
+      const inconsistent = () => new Error("Inconsistent game journal");
+      if (typeof deal !== "object" || deal === null) throw inconsistent();
+      const { draw, state: words } = deal as Partial<DealStart>;
+      if (!Number.isSafeInteger(draw) || (draw as number) < first) throw inconsistent();
+      if (!Array.isArray(words) || words.length !== stream.state.length) throw inconsistent();
+      if (!words.every((word) => typeof word === "string" && WORD.test(word))) throw inconsistent();
+      const at = {
+        ...genesis,
+        [rules.stream]: { ...stream, state: words.map(BigInt), draws: BigInt(draw as number) },
+      };
+      // The kernel refuses a state no stream could reach, such as all zero or out of range.
+      try {
+        return shuffle(at, rules).order;
+      } catch {
+        throw inconsistent();
+      }
     },
   };
 }

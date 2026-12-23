@@ -93,6 +93,7 @@ import {
 } from "./private-game-characters.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
 import {
+  type DealStart,
   dealTo,
   type Holdings,
   holdingDealer,
@@ -347,8 +348,8 @@ export type GameEvent =
   | ({
       readonly kind: "started";
       readonly name?: string;
-      /** With holdings: the draw index of the holdings stream where this game's shuffle began. */
-      readonly deal?: { readonly draw: number };
+      /** With holdings: where this game's shuffle began in the holdings stream. */
+      readonly deal?: DealStart;
     } & Guest)
   | ({ readonly kind: "joined" } & GameVisitor)
   | {
@@ -1009,21 +1010,17 @@ export function createPrivateGameWorld(
   let collecting: string | undefined;
 
   function open(
-    {
-      gameId,
-      guestId,
-      name,
-      deal,
-    }: Guest & { readonly name?: string; readonly deal?: { readonly draw: unknown } },
+    { gameId, guestId, name, deal }: Guest & { readonly name?: string; readonly deal?: unknown },
     turns?: Turn[],
   ) {
     if (policy.game?.expedition) throw new Error("Use the expedition session for this game");
     if (policy.game?.cave) throw new Error("Use the cave session for this game");
     decodeOpaqueId(gameId, "GameId");
     // A new game shuffles from where the last left the stream; a journal's from where it says.
-    let shuffled: { readonly draw: number; readonly pile: readonly string[] } | undefined;
+    let shuffled: { readonly deal: DealStart; readonly pile: readonly string[] } | undefined;
     if (dealer && !turns)
-      shuffled = deal ? { draw: deal.draw as number, pile: dealer.at(deal.draw) } : dealer.next();
+      shuffled =
+        deal === undefined ? dealer.next() : { deal: deal as DealStart, pile: dealer.at(deal) };
     const table: Table = {
       gameId,
       turns: turns ?? [
@@ -1045,7 +1042,7 @@ export function createPrivateGameWorld(
           gameId,
           guestId,
           ...(name !== undefined && { name }),
-          ...(shuffled && { deal: { draw: shuffled.draw } }),
+          ...(shuffled && { deal: shuffled.deal }),
         },
       ],
       costs: [],

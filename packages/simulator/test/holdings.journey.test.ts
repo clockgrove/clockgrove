@@ -201,6 +201,9 @@ it("deals from the world's recorded random stream and replays the deal exactly",
     entry?.kind === "started" ? entry.deal?.draw : undefined,
   );
   expect(draws[0]).toBe(0);
+  // The first game starts where the world's recorded stream stands.
+  const recorded = restoreNamedRandomState(definition.randomState)[stream]!;
+  expect(journal[0]).toMatchObject({ deal: { draw: 0, state: recorded.state.map(String) } });
   expect(draws[1]).toBeGreaterThan(0);
 
   // The same recorded state deals the same games; one advanced to the second game's draw deals it first.
@@ -219,8 +222,10 @@ it("deals from the world's recorded random stream and replays the deal exactly",
   expect(["guest-1", "guest-2", "guest-3"].map((id) => hand(resumed.visitor(id)!))).toEqual(
     first.map(hand),
   );
-  const forged = [{ ...played.journal[0]!, deal: { draw: 1 } }, ...played.journal.slice(1)];
-  expect(() => world.replay(forged as never)).toThrow("Inconsistent game journal");
+  for (const deal of [{ draw: 1 }, { draw: 0, state: ["0", "0", "0", "0"] }]) {
+    const forged = [{ ...played.journal[0]!, deal }, ...played.journal.slice(1)];
+    expect(() => world.replay(forged as never)).toThrow("Inconsistent game journal");
+  }
   const { randomState: _recorded, ...unrecorded } = definition;
   expect(() => createPrivateGameWorld(unrecorded, issuer)).toThrow(
     "A game with holdings deals from the world's recorded random state",

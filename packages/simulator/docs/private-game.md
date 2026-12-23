@@ -508,9 +508,9 @@ remembers "I saw Ada show someone something hidden." or "... play the Moth.". An
 rule matches is refused `needs-piece`, with the pack's words, to a visitor without the piece; the
 refusal is the actor's alone, like any other, and names nobody.
 
-The `started` entry records `deal: { draw }`, the stream's draw index where the shuffle began.
-`resume` and `replay` shuffle again from the recorded state at that draw, so every hand comes
-back as it was, and refuse a journal whose deal differs. A visitor's `history()` leaves `deal`
+The `started` entry records `deal: { draw, state }`: the stream's draw index and its four state
+words, in decimal, where the shuffle began. `resume` and `replay` shuffle again from there, so
+every hand comes back as it was, and refuse a malformed deal or one no stream could reach. A visitor's `history()` leaves `deal`
 out, as it would let them work out every hand. Undo and start over restore hands with the turn.
 The winnability check and walkthrough hints do not model holdings or their `needs`.
 The host's journal and state name every piece: the world's owner sees every holding.
