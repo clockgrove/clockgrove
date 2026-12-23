@@ -715,6 +715,7 @@ export function physicalWorldState(state: WorldState): WorldState {
 }
 
 const ownedFrozenValues = new WeakSet<object>();
+const isOwnedFrozen = (value: object): boolean => ownedFrozenValues.has(value);
 const validatedOwnedStates = new WeakSet<WorldState>();
 const canonicalOwnedStates = new WeakSet<WorldState>();
 const canonicalFrames = new WeakSet<object>();
@@ -920,7 +921,7 @@ export function validateWorldState(state: WorldState): void {
     }
     if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
     if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
-    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
+    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`, isOwnedFrozen);
   }
   validatePortals(state);
   if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);

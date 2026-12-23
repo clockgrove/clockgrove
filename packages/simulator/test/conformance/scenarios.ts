@@ -7,9 +7,9 @@ import {
   referenceBytes,
   scenarioReference,
 } from "../../cli/reference.js";
-import { fromBase64, toWireRequest, type WireResponse } from "../../cli/wire.js";
+import { fromBase64, toWireRequest, type WireRequest, type WireResponse } from "../../cli/wire.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
-import { packRuleIds } from "./checks.js";
+import { type PackValidation, packRuleIds } from "./checks.js";
 import { CHECKS, type ConformanceProblem, throwIfProblems } from "./failure.js";
 import {
   bytesEqual,
@@ -102,11 +102,14 @@ interface Decoded {
   readonly bundle: Rec;
 }
 
-function decodeRun(run: RuntimeRun): Decoded | string {
+/** `known`, when given, is another run's decoded bundle: bytes equal to its bytes are not decoded again. */
+function decodeRun(run: RuntimeRun, known?: Decoded | string): Decoded | string {
   const response: WireResponse = run.response;
   if (!response.ok)
     return `${response.stage} refused: ${response.code} at ${response.path}: ${response.message}`;
   const bytes = fromBase64(response.bundle);
+  if (known !== undefined && typeof known !== "string" && bytesEqual(bytes, known.bytes))
+    return { bytes, bundle: known.bundle };
   const decoded = decodeCanonicalBytes(bytes);
   if (!decoded.ok || typeof decoded.value !== "object" || decoded.value === null)
     return "the returned bytes are not a canonical bundle";
@@ -146,9 +149,52 @@ export interface CheckScenariosOptions {
   readonly ruleIntents?: boolean;
   /**
    * A running workerd session to replay the scenarios on instead of starting one; its caller owns
-   * and disposes it. Only a run with Node (one session) uses it.
+   * and disposes it. Only a run with Node (one session) uses it. A session still starting is awaited
+   * only by a scenario that is not among `workersRuns`.
    */
-  readonly session?: WorkersSession;
+  readonly session?: WorkersSession | Promise<WorkersSession>;
+  /**
+   * workerd runs of some scenarios already sent to `session`, by scenario name, each with the request
+   * it sent. A scenario whose request differs from the one built here is sent again.
+   */
+  readonly workersRuns?: ReadonlyMap<string, EarlyRun>;
+  /**
+   * Node runs of some scenarios already started, by scenario name, each with its request. A scenario
+   * whose request differs from the one built here is run again.
+   */
+  readonly nodeRuns?: ReadonlyMap<string, EarlyRun>;
+  /** The pack's `validatePack` result, when the caller already has it, for the rule-intent check. */
+  readonly validation?: PackValidation;
+}
+
+/** A run started before `checkScenarios` and the request it was started with. */
+export interface EarlyRun {
+  readonly request: WireRequest;
+  readonly run: Promise<RuntimeRun>;
+}
+
+/** The early run of `name` when it was started with exactly `request`. */
+function earlyRun(
+  runs: ReadonlyMap<string, EarlyRun> | undefined,
+  name: string,
+  request: WireRequest,
+): Promise<RuntimeRun> | undefined {
+  const early = runs?.get(name);
+  return early !== undefined && sameRequest(early.request, request) ? early.run : undefined;
+}
+
+/** The same request, resources in the same order: what `JSON.stringify` of both would compare. */
+function sameRequest(left: WireRequest, right: WireRequest): boolean {
+  const paths = Object.keys(left.resources);
+  const others = Object.keys(right.resources);
+  return (
+    left.manifest === right.manifest &&
+    left.scenario === right.scenario &&
+    paths.length === others.length &&
+    paths.every(
+      (path, index) => path === others[index] && left.resources[path] === right.resources[path],
+    )
+  );
 }
 
 /**
@@ -199,7 +245,7 @@ export async function checkScenarios(
 
   const checkOne = async (
     scenario: LoadedPack["scenarios"][number],
-    session: WorkersSession | undefined,
+    starting: WorkersSession | Promise<WorkersSession> | undefined,
   ): Promise<ScenarioOutcome> => {
     const found: ConformanceProblem[] = [];
     const note = (check: string, detail: string) => found.push({ pack: pack.name, check, detail });
@@ -208,16 +254,25 @@ export async function checkScenarios(
       resourceBytes: pack.resourceBytes,
       scenarioBytes: scenario.bytes,
     });
+    const reused =
+      starting !== undefined && starting === options.session
+        ? earlyRun(options.workersRuns, scenario.name, request)
+        : undefined;
+    const nodeRun = withNode ? earlyRun(options.nodeRuns, scenario.name, request) : undefined;
+    const session = starting === undefined || reused !== undefined ? undefined : await starting;
     // workerd is its own process, so the two runs go side by side: the Node run, which holds this
     // process to its end, starts once the request to workerd has left.
     const sending = withNode && session !== undefined ? requestSent() : undefined;
-    const sent = session === undefined ? undefined : runInWorkers(pack.name, session, request);
+    const sent =
+      reused ?? (session === undefined ? undefined : runInWorkers(pack.name, session, request));
     const [workers, node] = await Promise.all([
       sent,
-      withNode ? Promise.race([sending, sent]).then(() => runInNode(request)) : undefined,
+      withNode
+        ? (nodeRun ?? Promise.race([sending, sent]).then(() => runInNode(request)))
+        : undefined,
     ]);
     const nodeDecoded = node === undefined ? undefined : decodeRun(node);
-    const workersDecoded = workers === undefined ? undefined : decodeRun(workers);
+    const workersDecoded = workers === undefined ? undefined : decodeRun(workers, nodeDecoded);
     const label = `scenario ${scenario.name}`;
     if (typeof nodeDecoded === "string") note(CHECKS.parity, `${label}: Node run: ${nodeDecoded}`);
     if (typeof workersDecoded === "string")
@@ -341,7 +396,7 @@ export async function checkScenarios(
     for (const problem of reportListProblems(pack.name, reports)) problems.push(problem);
 
     if (options.ruleIntents ?? true) {
-      const ruleIds = new Set(await packRuleIds(pack));
+      const ruleIds = new Set(await packRuleIds(pack, options.validation));
       const emitted = new Set<string>();
       for (const item of evidence)
         for (const run of item.bundle.runs as Rec[])

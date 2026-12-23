@@ -70,9 +70,23 @@ async function actualValues(pack: LoadedPack): Promise<string[]> {
   return values;
 }
 
-/** `validateWorldPack` and `buildWorldPack` with the simulator ports must both succeed. */
-export async function checkValidateAndBuild(pack: LoadedPack): Promise<WorldPackBuild> {
-  const validated = await validateWorldPack(pack.source, packPorts);
+/** The result of `validateWorldPack` with the simulator ports. */
+export type PackValidation = ReturnType<typeof validateWorldPack>;
+
+/** `validateWorldPack` of the pack's source with the simulator ports. */
+export function validatePack(pack: LoadedPack): PackValidation {
+  return validateWorldPack(pack.source, packPorts);
+}
+
+/**
+ * `validateWorldPack` and `buildWorldPack` with the simulator ports must both succeed. `validation`,
+ * when given, is the pack's `validatePack` result.
+ */
+export async function checkValidateAndBuild(
+  pack: LoadedPack,
+  validation: PackValidation = validatePack(pack),
+): Promise<WorldPackBuild> {
+  const validated = await validation;
   if (!validated.ok) {
     const values = await actualValues(pack);
     return failCheck(
@@ -297,9 +311,15 @@ function componentTypesOf(
   return types;
 }
 
-/** The pack supplies at least one of each element the engine contracts are written against. */
-export async function checkContractCoverage(pack: LoadedPack): Promise<void> {
-  const validated = await validateWorldPack(pack.source, packPorts);
+/**
+ * The pack supplies at least one of each element the engine contracts are written against.
+ * `validation`, when given, is the pack's `validatePack` result.
+ */
+export async function checkContractCoverage(
+  pack: LoadedPack,
+  validation: PackValidation = validatePack(pack),
+): Promise<void> {
+  const validated = await validation;
   if (!validated.ok)
     return failCheck(
       pack.name,
@@ -385,7 +405,10 @@ export function checkScenarioGoldenLayout(pack: LoadedPack): void {
 }
 
 /** The ids of the pack's validated rules, for the rule-intent coverage check. */
-export async function packRuleIds(pack: LoadedPack): Promise<string[]> {
-  const validated = await validateWorldPack(pack.source, packPorts);
+export async function packRuleIds(
+  pack: LoadedPack,
+  validation: PackValidation = validatePack(pack),
+): Promise<string[]> {
+  const validated = await validation;
   return validated.ok ? validated.value.rules.map((rule) => rule.id) : [];
 }
