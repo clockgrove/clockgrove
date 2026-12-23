@@ -3922,15 +3922,21 @@ export function createPrivateGameWorld(
           if (member(table, guestId).session.act(action).refusal) return undefined;
           return { turn: table.turns.at(-1)!, guests: position.guests };
         },
-        /** Each gift `guestId` could offer: every thing they carry to every visitor beside them. */
+        /**
+         * Each gift `guestId` could offer: every thing they carry to every visitor beside them, by
+         * its id and by its name, since a group or another thing here can make the id ambiguous.
+         */
         gifts(position: Position, guestId: string): GameAction[] {
           const { inventory, people } = member(seat(position), guestId).session.read();
           return people.flatMap(({ id: characterId }) =>
-            inventory.map(({ id: objectId }) => ({
-              kind: "give" as const,
-              objectId,
-              characterId,
-            })),
+            inventory.flatMap(({ id, name }) =>
+              // A name is an operand the visitor may type, as the game resolves it.
+              [...new Set([id, name as ObjectId])].map((objectId) => ({
+                kind: "give" as const,
+                objectId,
+                characterId,
+              })),
+            ),
           );
         },
         /** Each ruling the referee could give `guestId` where they stand, as the action it plays. */
