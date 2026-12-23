@@ -6,11 +6,11 @@ The desk is a Node service, not a Worker: sharp is a native module, and the HEIC
 
 ## What ships when
 
-- **Part 1 (this code):** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
-- **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`), the durable GroveStore ledger and `src/main.ts`. GroveStore 1.2.0 was published 2026-12-22 19:21 UTC, and pnpm's 1,440-minute release age refuses it until 2026-12-23 19:21 UTC.
+- **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
+- **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
 - **Part 3:** the world side. The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on.
 
-Until part 2, counts, spend and appeals live in `memoryLedger()` and reset when the process restarts.
+`memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 
 ## Tokens
 
@@ -28,7 +28,7 @@ Rules for the tokens the world signs:
 
 - The claim set must match exactly; an extra or missing claim refuses the token. A link or erase request must carry `sub`, though the desk does not read its value.
 - `exp - iat` must not exceed the lifetime, `iat` must not be in the future, and the clock tolerance is 0.
-- Each `jti` is accepted once. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; a store shared across restarts and desk instances is part 2's.
+- Each `jti` is accepted once. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
 - A token is at most 4,096 characters and each string claim at most 256 (decision in `src/tickets.ts`: no claim the world signs needs more).
 - An upload ticket is spent when the desk reads it, even if the file is then refused.
 
@@ -72,7 +72,7 @@ The desk chooses the item's random id before the write and passes it to `Keeper.
 
 The promise rests on the sweep, not on any write answering. `Desk.sweep()` lists the holding place (`Keeper.list()`) and erases every item that no check is working on, that no erasure already under way is erasing, and that is older than the deadline. It erases with `Keeper.eraseHeld(id)`, which in one step of the store erases the id only while it is still held, so a listing that went stale while an item finished never erases a kept item. It runs when the desk starts and on a timer (`sweepEveryMs`, the deadline by default), so a write that commits late, whether or not it ever answered, is found by the next sweep. `Desk.close()` stops the timer and hands the ledger over (below). Part 2's store also puts an expiry rule on the holding place, so its files go even if the desk never runs again.
 
-One loop owns saving the ledger. A change marks the ledger changed and the loop saves again, with the ledger as it is then, while it is marked; its one error handler is attached when it starts. A request that need not know its save finished (a refusal, a settled cost) adds nothing but the mark, so a save that never answers gathers no queue, handler or promise. A request that must know (a pass, an appeal) waits for a save that holds its change, up to its own deadline; a pass whose save fails or doesn't come in time is refused. After a failed save the loop tries again, at once when something changed meanwhile, else after a wait doubling from 250 ms to 30 s that a new change ends. `Desk.close()` ends the loop's retries, waits for the save under way and for every paid call to settle its cost, then saves once more what is unsaved; once it resolves, the closed desk never writes the ledger again, so a desk started after it owns the ledger and its spending is never overwritten. A save or paid call that never answers keeps `close()` pending, and the ledger is not handed over until it resolves. Part 2's GroveStore ledger also fences writers with a conditional write.
+One loop owns saving the ledger. A change marks the ledger changed and the loop saves again, with the ledger as it is then, while it is marked; its one error handler is attached when it starts. A request that need not know its save finished (a refusal, a settled cost) adds nothing but the mark, so a save that never answers gathers no queue, handler or promise. A request that must know (a pass, an appeal) waits for a save that holds its change, up to its own deadline; a pass whose save fails or doesn't come in time is refused. After a failed save the loop tries again, at once when something changed meanwhile, else after a wait doubling from 250 ms to 30 s that a new change ends. `Desk.close()` ends the loop's retries, waits for the save under way and for every paid call to settle its cost, then saves once more what is unsaved; once it resolves, the closed desk never writes the ledger again, so a desk started after it owns the ledger and its spending is never overwritten. A save or paid call that never answers keeps `close()` pending, and the ledger is not handed over until it resolves. The GroveStore ledger also fences writers by epoch (below).
 
 ## The match path
 
@@ -171,8 +171,8 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | `Describer` | `anthropicDescriber` (`adapters/anthropic.ts`, `@anthropic-ai/sdk`) | Sends the JPEG with `DESCRIBE_INSTRUCTIONS` as the system prompt; `max_tokens` 512 by default. Only a finished answer (`stop_reason` `end_turn` or `stop_sequence`) with text counts; a refusal, a cut-off or an empty answer throws. Cost from the reported tokens at the prices the owner passes. Stated maximum: 5,000 image tokens, 2,048 for the system prompt (longer instructions throw) and 64 for framing at the input price, plus `max_tokens` at the output price. |
 | `Transcriber` | `openaiTranscriber` (`adapters/openai.ts`, `openai`) | Sends the file as `sound.m4a`, never the sender's name. The configuration must state `billing`: `{ kind: "duration", microusdPerMinute }` or `{ kind: "tokens", inputMicrousdPerToken, outputMicrousdPerToken }`; there is no default and nothing is inferred. Cost from the reported usage of the declared kind; a usage that doesn't fit it, or none, throws, so the call keeps its whole reservation, and the adapter refuses every later call until its configuration is fixed; from then on it states no maximum, so a desk with a budget refuses before it reserves anything and a refusal sent nowhere costs nothing. Stated maximum, by duration: the recording's seconds, rounded up plus one, at the price per minute. By tokens it states no maximum, because the request can't limit its output tokens, so a desk with a budget never calls it. |
 | `Judge` (the engine's `ShadowDecider`) | `gatewayJudge` (`adapters/judge.ts`, over `@clockgrove/model-gateway`) | Call ids over 1,024 bytes are replaced by their SHA-256. A call the provider took whose cost is unknown reports its gateway reservation, which the gateway charges. Stated maximum: the `maxCostMicrousd` the owner passes, the gateway route's reservation; with none it states no maximum. |
-| `Keeper` | none in part 1 | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). Part 2 adds GroveStore. |
-| `Ledger` | `memoryLedger()` (`src/ledger.ts`) | Part 2 adds the GroveStore ledger. |
+| `Keeper` | `groveKeeper` (`src/keep.ts`, `@clockgrove/grovestore`) | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). `tidy(olderThanMs)`, optional: removes what no listed file accounts for. |
+| `Ledger` | `groveLedger` (`src/keep.ts`); `memoryLedger()` (`src/ledger.ts`) for tests | Epoch-fenced, below. |
 
 The Rekognition adapter reads findings this way:
 
@@ -219,3 +219,53 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 | `model` | `operator-routed` |
 | `confidenceThreshold` | 6500 basis points |
 | `maxCostMicrousd` | 1000 |
+
+## Keeping through GroveStore
+
+`src/keep.ts` keeps over two GroveStore 1.2.0 stores in the owner's bucket. Blobs are content-addressed under one `sha256/` prefix per store, and a bucket's expiry rule can only target a prefix, so there are two stores:
+
+- The **holding store** (`MEDIA_DESK_HOLD_URI`) keeps each upload as the named file `held/<id>` under the random id the desk chose, with a GroveStore expiry a day out. The owner's bucket must carry an expiry rule of one day on this prefix, so its files go even if the desk never runs again. Part 3's infra writes that rule.
+- The **kept store** (`MEDIA_DESK_KEEP_URI`) keeps finished items as `items/<id>`. It must be able to share links, and `main.ts` refuses to start otherwise.
+
+GroveStore 1.2.0 has no conditional put. Its one atomic conditional step is `removeIf` on a blob, which S3 sends with `If-Match`. Each id therefore has two marker blobs whose bytes name the id and nothing else:
+
+- The **hold token**, in the holding store. `finish` and `eraseHeld` both try to remove it, and the one that removes it decides.
+- The **kept key**, in the kept store. `erase` removes it first, so a write that lands later never makes a kept item.
+
+An item is kept when its `items/<id>` entry and its kept key are present and its hold token is gone.
+
+| Call | Steps |
+| --- | --- |
+| `keep` | Writes the hold token, then `held/<id>`, then the kept key. |
+| `finish` | Copies `held/<id>` to `items/<id>`, then removes the hold token. If something else removed the token first, it erases the id and throws, so a finish that lands after an erase makes nothing. It then erases the held copy. |
+| `eraseHeld` | Removes the hold token. If it removed it, or the item isn't kept, it erases the id. Otherwise it erases only the held copy a finish left, so a stale listing never erases a kept item. |
+| `link` | Only for a kept item: the kept store's `share(hash, { expiresInS: 300, disposition: "attachment", contentType })`. |
+| `erase` | Removes the kept key, the hold token and every entry under both names with `files.erase(id, { keepWrittenWithinMs: 0 })`, which removes a blob once no other entry uses it. It then reads the store to confirm nothing is left. |
+| `tidy` | GroveStore's own `files.sweep({ delete: true, checkMarkers: true })` over the holding store, for what is older than the deadline: a write that landed only in part, such as a record or a blob, or one that landed after its erase. The holding store keeps only work in flight, so this stays small. |
+
+The holding place is the durable record of each id before its write. A restarted desk's first sweep erases every id that has no finished item.
+
+What can be left: if a finish's copy never answers and lands after the erase, an unreadable record or blob may be left in the kept store. So may the kept key, which holds only the random id. None of these is ever linked, and the desk erases the id again whenever that write settles.
+
+**Used tokens.** A claim writes its own entry `used/<sha256 of jti>/<random>`, which expires with the token, then lists that prefix. It wins only if its entry is the only one there. Two claims at the same moment can both lose. That refuses one honest request, but a token is never accepted twice. `sweep(at)` erases expired claims, and `main.ts` runs it every minute.
+
+**Ledger.** At load a desk claims the epoch `desk/epochs/<n+1>` the same way, and refuses to start if another desk claims it at the same moment. It saves to `desk/ledger/<n+1>` with `replaces`, and a load reads the highest epoch below its own that saved. A closed or replaced desk's late save is therefore never read again. After its first save, a desk erases older epochs.
+
+## Running the desk
+
+`pnpm --filter @clockgrove/media-desk start` runs `src/main.ts` through the repository's TypeScript loader hooks. It reads its configuration from the environment and checks it before it starts. Every setting below is required and none may be empty, except `MEDIA_DESK_PORT` (8080) and `AWS_SESSION_TOKEN`. A missing setting is reported by name, never by value. No setting gives the desk a ready-made SDK client or a retry count.
+
+| Setting | What it holds |
+| --- | --- |
+| `MEDIA_DESK_HOLD_URI`, `MEDIA_DESK_KEEP_URI` | The holding store and the kept store, as GroveStore `s3://` URIs (AWS S3, or Cloudflare R2 with `endpoint`). |
+| `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY` | The key GroveStore signs the bucket's requests and links with, apart from Rekognition's. |
+| `MEDIA_DESK_WORLD` | The world's id, for the judge's attribution. |
+| `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | The world's public Ed25519 key, and the desk's private one. |
+| `MEDIA_DESK_OWNER_TOKEN` | The owner's bearer token, at least 16 characters. |
+| `MEDIA_DESK_BUDGET_MICROUSD` | The budget, a whole number of µUSD. |
+| `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Rekognition's region and credentials. |
+| `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
+| `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
+| `AI_GATEWAY_API_KEY`, `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
+
+The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.

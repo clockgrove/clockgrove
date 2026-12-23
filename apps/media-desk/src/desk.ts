@@ -818,6 +818,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     for (const entry of held)
       if (!working.has(entry.id) && !erasing.has(entry.id) && entry.at < oldest)
         eraseUntilGone(entry.id, true);
+    // What a write left that no listed file accounts for is found in the store itself.
+    if (keeper.tidy)
+      await bounded(deadlineMs, () => keeper.tidy?.(deadlineMs) ?? Promise.resolve());
   }
   const sweepEveryMs = deps.sweepEveryMs ?? deadlineMs;
   const sweeper =

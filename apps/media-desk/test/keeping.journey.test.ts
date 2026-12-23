@@ -1,0 +1,297 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type BlobStore,
+  fileAdapter,
+  openBlobStore,
+  type StoreAdapter,
+  type StoreBackend,
+} from "@clockgrove/grovestore";
+import { describe, expect, it } from "vitest";
+import { createDesk } from "../src/desk.js";
+import { groveKeeper, groveLedger, groveUsedTokens } from "../src/keep.js";
+import { emptyLedgerState } from "../src/ledger.js";
+import { createTicketBook } from "../src/tickets.js";
+import { fixture, recordedDeps } from "./recorded.js";
+
+const sound = await fixture("voice-memo.m4a");
+
+/** Every file under `dir`, read from the folder itself rather than through GroveStore. */
+async function scan(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+}
+
+/**
+ * A gate on writes whose key matches: the write waits until `open()`, then commits to the folder,
+ * and its caller never hears back.
+ */
+function gate(matches: (key: string) => boolean) {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  let committed!: (key: string) => void;
+  const landed = new Promise<string>((resolve) => (committed = resolve));
+  return { matches, open, opened, landed, committed };
+}
+type Gate = ReturnType<typeof gate>;
+
+/** A `file` store that can share (as a bucket store can) and whose gated writes never answer. */
+async function folderStore(gates: Gate[] = []): Promise<{ store: BlobStore; dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "media-desk-store-"));
+  const late = async (key: string, write: () => Promise<unknown>) => {
+    const held = gates.find((g) => g.matches(key));
+    if (held === undefined) return write();
+    await held.opened;
+    await write();
+    held.committed(key);
+    return new Promise(() => {});
+  };
+  const adapter: StoreAdapter = {
+    scheme: "folder",
+    async open(uri, context) {
+      const inner = await fileAdapter.open(new URL(`file://${uri.pathname}`), context);
+      const records = inner.records;
+      return new Proxy(inner, {
+        get(target, property) {
+          if (property === "shareResponseHeaders") return true;
+          if (property === "share")
+            return async (hash: string, options: { expiresInS: number }) => ({
+              url: `https://bucket.example/sha256/${hash}?expires-in=${options.expiresInS}`,
+              expiresInS: options.expiresInS,
+              expiresAt: new Date(Date.now() + options.expiresInS * 1000),
+            });
+          if (property === "put")
+            return (hash: string, ...rest: unknown[]) =>
+              late(`sha256/${hash}`, () =>
+                (target.put as (...a: unknown[]) => Promise<void>)(hash, ...rest),
+              );
+          if (property === "records" && records)
+            return {
+              ...records,
+              put: (key: string, ...rest: unknown[]) =>
+                late(key, () => (records.put as (...a: unknown[]) => Promise<void>)(key, ...rest)),
+              get: records.get.bind(records),
+              list: records.list.bind(records),
+              remove: records.remove.bind(records),
+            };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as StoreBackend;
+    },
+  };
+  const store = await openBlobStore(`folder://${dir}`, { adapters: [adapter] });
+  return { store, dir };
+}
+
+async function stores(gates: { hold?: Gate[]; kept?: Gate[] } = {}) {
+  const hold = await folderStore(gates.hold);
+  const kept = await folderStore(gates.kept);
+  const books = await folderStore();
+  return {
+    hold,
+    kept,
+    books,
+    keeper: groveKeeper({ hold: hold.store, kept: kept.store }),
+    scanItems: async () => [...(await scan(hold.dir)), ...(await scan(kept.dir))],
+  };
+}
+
+describe("a passed item is kept in the owner's store and erased from it", () => {
+  it("keeps a passed recording, links it only on the world's word and erases every copy", async () => {
+    const place = await stores();
+    const set = await recordedDeps("clear", {
+      keeper: place.keeper,
+      ledger: groveLedger(place.books.store),
+      sweepEveryMs: 0,
+    });
+    const desk = await createDesk(set.deps);
+    const passed = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    if (!("status" in passed)) throw new Error("the recording passes");
+    // Finished: nothing is left in the holding place, and the kept place holds the copy.
+    expect(await scan(place.hold.dir)).toEqual([]);
+    expect(await place.keeper.list()).toEqual([]);
+    expect(await scan(place.kept.dir)).not.toEqual([]);
+
+    expect(await desk.link(await set.worldRequest("link", passed.item))).toEqual({
+      url: expect.stringMatching(
+        /^https:\/\/bucket\.example\/sha256\/[0-9a-f]{64}\?expires-in=300$/,
+      ),
+      expiresInS: 300,
+    });
+    // A request the world didn't sign, or one for another id, gets no link.
+    await expect(desk.link("not-a-token")).resolves.toBeUndefined();
+    expect(await desk.link(await set.worldRequest("link", randomUUID()))).toBeUndefined();
+
+    expect(await desk.erase(await set.worldRequest("erase", passed.item))).toBe(true);
+    expect(await place.scanItems()).toEqual([]);
+    expect(await place.keeper.link(passed.item)).toBeUndefined();
+    await desk.close();
+  });
+
+  it("gives no link for an unfinished item, and the id isn't made from the file", async () => {
+    const place = await stores();
+    const first = randomUUID();
+    const second = randomUUID();
+    await place.keeper.keep(first, "sound", sound);
+    await place.keeper.keep(second, "sound", sound);
+    expect(await place.keeper.link(first)).toBeUndefined();
+    expect((await place.keeper.list()).map((item) => item.id).sort()).toEqual(
+      [first, second].sort(),
+    );
+    await place.keeper.erase(first);
+    // The same bytes under another id stay until that id is erased too.
+    expect(await place.keeper.list()).toEqual([{ id: second, at: expect.any(Number) }]);
+    await place.keeper.erase(second);
+    expect(await place.scanItems()).toEqual([]);
+  });
+});
+
+describe("the hold token decides between finishing and erasing", () => {
+  it("a finish after the sweep erased the held item makes nothing", async () => {
+    const place = await stores();
+    const id = randomUUID();
+    await place.keeper.keep(id, "photo", sound);
+    await place.keeper.eraseHeld(id);
+    await expect(place.keeper.finish(id)).rejects.toThrow();
+    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("an erase of the held place from a stale listing leaves a finished item", async () => {
+    const place = await stores();
+    const id = randomUUID();
+    await place.keeper.keep(id, "photo", sound);
+    await place.keeper.finish(id);
+    await place.keeper.eraseHeld(id);
+    expect(await place.keeper.link(id)).toMatchObject({ expiresInS: 300 });
+    await place.keeper.erase(id);
+    expect(await place.scanItems()).toEqual([]);
+  });
+
+  it("a finish whose copy lands after the erase confirmed the id gone is never linked", async () => {
+    const id = randomUUID();
+    const copy = gate((key) => key.includes(`items/${id}`));
+    const place = await stores({ kept: [copy] });
+    await place.keeper.keep(id, "sound", sound);
+    const finishing = place.keeper.finish(id);
+    let settled = false;
+    void finishing.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await place.keeper.erase(id);
+    copy.open();
+    await copy.landed;
+    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(settled).toBe(false);
+  });
+});
+
+describe("a write that lands after everyone gave up is found by looking", () => {
+  it("a held write that commits after the erase confirmed and never answers is gone after the next sweep", async () => {
+    // The held file's records wait, then commit and never answer.
+    const late = gate((key) => key.includes("held/"));
+    const place = await stores({ hold: [late] });
+    let shift = 0;
+    const set = await recordedDeps("clear", {
+      keeper: place.keeper,
+      ledger: groveLedger(place.books.store),
+      deadlineMs: 300,
+      sweepEveryMs: 0,
+      now: () => Date.now() + shift,
+    });
+    const desk = await createDesk(set.deps);
+    const answer = await desk.intake(
+      await set.worldTicket({ kind: "sound", mode: "invited" }),
+      sound.slice(),
+    );
+    expect(answer).toMatchObject({ category: "timeout" });
+    // The desk's erasure confirmed nothing is held; only then does the write commit.
+    await desk.settled();
+    late.open();
+    const id = /held\/([0-9a-f-]{36})/.exec(await late.landed)?.[1] ?? "";
+    expect(await scan(place.hold.dir)).not.toEqual([]);
+    expect(await desk.link(await set.worldRequest("link", id))).toBeUndefined();
+
+    // Past the deadline by the desk's clock and by the store's.
+    shift = 60_000;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await desk.sweep();
+    await desk.settled();
+    expect(await place.scanItems()).toEqual([]);
+    await desk.close();
+  });
+
+  it("a restarted desk erases what an earlier one left unfinished and keeps what it finished", async () => {
+    const place = await stores();
+    const finished = randomUUID();
+    const unfinished = randomUUID();
+    await place.keeper.keep(finished, "photo", sound);
+    await place.keeper.finish(finished);
+    await place.keeper.keep(unfinished, "sound", sound);
+
+    const set = await recordedDeps("clear", {
+      keeper: groveKeeper({ hold: place.hold.store, kept: place.kept.store }),
+      ledger: groveLedger(place.books.store),
+      sweepEveryMs: 0,
+      now: () => Date.now() + 120_000,
+    });
+    const restarted = await createDesk(set.deps);
+    await restarted.sweep();
+    await restarted.settled();
+    expect(await scan(place.hold.dir)).toEqual([]);
+    expect(await place.keeper.link(unfinished)).toBeUndefined();
+    expect(await place.keeper.link(finished)).toMatchObject({ expiresInS: 300 });
+    await restarted.close();
+  });
+});
+
+describe("what the desk remembers survives a restart and a second desk", () => {
+  it("refuses a used ticket after a restart and at a second desk, until the claim expires", async () => {
+    const { store } = await folderStore();
+    const set = await recordedDeps("clear");
+    const ticket = await set.worldTicket({ kind: "photo", mode: "invited" });
+    const book = (used: ReturnType<typeof groveUsedTokens>) =>
+      createTicketBook({ worldKey: set.worldKey, deskKey: set.deskKey, used });
+    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).resolves.toMatchObject({
+      kind: "photo",
+    });
+    // A restarted desk and a second desk on the same store both refuse it.
+    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
+    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
+    const link = await set.worldRequest("link", randomUUID());
+    await expect(
+      book(groveUsedTokens(store)).verifyWorldRequest(link, "link"),
+    ).resolves.toBeDefined();
+    await expect(book(groveUsedTokens(store)).verifyWorldRequest(link, "link")).rejects.toThrow(
+      /used/,
+    );
+
+    // Claims go once their tokens have expired.
+    await groveUsedTokens(store).sweep(Date.now() + 3_600_000);
+    expect(await scan((store.uri as string).replace(/^folder:\/\//, ""))).toEqual([]);
+  });
+
+  it("reads the newest desk's ledger, never a closed desk's late save", async () => {
+    const { store } = await folderStore();
+    const state = (passed: number) => ({
+      ...emptyLedgerState(),
+      counts: { held: passed, passed, matched: 0, refused: {} },
+    });
+    const first = groveLedger(store);
+    expect(await first.load()).toBeUndefined();
+    await first.save(state(1));
+    const second = groveLedger(store);
+    expect(await second.load()).toEqual(state(1));
+    await second.save(state(2));
+    // The first desk's save lands late, after the second desk took over.
+    await first.save(state(99));
+    expect(await groveLedger(store).load()).toEqual(state(2));
+  });
+});

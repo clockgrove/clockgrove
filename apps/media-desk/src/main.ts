@@ -1,0 +1,363 @@
+import type { Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { type BlobStore, type CredentialSource, openBlobStore } from "@clockgrove/grovestore";
+import {
+  AiSdkDecisionAdapter,
+  createModelGateway,
+  decisionAlias,
+  InMemoryModelBudget,
+} from "@clockgrove/model-gateway";
+import { anthropicDescriber } from "./adapters/anthropic.js";
+import { gatewayJudge } from "./adapters/judge.js";
+import { noKnownImageMatcher } from "./adapters/none.js";
+import { openaiTranscriber, type TranscriptionBilling } from "./adapters/openai.js";
+import { rekognitionClassifier } from "./adapters/rekognition.js";
+import { createDesk, type Desk } from "./desk.js";
+import { groveKeeper, groveLedger, groveUsedTokens } from "./keep.js";
+import { createDeskServer, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
+import { createTicketBook } from "./tickets.js";
+import { MEDIA_WORDS_POLICY } from "./words.js";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+interface TokenPrice {
+  readonly inputMicrousdPerToken: number;
+  readonly outputMicrousdPerToken: number;
+}
+
+/** Everything the desk reads from its environment, checked at start. */
+export interface DeskConfig {
+  readonly port: number;
+  readonly holdUri: string;
+  readonly keepUri: string;
+  /** The key GroveStore signs the owner's bucket requests with, apart from Rekognition's. */
+  readonly storeKey: { readonly id: string; readonly secret: string };
+  readonly worldId: string;
+  readonly worldKey: Record<string, unknown>;
+  readonly deskKey: Record<string, unknown>;
+  readonly ownerToken: string;
+  readonly budgetMicrousd: number;
+  readonly aws: {
+    readonly region: string;
+    readonly accessKeyId: string;
+    readonly secretAccessKey: string;
+    readonly sessionToken?: string;
+  };
+  readonly describe: { readonly apiKey: string; readonly model: string } & TokenPrice;
+  readonly transcribe: {
+    readonly apiKey: string;
+    readonly model: string;
+    readonly billing: TranscriptionBilling;
+  };
+  readonly judge: {
+    readonly apiKey: string;
+    readonly model: string;
+    readonly priceUsdPerMTok: { readonly input: number; readonly output: number };
+  };
+}
+
+export class ConfigError extends Error {}
+
+function json(text: string, name: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ConfigError(`${name} is not JSON`);
+  }
+}
+
+function price(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+    throw new ConfigError(`${name} is a price of zero or more`);
+  return value;
+}
+
+function exactKeys(value: unknown, keys: readonly string[], name: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new ConfigError(`${name} is a JSON object`);
+  const present = Object.keys(value);
+  if (present.length !== keys.length || present.some((key) => !keys.includes(key)))
+    throw new ConfigError(`${name} has exactly ${keys.join(", ")}`);
+  return value as Record<string, unknown>;
+}
+
+function billing(text: string): TranscriptionBilling {
+  const name = "MEDIA_DESK_TRANSCRIBE_BILLING";
+  const value = json(text, name) as { kind?: unknown };
+  if (value?.kind === "duration") {
+    const { microusdPerMinute } = exactKeys(value, ["kind", "microusdPerMinute"], name);
+    return { kind: "duration", microusdPerMinute: price(microusdPerMinute, name) };
+  }
+  if (value?.kind === "tokens") {
+    const fields = exactKeys(
+      value,
+      ["kind", "inputMicrousdPerToken", "outputMicrousdPerToken"],
+      name,
+    );
+    return {
+      kind: "tokens",
+      inputMicrousdPerToken: price(fields.inputMicrousdPerToken, name),
+      outputMicrousdPerToken: price(fields.outputMicrousdPerToken, name),
+    };
+  }
+  throw new ConfigError(`${name} states its kind: "duration" or "tokens"`);
+}
+
+function jwk(text: string, name: string, secret: boolean): Record<string, unknown> {
+  const key = json(text, name) as Record<string, unknown>;
+  if (key?.kty !== "OKP" || key.crv !== "Ed25519" || typeof key.x !== "string")
+    throw new ConfigError(`${name} is an Ed25519 JWK`);
+  if (secret !== (typeof key.d === "string"))
+    throw new ConfigError(`${name} ${secret ? "holds" : "must not hold"} the private part`);
+  return key;
+}
+
+/**
+ * Reads the desk's configuration. Every secret must be present and non-empty, the transcription
+ * model's billing must be stated, and the budget must be a whole number of µUSD. Adapters are built
+ * from credentials, a region and prices only: no ready-made client or retry setting is read.
+ */
+export function readConfig(env: Env): DeskConfig {
+  const missing: string[] = [];
+  const need = (name: string): string => {
+    const value = env[name];
+    if (value === undefined || value.trim() === "") {
+      missing.push(name);
+      return "";
+    }
+    return value;
+  };
+  const names = {
+    holdUri: need("MEDIA_DESK_HOLD_URI"),
+    keepUri: need("MEDIA_DESK_KEEP_URI"),
+    storeKeyId: need("MEDIA_DESK_STORE_ACCESS_KEY_ID"),
+    storeSecret: need("MEDIA_DESK_STORE_SECRET_ACCESS_KEY"),
+    worldId: need("MEDIA_DESK_WORLD"),
+    worldKey: need("MEDIA_DESK_WORLD_PUBLIC_JWK"),
+    deskKey: need("MEDIA_DESK_PRIVATE_JWK"),
+    ownerToken: need("MEDIA_DESK_OWNER_TOKEN"),
+    budget: need("MEDIA_DESK_BUDGET_MICROUSD"),
+    region: need("AWS_REGION"),
+    accessKeyId: need("AWS_ACCESS_KEY_ID"),
+    secretAccessKey: need("AWS_SECRET_ACCESS_KEY"),
+    anthropicKey: need("ANTHROPIC_API_KEY"),
+    describeModel: need("MEDIA_DESK_DESCRIBE_MODEL"),
+    describePrice: need("MEDIA_DESK_DESCRIBE_PRICE"),
+    openaiKey: need("OPENAI_API_KEY"),
+    transcribeModel: need("MEDIA_DESK_TRANSCRIBE_MODEL"),
+    transcribeBilling: need("MEDIA_DESK_TRANSCRIBE_BILLING"),
+    gatewayKey: need("AI_GATEWAY_API_KEY"),
+    judgeModel: need("MEDIA_DESK_JUDGE_MODEL"),
+    judgePrice: need("MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK"),
+  };
+  if (missing.length > 0) throw new ConfigError(`Missing or empty: ${missing.join(", ")}`);
+
+  const port = Number(env.MEDIA_DESK_PORT ?? "8080");
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new ConfigError("MEDIA_DESK_PORT is a port number");
+  if (!/^\d+$/.test(names.budget) || !Number.isSafeInteger(Number(names.budget)))
+    throw new ConfigError("MEDIA_DESK_BUDGET_MICROUSD is a whole number of µUSD");
+  if (names.ownerToken.trim().length < MIN_OWNER_TOKEN_LENGTH)
+    throw new ConfigError(
+      `MEDIA_DESK_OWNER_TOKEN has at least ${MIN_OWNER_TOKEN_LENGTH} characters`,
+    );
+  const describePrice = exactKeys(
+    json(names.describePrice, "MEDIA_DESK_DESCRIBE_PRICE"),
+    ["inputMicrousdPerToken", "outputMicrousdPerToken"],
+    "MEDIA_DESK_DESCRIBE_PRICE",
+  );
+  const judgePrice = exactKeys(
+    json(names.judgePrice, "MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK"),
+    ["input", "output"],
+    "MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK",
+  );
+  const sessionToken = env.AWS_SESSION_TOKEN;
+  return {
+    port,
+    holdUri: names.holdUri,
+    keepUri: names.keepUri,
+    storeKey: { id: names.storeKeyId, secret: names.storeSecret },
+    worldId: names.worldId,
+    worldKey: jwk(names.worldKey, "MEDIA_DESK_WORLD_PUBLIC_JWK", false),
+    deskKey: jwk(names.deskKey, "MEDIA_DESK_PRIVATE_JWK", true),
+    ownerToken: names.ownerToken,
+    budgetMicrousd: Number(names.budget),
+    aws: {
+      region: names.region,
+      accessKeyId: names.accessKeyId,
+      secretAccessKey: names.secretAccessKey,
+      ...(sessionToken === undefined || sessionToken === "" ? {} : { sessionToken }),
+    },
+    describe: {
+      apiKey: names.anthropicKey,
+      model: names.describeModel,
+      inputMicrousdPerToken: price(
+        describePrice.inputMicrousdPerToken,
+        "MEDIA_DESK_DESCRIBE_PRICE",
+      ),
+      outputMicrousdPerToken: price(
+        describePrice.outputMicrousdPerToken,
+        "MEDIA_DESK_DESCRIBE_PRICE",
+      ),
+    },
+    transcribe: {
+      apiKey: names.openaiKey,
+      model: names.transcribeModel,
+      billing: billing(names.transcribeBilling),
+    },
+    judge: {
+      apiKey: names.gatewayKey,
+      model: names.judgeModel,
+      priceUsdPerMTok: {
+        input: price(judgePrice.input, "MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK"),
+        output: price(judgePrice.output, "MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK"),
+      },
+    },
+  };
+}
+
+/**
+ * Opens a store with the desk's store key and checks it can do what the desk needs of it. The key
+ * is offered to an `s3` store (AWS S3 or Cloudflare R2) only.
+ */
+export async function openDeskStore(
+  uri: string,
+  needs: { readonly share: boolean },
+  key?: DeskConfig["storeKey"],
+) {
+  const storeKey: CredentialSource = {
+    name: "media-desk-store-key",
+    resolve: async (request) =>
+      key !== undefined && request.scheme === "s3" && request.accepts.includes("key")
+        ? { kind: "key", id: key.id, secret: key.secret }
+        : undefined,
+  };
+  const store = await openBlobStore(uri, { credentialSources: [storeKey] });
+  const { operations } = await store.describe();
+  const can = (operation: "list" | "remove" | "share") =>
+    operations?.[operation]?.state !== "unsupported";
+  if (!store.list || !store.removeIf || !can("list") || !can("remove"))
+    throw new ConfigError(`The store ${uri} can't list and remove`);
+  if (needs.share && (!store.share || !can("share")))
+    throw new ConfigError(`The store ${uri} can't share links; use an s3, az or gs store`);
+  return store;
+}
+
+export interface RunningDesk {
+  readonly desk: Desk;
+  readonly server: Server;
+  stop(): Promise<void>;
+}
+
+/** Composes the desk from its configuration and stores, and starts its HTTP server. */
+export async function startDesk(
+  config: DeskConfig,
+  stores: { readonly hold: BlobStore; readonly kept: BlobStore },
+): Promise<RunningDesk> {
+  const usedTokens = groveUsedTokens(stores.kept);
+  const tickets = createTicketBook({
+    worldKey: config.worldKey,
+    deskKey: config.deskKey,
+    used: usedTokens,
+  });
+  const judgeAlias = decisionAlias({
+    alias: MEDIA_WORDS_POLICY.modelAlias,
+    model: config.judge.model,
+    credential: "AI_GATEWAY_API_KEY",
+    priceUsdPerMTok: config.judge.priceUsdPerMTok,
+    maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd,
+  });
+  const gateway = createModelGateway({
+    aliases: [],
+    adapters: {},
+    decisionAliases: [judgeAlias],
+    decisionAdapters: {
+      "vercel-ai-gateway": new AiSdkDecisionAdapter((reference) =>
+        reference === "AI_GATEWAY_API_KEY" ? config.judge.apiKey : undefined,
+      ),
+    },
+    // The desk's own budget is the limit; the gateway's only stops a call past one reservation.
+    budget: new InMemoryModelBudget(() => Number.MAX_SAFE_INTEGER),
+    accounting: {
+      record() {
+        throw new Error("The desk makes decision calls only");
+      },
+      recordDecision() {},
+    },
+  });
+  const desk = await createDesk({
+    tickets,
+    matcher: noKnownImageMatcher,
+    classifier: rekognitionClassifier({
+      region: config.aws.region,
+      credentials: {
+        accessKeyId: config.aws.accessKeyId,
+        secretAccessKey: config.aws.secretAccessKey,
+        ...(config.aws.sessionToken === undefined ? {} : { sessionToken: config.aws.sessionToken }),
+      },
+    }),
+    describer: anthropicDescriber({
+      apiKey: config.describe.apiKey,
+      model: config.describe.model,
+      inputMicrousdPerToken: config.describe.inputMicrousdPerToken,
+      outputMicrousdPerToken: config.describe.outputMicrousdPerToken,
+    }),
+    transcriber: openaiTranscriber({
+      apiKey: config.transcribe.apiKey,
+      model: config.transcribe.model,
+      billing: config.transcribe.billing,
+    }),
+    decider: gatewayJudge(
+      gateway,
+      { tenantId: config.worldId, worldId: config.worldId, actorId: "media-desk" },
+      { maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd },
+    ),
+    keeper: groveKeeper(stores),
+    ledger: groveLedger(stores.kept),
+    budgetMicrousd: config.budgetMicrousd,
+  });
+  const server = createDeskServer(desk, { ownerToken: config.ownerToken });
+  const tidy = setInterval(() => void usedTokens.sweep(Date.now()).catch(() => undefined), 60_000);
+  tidy.unref();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(config.port, () => resolve());
+  });
+  return {
+    desk,
+    server,
+    async stop() {
+      clearInterval(tidy);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await desk.close();
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  const config = readConfig(process.env);
+  const hold = await openDeskStore(config.holdUri, { share: false }, config.storeKey);
+  const kept = await openDeskStore(config.keepUri, { share: true }, config.storeKey);
+  const running = await startDesk(config, { hold, kept });
+  console.log(JSON.stringify({ event: "media-desk-started", port: config.port }));
+  const stop = () => {
+    running.stop().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error: unknown) => {
+    // A configuration error names the setting, never its value.
+    console.error(
+      error instanceof ConfigError
+        ? error.message
+        : `The media desk failed to start: ${error instanceof Error ? error.name : "unknown"}`,
+    );
+    process.exit(1);
+  });
+}

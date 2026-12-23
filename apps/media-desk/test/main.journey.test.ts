@@ -1,0 +1,135 @@
+import { mkdtemp } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { openBlobStore } from "@clockgrove/grovestore";
+import { exportJWK, generateKeyPair } from "jose";
+import { describe, expect, it } from "vitest";
+import { ConfigError, openDeskStore, readConfig, startDesk } from "../src/main.js";
+
+const OWNER = "an-owner-token-long-enough";
+/** A stand-in credential, made from its setting's name. */
+const fake = (name: string) => `fake-${name.toLowerCase()}`;
+
+async function environment(): Promise<Record<string, string>> {
+  const world = await generateKeyPair("EdDSA", { extractable: true });
+  const desk = await generateKeyPair("EdDSA", { extractable: true });
+  return {
+    MEDIA_DESK_HOLD_URI: "s3://owner-bucket/media-desk/hold?region=eu-west-1",
+    MEDIA_DESK_KEEP_URI: "s3://owner-bucket/media-desk/kept?region=eu-west-1",
+    MEDIA_DESK_STORE_ACCESS_KEY_ID: fake("MEDIA_DESK_STORE_ACCESS_KEY_ID"),
+    MEDIA_DESK_STORE_SECRET_ACCESS_KEY: fake("MEDIA_DESK_STORE_SECRET_ACCESS_KEY"),
+    MEDIA_DESK_WORLD: "wickerfold",
+    MEDIA_DESK_WORLD_PUBLIC_JWK: JSON.stringify(await exportJWK(world.publicKey)),
+    MEDIA_DESK_PRIVATE_JWK: JSON.stringify(await exportJWK(desk.privateKey)),
+    MEDIA_DESK_OWNER_TOKEN: OWNER,
+    MEDIA_DESK_BUDGET_MICROUSD: "5000000",
+    AWS_REGION: "eu-west-1",
+    AWS_ACCESS_KEY_ID: fake("AWS_ACCESS_KEY_ID"),
+    AWS_SECRET_ACCESS_KEY: fake("AWS_SECRET_ACCESS_KEY"),
+    ANTHROPIC_API_KEY: fake("ANTHROPIC_API_KEY"),
+    MEDIA_DESK_DESCRIBE_MODEL: "claude-haiku-5-5",
+    MEDIA_DESK_DESCRIBE_PRICE: JSON.stringify({
+      inputMicrousdPerToken: 1,
+      outputMicrousdPerToken: 5,
+    }),
+    OPENAI_API_KEY: fake("OPENAI_API_KEY"),
+    MEDIA_DESK_TRANSCRIBE_MODEL: "whisper-1",
+    MEDIA_DESK_TRANSCRIBE_BILLING: JSON.stringify({ kind: "duration", microusdPerMinute: 6000 }),
+    AI_GATEWAY_API_KEY: fake("AI_GATEWAY_API_KEY"),
+    MEDIA_DESK_JUDGE_MODEL: "anthropic/claude-haiku-5.5",
+    MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK: JSON.stringify({ input: 1, output: 5 }),
+  };
+}
+
+const complete = await environment();
+
+describe("the desk's configuration is checked before it starts", () => {
+  it("reads a complete environment, with the transcription billing it declares", async () => {
+    const config = readConfig(await environment());
+    expect(config.transcribe.billing).toEqual({ kind: "duration", microusdPerMinute: 6000 });
+    expect(config.budgetMicrousd).toBe(5_000_000);
+    expect(config.port).toBe(8080);
+  });
+
+  it("refuses a missing or empty secret, naming it and never its value", async () => {
+    const env = await environment();
+    const error = (() => {
+      try {
+        readConfig({ ...env, OPENAI_API_KEY: " ".repeat(2), AWS_SECRET_ACCESS_KEY: undefined });
+      } catch (thrown) {
+        return thrown as Error;
+      }
+      return undefined;
+    })();
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(error?.message).toBe("Missing or empty: AWS_SECRET_ACCESS_KEY, OPENAI_API_KEY");
+  });
+
+  it.each([
+    ["MEDIA_DESK_TRANSCRIBE_BILLING", JSON.stringify({ microusdPerMinute: 6000 })],
+    ["MEDIA_DESK_TRANSCRIBE_BILLING", JSON.stringify({ kind: "tokens", inputMicrousdPerToken: 1 })],
+    [
+      "MEDIA_DESK_TRANSCRIBE_BILLING",
+      JSON.stringify({ kind: "duration", microusdPerMinute: 1, maxRetries: 3 }),
+    ],
+    ["MEDIA_DESK_BUDGET_MICROUSD", "Infinity"],
+    ["MEDIA_DESK_OWNER_TOKEN", "short"],
+    [
+      "MEDIA_DESK_DESCRIBE_PRICE",
+      JSON.stringify({ inputMicrousdPerToken: 1, outputMicrousdPerToken: 5, client: "x" }),
+    ],
+  ])("refuses %s = %s", (name, value) => {
+    expect(() => readConfig({ ...complete, [name]: value })).toThrow(ConfigError);
+  });
+
+  it("refuses a world key that holds a private part, and a desk key that lacks one", async () => {
+    const env = await environment();
+    expect(() =>
+      readConfig({ ...env, MEDIA_DESK_WORLD_PUBLIC_JWK: env.MEDIA_DESK_PRIVATE_JWK as string }),
+    ).toThrow("MEDIA_DESK_WORLD_PUBLIC_JWK must not hold the private part");
+    expect(() =>
+      readConfig({ ...env, MEDIA_DESK_PRIVATE_JWK: env.MEDIA_DESK_WORLD_PUBLIC_JWK as string }),
+    ).toThrow("MEDIA_DESK_PRIVATE_JWK holds the private part");
+  });
+
+  it("refuses a kept store that can't share links", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "media-desk-main-"));
+    await expect(openDeskStore(pathToFileURL(dir).href, { share: true })).rejects.toThrow(
+      "can't share links",
+    );
+    await expect(openDeskStore(pathToFileURL(dir).href, { share: false })).resolves.toBeDefined();
+    // A bucket store opens offline with the desk's store key, and can share.
+    const { storeKey } = readConfig(complete);
+    const bucket = await openBlobStore(complete.MEDIA_DESK_KEEP_URI as string, {
+      credentialSources: [
+        {
+          name: "test",
+          resolve: async () => ({ kind: "key", id: storeKey.id, secret: storeKey.secret }),
+        },
+      ],
+    });
+    expect(typeof bucket.share).toBe("function");
+  });
+
+  it("composes the desk offline and serves the owner's counts", async () => {
+    const config = { ...readConfig(await environment()), port: 0 };
+    const running = await startDesk(config, {
+      hold: await openBlobStore("memory:"),
+      kept: await openBlobStore("memory:"),
+    });
+    const { port } = running.server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${port}/owner/counts`, {
+      headers: { authorization: `Bearer ${OWNER}` },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      held: 0,
+      passed: 0,
+      spentMicrousd: 0,
+      budgetMicrousd: 5_000_000,
+    });
+    await running.stop();
+  });
+});
