@@ -129,8 +129,34 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 - `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
   `result.positions` gives the number of positions checked. Such a world is never reported as
   winnable. Raise `--max-positions` or make the world smaller.
+- `TRAPPED` at path `game.visitors` comes from the shared search below.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
+Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
+remain and take every action, recall included. Joining and leaving take no turn. From every
+position reached by its cheapest arrival, the visitors present must still win by their own
+actions within the turn limit. Positions that differ only by who is who count as one. The search
+may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
+Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
+at `game.visitors`, a `message` that names the position and route, and a `result` like this
+one, its route shortened.
+
+```json
+{
+  "position": {
+    "visitors": [{ "visitor": "guest-2", "spaceId": "cave.hut", "holding": [] }],
+    "things": [{ "id": "cave.stone", "spaceId": "cave.ledge" }],
+    "turns": 8
+  },
+  "route": [
+    { "visitor": "guest-2", "join": true },
+    { "visitor": "guest-1", "action": { "kind": "move", "exit": "mouth" } },
+    { "visitor": "guest-1", "leave": true }
+  ]
+}
+```
 
 ## Play by sound and touch
 
@@ -185,8 +211,17 @@ place, a thing, a group's collective name or another visitor of the game, ignori
 `{ ok: false, refusal }` with `single-visitor` (maximum 1, caves and expeditions),
 `game-full`, `game-finished` (won) or a name refusal. The joiner starts at the entry with
 nothing carried or found, and the journal records `{ kind: "joined", guestId, name? }`.
-`session.visitors()` lists `{ guestId, name? }` in join order and `session.visitor(guestId)`
-gives a member's own session. Each session plays as its visitor.
+`session.visitors()` lists the present visitors as `{ guestId, name? }` in join order and
+`session.visitor(guestId)` gives a present visitor's own session. Each session plays as its visitor.
+The first present visitor leads, so after the starter leaves, the earliest remaining joiner leads.
+
+`session.leave()` takes no turn. What the visitor held lies where they stood, their finds and
+remembered passages go, their seat frees and the journal records `{ kind: "left", guestId }`.
+The last visitor is refused `last-visitor`. The leading visitor's `remove(guestId)` does the same
+to another visitor and records `{ kind: "left", guestId, by }`. Anyone else is refused
+`not-starter`, and an id that is not another present visitor gets `unknown-visitor`. A departed
+session's actions, `leave` and `remove` are refused `left` ("You have left this game.") and its
+hints `no-hint` with that reason. Its reads still answer its last view.
 
 The visitors share the world, its things where they lie, burning lights, the score, hint
 costs, the win, the journal and the 256-turn limit. Each has their own place, inventory,
@@ -225,10 +260,19 @@ yours needed (a use's tool too), or else "changed something here", for example
 the Hammer and dropped it and Cal then took it, the refusal names Cal. An action already
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
+To call back a thing another present visitor holds, send `{ kind: "recall", objectId }` with its
+pack id or name at the entry. It takes a turn. Before anyone joins it is refused
+`policy-denied`. Elsewhere it is refused `not-at-entry`, a thing
+nobody else holds `not-held`, and a return that cannot be made `unavailable`. The thing goes back
+to its seed place, into its seed container when that still lies there unheld with room, and its
+contents go with it. The holder's journal gets `{ kind: "recalled", cause, for, text }` and their
+feed `{ kind: "recalled", text }`, for example "The Hammer left you: Ada called it back."
+
 From the first join, `undo()` and `startOver()` return the current answer with
-`refusal: { code: "shared-game" }` and record nothing. After a win, actions are refused `won`
-with "The game is over: it was won." `resume` and `replay` rebuild every visitor from the
-journal. Resuming returns the starter's session; reach the others with `visitor(guestId)`.
+`refusal: { code: "shared-game" }` and record nothing, even after the others
+leave. After a win, actions are refused `won` with "The game is over: it was won." `resume`
+and `replay` rebuild every visitor from the journal. Resuming returns the starter's session,
+which only reads if the starter has left; reach present visitors with `visitor(guestId)`.
 
 ## Find a way back or list actions
 
