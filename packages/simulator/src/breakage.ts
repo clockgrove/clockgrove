@@ -342,8 +342,8 @@ export interface DamageBook<Entity> {
   readonly allowed: ReadonlyMap<string, readonly string[]>;
   readonly bodies: ReadonlyMap<string, "bruised" | "hurt">;
   readonly wrecks: ReadonlyMap<string, Wreck<Entity>>;
-  /** The structure's parts that fell; they stay down. */
-  readonly fallen: ReadonlySet<string>;
+  /** The structure's parts that fell, each as it stood; they stay down until put back. */
+  readonly fallen: ReadonlyMap<string, Entity>;
   readonly changes: readonly DamageChange[];
 }
 
@@ -355,7 +355,7 @@ export function emptyBook<Entity>(): DamageBook<Entity> {
     allowed: new Map(),
     bodies: new Map(),
     wrecks: new Map(),
-    fallen: new Set(),
+    fallen: new Map(),
     changes: [],
   };
 }

@@ -475,7 +475,7 @@ Use public handles for objects. All operands are strings.
 | bar | objectId, targetId |
 | claim | objectId |
 | allow | objectId, personId (the visitor the claimer lets damage it) |
-| restore | objectId (a broken thing's pack id or name; the starter only) |
+| restore | objectId (a broken thing's or fallen part's pack id or name; the starter only) |
 
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or

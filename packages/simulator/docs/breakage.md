@@ -81,7 +81,7 @@ other, under the archetype `clockgrove.piece`, which goes anywhere.
 | `bar` | `objectId`, `targetId` | lays a rigid thing (not loose or cloth, at least `armful`) across a container or a thing that opens |
 | `claim` | `objectId` | claims an unclaimed thing in reach |
 | `allow` | `objectId`, `personId` | the claimer lets that visitor damage it |
-| `restore` | `objectId` (pack id or name) | the starter puts a broken thing back |
+| `restore` | `objectId` (pack id or name) | the starter puts a broken thing, or a fallen [part](structures.md), back |
 
 Mending takes three things:
 - **Material:** a thing of the same kind in reach, not loose matter, holding nothing (else `not-empty`) and tied to nothing (else `fastened`). It is used up, and its mass joins the mended thing.

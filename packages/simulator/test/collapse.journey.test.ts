@@ -256,8 +256,19 @@ it("someone who could not tell is not warned: breaking the gallery floor from ab
   const bo = world.join(issuer, ann, { name: "Bo" });
   if (!bo.ok) throw new Error(bo.refusal.reason);
   ok(ann.act({ kind: "pickup", objectId: hammer }));
+  ok(bo.session.act({ kind: "claim", objectId: decodeOpaqueId(full("a"), "ObjectId") }));
   ok(ann.act({ kind: "move", exit: "north" }));
   ok(hit(ann, "f"));
+  // A falling part would strike Bo's beam in the hall, out of Ann's sight: she hears only no.
+  expect(hit(ann, "f").refusal).toEqual({ code: "not-yours", reason: "That can't be done." });
+  const annId = "visitor-person-1";
+  ok(
+    bo.session.act({
+      kind: "allow",
+      objectId: decodeOpaqueId(full("a"), "ObjectId"),
+      personId: annId,
+    }),
+  );
   // Bo stands in the hall below, out of Ann's sight: the floor breaks with no warning.
   ok(hit(ann, "f"));
   const landed = ann.thingHistory!().changes.filter(({ how }) => how === "collapse");
@@ -288,7 +299,25 @@ it("a claimer reads the fallen part they claim whole, and the parts it fell afte
   const bo = joined.session;
   ok(bo.act({ kind: "claim", objectId: decodeOpaqueId(full("a"), "ObjectId") }));
   ok(ann.act({ kind: "pickup", objectId: hammer }));
-  for (const _ of [1, 2, 3]) hit(ann, "p3");
+  ok(hit(ann, "p3"));
+  // Breaking p3 would bring down Bo's beam: Ann, who can see both, is told why, and nothing changes.
+  const refused = hit(ann, "p3");
+  expect(refused.refusal).toEqual({
+    code: "not-yours",
+    reason: "That would bring down the beam a, which is Bo's; they have not let you.",
+  });
+  expect(story(ann)).toEqual(["p3 blow cracked"]);
+  // Once Bo says yes, Ann is warned as anyone is, and her repeat brings the beam down.
+  ok(
+    bo.act({
+      kind: "allow",
+      objectId: decodeOpaqueId(full("a"), "ObjectId"),
+      personId: "visitor-person-1",
+    }),
+  );
+  expect(hit(ann, "p3").refusal?.code).toBe("would-fall");
+  ok(hit(ann, "p3"));
+  expect(story(ann, full("a")).at(-1)).toBe(`a collapse fallen b p1 ${hall}`);
   // Beam a fell after b, and b after p3, which Ann broke: Bo claims only a.
   const whole = ann.thingHistory!(full("a")).changes;
   const told = bo.thingHistory!(full("a")).changes;
@@ -297,4 +326,15 @@ it("a claimer reads the fallen part they claim whole, and the parts it fell afte
   expect(told.filter(mine)).toEqual(whole.filter(mine));
   for (const change of told.filter((change) => !mine(change)))
     expect(whole).not.toContainEqual(change);
+
+  // Ann started the game, so she can put back what fell, once what held it stands again.
+  const restore = (id: string) => ann.act({ kind: "restore", objectId: full(id) });
+  expect(restore("a").refusal?.reason).toMatch(/^Put back what held up .*beam a.* first\.$/u);
+  ok(restore("p1"));
+  ok(restore("a"));
+  expect(story(ann, full("a")).at(-1)).toBe(`a restore standing ${hall}`);
+  const beam = ordinarySnapshot(ann.snapshot()).state.entities.find(
+    ({ objectId }) => objectId === full("a"),
+  );
+  expect(beam?.spaceId).toBe(hall);
 });

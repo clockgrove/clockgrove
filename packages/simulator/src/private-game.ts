@@ -138,7 +138,7 @@ import {
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
-import { landing, nextFall, settlingOrder } from "./structures.js";
+import { holdersOf, landing, nextFall, settlingOrder } from "./structures.js";
 import { shortestWalkthrough } from "./walkthrough.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
@@ -3384,18 +3384,55 @@ export function createPrivateGameWorld(
               reason: "Only the visitor who started this game can put things back.",
             } as const;
           const wanted = String(input.objectId).trim().toLowerCase();
+          // A broken thing first; else a fallen part that lies whole.
+          const named = (ids: readonly string[]) =>
+            ids.find((id) => id === input.objectId) ??
+            ids.find((id) => entityOf(id)?.name.trim().toLowerCase() === wanted);
+          const present = (id: string) => state.entities.some(({ objectId }) => objectId === id);
           const id =
-            [...book.wrecks.keys()].find((id) => id === input.objectId) ??
-            [...book.wrecks.keys()].find(
-              (id) => entityOf(id)?.name.trim().toLowerCase() === wanted,
-            );
+            named([...book.wrecks.keys()]) ?? named([...book.fallen.keys()].filter(present));
           if (!id)
             return {
               ok: false,
               code: "not-broken",
-              reason: "Nothing broken here goes by that name.",
+              reason: "Nothing broken or fallen here goes by that name.",
             } as const;
-          ({ book, state, possessions } = putBack({ book, state, possessions }, id, guestId));
+          if (book.wrecks.has(id))
+            ({ book, state, possessions } = putBack({ book, state, possessions }, id, guestId));
+          else {
+            // A fallen part stands again where it stood, once something holds it up there.
+            const upright = (id: string) =>
+              !book.fallen.has(id) &&
+              present(id) &&
+              !possessions.some(({ objectId }) => objectId === id);
+            const part = ordered.find((part) => part.id === id)!;
+            if (part.restsOn.length + part.joinedTo.length > 0 && !holdersOf(part, upright).length)
+              return {
+                ok: false,
+                code: "not-broken",
+                reason: `Put back what held up ${theThing(id)} first.`,
+              } as const;
+            const stood = book.fallen.get(id)!;
+            state = settleAt(state, id, stood);
+            possessions = possessions.filter(({ objectId }) => objectId !== id);
+            book = {
+              ...book,
+              fallen: without(book.fallen, (key) => key === id),
+              changes: [
+                ...book.changes,
+                {
+                  cause: PENDING,
+                  by: guestId,
+                  act: "restore",
+                  thing: id,
+                  how: "restore",
+                  from: "fallen",
+                  to: "standing",
+                  place: stood.spaceId,
+                },
+              ],
+            };
+          }
           event = { kind: "restored", objectId: id };
           deed = { kind: "restore", objectId: id };
           break;
@@ -3932,10 +3969,11 @@ export function createPrivateGameWorld(
           const spot =
             state.entities.find(({ objectId }) => objectId === where.at) ??
             book.wrecks.get(where.at)!.entity;
+          const stood = state.entities.find(({ objectId }) => objectId === part!.id)!;
           state = settleAt(state, part.id, spot);
           book = {
             ...book,
-            fallen: new Set(book.fallen).add(part.id),
+            fallen: withEntry(book.fallen, part.id, stood),
             changes: [
               ...book.changes,
               {
@@ -3969,10 +4007,25 @@ export function createPrivateGameWorld(
           previous = where.on;
         }
       }
+      // They could tell what their act brings down if they can see the part it takes away.
+      const seen = removed && visitorInView(policy, before, { personaId }, before.spaceId);
+      // In a shared game, bringing down or striking a part another visitor claimed needs their
+      // yes, as damaging it does. Without it the act is refused: in plain words if the visitor
+      // could tell and can see that part, else only that it cannot be done.
+      if (removed)
+        for (const { thing } of book.changes.slice(before.book.changes.length))
+          if (thing !== removed.id && guarded(before.book, thing))
+            return {
+              ok: false,
+              code: "not-yours",
+              reason:
+                seen?.has(removed.id) && seen.has(thing)
+                  ? `That would bring down ${theThing(thing)}, which is ${personFor(before.book.claims.get(thing)!).name}'s; they have not let you.`
+                  : "That can't be done.",
+            } as const;
       // Before bringing parts down where the visitor, or another beside them, stands, the game
       // warns them once, if they could tell: they can see the part their act takes away.
       if (falls.some(({ place }) => place === spaceId) && removed && !heeding(input)) {
-        const seen = visitorInView(policy, before, { personaId }, before.spaceId);
         if (seen?.has(removed.id)) {
           const things = [...new Set(falls.map(({ thing }) => theThing(thing)))];
           const people = [

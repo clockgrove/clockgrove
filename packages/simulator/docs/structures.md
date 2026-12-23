@@ -41,8 +41,12 @@ structure settles, one fall at a time:
 Every part falls at most once, so settling ends within as many rounds as there are parts. The order
 never depends on anything but the structure and the world, so the same act always ends the same
 way. A fallen part stays down: it is an ordinary thing, seen, carried and hit like any other, and
-carries nothing. `restore` puts a broken part back but raises nothing that fell. Only parts load
-parts: things lying on a floor do not weigh on it.
+carries nothing. Only parts load parts: things lying on a floor do not weigh on it.
+
+The game's starter can put back what fell: `restore` names a fallen part that lies whole, and it
+stands again where it stood, recorded as `how: "restore"` from `fallen` to `standing`, with its
+`place`. It is refused `not-broken` until something it rests on or hangs from stands again, so
+the starter raises a building from the bottom up. A broken part is restored as any broken thing.
 
 ## The record
 
@@ -69,3 +73,12 @@ over, it goes ahead. Replay plays the warning again, so a resumed game honours i
 
 Someone who could not tell is not warned: a visitor above who breaks a floor that falls on people
 below, out of sight, brings it down at once. Falls harm no bodies.
+
+## Consent
+
+In a shared game, an act that would bring down a part another visitor claimed, or make a falling
+part strike one, needs that claimer's `allow`, as damaging it does. Without it the act is refused
+`not-yours` before any warning, and nothing changes. A visitor who could tell, who sees the part
+their act takes away and the claimed part, hears why: "That would bring down the beam a, which is
+Bo's; they have not let you." One who could not tell hears only "That can't be done.", naming
+nothing they have not seen.
