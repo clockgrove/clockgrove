@@ -3,7 +3,7 @@ import { array, compareText, exact, isRecord, text } from "./validation/shape.js
 
 export const THING_FACTS = ["mass", "size", "material", "condition", "heldBy", "restsOn"] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
-export const PLACE_FACTS = ["light", "weather", "ground", "passages"] as const;
+export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
@@ -13,6 +13,8 @@ export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+/** How well the ground holds a thing set on it against a push. */
+export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
 export type PlainFactValue = number | string | readonly string[];
 
@@ -83,6 +85,8 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "grip":
+      return has(FACT_GRIPS, value) ? value : undefined;
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
         return undefined;
