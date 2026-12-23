@@ -65,7 +65,9 @@ positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The deployment can only lower the level and the counts
+replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
+bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 
 Pack validation refuses with `INVALID_POLICY`, naming the field, a `level` of `off` with a kind or a
