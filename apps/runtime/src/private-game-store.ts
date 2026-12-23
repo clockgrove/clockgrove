@@ -205,6 +205,10 @@ export function openGameStore(db: GameSql, now: () => number) {
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, viewer TEXT NOT NULL, PRIMARY KEY (game_id, sequence)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_hosts (
+      game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+      host TEXT NOT NULL, subject TEXT NOT NULL
+    ) STRICT;
   `);
   db.query(
     "INSERT OR IGNORE INTO issuer VALUES (1, ?)",
@@ -270,6 +274,11 @@ export function openGameStore(db: GameSql, now: () => number) {
     WHERE id = ? AND ${member} RETURNING state, status
   `);
   const addMember = statement("INSERT INTO game_members VALUES (?, ?, ?, ?)");
+  const addHost = statement("INSERT INTO game_hosts VALUES (?, ?, ?)");
+  const hostedGame = first(`
+    SELECT game_hosts.subject, games.status FROM game_hosts JOIN games ON games.id = game_hosts.game_id
+    WHERE game_id = ? AND host = ?
+  `);
   const isMember = first("SELECT 1 FROM game_members WHERE game_id = ? AND viewer = ?");
   const memberRows = statement(
     "SELECT viewer, name FROM game_members WHERE game_id = ? ORDER BY joined_at, rowid",
@@ -474,7 +483,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /**
      * Stores a new game that `owner` started (its starter and first member, named `name`), unless
-     * the world already holds its capacity of games.
+     * the world already holds its capacity of games. A trusted `host` that started it for the guest
+     * `subject` is kept so the host can resume it as that guest.
      */
     create(
       answer: GameAnswer,
@@ -485,6 +495,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       call: Call,
       response: Response,
       name: string | null = null,
+      host?: { host: string; subject: string },
     ) {
       const id = answer.gameId;
       const lifetime = (guest ? 14 : 365) * DAY_MS;
@@ -508,8 +519,17 @@ export function openGameStore(db: GameSql, now: () => number) {
         )
           return;
         addMember(id, owner, name, time);
+        if (host) addHost(id, host.host, host.subject);
         recordActivity(id);
         return log(id, owner, call, response);
+      });
+    },
+    /** The guest subject and status of game `id` when `host` started it; undefined otherwise. */
+    hosted(id: string, host: string): { subject: string; status: string } | undefined {
+      return access(() => {
+        const row = hostedGame(id, host);
+        if (!row) return undefined;
+        return { subject: String(row.subject), status: String(row.status) };
       });
     },
     /** Whether the game already stored a call under `viewer`'s action ID `actionId`. */
