@@ -31,6 +31,7 @@ type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
     | "look"
+    | "moves"
     | "speech"
     | "credit"
     | "burningLanterns"
@@ -44,6 +45,7 @@ type PlayerAnswer = {
     | "load"
   >]: GameAnswer[K];
 } & {
+  moves?: number;
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   credit?: number;
@@ -127,6 +129,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
+    ...(answer.moves === undefined ? {} : { moves: answer.moves }),
     ...playerScore(answer),
     outcome: answer.outcome,
     inventory: answer.inventory.map(named),
