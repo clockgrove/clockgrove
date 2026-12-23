@@ -68,6 +68,14 @@ export function journaledReply(value: unknown): CharacterReply | undefined {
 }
 
 const quoted = (words: string) => `${NO_AUTHORITY_MARKER} «${words}»`;
+
+/**
+ * A visitor's chosen name as a memory line holds it: on one line and in double quotes, so a name
+ * can never read as a line or a perception of its own.
+ */
+export function visitorName(name: string) {
+  return JSON.stringify(name.replace(/[\s\p{C}]+/gu, " ").trim());
+}
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 type ActionEntry = Extract<GameEvent, { kind: "action" }>;
@@ -77,7 +85,8 @@ type ActionEntry = Extract<GameEvent, { kind: "action" }>;
  * when the place was lit, by hearing in the dark. `called` reads a thing or character by pack
  * id, by name only; `tool` is the pack id a `use` resolved its tool to, as the journaled
  * operand may be a public handle or a name. `who` names the visitor as the other visitors know
- * them, in a shared game; otherwise the visitor is never named.
+ * them, in a shared game; otherwise the visitor is never named. `recipient` names the visitor a
+ * `give` handed its thing to, as `who` names a visitor.
  */
 export function witnessed(
   entry: ActionEntry,
@@ -86,6 +95,7 @@ export function witnessed(
   called: (id: string | undefined) => string,
   tool?: string,
   who = "the visitor",
+  recipient?: string,
 ): string[] {
   const { action, event } = entry;
   const perceived = (what: string) => [`I ${sight ? "saw" : "heard"} ${who} ${what}.`];
@@ -113,6 +123,10 @@ export function witnessed(
       const thing = called(changed?.kind === "light-changed" ? changed.objectId : undefined);
       return perceived(`${action.kind === "light" ? "light" : "put out"} ${thing}`);
     }
+    case "give":
+      return event.kind === "gave" && recipient !== undefined
+        ? perceived(`give ${called(event.objectId)} to ${recipient}`)
+        : [];
     case "listen":
       return perceived("stop to listen");
     case "touch":

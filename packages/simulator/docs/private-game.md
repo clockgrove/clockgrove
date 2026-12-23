@@ -345,9 +345,9 @@ The action refuses with that code and takes no turn.
 
 In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
 those in the visitor's place as `kind: "inhabitant"`, after any other visitors there,
-`scene().people` gives their ids, and
-`talk` is offered there. Without characters, `people` is `[]` and `talk` refuses
-`unknown-character`.
+`scene().people` gives the characters' ids and names (never another visitor's), and
+`talk` is offered there. Without characters, `read().people` holds only other visitors, the scene
+has no `people` and `talk` refuses `unknown-character`.
 
 `game.characterTalk({ characterId, topic? })` changes nothing. It refuses as `talk` would:
 `unknown-character`, `not-present` for a character elsewhere, `invalid-action` for a topic over
@@ -355,6 +355,9 @@ those in the visitor's place as `kind: "inhabitant"`, after any other visitors t
 `{ ok: true, request: { characterId, name, persona, speech, knew, memories, question } }`.
 `characterTalkPrompt(request)` turns that into the `{ system, prompt }` text sent to a model.
 Every player's word in it, in the question and the memories, follows `NO_AUTHORITY_MARKER`.
+`memories` hold what the character itself perceived, named as it could tell it: a thing it never
+discovered is "something". In a shared game it names each visitor, and a gift's recipient, by
+their public name on one line in double quotes.
 
 The caller then sends `{ kind: "talk", characterId, topic?, answer? }`. `answer` is the model's
 `{ text }` or `{ refused: "budget" | "failed" }`. The game trims the text, collapses its

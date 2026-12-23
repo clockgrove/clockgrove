@@ -71,6 +71,7 @@ import {
   characterReply,
   journaledReply,
   witnessed as remembered,
+  visitorName,
 } from "./private-game-characters.js";
 import { type FeedObserver, placeLight, type WitnessedDeed, witness } from "./private-game-feed.js";
 import { didTo, ownJournal, touched } from "./private-game-visitors.js";
@@ -1985,10 +1986,7 @@ export function createPrivateGameWorld(
      */
     function memories(character: PrivateGameCharacter) {
       const place = character.placeId;
-      const reading = (id: string | undefined) => {
-        const entity = entityOf(id);
-        return entity ? called(entity) : "something";
-      };
+      const persona = decodeOpaqueId(character.id, "WorldPersonaId");
       const lines = turns.slice(1).flatMap((turn, index) => {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
@@ -1997,15 +1995,28 @@ export function createPrivateGameWorld(
         if (from !== place && turn.places.get(turn.actor) !== place) return [];
         const then = from === place ? before : turn;
         const sight = !visitorDark(policy, place, then.state, then.senses);
-        // In a shared game a character knows each visitor by the name the others know them by.
+        // A thing as the character itself could tell it, by the feed's reading: one it never
+        // discovered is "something", one of a group seen in the light is the group's.
+        const observer = { personaId: persona, senses: turn.senses };
+        const reading = (id: string | undefined) => {
+          const entity = entityOf(id);
+          const view = entity && visitorItem(policy, observer, entity, sight);
+          return view ? called(view) : "something";
+        };
+        // In a shared game a character knows each visitor by the name the others know them by,
+        // kept to one quoted line, as a visitor chose it.
         const who =
           maximum > 1
-            ? personOf(
-                members,
-                members.findIndex((member) => member.guestId === turn.actor),
-              ).name
+            ? visitorName(
+                personOf(
+                  members,
+                  members.findIndex((member) => member.guestId === turn.actor),
+                ).name,
+              )
             : undefined;
-        return remembered(entry, character, sight, reading, turn.tool, who);
+        const deed = turn.witnessed?.deed;
+        const recipient = deed?.kind === "give" ? visitorName(deed.recipient.name) : undefined;
+        return remembered(entry, character, sight, reading, turn.tool, who, recipient);
       });
       return lines.slice(-CHARACTER_MEMORY_LINES);
     }
@@ -2081,7 +2092,10 @@ export function createPrivateGameWorld(
           name: look.name,
           description: look.description,
         };
-        const people = answer.people.map(({ id, name }) => ({ id, name }));
+        // Only the pack's characters: an ordinary game's scene names no other visitor.
+        const people = answer.people.flatMap(({ id, name, kind }) =>
+          kind === "inhabitant" ? [{ id, name }] : [],
+        );
         return {
           ...(place && { place }),
           ...(people.length && { people }),
