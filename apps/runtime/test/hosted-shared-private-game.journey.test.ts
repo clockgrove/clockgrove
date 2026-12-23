@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -56,8 +56,8 @@ it("lets a guest join a hosted game by invitation, each visitor acting and perce
         PRIVATE_GAME_DEFINITION: digest,
         // The world's personal-details judge, with no database to admit its call (issue 1939).
         MODERATION_SHADOW_CONFIG: JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
-        VERCEL_AI_GATEWAY_API_KEY: "test-key",
-        RUNTIME_SIGNING_SECRET: "test-secret",
+        VERCEL_AI_GATEWAY_API_KEY: randomUUID(),
+        RUNTIME_SIGNING_SECRET: randomUUID(),
       },
     }),
   );
