@@ -18,6 +18,7 @@ import {
   seedGenesis,
 } from "../src/index.js";
 import { type GameSnapshot, ordinarySnapshot } from "../src/private-game.js";
+import { witnessNamed } from "../src/private-game-feed.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -634,7 +635,7 @@ it("tells a visitor who saw a named thing crack of the change, with both conditi
 it("breaks a claimed thing by a pack's own strike only with the claimer's yes, into pieces she can put back", async () => {
   const { world: game, issuer } = await world(
     { visitors: { maximum: 2 } },
-    [],
+    [fact("beacon.desk", "condition", "marked")],
     undefined,
     false,
     (entity) =>
@@ -683,4 +684,154 @@ it("breaks a claimed thing by a pack's own strike only with the claimer's yes, i
     expect.objectContaining({ act: "use", how: "blow", from: "marked", to: "marked" }),
   ]);
   expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
+it("refuses a pack's own strike on a thing whose condition the author sealed, changing nothing", async () => {
+  const { world: game, issuer } = await world({}, [
+    { ...fact("beacon.glass", "condition", "whole"), status: "sealed" },
+  ]);
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, glass] = ["beacon.hammer", "beacon.glass"].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  const before = ada.snapshot();
+  const struck = ada.act({ kind: "use", toolId: hammer!, targetId: glass!, use: "strike" });
+  expect(struck.refusal?.code).toBe("sealed");
+  expect(ada.snapshot()).toEqual(before);
+  expect(here(ada.read())).toContain("beacon.glass");
+  expect(ada.thingHistory!("beacon.glass").changes).toEqual([]);
+});
+
+it("keeps a pack's mark on the condition that mending and blows read", async () => {
+  const { world: game, issuer } = await world({}, [fact("beacon.desk", "condition", "whole")]);
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, desk, chair] = ["beacon.hammer", "beacon.desk", "beacon.chair"].map(id);
+  play(ada, { kind: "pickup", objectId: hammer! });
+  const marked = play(ada, { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" });
+  expect(told(marked, "beacon.desk", "condition")?.words).toBe("It is marked.");
+  const mended = play(ada, { kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! });
+  expect(told(mended, "beacon.desk", "condition")?.words).toBe("It is mended.");
+  expect(ada.thingHistory!("beacon.desk").changes.map(({ from, to }) => `${from} ${to}`)).toEqual([
+    "whole marked",
+    "marked whole",
+  ]);
+  expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
+it("puts a broken thing back into what held it only where it still bears the weight", async () => {
+  const { world: game, issuer } = await world(
+    {},
+    [fact("beacon.chest", "bears", 3000)],
+    undefined,
+    true,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chest, glass] = ["beacon.hammer", "beacon.chest", "beacon.glass"].map(id);
+  play(ada, { kind: "pickup", objectId: glass! });
+  play(ada, { kind: "put", objectId: glass!, containerId: chest! });
+  play(ada, { kind: "pickup", objectId: hammer! });
+  const present = (thing: string) =>
+    ordinarySnapshot(ada.snapshot()).state.entities.some(({ objectId }) => objectId === thing);
+  for (let blow = 0; blow < 4 && present("beacon.glass"); blow += 1)
+    play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.glass" });
+  expect(present("beacon.glass")).toBe(false);
+  play(ada, { kind: "put", objectId: hammer!, containerId: chest! });
+  play(ada, { kind: "restore", objectId: "beacon.glass" });
+  const inside = ordinarySnapshot(ada.snapshot())
+    .state.entities.filter((entity) => entity.containment?.containerId === chest)
+    .map(({ objectId }) => objectId);
+  expect(inside).toEqual([hammer]);
+  expect(here(ada.read())).toContain("beacon.glass");
+});
+
+it("refuses a mend that would make a held or contained thing too heavy", async () => {
+  const { world: game, issuer } = await world(
+    {},
+    [
+      fact("beacon.chair", "condition", "cracked"),
+      fact("beacon.chair", "size", "hand"),
+      fact("beacon.chest", "bears", 6000),
+    ],
+    undefined,
+    true,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const [hammer, chest, chair, desk] = [
+    "beacon.hammer",
+    "beacon.chest",
+    "beacon.chair",
+    "beacon.desk",
+  ].map(id);
+  const mend = { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! } as const;
+  play(ada, { kind: "pickup", objectId: hammer! });
+  play(ada, { kind: "pickup", objectId: chair! });
+  expect(ada.act(mend).refusal?.code).toBe("too-much");
+  play(ada, { kind: "put", objectId: chair!, containerId: chest! });
+  expect(ada.act(mend).refusal?.code).toBe("does-not-fit");
+  expect(here(ada.read())).toContain("beacon.desk");
+  expect(ada.thingHistory!("beacon.chair").changes).toEqual([]);
+});
+
+it("keeps no grouped thing's own id in what a visitor saw", async () => {
+  const { world: game, issuer } = await world(
+    { visitors: { maximum: 2 } },
+    [],
+    (entity) => (entity.id === "beacon.glass" ? { ...entity, group: "baubles" } : entity),
+    false,
+    (entity) =>
+      entity.objectId === "beacon.glass"
+        ? {
+            ...entity,
+            containment: {
+              ...(entity.containment ?? { kind: "object" as const, capacity: 1 }),
+              containerId: id("beacon.chest"),
+            },
+          }
+        : entity,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const hammer = id("beacon.hammer");
+  play(ada, { kind: "pickup", objectId: hammer });
+  let answer = ada.read();
+  for (let blow = 0; blow < 4 && here(answer).includes("beacon.chest"); blow += 1)
+    answer = play(ada, { kind: "hit", toolId: hammer, targetId: "beacon.chest" });
+  expect(here(answer)).not.toContain("beacon.chest");
+  // Bo saw the chest break and names it, but cannot tell which bauble spilled.
+  const broke = bo.thingHistory!("beacon.chest").changes.at(-1);
+  expect(broke).toEqual(expect.objectContaining({ to: "broken" }));
+  expect(broke?.spilled ?? []).not.toContain("beacon.glass");
+  expect(ada.thingHistory!("beacon.chest").changes.at(-1)?.spilled).toContain("beacon.glass");
+});
+
+it("names no grouped thing seen cracking in the light", () => {
+  const policy = {
+    spaces: [{ id: "hall", exits: [] }],
+    entities: [
+      { id: "coin-1", name: "Coin", description: "A coin.", group: "coins" },
+      { id: "coin-2", name: "Coin", description: "A coin.", group: "coins" },
+      { id: "hammer", name: "Hammer", description: "A hammer." },
+    ],
+  } as unknown as Parameters<typeof witnessNamed>[0];
+  const world = {
+    state: { entities: [] } as unknown as WorldState,
+    senses: { discoveries: [] } as unknown as Parameters<typeof witnessNamed>[2]["after"]["senses"],
+  };
+  const space = decodeOpaqueId("hall", "SpaceId");
+  const seen = witnessNamed(
+    policy,
+    { personaId: decodeOpaqueId("bo", "WorldPersonaId"), spaceId: space, id: "bo" },
+    {
+      person: { id: "ada", name: "Ada", kind: "visitor" },
+      from: space,
+      to: space,
+      deed: { kind: "hit", toolId: "hammer", targetId: "coin-1" },
+      changed: [{ objectId: "coin-1", step: "cracked" }],
+      before: world,
+      after: world,
+    },
+  );
+  expect(JSON.stringify(seen.map(({ perception }) => perception))).toContain("coins");
+  expect(seen.flatMap(({ named }) => named ?? [])).toEqual(["hammer"]);
 });

@@ -118,7 +118,9 @@ export function witnessNamed(
       item &&
       visitorItem(policy, { personaId: observer.personaId, senses: after.senses }, item, lit);
     if (!view) return "something";
-    named.add(id);
+    // A grouped thing seen in the light is named by its group: the observer cannot tell which
+    // one it was, so its own id is not theirs to keep.
+    if (!(item?.group && lit)) named.add(id);
     const { proper, article } = view as { proper?: true; article?: string };
     return proper ? view.name : `${article ?? "the"} ${view.name}`;
   };

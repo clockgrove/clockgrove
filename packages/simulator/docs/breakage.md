@@ -9,8 +9,9 @@ these acts.
 A pack's own `use` (or a referee's mark) that changes a thing's mark or breaks it is damage too,
 a stronger mark on a marked thing included (`marked` to `marked`). It is guarded like a blow and on
 record (`how: "blow"`). A thing with a mass and a material that it breaks goes to `broken` like a
-blow: pieces replace it and what it held spills. The pack's words, events and points still follow
-the act. A thing with no mass or material has nothing to make pieces from: it stays in place, broken,
+blow: pieces replace it and what it held spills. A mark on a thing with a mass and a material moves
+its live condition to `marked` (never back from `cracked`), so mending and later blows start there.
+The pack's words, events and points still follow the act. A thing with no mass or material has nothing to make pieces from: it stays in place, broken,
 and the world's owner can put it back.
 
 ## Condition
@@ -86,7 +87,12 @@ Mending takes three things:
 - **Tool:** a carried tool that is not loose or cloth.
 - **Know-how:** the body fact `mends` must list the kind.
 
-A thing whose `condition` or `mass` fact is `sealed` is never mended (`sealed`).
+A thing whose `condition` or `mass` fact is `sealed` is never mended (`sealed`). Sealed means final
+for a pack's own `use` or a referee's mark too: one that would change the mark or break of a thing
+whose `condition` is `sealed` is refused `sealed` for everyone, before any claim is checked, and
+nothing changes. A `use` that changes neither still works. In a world that carries, a mend that
+would make the thing too heavy for its carrier (`too-much`) or for what holds it (`does-not-fit`)
+is refused.
 
 While a barring thing lies loose where it was laid, the barred thing refuses `put`, taking things
 out and `use … open` with `barred`. What it holds, at any depth, refuses `hit`, `mend`, `bar` and
@@ -94,7 +100,7 @@ out and `use … open` with `barred`. What it holds, at any depth, refuses `hit`
 
 Refusals: `not-held` (the tool must be carried), `target-unreachable`, `same-object`,
 `no-matter` (no mass and material), `not-damaged`, `wrong-material`, `no-tool`, `no-know-how`,
-`sealed`, `not-empty`,
+`sealed`, `not-empty`, `too-much`, `does-not-fit`,
 `cannot-bar`, `nothing-to-bar`, `barred`, `claimed`, `not-yours`, `not-owner`, `not-broken`,
 `no-harm`.
 
@@ -118,7 +124,8 @@ change in the game.
   `snapshot().journal`.
 - **Any other visitor:** their own changes, and another's only if, when it happened, their
   perception of the act named the thing. That perception keeps the ids it named in its journal
-  entry (`named`), and `pieces`, `spilled` and `used` list only those. `from` is there only if
+  entry (`named`), and `pieces`, `spilled` and `used` list only those. A grouped thing seen in the
+  light is named only by its group, so its own id is never kept. `from` is there only if
   they saw it happen. `cause` is the position in their own journal (`history()`). Finding the thing
   later never names a past change. They also get `shows`, the condition words the thing shows
   them now.
@@ -134,7 +141,8 @@ with it, or a `use` that marks or breaks it, and anything else is refused `not-y
 owner, may `restore` any broken thing. It returns where it broke, in the condition it had just
 before, with its claim and its claimer's allowances, and every remaining piece of it goes,
 wherever it is. It goes back into what held it only if that is still in the same place, not
-carried, and has room; otherwise it lies loose. A piece already used in a mend
+carried, and has room, and, in a world that carries, still bears its weight; otherwise it lies
+loose. A piece already used in a mend
 stays in that mend. No game rule turns the record, the guard or restore off.
 
 ## Bodies

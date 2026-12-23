@@ -1225,13 +1225,31 @@ export function createPrivateGameWorld(
       !world.possessions.some(({ objectId }) => objectId === container) &&
       kept.filter((item) => item.containment?.containerId === container).length <
         holder.containment.capacity;
-    const entity =
-      container && !room
-        ? (() => {
-            const { containerId: _container, ...loose } = wreck.entity.containment!;
-            return { ...wreck.entity, containment: loose };
-          })()
-        : wreck.entity;
+    const loose = (() => {
+      if (!container) return wreck.entity;
+      const { containerId: _container, ...free } = wreck.entity.containment!;
+      return { ...wreck.entity, containment: free };
+    })();
+    const live = wreck.live
+      ? withEntry(
+          without(book.live, (key) => gone.has(key)),
+          id,
+          wreck.live,
+        )
+      : without(book.live, (key) => gone.has(key));
+    // In a carrying world it must fit there by size and mass as things are now, else it is loose.
+    const fits =
+      room &&
+      !(
+        policy.carrying &&
+        fitDenial(
+          { ...policy, facts: liveFacts({ ...book, live }) },
+          { ...world.state, entities: [...kept, loose] },
+          decodeOpaqueId(id, "ObjectId"),
+          decodeOpaqueId(container!, "ObjectId"),
+        )
+      );
+    const entity = fits ? wreck.entity : loose;
     const state = { ...world.state, entities: [...kept, entity] };
     validateWorldState(state);
     const keep = (key: string) => !gone.has(key) || key === id;
@@ -1240,13 +1258,7 @@ export function createPrivateGameWorld(
       possessions: world.possessions.filter(({ objectId }) => !gone.has(objectId)),
       book: {
         ...book,
-        live: wreck.live
-          ? withEntry(
-              without(book.live, (key) => gone.has(key)),
-              id,
-              wreck.live,
-            )
-          : without(book.live, (key) => gone.has(key)),
+        live,
         bars: without(book.bars, (target, bar) => !keep(target) || !keep(bar)),
         // Its claim and the claimer's allowances come back with it.
         claims: wreck.claim
@@ -2245,7 +2257,8 @@ export function createPrivateGameWorld(
        * A thing with a mass and a material that it breaks goes through `strain` to broken, like a
        * blow: its pieces replace it, what it held spills, and its claim, bars and `restore` follow.
        * A thing with no mass or material has nothing to make pieces from: it stays as the pack's
-       * broken thing, a wreck with no pieces that the world's owner can still put back.
+       * broken thing, a wreck with no pieces that the world's owner can still put back. A thing
+       * whose condition the author sealed refuses the whole act, before any claim is checked.
        */
       const usedOn = (id: string, was: WorldState) => {
         const conditionIn = (world: WorldState) =>
@@ -2255,12 +2268,40 @@ export function createPrivateGameWorld(
         const previous = conditionIn(was);
         const next = conditionIn(state);
         if (previous?.mark === next?.mark && !previous?.broken === !next?.broken) return undefined;
+        // The author's sealed condition is final, for everyone: the whole act is refused.
+        if (factOf(id, "condition")?.status === "sealed")
+          return {
+            ok: false,
+            code: "sealed",
+            reason: `${capitalized(theThing(id))} cannot be marked or broken.`,
+          } as const;
         const refusal = guarded(book, id);
         if (refusal) return refusal;
-        const from = stepOf(previous);
-        const to = stepOf(next);
+        const matter = matterOf(book, id);
+        const live = matter && liveOf(book, id, matter);
+        // A thing with a mass and a material keeps its condition on the live step that strain,
+        // mend and the facts read: a mark moves it to marked, never back from cracked.
+        const from = live ? live.step : stepOf(previous);
+        const marked = stepOf(next);
+        const to =
+          live && marked !== "broken" && next?.mark
+            ? CONDITION_STEPS[
+                Math.max(CONDITION_STEPS.indexOf(from), CONDITION_STEPS.indexOf("marked"))
+              ]!
+            : marked;
         const entity = was.entities.find(({ objectId }) => objectId === id)!;
-        if (to === "broken" && matterOf(book, id)) {
+        if (live && to !== "broken") {
+          book = {
+            ...book,
+            live: withEntry(book.live, id, { ...live, step: to }),
+            changes: [
+              ...book.changes,
+              { cause: PENDING, by: guestId, act: kind, thing: id, how: "blow", from, to },
+            ],
+          };
+          return undefined;
+        }
+        if (to === "broken" && matter) {
           // It breaks as it was before the use: the wreck puts back the thing it was.
           const unbroken = {
             ...state,
@@ -2638,6 +2679,39 @@ export function createPrivateGameWorld(
               },
             ],
           };
+          // In a carrying world the mended thing weighs more: whoever holds it and whatever
+          // holds it must still bear it, else the mend is refused.
+          if (policy.carrying) {
+            const heavier = { ...policy, facts: liveFacts(book) };
+            const holder = state.entities.find(({ objectId }) => objectId === target.objectId)
+              ?.containment?.containerId;
+            if (holder) {
+              const loose = {
+                ...state,
+                entities: state.entities.map((item) => {
+                  if (item.objectId !== target.objectId) return item;
+                  const { containerId: _container, ...free } = item.containment!;
+                  return { ...item, containment: free };
+                }),
+              };
+              const misfit = fitDenial(heavier, loose, target.objectId, holder);
+              if (misfit)
+                return {
+                  ok: false,
+                  code: "does-not-fit",
+                  reason: `Mended, ${theThing(target.objectId)} would weigh too much: ${misfit}`,
+                } as const;
+            }
+            if (
+              loadOf(state, possessions, book).band === "too-much" &&
+              loadOf(before.state, before.possessions, before.book).band !== "too-much"
+            )
+              return {
+                ok: false,
+                code: "too-much",
+                reason: `Mended, ${theThing(target.objectId)} would be too much for you to carry.`,
+              } as const;
+          }
           changed.push({ objectId: target.objectId, step: "whole" });
           worn(tool.objectId);
           event = { kind: "mended", targetId: target.objectId };
