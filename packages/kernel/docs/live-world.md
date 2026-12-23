@@ -193,8 +193,11 @@ particular commands. A check tied to a command checks that act and runs with it.
 - `checkWholeWorld(state, pack, schedules?)` runs each of them over the whole state, invariants with
   no events (the state compared with itself), and returns the first refusal. Given a pack with no
   behaviour policy (`PolicyFreePack`, its pinned archetypes only), it runs those that read no policy,
-  `worldStateChecks({ policyFree: true })`: the state's validity and the entity budget with its
-  pinned archetypes.
+  `worldStateChecks({ policyFree: true })`: the state's validity, the entity budget with its
+  pinned archetypes, the actor bound and the needs' integration. Such a world runs no acts, so
+  nothing would integrate its actors' needs later: `world.needs-integrated-through-now@1` then
+  asks that they are integrated up to its clock, not only never past it as with an act's lazy
+  integration.
 - When a pack's seed world is built, the seed run (`seedGenesis`, `previewSeedProjection`) runs it on
   the seeded world and its schedules, and refuses with `INVALID_INITIAL_STATE` at `manifest`. The
   simulator's `pack build` runs that seed run before it writes the artifact, and a world's birth runs

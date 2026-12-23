@@ -143,8 +143,14 @@ it("pack build runs every state check over the whole seed world before it writes
   }
 });
 
-/** The Section Hall with no behaviour policy; its keepers' needs were last integrated at `needsAt`. */
-async function policyFreeHall(needsAt = 0n) {
+/** The hall's clock at birth, in ms: its epoch. */
+const BORN_AT = 100_000n;
+
+/**
+ * The Section Hall with no behaviour policy; its keepers' needs were last integrated at `needsAt`,
+ * the child's at `childAt`.
+ */
+async function policyFreeHall(needsAt = BORN_AT, childAt = needsAt) {
   return hall({
     edit: ({ docs, manifest }) => {
       delete docs["policies/behavior.json"];
@@ -156,7 +162,14 @@ async function policyFreeHall(needsAt = 0n) {
       const needs = docs["traits/needs.json"] as {
         components: Record<string, { state: Record<string, unknown> }>;
       };
-      needs.components["clockgrove.needs"]!.state.integratedAt = needsAt;
+      const state = needs.components["clockgrove.needs"]!.state;
+      state.integratedAt = needsAt;
+      if (childAt !== needsAt)
+        (docs["actors/child.json"] as { overrides: unknown[] }).overrides.push({
+          type: "clockgrove.needs",
+          version: 1,
+          state: { ...state, integratedAt: childAt },
+        });
     },
   });
 }
@@ -171,6 +184,7 @@ it("a world with no behaviour policy is born only once the checks that read no p
   const state = result.value.bundle.state as WorldState;
   const things = state.entities.length;
   expect(things).toBeGreaterThan(0);
+  expect(state.simulationTime).toBe(BORN_AT);
   expect(state.entities.some((entity) => entity.needs !== undefined)).toBe(true);
   const checks = worldStateChecks({ policyFree: true });
   // Each registered check says whether it reads the policy; those that read only the state run.
@@ -184,6 +198,16 @@ it("a world with no behaviour policy is born only once the checks that read no p
   );
   expect(checks).not.toContain("world.need-remainders-within-denominator@1");
   expect(seen).toEqual(new Map(checks.map((check) => [check, things])));
+});
+
+it("a world with no behaviour policy whose keeper's needs are behind its clock is refused at birth by name", async () => {
+  // It runs no acts, so nothing would ever integrate the child's needs up to the clock.
+  const { source, artifact } = await policyFreeHall(BORN_AT, 0n);
+  const result = await seedGenesis({ artifact, source }, ports);
+  expect(result.ok ? null : result.error).toMatchObject({ code: "INVALID_INITIAL_STATE" });
+  expect(JSON.stringify(result.ok ? null : result.error)).toContain(
+    "world.needs-integrated-through-now@1",
+  );
 });
 
 it("a world with no behaviour policy whose keepers' needs run ahead of its clock is refused at birth", async () => {

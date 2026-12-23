@@ -550,6 +550,23 @@ export function prepareEcologyPolicy(declared: EcologyPolicy | undefined): void 
   if (declared !== undefined) declarationsOf(declared);
 }
 
+/**
+ * The declared plants among `ids`, in declared order, found through the prepared policy's index:
+ * the cost is that of `ids`, never of the declarations (#1964).
+ */
+export function declaredPlantsAmong(
+  declared: EcologyPolicy,
+  ids: Iterable<string>,
+): readonly EcologyPolicy["plants"][number][] {
+  const index = declarationsOf(declared).plants;
+  const at: number[] = [];
+  for (const id of ids) {
+    const found = index.get(id);
+    if (found !== undefined) at.push(found);
+  }
+  return at.sort((left, right) => left - right).map((found) => declared.plants[found]!);
+}
+
 /** Whether a declared plant has a stage that spoils, from the prepared policy. */
 export function ecologySpoils(declared: EcologyPolicy | undefined): boolean {
   return declared === undefined ? false : declarationsOf(declared).spoiling;

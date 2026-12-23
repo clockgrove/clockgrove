@@ -56,6 +56,7 @@ import {
   createWorldState,
   currentInside,
   type DecisionTrace,
+  declaredPlantsAmong,
   decodeAuthoredMove,
   decodeAuthoredRain,
   decodeAuthoredRule,
@@ -613,6 +614,13 @@ let activeSurfaceStates: Map<bigint, WorldState> | undefined;
  * place holds; the whole comparison runs when a world is born or restarted (`checkWholeWorld`).
  */
 let activePlace = false;
+
+/**
+ * Whether the state checks are running over a world with no behaviour policy (`checkWholeWorld` with
+ * a `PolicyFreePack`). Such a world runs no acts, so nothing will integrate its actors' needs later:
+ * they must already be integrated through its clock. An act's checks keep lazy integration.
+ */
+let activeActless = false;
 
 function withProcessVerdicts<T>(
   verdicts: Map<CommandId, ValidatedProcessVerdict> | undefined,
@@ -4264,6 +4272,8 @@ function registerWorldChecks(
       check: ({ initial, state }) =>
         state.simulationTime >= initial.simulationTime ? undefined : "state.simulationTime",
     }),
+    // Needs are integrated lazily, so an act's state may hold them behind its clock, never ahead.
+    // A world with no behaviour policy runs no acts: at its birth and restart they must be up to it.
     invariants.register({
       name: "world.needs-integrated-through-now",
       version: 1,
@@ -4273,6 +4283,7 @@ function registerWorldChecks(
           (entity) =>
             entity.needs !== undefined &&
             (entity.needs.integratedAt > state.simulationTime ||
+              (activeActless && entity.needs.integratedAt < state.simulationTime) ||
               entity.needs.hungerRemainder < 0n ||
               entity.needs.wetnessRemainder < 0n),
         );
@@ -5822,8 +5833,10 @@ function checkRegistered(
   const subject = Object.freeze({ payload: {}, initial: whole, state: whole, events: [] });
   const previousSurfaceStates = activeSurfaceStates;
   const previousPlace = activePlace;
+  const previousActless = activeActless;
   activeSurfaceStates = undefined;
   activePlace = false;
+  activeActless = free;
   try {
     return withProcessVerdicts(undefined, () =>
       withActivePolicy(policy, () => {
@@ -5857,6 +5870,7 @@ function checkRegistered(
   } finally {
     activeSurfaceStates = previousSurfaceStates;
     activePlace = previousPlace;
+    activeActless = previousActless;
   }
 }
 
@@ -6279,8 +6293,10 @@ export function worldContinuousAt(
     plants:
       environment === undefined || policy.ecology === undefined
         ? []
-        : policy.ecology.plants.flatMap((plant) => {
-            if (only !== undefined && !only.has(plant.objectId)) return [];
+        : (only === undefined
+            ? policy.ecology.plants
+            : declaredPlantsAmong(policy.ecology, only)
+          ).flatMap((plant) => {
             const next = plantAt(
               state,
               plant.objectId,
