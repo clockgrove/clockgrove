@@ -113,7 +113,8 @@ usage refusal.
 
 On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
 only available actions are to go north to the gallery and then up to the tower, the
-command returns this shortest solution.
+command returns this shortest solution. `result.routes` lists every route to each goal
+([below](#routes-traps-and-seals)).
 
 ```json
 { "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }
@@ -124,15 +125,68 @@ A failed proof exits 1. Use `refusal.code` to interpret the evidence.
 - `UNREACHABLE_GOAL` identifies the entry in `result.spaceId`, with `step: "start"` and
   `route: []`. Each missing goal in `goals` gives its `id` and `when` event. A direct
   winning event has ID `win`. If required points are individually reachable but cannot be
-  combined, the list contains the whole required set.
+  combined, the list contains the whole required set. `routes` lists the routes there are, and
+  the routes seals close ([below](#routes-traps-and-seals)), even when a seal closed the last one.
 - `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
   `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
+  `how` says what that step did, `traps` lists every act that loses the game, and `routes` lists
+  the routes ([below](#routes-traps-and-seals)).
 - `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
   `result.positions` gives the number of positions checked. Such a world is never reported as
   winnable. Raise `--max-positions` or make the world smaller.
 - `TRAPPED` at path `game.visitors` comes from the shared search below.
 - `INVALID_GAME` indicates invalid game rules.
 - `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
+
+### Routes, traps and seals
+
+`result.routes` shows the author every way the rules let a player win. `goals` has one entry
+per declared point (`kind: "point"`, `goal` its id), then the win (`kind: "win"`, `goal: "win"`).
+A point named `win` is still a point. Caves and expeditions have only the win. Each goal lists
+its `routes`. A route is a set of `ways` past what holds the player back, with `turns`, the
+fewest turns it takes to reach the goal. A route is not listed when another route of the same
+goal takes only some of its ways in no more turns. So a forced shortcut is listed beside a
+longer way round that needs nothing. Every route listed ends within the turn limit. Each way
+gives:
+
+- `past`: a fastening's id, or a cave guard as `place/exit`.
+- `by`: `key`, `word`, `hand` or `force` for a [fastening](#fastenings). In a cave, `key`,
+  `tool` or `load`.
+- `with`: the key or tool, if one is used.
+- `written` and `words`.
+
+A way is `written` when it is a way the pack wrote: the fastening's key, its word, or a hand from
+its inside. Forcing comes from the general rules, so the author never wrote it. A route is
+written only when every one of its ways is. With the lock on the way north opening to the
+Hammer, and an Axe that pries, the gallery has two routes:
+
+```json
+[
+  { "written": true, "words": "The lock on the way north from Lighthouse hall opens with its key, the Hammer." },
+  { "written": false, "words": "The lock on the way north from Lighthouse hall can be forced with the Axe." }
+]
+```
+
+To close a route you did not write, give its fastening `sealed: true`. When a pack seals
+fastenings, the check searches the same world again with every seal lifted. `routes.closed`
+then lists each route found only without the seals, as `{ goal, kind, route, sealedBy }`.
+`sealedBy` names each sealed fastening the route passes other than by its key. That is the way
+the seal refuses.
+
+On `TRAPPED`, `how` describes the step's effect. `lost` names the goals the step puts out of
+reach; the ones it leaves within reach are not listed. `lasting` gives, in words, what the step
+changed that no later play changes back, such as "You can never get back to Gate.". `words`
+joins them. The search tries every action on a fastening, fastening it again too, so a door
+fastened behind the player is found. A step that loses only on the turn limit says "After it, too few turns remain to
+win.". `traps` lists each such act once per place, with its `spaceId` (an ordinary game
+only), `step`, a `route` that takes it and `how`.
+
+The route search counts against `--max-positions`, and so does the second search for seals.
+If either one reaches the limit, `routes.complete` is `false` and `words` says so. Every route
+it lists is real, but there may be others it never reached, and `closed` stays empty when the
+first search stopped. `routes.checked` gives the number of steps both searches took. The
+check always finishes on the cave, on Bellwater and on the nine-room orchard, the largest
+ordinary sample.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
@@ -144,7 +198,10 @@ its identity: it may start or join, and a route it starts begins with `{ visitor
 may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
 Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
 at `game.visitors`, a `message` that names the position and route, and a `result` like this
-one, its route shortened.
+one, its route shortened. `how` says what the last act lost: the win, and in `lasting` the rooms
+each thing could be in (held or loose), how it could lie or be held, and the rooms each remaining
+visitor could reach, by the actions of the visitors present before it, and never after. A visitor
+left holding the gift lantern gets "guest-2 can never reach mouth.".
 
 ```json
 {
@@ -152,6 +209,11 @@ one, its route shortened.
     "visitors": [{ "visitor": "guest-2", "spaceId": "cave.hut", "holding": [] }],
     "things": [{ "id": "cave.stone", "spaceId": "cave.ledge" }],
     "turns": 8
+  },
+  "how": {
+    "lost": [{ "goal": "win", "kind": "win" }],
+    "lasting": ["The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."],
+    "words": "After it, the win can no longer be reached. The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."
   },
   "route": [
     { "visitor": "guest-2", "join": true },
