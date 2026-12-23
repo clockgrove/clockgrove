@@ -912,8 +912,8 @@
   },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
-    "seconds": 3.6,
-    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration"
+    "seconds": 6.1,
+    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once"
   },
   "test/partition-snapshot.postgres.test.ts": {
     "tier": 0,
@@ -1415,8 +1415,8 @@
   },
   "test/place-journal.postgres.test.ts": {
     "tier": 0,
-    "seconds": 22,
-    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, and leaving preconditions, retries, reused IDs and whatever stepping on memory throws to committed rows"
+    "seconds": 24,
+    "claim": "A place's owner keeps the place in memory and saves the acts that arrive during a write as one batch call, answering nobody before commit, reloading after a failed write, losing to a newer owner, leaving preconditions, retries, reused IDs and whatever stepping on memory throws to committed rows, and stepping a running clock's due work on its memory"
   },
   "test/world-command.postgres.test.ts": {
     "tier": 0,
