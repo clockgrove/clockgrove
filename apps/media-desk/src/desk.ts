@@ -211,6 +211,8 @@ interface AdmissionState {
   readonly expiry: AbortController;
   readonly timer: ReturnType<typeof setTimeout>;
   status: "waiting" | "used" | "released" | "expired";
+  /** Set when the desk closed while the file was still on its way: its busy refusal is counted. */
+  busy?: true;
 }
 
 export async function createDesk(deps: DeskDeps): Promise<Desk> {
@@ -234,6 +236,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   // Admissions waiting for their file plus items being checked: never more than `maxHeld`.
   let slots = 0;
   const admissions = new WeakMap<Admission, AdmissionState>();
+  // Admissions still waiting for their file: `close` refuses each as busy before its last save.
+  const waiting = new Set<AdmissionState>();
+  // Admissions whose ticket is still being verified: `close` lets each reach its answer first.
+  const admitting = new Set<Promise<unknown>>();
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
@@ -712,10 +718,19 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (state.status !== "waiting") return;
     state.status = status;
     clearTimeout(state.timer);
+    waiting.delete(state);
     slots -= 1;
   }
 
-  async function admit(ticketToken: string): Promise<Admission | Refusal> {
+  /** Admits one file; `close` waits for every admission started before it. */
+  function admit(ticketToken: string): Promise<Admission | Refusal> {
+    const admitted = admitOne(ticketToken);
+    admitting.add(admitted);
+    void admitted.finally(() => admitting.delete(admitted)).catch(noop);
+    return admitted;
+  }
+
+  async function admitOne(ticketToken: string): Promise<Admission | Refusal> {
     const ticket = await verified(() => tickets.verifyUpload(ticketToken));
     let category: RefusalCategory | undefined;
     if (ticket === undefined) category = "ticket";
@@ -745,6 +760,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     };
     state.timer.unref?.();
     admissions.set(admission, state);
+    waiting.add(state);
     return admission;
   }
 
@@ -768,12 +784,15 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         markChanged();
         return refused;
       }
+      // Refused as busy when the desk closed, and counted then, before the last save.
+      if (state?.busy === true) return refusal("busy");
       if (state === undefined || state.status !== "waiting") {
         const refused = refuse(state?.status === "expired" ? "timeout" : "ticket");
         markChanged();
         return refused;
       }
       state.status = "used";
+      waiting.delete(state);
       try {
         const result = await run(state, body);
         if ("error" in result) {
@@ -810,9 +829,19 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   async function handOver(): Promise<void> {
     if (sweeper !== undefined) clearInterval(sweeper);
     closing = true;
-    // Checks first: a check's finish or correction changes counts and spending after its paid calls,
-    // and its finish waits for the save loop, which runs on until they have drained.
-    while (checking.size > 0) await Promise.allSettled([...checking]);
+    // Admissions and checks drain together. One still verifying its ticket answers busy, and one
+    // still waiting for its file is refused as busy now, so the last save counts every refusal
+    // this desk gave. A check's finish or correction changes counts and spending after its paid
+    // calls, and its finish waits for the save loop, which runs on until they have drained.
+    while (admitting.size > 0 || checking.size > 0 || waiting.size > 0) {
+      for (const state of [...waiting]) {
+        close(state, "released");
+        state.busy = true;
+        refuse("busy");
+        markChanged();
+      }
+      await Promise.allSettled([...admitting, ...checking]);
+    }
     closed = true;
     wake?.();
     await loopDone;

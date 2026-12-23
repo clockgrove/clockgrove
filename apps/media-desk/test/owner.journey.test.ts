@@ -226,6 +226,32 @@ describe("a sender appeals a refusal, a person decides, and the owner sees count
     await second.close();
   });
 
+  it("counts a busy refusal for an admission still waiting for its file in the ledger it hands over", async () => {
+    let stored: LedgerState | undefined;
+    const ledger = {
+      load: async () => (stored === undefined ? undefined : structuredClone(stored)),
+      save: async (state: LedgerState) => {
+        stored = structuredClone(state);
+      },
+    };
+    const set = await recordedDeps("clear", { ledger });
+    const first = await createDesk(set.deps);
+    const admission = await first.admit(await set.worldTicket({ kind: "sound", mode: "invited" }));
+    if ("error" in admission) throw new Error("not admitted");
+    // The upload's body is still on its way when the desk closes and hands its ledger over.
+    await first.close();
+    expect(stored?.counts.refused.busy).toBe(1);
+    // The body arriving later meets the same busy refusal, counted once, and keeps nothing.
+    const bytes = sound.slice();
+    expect(await first.check(admission, bytes)).toMatchObject({ category: "busy" });
+    expect(bytes.every((byte) => byte === 0)).toBe(true);
+    expect(first.counts().refused.busy).toBe(1);
+    const second = await createDesk(set.deps);
+    expect(second.counts().refused.busy).toBe(1);
+    expect(set.calls).toHaveLength(0);
+    await second.close();
+  });
+
   it("refuses to start with an empty or short owner token, and never takes a missing bearer", async () => {
     const desk = await createDesk((await recordedDeps("clear")).deps);
     for (const ownerToken of ["", "   ", "short"])
