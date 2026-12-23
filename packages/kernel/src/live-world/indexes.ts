@@ -50,8 +50,8 @@ export class PlaceIndexes {
     for (const name of NAMES) {
       const index = PLACE_INDEXES[name];
       if (index.table !== table) continue;
-      const old = valueOf(index, before);
-      const now = valueOf(index, after);
+      const old = indexedValue(index, before);
+      const now = indexedValue(index, after);
       if (old === now) continue;
       const entries = this.#entries.get(name)!;
       if (old !== undefined) {
@@ -75,17 +75,12 @@ export class PlaceIndexes {
     return [...(this.#entries.get(name)!.get(value) ?? [])];
   }
 
-  /** The table an index reads. */
-  static table(name: PlaceIndexName): string {
-    return PLACE_INDEXES[name].table;
-  }
-
   steps(): IndexSteps {
     return Object.freeze({ lookups: this.#lookups, updates: this.#updates });
   }
 }
 
-function valueOf(index: PlaceIndex, item: unknown): string | undefined {
+function indexedValue(index: PlaceIndex, item: unknown): string | undefined {
   const fields = record(item);
   if (fields === undefined) return undefined;
   const value = index.field(fields);
