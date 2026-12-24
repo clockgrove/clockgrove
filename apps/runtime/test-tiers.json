@@ -278,8 +278,8 @@
   },
   "test/clock-boundaries.postgres.test.ts": {
     "tier": 0,
-    "seconds": 1.8,
-    "claim": "Finishes an immutable accepted continuation after cap reduction without admitting its target again"
+    "seconds": 3.2,
+    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, and answers acts on a running clock in a world with a water holder"
   },
   "test/clock-schedule-boundaries.postgres.test.ts": {
     "tier": 0,
