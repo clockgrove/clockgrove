@@ -3,21 +3,46 @@
 // test-claim: An app says in a real Settings read whether it presents choices and takes descriptions,
 //  and nothing that names it; a picture from a real desk reaches an app that takes descriptions only
 //  with one, and an app with each form, both or neither gets the same words, which carry every fact.
-import { type ClientForm, decodeSettingsView } from "@clockgrove/contracts";
+import { MediaDeskPictures, type PrivateGameAnswer } from "@clockgrove/client";
+import { type ClientForm, decodeSettingsView, type SettingsView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { ALL, answer, deskAndWorld, turn } from "./allowed-world.js";
+import { ALL, answer, before, deskAndWorld, turn } from "./allowed-world.js";
 
 /** What the picture of the fixture answer shows, written out by hand. */
 const FACTS = [
   ...["Lighthouse hall", "daylight", "north", "Chart gallery", "east", "Oil store", "Bo"],
   ...["Keeper", "Larder", "Cistern", "Desk", "Chair", "Chest", "Glass"],
 ];
+/** What it shows of the change since the answer before: these things went, and nothing else changed. */
+const GONE = ["Hammer"];
 const APPS: readonly (readonly ClientForm[] | undefined)[] = [
   ["choices"],
   ["descriptions"],
   ["choices", "descriptions"],
   undefined,
 ];
+
+/** The fixture's two turns as one app plays them: both answers in words, and the second's picture. */
+async function play(url: string, settings: SettingsView) {
+  const client = new MediaDeskPictures({ deskUrl: url });
+  client.useSettings(settings);
+  const first = client.turn(before);
+  await first.picture;
+  const second = client.turn(answer, before);
+  return { was: first.answer, now: second.answer, picture: await second.picture };
+}
+
+/** The names of the things an answer's words put in view. */
+const inView = ({ look }: PrivateGameAnswer) =>
+  look.ok ? look.entities.map(({ name }) => name) : [];
+
+/** Every fact of the picture, read from the words alone: the scene now, and what went since. */
+function expectFactsInWords({ was, now }: { was: PrivateGameAnswer; now: PrivateGameAnswer }) {
+  const words = JSON.stringify(now);
+  for (const fact of FACTS) expect(words).toContain(fact);
+  const left = inView(now);
+  expect(inView(was).filter((name) => !left.includes(name))).toEqual(GONE);
+}
 
 it("gives an app the forms it says it shows, and every app the same words", async () => {
   const world = await deskAndWorld(1_000_000);
@@ -29,17 +54,16 @@ it("gives an app the forms it says it shows, and every app the same words", asyn
     };
     const today = await read({ presents: "pictures" });
     expect("forms" in today).toBe(false);
-    const words = JSON.stringify(answer);
-    for (const fact of FACTS) expect(words).toContain(fact);
 
     for (const forms of APPS) {
       const said = forms === undefined ? {} : { forms };
       const settings = await read({ presents: "pictures", ...said });
       // The forms come back as said, and change nothing else the world gives.
       expect(settings).toEqual({ ...today, ...said, mediaPass: expect.any(String) });
-      // `turn` checks that the answer in words is handed back unchanged.
-      const { picture } = await turn(world.url, settings);
-      for (const fact of FACTS) expect(picture?.alt).toContain(fact);
+      const shown = await play(world.url, settings);
+      for (const fact of FACTS) expect(shown.picture?.alt).toContain(fact);
+      expect(shown.picture?.alt).toContain(`no longer in view: ${GONE.join(", ")}`);
+      expectFactsInWords(shown);
 
       // A picture that came without a description never reaches an app that takes them.
       world.draw.mockImplementationOnce((now, before) => {
@@ -55,6 +79,9 @@ it("gives an app the forms it says it shows, and every app the same words", asyn
       const text = await read(said);
       expect(text.media.picture).toEqual({ allowed: false, reason: "client_cannot" });
       expect(await turn(world.url, text)).toEqual({ picture: null, requests: 0 });
+      const told = await play(world.url, text);
+      expect(told.picture).toBeNull();
+      expectFactsInWords(told);
     }
     expect("forms" in (await read({ forms: [] }))).toBe(false);
 

@@ -48,7 +48,8 @@ export const answers = JSON.parse(
 ) as {
   ada: unknown[];
 };
-const before = decodePrivateGameAnswer(answers.ada[0]);
+/** The visitor's answer before `answer`: the same hall, with the hammer still in it. */
+export const before: PrivateGameAnswer = decodePrivateGameAnswer(answers.ada[0]);
 export const answer: PrivateGameAnswer = decodePrivateGameAnswer(answers.ada[1]);
 
 /** The visitor fixture pack, its visitor policy allowing these media kinds. */
