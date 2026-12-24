@@ -4,6 +4,7 @@
 import {
   executeWorldCommand,
   type JournalExecuteResult,
+  LivePartition,
   type WorldCommandResult,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -13,7 +14,7 @@ import {
   PostgreSqlPlaceJournal,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   applyMigrations,
   withDisposableDatabase,
@@ -216,6 +217,7 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
             },
           },
         });
+        const begun = vi.spyOn(LivePartition.prototype, "begin");
         // Each act arrives once the one before it is in the memory, the first write held open.
         const answers: Promise<WorldCommandResult>[] = [];
         for (const [index, step] of steps.entries()) {
@@ -233,6 +235,10 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         const settled = await Promise.all(answers);
         expect(journal.batches).toEqual([1, steps.length - 1]);
         expect([sent.loads(), sent.lone()]).toEqual([1, 0]);
+        // Every act, a visitor's too, ran on the one partition the owner keeps live.
+        expect(begun).toHaveBeenCalledTimes(steps.length);
+        expect(new Set(begun.mock.contexts).size).toBe(1);
+        begun.mockRestore();
         expect(untimed(settled)).toBe(untimed(lone));
         const refused = settled.flatMap((answer, index) =>
           answer.outcome === "rejected" ? [steps[index]!.key] : [],

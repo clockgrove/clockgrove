@@ -228,8 +228,9 @@ its kind, enqueue order and time, deadline and start time, plus:
 
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
-- **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. All but
+- **Place batches.** A live place's client act, once stepped into its
+  [live world](../../packages/kernel/docs/live-world.md#a-live-world) (`PostgreSqlPlaceJournal`),
+  frees the lane, keeping its slot and deadline until its batch commits. All but
   referee acts and confirmations batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
@@ -536,7 +537,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery and the moderation retention sweep, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it) and the moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open

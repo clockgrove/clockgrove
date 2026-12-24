@@ -3,6 +3,7 @@ import {
   canonicalBytes,
   decodeCanonicalNode,
   type ForkManifest,
+  shownWithout,
 } from "@clockgrove/application";
 import {
   type ComparedPhysicalPage,
@@ -148,7 +149,14 @@ export async function publicPhysicalRecords(
       throw new BranchRefusedError("compare_too_large");
     records.set(key(record), record);
   };
-  for (const e of state.entities) {
+  // Neither side shows a thing a visitor deleted since the fork.
+  const { rows: withdrawn } = await db.query(
+    `SELECT payload->>'objectId' AS id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+      AND event_type='visitor.withdrawn' AND timeline_id IN ($3,$4)`,
+    [manifest.tenantId, manifest.worldId, manifest.branchTimelineId, manifest.parentTimelineId],
+  );
+  const gone = new Set((withdrawn as { id: string }[]).map(({ id }) => id));
+  for (const e of shownWithout(state, gone).entities) {
     if (e.lifecycle?.status === "retired") continue;
     add("entity", e.objectId, {
       archetype: e.archetypeId,

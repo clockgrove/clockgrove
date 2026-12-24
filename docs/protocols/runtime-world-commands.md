@@ -124,7 +124,7 @@ clock earns nothing; the command runs at the current time.
 
 More than 8 steps (due deadlines, continuation chunks, boundary advances), or a refused boundary
 advance, commits those steps, then answers `503 world_catching_up` with `Retry-After`; nothing else
-is recorded. A concurrent alarm's progress counts. If catch-up changed state the client relied on,
+is recorded. A concurrent alarm's progress counts. If catch-up changed relied-on state,
 `expected.partitionRevision` conflicts; nothing is rebased. Catch-up and the command carry the
 owner generation and policy version.
 
@@ -132,8 +132,8 @@ Reads return stored state plus a derived `earned` view (`canonical: false`): nee
 plant growth integrated to earned time, never written.
 
 `world.weather.set` v2 takes `{ schemaVersion: 2, rainIntensity }` at the command's own time; v1 is
-refused `unknown-command-version`. `world.advance` takes optional `lazy: true` to move time without
-integrating every actor and plant.
+refused `unknown-command-version`. `world.advance`'s optional `lazy: true` skips
+integrating actors and plants.
 
 ## Authority and readiness
 
@@ -143,6 +143,7 @@ integrating every actor and plant.
 | Clock controls | `runtime:world-clock` |
 | `object.move_within_space` | `runtime:world-move-object` |
 | `surface.repair` | `runtime:world-repair` |
+| [`visitor.withdraw`](media-desk.md#deleting-it) | `runtime:world-observe` (bringer, owner) |
 | `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
 
 All require committed world participation. Grants are independent. This route refuses both

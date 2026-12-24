@@ -217,12 +217,9 @@ it("finds the shortest win, reading the lock's know-how and eating off tiredness
     ],
     win: { points: ["mark", "open"] },
   });
-  expect(shortestWalkthrough(definition.policy, () => world.start(issuer))).toEqual([
-    strike,
-    { ...tool, targetId: id("beacon.glass"), use: "consume" },
-    readChest,
-    pick,
-  ]);
+  expect(
+    shortestWalkthrough(definition.policy, () => world.start(issuer, { search: true })),
+  ).toEqual([strike, { ...tool, targetId: id("beacon.glass"), use: "consume" }, readChest, pick]);
 });
 
 it("takes every know-how that opens a use, and the same for a referee's mark", async () => {
@@ -276,10 +273,9 @@ it("tries the senses that work know-how out when searching for a win", async () 
     points: [{ id: "open", when: { kind: "use", use: "open", targetId: "beacon.desk" } }],
     win: { points: ["open"] },
   });
-  expect(shortestWalkthrough(definition.policy, () => world.start(issuer))).toEqual([
-    { kind: "touch" },
-    pick,
-  ]);
+  expect(
+    shortestWalkthrough(definition.policy, () => world.start(issuer, { search: true })),
+  ).toEqual([{ kind: "touch" }, pick]);
 });
 
 it("a character teaches where its day puts it, in play and in the winnability searches alike", async () => {

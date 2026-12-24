@@ -28,6 +28,7 @@ import {
   CanonicalNodeError,
   commandFamily,
   computePayloadHash,
+  consolidationCadenceOf,
   createTimelineClockPolicy,
   decodeCanonicalNode,
   decodeGenesisClockPolicy,
@@ -42,6 +43,7 @@ import {
   JournalRouteNotFoundError,
   JournalTimeoutError,
   LEARNED_READ_LIMIT,
+  LivePartition,
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
@@ -222,14 +224,18 @@ function decodeStoredPartitionState(
   };
 }
 
-/** Encodes `append` for `append_command`; `held` is the world's rows as stored before the act. */
+/**
+ * Encodes `append` for `append_command`; `held` gives the world's rows as stored before the act, read
+ * only when the act does not name the rows it changed.
+ */
 export function encodeAppend(
   request: JournalExecuteRequest,
   append: WorldCommandAppend,
-  held: readonly EncodedStateRow[],
+  held: () => readonly EncodedStateRow[],
 ): string {
   const state = append.state;
-  const changed = state === undefined ? undefined : stateRowChanges(held, state.rows);
+  const changed =
+    state === undefined ? undefined : (append.rowChanges ?? stateRowChanges(held(), state.rows));
   return encodeSchedules({
     commandId: request.command.commandId,
     outcome: append.outcome,
@@ -340,7 +346,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
-    let startingEntities: LockedPartitionState["document"]["state"]["entities"] | undefined;
     let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
@@ -487,7 +492,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           partitionId: route.partitionId,
         };
         let visitor:
-          | Pick<LockedPartitionState, "holdings" | "visitorAnchor" | "brought" | "bringing">
+          | Pick<
+              LockedPartitionState,
+              "holdings" | "visitorAnchor" | "brought" | "bringing" | "withdrawal"
+            >
           | undefined;
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
@@ -566,7 +574,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
-          startingEntities = locked.document.state.entities;
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
@@ -704,6 +711,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   }
                 : {}),
               ...locked,
+              // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
+              // beside the kernel, so its world opens here, which checks the same.
+              ...(isVisitorCommand(request.command.type)
+                ? { live: new LivePartition(locked.document) }
+                : {}),
               ...visitor,
               ...physicalSounds,
               ...(physicalBranch ? { physicalBranch: true } : {}),
@@ -804,9 +816,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         const appendCommand = () =>
           this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
-            encodeAppend(
-              request,
-              append,
+            encodeAppend(request, append, () =>
               decodeStateRows(record(opened.aggregate, "partition state").rows),
             ),
             appendStage,
@@ -909,25 +919,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     }
 
     if (written?.perceptions !== undefined && result.outcome !== "rejected") {
-      const route = request.route;
-      const state = written.state;
+      const consolidationCadence = consolidationCadenceOf(request, written);
       result = {
         ...result,
         perceptions: written.perceptions,
-        ...(route === undefined || state === undefined || written.continuation != null
-          ? {}
-          : {
-              consolidationCadence: {
-                scope: {
-                  tenantId: request.command.target.tenantId,
-                  worldId: request.command.target.worldId,
-                  timelineId: request.command.target.timelineId,
-                  spaceId: route.spaceId,
-                },
-                simulationTime: state.simulationTime,
-                rows: state.rows,
-              },
-            }),
+        ...(consolidationCadence && { consolidationCadence }),
       };
     }
     if (this.testHooks.afterCommit || this.notifier)
@@ -940,7 +936,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               eventlessContinuation,
               physicalBranch ? "branch" : "live",
               written !== undefined,
-              startingEntities,
+              written?.startingThings,
             );
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.
@@ -1076,7 +1072,10 @@ export async function readWitnessedLead(
 
 /** What a place's owner keeps of one actor's learned cognition. */
 export interface HeldLearnedCognition extends StoredLearnedCognition {
-  /** The actor's newest event that changes what a decision reads (`actor_sequence`, 0 for none). */
+  /**
+   * The actor's newest event that changes what a decision reads (`actor_sequence`, 0 for none), plus
+   * how many deleted things the world forgot. Each only grows, so the sum changes when either does.
+   */
   readonly version: bigint;
 }
 
@@ -1093,7 +1092,8 @@ export async function readHeldLearnedCognition(
   if (learned === "malformed-row") return learned;
   const versions = await client.query(
     `SELECT actor.actor_id, (
-         SELECT coalesce(max(learned.actor_sequence), 0)::text FROM clockgrove.cognitive_events AS learned
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch($1, $2))::text
+           FROM clockgrove.cognitive_events AS learned
           WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
             AND learned.actor_id = actor.actor_id
             AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
@@ -1146,6 +1146,10 @@ export async function readTimelineLearnedCognition(
   });
 }
 
+/** Leaves out what was learned from a photo or recording since deleted, once a world has any. */
+export const stillRemembered = (event: string) =>
+  `AND ((SELECT clockgrove.media_epoch($1, $2)) = 0 OR NOT clockgrove.about_erased_media($1, $2, ${event}))`;
+
 /**
  * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
  * the world owner's ceiling, inside the command's transaction. For each actor, its held current
@@ -1169,18 +1173,20 @@ export async function readLearnedCognition(
       ? `WITH ${COGNITIVE_OVERLAY_CTE},
      inherited_beliefs AS (
        SELECT DISTINCT ON (event.actor_id, event.payload->>'beliefId')
-              event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload
+              event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload,
+              event.event_id AS revision_event_id
          FROM cognitive_overlay event
         WHERE event.timeline_id <> $3 AND event.event_type = 'BeliefRevised'
           AND event.schema_version = 2 AND event.actor_id = ANY($4::text[])
         ORDER BY event.actor_id, event.payload->>'beliefId', (event.payload->>'revision')::integer DESC
      ),
      held_beliefs AS (
-       SELECT actor_id, belief_id, status, confidence, payload
+       SELECT actor_id, belief_id, status, confidence, payload, revision_event_id
          FROM clockgrove.actor_beliefs WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
        UNION ALL
        SELECT inherited.actor_id, inherited.belief_id, inherited.payload->>'status',
-              (inherited.payload->>'confidence')::integer, inherited.payload
+              (inherited.payload->>'confidence')::integer, inherited.payload,
+              inherited.revision_event_id
          FROM inherited_beliefs inherited
         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.actor_beliefs local
           WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
@@ -1192,6 +1198,7 @@ export async function readLearnedCognition(
          SELECT belief.payload FROM held_beliefs AS belief
           WHERE belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
             AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
@@ -1201,6 +1208,7 @@ export async function readLearnedCognition(
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM held_beliefs AS belief
           WHERE belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS refuted
@@ -1226,6 +1234,7 @@ export async function readLearnedCognition(
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
                WHERE other.id <> actor.actor_id)
+            ${stillRemembered("episode.event_id")}
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`
@@ -1236,6 +1245,7 @@ export async function readLearnedCognition(
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
             AND belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
             AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
@@ -1246,6 +1256,7 @@ export async function readLearnedCognition(
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
             AND belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS refuted
@@ -1272,6 +1283,7 @@ export async function readLearnedCognition(
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
                WHERE other.id <> actor.actor_id)
+            ${stillRemembered("episode.event_id")}
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`,

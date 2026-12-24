@@ -12,12 +12,14 @@ import {
   replayRecordedReferee,
   replayRecordedUse,
   replayToSequence,
+  replayWithdrawn,
   ruleCommandId,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
@@ -270,6 +272,7 @@ export async function recordCommittedRuleFirings(
   const visitor = command.find(
     (event) =>
       event.type === VISITOR_BROUGHT ||
+      event.type === VISITOR_WITHDRAWN ||
       event.type === VISITOR_COMMONS ||
       event.type === VISITOR_MOBILITY ||
       event.type === VISITOR_REFEREE ||
@@ -288,7 +291,9 @@ export async function recordCommittedRuleFirings(
             ? replayCommons(kept.state, visitor.payload)
             : visitor.type === VISITOR_BROUGHT
               ? replayBrought(kept.state, visitor.payload)
-              : replayMobility(kept.state, visitor.payload));
+              : visitor.type === VISITOR_WITHDRAWN
+                ? replayWithdrawn(kept.state, visitor.payload)
+                : replayMobility(kept.state, visitor.payload));
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };

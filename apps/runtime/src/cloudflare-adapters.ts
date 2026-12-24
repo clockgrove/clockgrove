@@ -1918,7 +1918,7 @@ export class SpaceDO extends OwnerAdapter {
         eventlessContinuation,
         timelineKind,
         newlyCommitted,
-        startingEntities,
+        startingThings,
       ) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
@@ -1955,7 +1955,7 @@ export class SpaceDO extends OwnerAdapter {
             SCENE_SOCKET_BOUNDS.perSpace,
             result.events,
             input,
-            startingEntities,
+            startingThings,
           );
       },
     };
@@ -1966,7 +1966,6 @@ export class SpaceDO extends OwnerAdapter {
     | {
         readonly commit: ConsolidationCadenceCommit;
         readonly trace: TraceContext;
-        readonly actors: readonly string[];
         readonly perceptions: Promise<void>;
       }
     | undefined;
@@ -1974,16 +1973,10 @@ export class SpaceDO extends OwnerAdapter {
   /** Coalesces committed hints off the command path and lets perceptions establish their sources. */
   private async scheduleConsolidationPass(result: JournalExecuteResult): Promise<void> {
     const commit = result.consolidationCadence;
-    if (
-      commit === undefined ||
-      result.perceptions === undefined ||
-      this.environment.CONSOLIDATION_WORKFLOW === undefined
-    )
-      return;
+    if (commit === undefined || this.environment.CONSOLIDATION_WORKFLOW === undefined) return;
     this.#nextConsolidation = {
       commit,
       trace: currentTrace() ?? { traceId: freshTraceId() },
-      actors: result.perceptions.policy.actors,
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
@@ -2014,7 +2007,6 @@ export class SpaceDO extends OwnerAdapter {
                 this.environment,
                 runtimeConnection(this.environment),
                 hint.commit,
-                hint.actors,
                 controller.signal,
               ),
               deadline,

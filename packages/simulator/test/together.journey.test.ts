@@ -804,7 +804,7 @@ it("the search for a win takes the help of a character there", async () => {
       }),
     },
   );
-  const { winning } = explore(policy, () => world.start(issuer), "first-win");
+  const { winning } = explore(policy, () => world.start(issuer, { search: true }), "first-win");
   expect(winning[0]?.route).toEqual([
     { kind: "move", exit: "north" },
     { kind: "steady", exit: "up", personId: pilot },
@@ -859,7 +859,8 @@ it("the search lets a turn pass to meet a helper on its rounds", async () => {
           }) as never,
       },
     );
-    return explore(policy, () => world.start(issuer), "first-win").winning[0]?.route;
+    return explore(policy, () => world.start(issuer, { search: true }), "first-win").winning[0]
+      ?.route;
   };
   const meet = [
     { kind: "steady", exit: "north", personId: pilot },
@@ -912,7 +913,7 @@ it("the search tells two helpers who share a name apart", async () => {
       }),
     },
   );
-  const { winning } = explore(policy, () => world.start(issuer), "first-win");
+  const { winning } = explore(policy, () => world.start(issuer, { search: true }), "first-win");
   expect(winning[0]?.route).toEqual([
     { kind: "move", exit: "north" },
     { kind: "steady", exit: "up", personId: pilot },

@@ -23,14 +23,18 @@ import type {
 } from "@clockgrove/application";
 import {
   commandFamily,
+  consolidationCadenceOf,
   decodeStateRows,
+  decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
+  LivePartition,
   NO_METRICS,
   recordMetric,
+  VISITOR_WITHDRAW,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
@@ -95,8 +99,13 @@ interface PlaceMemory {
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
   encodedDocument: unknown;
-  /** The world's rows once every stepped act is written: the next act writes what differs. */
-  rows: readonly EncodedStateRow[];
+  /** The same place with its world live, which `locked` hands each act's step. */
+  live: LivePartition;
+  /** Whether the stored state still carries private cognition of its own, so every act runs alone. */
+  readonly embeddedCognition: boolean;
+  /** The world's rows once every stepped act is written, for an act that does not name the rows it
+   * changed: it writes what differs. */
+  rows: () => readonly EncodedStateRow[];
   /** `greatest(clock_admitted_horizon, simulation_time)` as read or since admitted; it only grows. */
   admittedHorizon: bigint;
   /** Reads remembered beside this memory (`remember`), thrown away with it. */
@@ -154,7 +163,7 @@ interface QueuedAct {
   readonly append: WorldCommandAppend;
   readonly fences: ActFences;
   /** The world's rows the act stepped from. */
-  readonly held: readonly EncodedStateRow[];
+  readonly held: () => readonly EncodedStateRow[];
   readonly basisRevision: bigint;
   /** Where the place stands once this act is written: the next batch's expected head. */
   readonly after: WrittenPlace;
@@ -164,7 +173,6 @@ interface QueuedAct {
   /** The trace the act arrived in, which its rows carry as a lone command's would. */
   readonly traceId: string | undefined;
   readonly eventlessContinuation: EventlessContinuationCommit | undefined;
-  readonly startingEntities: LockedPartitionState["document"]["state"]["entities"];
   readonly notifier: JournalPostCommitNotifier | undefined;
   readonly act: PlaceActOptions;
   readonly resolve: (result: JournalExecuteResult) => void;
@@ -523,6 +531,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       return alone();
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
+    // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
+    if (request.command.type === VISITOR_WITHDRAW) return alone();
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
@@ -585,8 +595,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         (clockPolicyVersion !== undefined && clockPolicyVersion !== memory.clockPolicy.version)
       )
         return alone();
-      if (memory.cognition === undefined && encodePartitionCognition(memory.locked.document.state))
-        return alone();
+      if (memory.embeddedCognition) return alone();
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
@@ -636,6 +645,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
               }),
         });
       } catch (error) {
+        memory.live.settle(false);
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
         if (error instanceof WorldTimeWorkPendingError) throw error;
@@ -644,7 +654,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
         return alone();
       }
-      if (!batchableAppend(request, append)) return alone();
+      if (!batchableAppend(request, append)) {
+        memory.live.settle(false);
+        return alone();
+      }
       const held = memory.rows;
       try {
         applyAppend(memory, append, request.command.commandId);
@@ -696,7 +709,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
                   partitionSequence: locked.coveredHeadSequence,
                 }
               : undefined,
-          startingEntities: locked.document.state.entities,
           notifier: act.notifier,
           act,
           resolve,
@@ -1153,6 +1165,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             continuation,
             cognition,
           );
+          const live = new LivePartition(locked.document);
           const headSequence = BigInt(row.head_sequence as string);
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
@@ -1164,7 +1177,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           return {
             incarnation: this.#incarnation,
             scope,
-            locked,
+            locked: { ...locked, live },
+            live,
+            embeddedCognition:
+              cognition === undefined &&
+              encodePartitionCognition(locked.document.state) !== undefined,
             simulationTime,
             headSequence,
             streamSequence: BigInt(row.stream_sequence as string),
@@ -1175,7 +1192,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             visitors,
             learned: new Map(),
             encodedDocument,
-            rows: decodeStateRows((row.aggregate as { rows: unknown }).rows),
+            rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
             admittedHorizon: BigInt(row.horizon as string),
             remembered,
             continuation: continuationOf(continuation),
@@ -1343,7 +1360,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       const result = answerOf(act, results[index]!);
       if (act.notifier)
         await act.notifier
-          .notify(result, act.eventlessContinuation, "live", true, act.startingEntities)
+          .notify(result, act.eventlessContinuation, "live", true, act.append.startingThings)
           .catch(() => undefined);
       act.resolve(result);
     }
@@ -1637,14 +1654,20 @@ function factsOf(
   };
 }
 
-/** The memory after an act: the state, schedules and continuation `append_command` writes. */
+/**
+ * The memory after an act: the state, schedules and continuation `append_command` writes. An act that
+ * ran on the live world left it there; any other act's state is decoded as a load decodes it.
+ */
 function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId: CommandId): void {
   if (append.outcome === "committed" && append.clockPolicy !== undefined) {
     memory.clockPolicy = append.clockPolicy;
     memory.clockPolicyText = JSON.stringify(encodeCanonicalNode(append.clockPolicy));
   }
   const state = append.state;
-  if (append.outcome !== "committed" || state === undefined) return;
+  if (append.outcome !== "committed" || state === undefined) {
+    memory.live.settle(false);
+    return;
+  }
   memory.visitors.apply(append.events, commandId, memory.headSequence + 1n);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);
@@ -1652,9 +1675,29 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
   const continuation = append.continuation ?? undefined;
   memory.continuation = continuationOf(continuation);
   memory.encodedDocument = state.document;
-  memory.rows = state.rows;
+  memory.rows = () => state.rows;
   memory.simulationTime = state.simulationTime;
-  memory.locked = decodeLockedPartitionState(
+  if (append.rowChanges !== undefined) {
+    memory.live.settle(true);
+    const { continuation: _before, ...held } = memory.locked;
+    memory.locked = {
+      ...held,
+      revision: state.revision,
+      coveredHeadSequence: memory.headSequence,
+      document: memory.live.document,
+      schedules: state.schedules,
+      ...(continuation === undefined
+        ? {}
+        : {
+            continuation: {
+              commandId: continuation.commandId,
+              record: decodeWorldContinuation(continuation),
+            },
+          }),
+    };
+    return;
+  }
+  const locked = decodeLockedPartitionState(
     {
       revision: state.revision.toString(),
       coveredHeadSequence: memory.headSequence.toString(),
@@ -1670,6 +1713,8 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
     continuation,
     memory.cognition,
   );
+  memory.live = new LivePartition(locked.document);
+  memory.locked = { ...locked, live: memory.live };
 }
 
 /**
@@ -1774,25 +1819,11 @@ function batchableAppend(request: JournalExecuteRequest, append: WorldCommandApp
 function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteResult {
   const { append, request } = act;
   if (append.perceptions === undefined || stored.outcome === "rejected") return stored;
-  const route = request.route!;
-  const state = append.state;
+  const consolidationCadence = consolidationCadenceOf(request, append);
   return {
     ...stored,
     perceptions: append.perceptions,
-    ...(state === undefined || append.continuation != null
-      ? {}
-      : {
-          consolidationCadence: {
-            scope: {
-              tenantId: request.command.target.tenantId,
-              worldId: request.command.target.worldId,
-              timelineId: request.command.target.timelineId,
-              spaceId: route.spaceId,
-            },
-            simulationTime: state.simulationTime,
-            rows: state.rows,
-          },
-        }),
+    ...(consolidationCadence && { consolidationCadence }),
   };
 }
 

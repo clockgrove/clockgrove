@@ -1380,6 +1380,55 @@ CREATE TABLE clockgrove.cognitive_search (
 
 ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
 
+-- Deleting a brought photo or recording (issue 1930). A thing counts as erased once its desk item no
+-- longer holds words, whether its marker is still there or has gone.
+CREATE FUNCTION clockgrove.erased_brought_things(t text, w text) RETURNS TABLE(object_id text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT DISTINCT e.payload ->> 'objectId' FROM clockgrove.events AS e
+   WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_items AS kept
+       WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, e.payload ->> 'mediaId')
+         AND kept.state IN ('kept', 'words'))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.erased_brought_things(text,text) FROM PUBLIC;
+
+-- Whether a public visitor event acts on or shows the thing.
+CREATE FUNCTION clockgrove.event_names_thing(payload jsonb, thing text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT coalesce(thing IN (payload ->> 'objectId', payload ->> 'targetId', payload ->> 'toolId',
+    payload #>> '{action,objectId}', payload #>> '{effect,targetId}'), false)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.event_names_thing(jsonb,text) FROM PUBLIC;
+
+-- Whether an event, public or a character's own (a perception, an episode, a belief), is about an
+-- erased brought thing or was drawn from one that is, however far. Memories, and the summaries drawn
+-- from them, are rebuilt without such events.
+CREATE FUNCTION clockgrove.about_erased_media(t text, w text, e text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH RECURSIVE gone AS MATERIALIZED (
+    SELECT erased.object_id FROM clockgrove.erased_brought_things(t, w) AS erased
+     WHERE clockgrove.has_runtime_context(t)
+  ), cited(event_id) AS (
+    SELECT e WHERE EXISTS (SELECT 1 FROM gone)
+    UNION SELECT source.id FROM cited JOIN clockgrove.cognitive_events AS own
+        ON own.tenant_id = t AND own.world_id = w AND own.event_id = cited.event_id
+      CROSS JOIN LATERAL (SELECT own.payload ->> 'sourceEventId' AS id
+        UNION ALL SELECT each.value ->> 'id' FROM jsonb_array_elements(own.payload #> '{provenance,sources}') AS each(value)) AS source
+      WHERE source.id IS NOT NULL
+  )
+  SELECT EXISTS (SELECT 1 FROM cited CROSS JOIN gone
+     WHERE EXISTS (SELECT 1 FROM clockgrove.events AS shown
+             WHERE shown.tenant_id = t AND shown.world_id = w AND shown.event_id = cited.event_id
+               AND shown.event_type LIKE 'visitor.%'
+               AND clockgrove.event_names_thing(shown.payload, gone.object_id))
+        OR EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS own
+             WHERE own.tenant_id = t AND own.world_id = w AND own.event_id = cited.event_id
+               AND (own.payload -> 'participants' ? gone.object_id
+                 OR own.payload #>> '{perceived,targetId}' = gone.object_id)))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.about_erased_media(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.about_erased_media(text,text,text) TO clockgrove_runtime;
+
 CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') AS
  SELECT event.tenant_id,
     event.world_id,
@@ -1406,7 +1455,8 @@ CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') A
     event.principal_id
    FROM (clockgrove.cognitive_events event
      CROSS JOIN LATERAL ( SELECT clockgrove.cognitive_search_text(event.event_type, event.payload) AS cognitive_search_text) text(content))
-  WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id)));
+  WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id))
+    AND NOT clockgrove.about_erased_media(event.tenant_id, event.world_id, event.event_id));
 
 CREATE TABLE clockgrove.consolidation_jobs (
     tenant_id text NOT NULL,
@@ -1687,7 +1737,7 @@ CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockg
 
 CREATE TRIGGER cognitive_events_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source') EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source' AND NOT clockgrove.about_erased_media(OLD.tenant_id, OLD.world_id, OLD.event_id)) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2457,6 +2507,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=event.timeline_id
        AND request.observation_interpretation->>'commandId'=event.command_id
      WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
+   -- Nor what a character perceived of a photo or recording since deleted (issue 1930).
+   AND NOT EXISTS (SELECT 1 FROM bounded a WHERE clockgrove.about_erased_media(t,w,a.id))
 $$;
 CREATE FUNCTION clockgrove.summary_reconstruction_state(t text,d text,v integer) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$

@@ -331,6 +331,7 @@ export class PlaceVisitors {
       action?: { objectId?: string };
       mediaId: string;
       mediaKind: string;
+      personaId: string;
     };
     // A thing that left for another place has no holder event here, as the rows' read says.
     if (event.type === VISITOR_MOBILITY && payload.kind === "crossSpace") return;
@@ -345,6 +346,7 @@ export class PlaceVisitors {
         ...this.#brought,
         {
           objectId: objectId as Brought["objectId"],
+          personaId: payload.personaId as Brought["personaId"],
           mediaId: payload.mediaId,
           mediaKind: payload.mediaKind === "sound" ? "sound" : "photo",
         },

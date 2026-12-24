@@ -34,6 +34,9 @@ const value = (next: (below: number) => number) => ({
   tags: Array.from({ length: next(3) }, () => `tag-${next(5)}`),
 });
 
+const rowDigestOf = (rows: Map<string, unknown>, at: string) =>
+  rows.has(at) ? fingerprintOfRows([["row", at, rows.get(at)]]) : undefined;
+
 describe("the row store's running fingerprint", () => {
   it("agrees with a fingerprint from scratch after a long random run of acts and undos", () => {
     const next = random(1964);
@@ -179,6 +182,59 @@ describe("the row store's running fingerprint", () => {
     back.commit();
     expect(store.fingerprint).toBe(before);
   });
+});
+
+it("holds put back acts that were kept, nested, and list the rows that differ, over a random run", () => {
+  const next = random(2_000);
+  const seen = new Map<string, unknown>();
+  const store = RowStore.from(
+    Array.from({ length: 40 }, (_, index) => ["thing", `k${index}`, value(next)] as const),
+    (table, key, _before, after) =>
+      after === undefined ? seen.delete(address(table, key)) : seen.set(address(table, key), after),
+  );
+  const rowsNow = () => new Map([...store.rows()].map(([t, k, row]) => [address(t, k), row]));
+  const act = () => {
+    const transaction = store.begin();
+    for (let touch = 1 + next(3); touch > 0; touch -= 1)
+      transaction.write("thing", `k${next(50)}`, next(4) === 0 ? undefined : value(next));
+    if (next(4) === 0) transaction.rollback();
+    else transaction.commit();
+  };
+  const run = (depth: number) => {
+    const before = rowsNow();
+    const { fingerprint } = store;
+    const hold = store.hold();
+    for (let step = next(5); step >= 0; step -= 1) {
+      if (depth > 0 && next(3) === 0) run(depth - 1);
+      else act();
+    }
+    const now = rowsNow();
+    const differs = [...new Set([...before.keys(), ...now.keys()])]
+      .filter((at) => rowDigestOf(before, at) !== rowDigestOf(now, at))
+      .sort();
+    expect(hold.changes().map(({ table, key }) => address(table, key))).toEqual(differs);
+    if (next(2) === 0) hold.keep();
+    else {
+      hold.undo();
+      expect(rowsNow()).toEqual(before);
+      expect(store.fingerprint).toBe(fingerprint);
+    }
+    expect(seen).toEqual(rowsNow());
+    expect(fingerprintOfRows(store.rows())).toBe(store.fingerprint);
+  };
+  for (let round = 0; round < 60; round += 1) run(3);
+
+  // A fork holds the same rows and goes its own way.
+  const { fingerprint } = store;
+  const fork = store.fork();
+  expect(fork.fingerprint).toBe(fingerprint);
+  const transaction = fork.begin();
+  transaction.write("thing", "only-here", 1);
+  transaction.commit();
+  expect([store.fingerprint, store.value("thing", "only-here")]).toEqual([fingerprint, undefined]);
+  const outer = store.hold();
+  store.hold();
+  expect(() => outer.keep()).toThrow("innermost first");
 });
 
 it("a write whose observer throws is put back by a rollback, and reported", () => {

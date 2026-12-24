@@ -50,10 +50,11 @@ const REF_COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, a
   encryption, data_key_version`;
 const SCOPE_FILTER = `tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
   AND space_id = $5 AND artifact_id = $6`;
-const TOMBSTONED = `EXISTS (
+// A prompt that quoted a deleted photo's or recording's words is marked erased on its own row (#1930).
+const TOMBSTONED = `(artifact.erased_at IS NOT NULL OR EXISTS (
   SELECT 1 FROM clockgrove.artifact_tombstones AS tombstone
    WHERE tombstone.tenant_id = artifact.tenant_id AND tombstone.artifact_id = artifact.artifact_id
-) AS tombstoned`;
+)) AS tombstoned`;
 
 /** The bytes as stored: the plaintext of a public artifact, the ciphertext envelope otherwise. */
 interface StoredForm {

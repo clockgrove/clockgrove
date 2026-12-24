@@ -1,6 +1,7 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 
+import type { ThingLookup } from "./live-world/world-rows.js";
 import type { VisitorMap } from "./visitors.js";
 
 export interface StandingSound {
@@ -37,9 +38,13 @@ function openRooms(policy: SoundMap) {
 
 type Rooms = ReturnType<typeof openRooms>;
 
-function source(sound: StandingSound, state?: WorldState) {
-  if (sound.entityId === undefined) return sound.spaceId;
-  const entity = state?.entities.find((item) => item.objectId === sound.entityId);
+function source(sound: StandingSound, things?: WorldState | ThingLookup) {
+  const { entityId } = sound;
+  if (entityId === undefined) return sound.spaceId;
+  const entity =
+    typeof things === "function"
+      ? things(entityId)
+      : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   return entity?.spaceId;
 }
@@ -157,7 +162,7 @@ export function standingSoundHeard(
   policy: SoundMap,
   id: string,
   spaceId: SpaceId,
-  state?: WorldState,
+  state?: WorldState | ThingLookup,
 ): HeardSound | undefined {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   const origin = sound && source(sound, state);
@@ -174,7 +179,10 @@ export function standingSoundChanges(
   listeners: ReadonlyMap<WorldPersonaId, SpaceId>,
   before: ReadonlySet<string>,
   after: ReadonlySet<string>,
-  states?: { readonly before: WorldState; readonly after: WorldState },
+  states?: {
+    readonly before: WorldState | ThingLookup;
+    readonly after: WorldState | ThingLookup;
+  },
 ): readonly SoundHearing[] {
   if (!policy.standingSounds?.length || !listeners.size) return [];
   const changes: SoundHearing[] = [];

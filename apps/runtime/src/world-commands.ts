@@ -52,6 +52,7 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
+  visitorCommandGrant,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -449,6 +450,7 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     privacyCeiling: context.privacyCeiling,
     callerKind: context.callerKind,
     authentication: context.authentication,
+    ...(context.facts?.role === "owner" && { claimsOwner: true }),
   };
 }
 
@@ -2920,6 +2922,7 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
+  if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
   return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
 }
 

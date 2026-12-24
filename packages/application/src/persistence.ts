@@ -25,6 +25,8 @@ export interface RuntimeAuthorizationContext {
   /** Present when the authority came from a Caller; recorded in the decisions it makes. */
   readonly callerKind?: CallerKind;
   readonly authentication?: CallerAuthentication;
+  /** The caller's verified token names them the world's owner, whatever their membership holds. */
+  readonly claimsOwner?: true;
 }
 
 /**

@@ -336,17 +336,18 @@ const BODY_STATEMENTS = new Set([
 // Built-in functions the schema calls, unqualified or in pg_catalog. A schema function may not take
 // one of these names, so an unqualified call always reaches pg_catalog.
 const BUILTINS = new Set(
-  `array_agg array_append array_ndims array_position array_remove bool_and bool_or btrim cardinality
+  `array_agg array_append array_fill array_ndims array_position array_remove bool_and bool_or btrim cardinality
   char_length clock_timestamp convert_from convert_to count current_setting date_trunc decode encode extract
   floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_typeof jsonb_agg
   jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
   jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
   jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length
-  make_interval max nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
-  pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role pg_visible_in_snapshot
-  plainto_tsquery regexp_replace regexp_split_to_array repeat replace round row_number set_config
-  sha256 statement_timestamp string_agg substr sum timezone to_char to_jsonb to_tsvector
-  transaction_timestamp trunc ts_rank unnest`.split(/\s+/u),
+  make_interval max min nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
+  pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role
+  pg_try_advisory_xact_lock pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
+  repeat replace right round row_number set_config sha256 starts_with statement_timestamp string_agg
+  string_to_array substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
+  unnest`.split(/\s+/u),
 );
 // Functions that run a query given as text or read whole tables by name: never allowed.
 const NEVER = new Set(
