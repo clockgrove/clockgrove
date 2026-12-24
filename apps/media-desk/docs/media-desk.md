@@ -340,7 +340,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | `uploads` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | `uploads` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | `uploads` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
-| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 544, what Assetgrove's `checkSpeech` reserves for the 30 seconds it takes at most); without them no radio play is spoken. See [Making](#making). |
+| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 544, what Assetgrove's `checkSpeech` reserves for the 30 seconds it takes at most); without them no radio play is spoken. `speech` covers the dearest voice the look file names: Assetgrove refuses a line of `openai/tts-1` that would cost more, but knows no price for `google/gemini-3.8-flash-tts` and reserves the whole amount. See [Making](#making). |
 | `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one; a world's deploy sets it when the world has `sounds/set.json`. See [Radio play](#radio-play). |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
@@ -498,11 +498,27 @@ With sound on, each turn a player plays can come back as a radio play as well as
 | `things`, optional | What each thing is made of, by its id. |
 | `sounds`, optional | The sound key of each standing sound, by the words it is heard as (`heard[].sound`). |
 
-A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway. Anything else, a sample or a name included, refuses the file. The library takes no sample and the desk names no other voice, so no voice is anyone's own. Keys and materials are lowercase words of letters, digits and `. : _ -`.
+A voice is one of two forms:
+
+- a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway;
+- a stock voice by its model, `{ "model", "voice", "delivery"?, "dark"? }`. The models and their voices (`STOCK_VOICES`, `src/radio/voices.ts`) are `google/gemini-3.8-flash-tts` with `Charon`, `Kore`, `Puck` and `Zephyr`, which takes a delivery, and `openai/tts-1` with the six styles, which takes none.
+
+`delivery` says in plain words how the voice speaks, and `dark` what a line spoken in the dark adds to it, each up to 500 characters:
+
+```json
+"narrator": {
+  "model": "google/gemini-3.8-flash-tts",
+  "voice": "Charon",
+  "delivery": "a weathered storyteller by a fire, low and dry",
+  "dark": "quiet and close, unhurried, slightly wary"
+}
+```
+
+In the dark that narrator speaks as "a weathered storyteller by a fire, low and dry, quiet and close, unhurried, slightly wary"; without `delivery`, `dark` stands alone. A turn is in the dark when its answer's `light` is `dark`, or, in the shared space, when its look is [the one of a dark place](../../../docs/protocols/visitor-anchors.md). A `delivery` or `dark` for a model that takes none refuses the file and says so. So does anything else, a sample, a clone or another name included. The library takes no sample and the desk names no other voice, so no voice is anyone's own. Every voice speaks at normal speed. Keys and materials are lowercase words of letters, digits and `. : _ -`.
 
 ### The script
 
-`readTurn` (`src/radio/turn.ts`) takes a turn's own words in order, and `scriptOf` (`src/radio/script.ts`) gives each its voice. From a private game's answer: first each sound change others' actions made the visitor hear (`heardSince`) that the answer before did not have, by position; then a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line, each sound change (`changes`, by position) and the test of skill's words. From a turn in the world's [shared space](#the-shared-space): the place's description when it is new to them, then the turn's `lines`. The narrator says all but speech. The answer returns every line as `words`, and the clip says each of them and nothing else. Words over 300 characters are spoken as several lines, broken between sentences where they can be, because the check takes 30 seconds at most (`MAX_LINE_CHARS`; decision there). The library speaks at most 32 lines in a call, so `Maker.speak` splits the script into calls of eight, sixteen at once (`src/radio/at-once.ts`; decision there), and each goes on from where the one before ends. The lines are reserved from the budget together, before the first call.
+`readTurn` (`src/radio/turn.ts`) takes a turn's own words in order, and `scriptOf` (`src/radio/script.ts`) gives each its voice. From a private game's answer: first each sound change others' actions made the visitor hear (`heardSince`) that the answer before did not have, by position; then a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line, each sound change (`changes`, by position) and the test of skill's words. From a turn in the world's [shared space](#the-shared-space): the place's description when it is new to them, then the turn's `lines`. The narrator says all but speech. The answer returns every line as `words`, and the clip says each of them and nothing else. Words over 300 characters are spoken as several lines, broken between sentences where they can be, because the check takes 30 seconds at most (`MAX_LINE_CHARS`; decision there). A line with a delivery, which may be slow, is at most 200 (`MAX_DELIVERED_CHARS`). The library speaks at most 32 lines in a call, so `Maker.speak` splits the script into calls of eight, sixteen at once (`src/radio/at-once.ts`; decision there), and each goes on from where the one before ends. The lines are reserved from the budget together, before the first call.
 
 ### The sounds
 
@@ -523,11 +539,15 @@ Common sounds come from a set made by code when the desk starts (`readySet`, `sr
 
 Every spoken line is heard back by `checkSpeech` against its words, on the same `AI_GATEWAY_API_KEY` as the speech. It checks an English WAV of up to 30 seconds and 32 MiB, and costs $0.000256 and $0.0000096 for each second started. A line it can't check stops the play too (`why: "failed"`). A line heard as other words, or not clearly, stops the play: nothing is sent and the answer is `{ sent: false, why: "check", words }`. The words stand alone.
 
+### The live line
+
+`CLOCKGROVE_MODEL_LIVE=1 pnpm --filter @clockgrove/media-desk exec vitest run test/radio-voices.journey.test.ts -t live:` speaks one line as `Charon` with a delivery through the real gateway, on `AI_GATEWAY_API_KEY`, and passes when the line passes its check. It is off without `CLOCKGROVE_MODEL_LIVE=1`, and fails without the key. Every other test runs offline.
+
 ### The answer
 
 `POST /radio` takes `{ answer, before? }`, or `{ world, before? }` for the shared space, with a media pass naming `voice`, checked with the budget before the body is read. A play that was sent: `{ sent: true, madeBy: "ai", label: "Made by AI.", source, type, audio, transcript, words }`, `source` the mix's IPTC digital source type, `transcript` each sound by `name` and each line by `speaker` and `words`, with when it plays, after the label. Otherwise `{ sent: false, why, words }`, `why` being `off`, `budget` (also when another line's check failed), `failed`, `check`, `timeout` or `quiet` (nothing to say or hear). A play gets 180 s (`RADIO_DEADLINE_MS`; decision: a usual turn takes well under a minute, one of over a hundred lines takes the desk about that long by itself and its models as long again).
 
-A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn (or the shared space's record of the turn), the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call.
+A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn (or the shared space's record of the turn), the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call. A changed voice or delivery is a new moment, so its play is made anew.
 
 `POST /ambience` takes the same body with a pass naming `ambient_sound` and answers the place's sound alone for ten seconds: `{ silent: false, madeBy?, type, audio, transcript }`, `madeBy: "ai"` and the label first when a sound in it was made, or `{ silent: true, why? }`, `why: "budget"` when the budget can't cover a sound the set lacks.
 

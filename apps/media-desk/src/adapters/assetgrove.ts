@@ -25,7 +25,7 @@ import {
   type SpokenLine,
 } from "../ports.js";
 import { atOnce, LINES_PER_CALL } from "../radio/at-once.js";
-import { SPEECH_MODEL } from "../radio/voices.js";
+import type { StockVoice } from "../radio/voices.js";
 
 /**
  * Decisions: 24 kHz carries ambience and short effects in a third of CD rate's bytes; −16 LUFS
@@ -221,9 +221,9 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     async speak(lines, { signal }) {
       if (speech === undefined || lines.length === 0)
         return { ok: false, error: "invalid", costMicrousd: 0 };
-      const cast = (voice: string) => ({
-        route: route(SPEECH_MODEL, speech.maxCostMicrousd),
-        voice: { id: voice, settings: { speed: 1 } },
+      const cast = ({ model, id }: StockVoice) => ({
+        route: route(model, speech.maxCostMicrousd),
+        voice: { id, settings: { speed: 1 } },
         auditionedLanguages: [],
       });
       // The library takes at most 32 lines a call: a longer script is several conversations.
@@ -234,10 +234,11 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         calls,
         (call) =>
           speakConversation(
-            call.map(({ speaker, words, voice }) => ({
+            call.map(({ speaker, words, voice, delivery }) => ({
               speaker,
               prompt: words,
               cast: cast(voice),
+              ...(delivery === undefined ? {} : { delivery }),
             })),
             context(speech.maxCostMicrousd * call.length, signal),
           ),
