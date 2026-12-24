@@ -155,8 +155,11 @@ export type PlaceConnection = <T>(work: (client: PostgreSqlClient) => Promise<T>
 export interface PlaceActOptions {
   readonly notifier?: JournalPostCommitNotifier;
   readonly fence?: Readonly<{ routingEpoch: bigint; authorityEpoch: bigint }>;
-  /** Called once the act is stepped and queued for the next write; never for an act run alone. */
-  readonly stepped?: () => void;
+  /**
+   * Called once the act is stepped and queued for the next write, with the milliseconds its step
+   * took on the memory (0 for an exact retry joining a stepped act); never for an act run alone.
+   */
+  readonly stepped?: (stepMs: number) => void;
   /**
    * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
    * its owner counts what the journal sends on its behalf.
@@ -372,7 +375,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         if (waiting === undefined) return alone();
       }
       if (waiting !== undefined) {
-        act.stepped?.();
+        act.stepped?.(0);
         return waiting.answer;
       }
       while (this.#alone) await this.#alone.catch(() => undefined);
@@ -405,6 +408,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         return alone();
       const locked = memory.locked;
       let append: WorldCommandAppend;
+      const stepStarted = performance.now();
       try {
         append = step({
           ...locked,
@@ -462,7 +466,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       });
       this.#pending.set(request.command.commandId, { bytes, answer: queued });
       this.#pump();
-      act.stepped?.();
+      act.stepped?.(performance.now() - stepStarted);
       try {
         return await queued;
       } catch (error) {
@@ -508,6 +512,20 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
    */
   exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return this.#serialized(operation);
+  }
+
+  /**
+   * Waits while an act runs alone or the memory loads, then says whether the memory holds the place
+   * (`clockFacts` can say): a lone act that rolled back leaves the memory as it found it.
+   */
+  async ready(
+    scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
+  ): Promise<boolean> {
+    while (this.#alone !== undefined || this.#loading !== undefined) {
+      await this.#alone?.catch(() => undefined);
+      await this.#loading?.catch(() => undefined);
+    }
+    return this.clockFacts(scope) !== undefined;
   }
 
   /** Whether every act stepped so far is written or failed: nothing waits for a write. */

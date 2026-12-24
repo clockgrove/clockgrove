@@ -186,7 +186,7 @@ it("limits each activation to four attempts and admits horizon once under its ca
 });
 it("starts no next attempt at the 250 ms activation cutoff", async () => {
   const { owner } = await alarmFixture();
-  vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(249).mockReturnValue(250);
+  vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(250);
   await owner.alarm();
   expect(clock.advance.mock.calls.map((call) => call[2]?.admit)).toEqual([true]);
 });
@@ -417,7 +417,7 @@ it("stops after a refused command instead of repeating the rejected target in th
     },
   ]);
 });
-it("counts mailbox waiting against the activation cutoff before attempting work", async () => {
+it("starts only its first attempt when mailbox waiting spent the activation cutoff", async () => {
   const { owner, storage } = await alarmFixture();
   const planningEntered = Promise.withResolvers<void>();
   const releasePlanning = Promise.withResolvers<void>();
@@ -432,7 +432,8 @@ it("counts mailbox waiting against the activation cutoff before attempting work"
   const queuedAlarm = owner.alarm();
   releasePlanning.resolve();
   await Promise.all([waitingControl, queuedAlarm]);
-  expect(clock.advance.mock.calls).toEqual([]);
+  // However long it waited, an activation moves the place on (issue 1968): its first attempt starts.
+  expect(clock.advance.mock.calls.map((call) => call[2]?.admit)).toEqual([true]);
   expect(storage.setAlarm.mock.calls.at(-1)).toEqual([12345]);
 });
 it("measures an alarm queued behind a running entry against its own mark", async () => {

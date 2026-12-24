@@ -59,6 +59,7 @@ import {
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
   type RuntimeLogger,
+  type RuntimeMetrics,
   recordMetric,
   ruleCommandId,
   runtimeLogRecord,
@@ -235,6 +236,7 @@ import {
   type OwnerMailboxBounds,
   type OwnerMailboxEntry,
   OwnerMailboxError,
+  type OwnerMailboxLane,
   type OwnerMailboxRequest,
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
@@ -1248,7 +1250,8 @@ export class SpaceDO extends OwnerAdapter {
   /**
    * One physical owner activation, shared by alarms and durable catch-up. It answers why it stopped:
    * no admitted due work left (`drained`), a kernel refusal, or its `activationBudget()` with work
-   * possibly remaining (`continued`).
+   * possibly remaining (`continued`). Its first attempt always starts, however long the database
+   * took to answer before it, so every activation moves the place on (issue 1968).
    */
   private async activateClock(
     owner: PostgreSqlCommandOwner,
@@ -1262,18 +1265,32 @@ export class SpaceDO extends OwnerAdapter {
   ): Promise<"drained" | "refused" | "continued"> {
     const { maxCommands, startWithinMs } = this.activationBudget();
     for (let attempt = 0; attempt < maxCommands; attempt += 1) {
-      if (performance.now() - started >= startWithinMs) break;
-      const result = await owner.advanceClock(
-        scope,
-        wallTime,
-        {
-          activationId: activation.id,
-          policyVersion: activation.policyVersion,
-          admit: attempt === 0,
-          ownerGeneration: activation.ownerGeneration,
-        },
-        place,
-      );
+      if (attempt > 0 && performance.now() - started >= startWithinMs) break;
+      let result: Awaited<ReturnType<typeof owner.advanceClock>>;
+      try {
+        result = await owner.advanceClock(
+          scope,
+          wallTime,
+          {
+            activationId: activation.id,
+            policyVersion: activation.policyVersion,
+            admit: attempt === 0,
+            ownerGeneration: activation.ownerGeneration,
+          },
+          place,
+        );
+      } catch (error) {
+        // A client act that stepped between two attempts changed the clock policy: the activation
+        // ends there, and what follows it is decided under the policy the place then has.
+        if (
+          attempt > 0 &&
+          place !== undefined &&
+          error instanceof JournalRevisionConflictError &&
+          error.kind === "clock-policy"
+        )
+          break;
+        throw error;
+      }
       if (onStep) onStep(result.commands);
       else this.hydrated(result.commands);
       if (result.status === "idle") return "drained";
@@ -1436,11 +1453,16 @@ export class SpaceDO extends OwnerAdapter {
     // by the place's memory, the alarm only plans the next one, and the next act needs no reload.
     // With work due, the alarm steps it on the memory and it goes into the place's batches: the
     // memory stays (issue 1968, decision of 2026-12-23).
-    const quiet = async (measured: OwnerActivation, journal: PostgreSqlPlaceJournal) => {
+    const quiet = async (
+      measured: OwnerActivation,
+      journal: PostgreSqlPlaceJournal,
+      _entry: OwnerMailboxEntry,
+      beside: OwnerMailboxLane["beside"],
+    ) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
-      if (scope === undefined || journal.alarmFacts(scope) === undefined) return false;
+      if (scope === undefined || journal.alarmFacts(scope) === undefined) return undefined;
       // An alarm that failed part-way left its activation, which only a full one settles.
-      if (await this.state.storage.get("clock-alarm-activation")) return false;
+      if (await this.state.storage.get("clock-alarm-activation")) return undefined;
       measured.scope = scope;
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
@@ -1448,14 +1470,18 @@ export class SpaceDO extends OwnerAdapter {
         owner.clockAlarmPlan(scope, this.now(), generation, journal),
       );
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow())
-        await work(measured, { journal, meter: (client) => measured.counted(client) });
+        await this.inFlight(() =>
+          work(measured, { journal, meter: (client) => measured.counted(client), beside }),
+        );
       else {
         await this.reconcile(scope, generation, plan);
         await lateness(scope);
       }
-      return true;
+      return { value: undefined };
     };
     const work = async (measured: OwnerActivation, place?: OwnedPlace) => {
+      // Client acts step on the memory while this waits for the database after its first write.
+      const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
       if (scope === undefined) return;
       measured.scope = scope;
@@ -1500,15 +1526,15 @@ export class SpaceDO extends OwnerAdapter {
           place,
         );
         const ms = clockNow() - batchStarted;
+        // Only a place really behind starts a catch-up Workflow; one that has only just fallen due
+        // is carried on by the next alarm, planned below, or act, on its memory where it has one
+        // (issue 1968, decision of 2026-12-23 21:00).
         if (
           this.catchUpEnabled() &&
-          (await owner.catchUpPending(scope, wallTime, generation, place?.journal))
+          (await owner.catchUpBehind(scope, wallTime, generation, place?.journal))
         ) {
-          const registered = await owner.registerCatchUp(
-            scope,
-            generation,
-            wallTime,
-            plan.policyVersion,
+          const registered = await beside(
+            owner.registerCatchUp(scope, generation, wallTime, plan.policyVersion),
           );
           return [registered, { label: registered === undefined ? stopped : "catch-up", ms }];
         }
@@ -1530,10 +1556,8 @@ export class SpaceDO extends OwnerAdapter {
       });
       // Launch before deleting the fallback alarm. A failed launch leaves a retriable alarm.
       if (catchUp !== undefined)
-        await reconcileWorldCatchUp(
-          this.environment,
-          catchUpWorkflowReference(catchUp),
-          generation,
+        await beside(
+          reconcileWorldCatchUp(this.environment, catchUpWorkflowReference(catchUp), generation),
         );
       await this.reconcile(
         scope,
@@ -1543,6 +1567,7 @@ export class SpaceDO extends OwnerAdapter {
             owner.clockAlarmPlan(scope, this.now(), generation, place.journal),
           )),
         catchUp !== undefined,
+        () => this.placeActsInFlight > 1,
       );
     };
     return this.admit({ kind: "alarm" }, undefined, (measured) => work(measured), false, quiet);
@@ -1558,7 +1583,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Detect interrupted execution after replacement without acknowledging a new native step. */
   async prepareCatchUp(input: CatchUpWorkflowEnvelope) {
     const envelope = decodeCatchUpWorkflowEnvelope(input);
-    return this.admit(catchUpEntry(envelope, "prepare"), envelope, async () => {
+    const prepare = async () => {
       const owner = await this.catchUpOwner(envelope);
       if (owner === undefined) return { disposition: "superseded", replacement: false } as const;
       // Only catchUp() rebinds the operation. A lost restart response therefore remains detectable.
@@ -1566,7 +1591,16 @@ export class SpaceDO extends OwnerAdapter {
         disposition: "ready",
         replacement: owner.accepted.ownerGeneration !== owner.generation,
       } as const;
-    });
+    };
+    // It reads only the catch-up's link, which no batch fences, so the place's memory stays.
+    return this.admit(
+      catchUpEntry(envelope, "prepare"),
+      envelope,
+      prepare,
+      false,
+      async (_, journal) =>
+        journal.alarmFacts(envelope) === undefined ? undefined : { value: await prepare() },
+    );
   }
 
   /** The envelope selects accepted PostgreSQL work; it carries no authority or continuation. */
@@ -1577,11 +1611,15 @@ export class SpaceDO extends OwnerAdapter {
     // A retry that joins a waiting step inherits its older `started`, so the shared run may stop at
     // its start budget and answer `continue`; safe, since the next step runs with a fresh budget.
     const started = performance.now();
-    return this.admit(catchUpEntry(envelope, "step"), envelope, async (measured, entry) => {
+    const step = async (
+      measured: OwnerActivation,
+      entry: OwnerMailboxEntry,
+      place?: OwnedPlace,
+    ) => {
       // One point per step: its disposition, or `failed` for a step its Workflow retries.
       let label: "continue" | "complete" | "superseded" | "failed" = "failed";
       try {
-        label = await this.catchUpStep(envelope, started);
+        label = await this.catchUpStep(envelope, started, place);
         return { disposition: label };
       } finally {
         recordMetric(this.metrics, {
@@ -1593,13 +1631,40 @@ export class SpaceDO extends OwnerAdapter {
           count: measured.advances,
         });
       }
-    });
+    };
+    // On a place whose memory is loaded the step's due work steps on that memory and goes into its
+    // batches, and the memory stays (issue 1968, decision of 2026-12-23 21:00).
+    return this.admit(
+      catchUpEntry(envelope, "step"),
+      envelope,
+      (measured, entry) => step(measured, entry),
+      false,
+      async (measured, journal, entry, beside) =>
+        journal.alarmFacts(envelope) === undefined
+          ? undefined
+          : {
+              value: await this.inFlight(() =>
+                step(measured, entry, {
+                  journal,
+                  meter: (client) => measured.counted(client),
+                  beside,
+                }),
+              ),
+            },
+    );
   }
 
-  private async catchUpStep(envelope: CatchUpWorkflowEnvelope, started: number) {
+  private async catchUpStep(
+    envelope: CatchUpWorkflowEnvelope,
+    started: number,
+    place?: OwnedPlace,
+  ) {
     const captured = await this.catchUpOwner(envelope);
     if (captured === undefined) return "superseded" as const;
     const { accepted, generation } = captured;
+    // Client acts step on the memory while this waits for the database after its first write; the
+    // cursor's own fences (run, step, generation, policy version) decide each advance as before.
+    const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
     await this.retainAlarm(envelope, generation);
     const disposition = await this.withOwner(async (owner) => {
       const operation = await owner.registerCatchUp(
@@ -1621,19 +1686,28 @@ export class SpaceDO extends OwnerAdapter {
         },
         operation.wallTime,
         started,
+        undefined,
+        place,
       );
-      const complete = !(await owner.catchUpPending(envelope, operation.wallTime, generation));
-      if (!(await owner.finishCatchUp(operation, false))) return "superseded" as const;
+      const complete = !(await owner.catchUpPending(
+        envelope,
+        operation.wallTime,
+        generation,
+        place?.journal,
+      ));
+      if (!(await beside(owner.finishCatchUp(operation, false)))) return "superseded" as const;
       if (complete) {
         // Keep the durable link until the next alarm is restored: interruption or local loss
         // before this reconciliation must remain discoverable by scheduled recovery.
         await this.reconcile(
           envelope,
           generation,
-          await owner.clockAlarmPlan(envelope, this.now(), generation),
+          await owner.clockAlarmPlan(envelope, this.now(), generation, place?.journal),
+          false,
+          () => this.placeActsInFlight > 1,
         );
-        if (!(await owner.finishCatchUp({ ...operation, step: operation.step + 1n }, true)))
-          return "superseded" as const;
+        const finished = owner.finishCatchUp({ ...operation, step: operation.step + 1n }, true);
+        if (!(await beside(finished))) return "superseded" as const;
       }
       return complete ? ("complete" as const) : ("continue" as const);
     }, true);
@@ -1666,29 +1740,53 @@ export class SpaceDO extends OwnerAdapter {
     ) => Promise<T>,
     /** A client act stepped into the place's memory; any other entry waits for its writes. */
     batched = false,
-    /** Settles an entry without a result from the place's memory, keeping it; false when it cannot. */
-    quiet?: (activation: OwnerActivation, journal: PostgreSqlPlaceJournal) => Promise<boolean>,
+    /**
+     * Settles the entry on the place's memory, beside its batches and keeping the memory: its result,
+     * or undefined when the memory cannot serve it, and it runs as other work does.
+     */
+    inPlace?: (
+      activation: OwnerActivation,
+      journal: PostgreSqlPlaceJournal,
+      entry: OwnerMailboxEntry,
+      /** Lets client acts step while the entry awaits the database (`OwnerMailboxLane.beside`). */
+      beside: OwnerMailboxLane["beside"],
+    ) => Promise<{ readonly value: T } | undefined>,
   ): Promise<T> {
     // A queue drain can run under the previous command's context. Capture this entry at admission.
     const trace = currentTrace() ?? { traceId: freshTraceId() };
     return this.mailbox.admit(
       request,
-      async (entry, releaseLane) => {
+      async (entry, lane) => {
         const activation = new OwnerActivation(this.metrics, scope);
         this.activation = activation;
         const release = () => {
           if (this.activation === activation) this.activation = undefined;
-          releaseLane();
+          lane.release();
+        };
+        // The acts that start meanwhile set and clear their own activation.
+        const beside = async <R>(wait: Promise<R>): Promise<R> => {
+          if (this.activation === activation) this.activation = undefined;
+          try {
+            return await lane.beside(wait);
+          } finally {
+            this.activation = activation;
+          }
         };
         try {
-          const run = () =>
-            withTrace(request.commandId ? { ...trace, commandId: request.commandId } : trace, () =>
-              work(activation, entry, release),
+          const traced = <R>(operation: () => Promise<R>) =>
+            withTrace(
+              request.commandId ? { ...trace, commandId: request.commandId } : trace,
+              operation,
             );
+          const run = () => traced(() => work(activation, entry, release));
           // Work beside the batches (an alarm, catch-up, a preview) runs once every queued act is
           // written, and the place's memory is read afresh after it.
           const place = this.place;
-          if (place && quiet && (await quiet(activation, place.journal))) return undefined as T;
+          const settled =
+            place &&
+            inPlace &&
+            (await traced(() => inPlace(activation, place.journal, entry, beside)));
+          if (settled) return settled.value;
           return await (batched || place === undefined ? run() : place.journal.exclusive(run));
         } finally {
           if (this.activation === activation) this.activation = undefined;
@@ -1732,8 +1830,19 @@ export class SpaceDO extends OwnerAdapter {
         readonly journal: PostgreSqlPlaceJournal;
       }
     | undefined;
-  /** The place's client acts that have set their recovery alarm and not yet reconciled it. */
+  /**
+   * The place's client acts, and the alarm or catch-up stepping beside them, that have set their
+   * recovery alarm and not yet reconciled it: the last to settle maps the plan.
+   */
   private placeActsInFlight = 0;
+  private async inFlight<T>(work: () => Promise<T>): Promise<T> {
+    this.placeActsInFlight += 1;
+    try {
+      return await work();
+    } finally {
+      this.placeActsInFlight -= 1;
+    }
+  }
   private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
     const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
     const place = this.place;
@@ -5183,10 +5292,26 @@ export class WorldCatchUpWorkflow extends WorkflowEntrypoint<
   protected stepConfig(): BirthWorkflowStepConfig {
     return birthWorkflowStepConfig;
   }
+  protected get metrics(): RuntimeMetrics {
+    return analyticsEngineMetrics(this.env.METRICS);
+  }
 
   override async run(event: { readonly payload: CatchUpWorkflowEnvelope }, step: WorkflowStep) {
     const envelope = decodeCatchUpWorkflowEnvelope(event.payload);
     const name = await runtimeRouteName("space", envelope);
+    // A step of its own, so an execution counts once, when it starts, however often `run` replays:
+    // a launch that failed counts nothing, and a retried or restarted one counts when it runs.
+    await step.do("catch-up-started-v1", this.stepConfig(), async () => {
+      const { tenantId, worldId } = envelope;
+      recordMetric(this.metrics, {
+        name: "catch_up_starts",
+        tenantId,
+        worldId,
+        label: "workflow",
+        value: 1,
+      });
+      return { started: true };
+    });
     // Native step history is recoverable execution state; each callback reads canonical progress.
     for (let index = 0; ; index += 1) {
       const result = await step.do(
