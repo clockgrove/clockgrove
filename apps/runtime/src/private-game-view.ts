@@ -15,8 +15,10 @@ const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
 
 /** What a player reads for an action the world could not rule on; operators keep the engine's reason. */
 const refereeWords: Readonly<Record<string, string>> = {
-  "referee-off": "That isn't something this world can work out. Try one of the actions look lists.",
-  "referee-budget": "That can't be tried right now. Try one of the actions look lists.",
+  "referee-off":
+    "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
+  "referee-budget":
+    "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
   "referee-unavailable":
     "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
 };

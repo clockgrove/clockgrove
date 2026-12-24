@@ -299,6 +299,10 @@ export const decodeRefereeRuling = fields(
     mark,
     toolId: string,
     targetId: string,
+    /** The named act a free-text action was played as. */
+    act: (value: unknown, path: string) => normalizedAction(value, path),
+    /** The sense and subject a free-text examination was answered as. */
+    examined: fields({ sense: choice("look", "touch", "smell", "listen") }, { objectId: string }),
     code: string,
     confirmed: (v: unknown, p: string) => {
       if (v !== true) throw new ContractDecodeError(p, "expected true");

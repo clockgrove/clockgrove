@@ -1052,16 +1052,19 @@ it("offers only the personally discovered hammer and desk after touch in darknes
   }));
   const game = world.start(issuer);
   const action = "Scratch the desk with the hammer.";
-  expect(game.referee({ action })).toMatchObject({ ok: false, refusal: { code: "no-effect" } });
+  const marks = () => {
+    const menu = game.referee({ action });
+    if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+    return menu.request.offers.filter((offer) => offer.kind === "mark");
+  };
+  expect(marks()).toEqual([]);
   const toolId = "visitor-object-5";
   const targetId = "visitor-object-6";
   expect(game.act({ kind: "touch" }).found).toEqual([
     { id: toolId, name: "Hammer" },
     { id: targetId, name: "Desk" },
   ]);
-  const menu = game.referee({ action });
-  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
-  expect(menu.request.offers).toMatchObject(
+  expect(marks()).toMatchObject(
     [1, 2, 3].map((grade) => ({ kind: "mark", grade, toolId, targetId })),
   );
 });
