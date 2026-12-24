@@ -34,14 +34,14 @@ const validate: CommandSpec = {
 };
 
 /**
- * The pack's files with `manifest.json` carrying the build's recorded `materialClasses` and `facts`,
- * and whether that changed the manifest bytes. A pack with neither record is left as it is.
+ * The pack's files with `manifest.json` carrying the build's recorded `materialClasses`, `facts`
+ * and `elementClasses`, and whether that changed the manifest bytes. A pack with no record is left as it is.
  */
 function recordedFiles(
   files: PackFiles,
   built: WorldPackBuild,
 ): { files: PackFiles; changed: boolean } {
-  if (built.materialClasses.length === 0 && built.facts.length === 0)
+  if (![built.materialClasses, built.facts, built.elementClasses].some(({ length }) => length))
     return { files, changed: false };
   const manifest = encodeResource((built.source as { manifest: unknown }).manifest);
   const changed = Buffer.compare(manifest, files.manifest) !== 0;
@@ -90,7 +90,11 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
       try {
         resolved = typeof ports === "function" ? ports() : ports;
       } catch (error) {
-        return usage("BAD_ENVIRONMENT", "FACT_PROPOSAL_URL", (error as Error).message);
+        const { message } = error as Error;
+        const name = message.startsWith("MATERIAL_SORT")
+          ? "MATERIAL_SORT_URL"
+          : "FACT_PROPOSAL_URL";
+        return usage("BAD_ENVIRONMENT", name, message);
       }
       const out = optionValue(options, "--out");
       if (await pathExists(out))
@@ -130,7 +134,13 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
             return usage("PACK_UNWRITABLE", "--pack", refused);
           }
         }
-        return succeed({ artifact: built.value.artifact, bundleHash: file.bundleHash });
+        const { artifact, unsortedMaterials } = built.value;
+        return succeed({
+          artifact,
+          bundleHash: file.bundleHash,
+          // Fire, water, heat and cold leave these alone until a class sorts them.
+          ...(unsortedMaterials.length && { unsortedMaterials }),
+        });
       });
     },
   };

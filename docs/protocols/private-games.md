@@ -123,7 +123,9 @@ nothing otherwise.
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
-`you`. `cause` is the position of the action.
+`you`. `cause` is the position of the action. In an ordinary game whose author turned fire on, a fire's light, smoke
+or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
+`smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
 `{perceptions: [{position, cause, perception}]}` for each perception entry after position `N`
@@ -498,6 +500,8 @@ Use public handles for objects. All operands are strings.
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
+| pour | objectId (a carried holder), optional into (a holder or thing within reach) |
+| hold | objectId (a carried thing, a lit light say), targetId; with a personId instead, see lift |
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
