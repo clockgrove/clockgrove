@@ -69,14 +69,19 @@ export async function merge(onto, commit) {
   return git(root, "rev-parse", "HEAD");
 }
 
-/** Runs the checks on a pull request's merge into `base`: the release check, then db:verify. */
+/** On a pull request's merge into `base`: the release check `pnpm run check` makes, then db:verify. */
 export async function verify(base, merged) {
   const cwd = await checkout(merged);
   const env = { ...environment, CONTRACT_BASE_COMMIT: base };
   const check =
     'await (await import("./scripts/database/check-releases.mjs")).checkSchemaReleases(process.cwd())';
   await run(process.execPath, ["--input-type=module", "-e", check], { cwd, env });
-  return run("pnpm", ["run", "db:verify"], { cwd, env, maxBuffer: 64 * 1024 * 1024 }).then(
+  // What `pnpm run db:verify` runs, without pnpm's own check of the linked node_modules.
+  return run(process.execPath, ["scripts/database/verify.mjs"], {
+    cwd,
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+  }).then(
     ({ stdout }) => ({ passed: true, output: stdout }),
     ({ stdout, stderr }) => ({ passed: false, output: stdout + stderr }),
   );
