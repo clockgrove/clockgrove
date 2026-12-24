@@ -58,15 +58,15 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 ### Database upgrades
 
-`pnpm check` freezes releases, pairing baseline changes with [numbered forward SQL and digests](database.md#schema-upgrades). `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.
+[Each baseline change adds one named upgrade file](database.md#schema-upgrades). `pnpm check` freezes those on `main`; `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.
 
-After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies ordered upgrades, recording files in `clockgrove_release.schema_upgrades` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
+After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies upgrades the database lacks, recording them in `clockgrove_release` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
 
 ### Disposable data
 
 Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` skips checks.
 
-Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 
@@ -282,7 +282,7 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 Verify remote completion before redispatch.
 
 - **`reviewed database-role grants`** Verify session exit (`pg_stat_activity`, `pg_locks`) and roles against `deployment-grants.sql`.
-- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` against [releases](database.md#schema-upgrades). Inspect `clockgrove_release.schema_upgrades` if present. Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
+- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` with `clockgrove_release.named_upgrades`' latest [stamp](database.md#schema-upgrades). Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
 - **`Wrangler Worker publication`** Check whether Wrangler uploaded or activated the version with release secret bindings. Routing remains pending.
 
 Migration/apply/publication failures, including timeouts, yield `unknown`. Failed migrations preserve schemas. Read the first error.
