@@ -41,6 +41,7 @@ const actions = [
   "whisper",
   "give",
   "wait",
+  "pour",
   "recall",
   "deposit",
   "unfasten",
@@ -102,6 +103,9 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    // Pour a carried holder into another holder or onto a thing; without `into`, onto the ground.
+    case "pour":
+      return fields({ kind: choice(kind), objectId: string }, { into: string })(value, path);
     case "use":
       return fields({ kind: choice(kind), targetId: string, toolId: string, use })(value, path);
     case "light":
@@ -163,10 +167,14 @@ function normalizedAction(value: unknown, path: string) {
     // The game's starter puts a broken thing back, by its pack id or name.
     case "restore":
       return fields({ kind: choice(kind), objectId: text })(value, path);
-    // Ask a person here to lift or hold a thing with you, or for a leg up or a steadied way.
+    // Ask a person here to lift a thing with you, or for a leg up or a steadied way.
     case "lift":
-    case "hold":
       return fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    // Ask a person here to hold a thing, or hold a carried thing, a lit light say, to another.
+    case "hold":
+      return "targetId" in record(value, path)
+        ? fields({ kind: choice(kind), objectId: string, targetId: string })(value, path)
+        : fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
     case "leg-up":
     case "steady":
       return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
@@ -350,6 +358,11 @@ const refusalCodes = [
   "not-asked",
   "not-together",
   "stays",
+  "not-carried",
+  "not-a-holder",
+  "empty",
+  "mixed",
+  "burned-away",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -460,7 +473,17 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light", "recalled"] as const;
+  const kinds = [
+    "speech",
+    "arrived",
+    "left",
+    "act",
+    "heard",
+    "won",
+    "light",
+    "fire",
+    "recalled",
+  ] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
@@ -474,6 +497,13 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
         { private: yes },
       )(value, path);
+    // A fire's light, smoke or sound reached the visitor.
+    case "fire":
+      return fields({
+        kind: choice(kind),
+        sense: choice("sight", "smell", "hearing"),
+        text: string,
+      })(value, path);
     // The light in the visitor's place changed.
     case "light":
       return fields({ kind: choice(kind), light, text: string })(value, path);
@@ -783,11 +813,11 @@ const thingChange = fields(
     thing: string,
     cause: positiveInteger,
     act: string,
-    by: string,
-    how: choice("blow", "fall", "load", "wear", "mend", "restore"),
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire"),
     to: string,
   },
-  { from: string, pieces: list(string), spilled: list(string), used: string },
+  // `by` is missing only for a fire no visitor set.
+  { by: string, from: string, pieces: list(string), spilled: list(string), used: string },
 );
 /** What the reader may know of a thing's changes, and the condition it shows them now. */
 export const decodePrivateGameThingHistory = fields(

@@ -69,6 +69,11 @@
     "seconds": 1,
     "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
   },
+  "test/elements.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Rain, wading, pouring, sun and fire move what things are made of; fire is the author's switch, spreads, burns to ash and goes out in water; pours conserve every measure; a lit lantern softens wax; a burning place reaches those who could perceive it"
+  },
   "test/plain-facts.journey.test.ts": {
     "tier": 0,
     "seconds": 1,

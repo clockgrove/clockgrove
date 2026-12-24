@@ -40,7 +40,7 @@ definitions sorted by id then version; `ruleEntries` holds their resource entrie
 `lintWorldPack(validated)` returns advisory `{ code, path, message }` findings that never refuse a
 pack. `UNKNOWN_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` flags an event trigger
 on a world event type at a version other than its one version, such as `routine.selected@1`. Such a
-rule never fires.
+rule never fires. `MATERIAL_UNSORTED`: [facts](facts.md#element-classes).
 
 ## Capabilities
 
