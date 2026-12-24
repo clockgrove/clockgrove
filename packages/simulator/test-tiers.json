@@ -4,6 +4,11 @@
     "seconds": 2,
     "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
   },
+  "test/word.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Word of a visitor's deeds travels only as characters perceive, meet and tell it; they act on what they believe, read traces, and their fear and distrust ease"
+  },
   "test/carrying.journey.test.ts": {
     "tier": 0,
     "seconds": 2,
@@ -363,7 +368,7 @@
   "test/wickerfold.journey.test.ts": {
     "tier": 0,
     "seconds": 13,
-    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, an away report narrates the day and the month replays"
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle and an away report narrates the day"
   },
   "test/wickerfold-open-plots.journey.test.ts": {
     "tier": 0,

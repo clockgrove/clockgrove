@@ -9,10 +9,15 @@ const name = z
   .min(1)
   .max(512)
   .refine((value) => value.trim() === value);
-export const PLOT_USES = ["harvest", "water"] as const;
+export const PLOT_USES = ["clear", "harvest", "plant", "water"] as const;
 export type PlotUse = (typeof PLOT_USES)[number];
 /** The most helpers one open plot may have. */
 export const PLOT_MAX_HELPERS = 64;
+const count = z
+  .number()
+  .int()
+  .positive()
+  .refine((value) => Number.isSafeInteger(value));
 const sortedUnique = (values: readonly string[]) =>
   values.every((value, index) => index === 0 || values[index - 1]! < value);
 const uses = z.array(z.enum(PLOT_USES)).min(1).max(PLOT_USES.length).refine(sortedUnique);
@@ -23,6 +28,24 @@ const entry = z.strictObject({
   ownerActorId: name.optional(),
   waterObjectId: name.optional(),
   foodObjectId: name.optional(),
+  /** Seed added to the plot's store per unit of food harvested from it. */
+  seedsPerFood: count.optional(),
+  /** The plot's seed store at genesis. */
+  seeds: count.optional(),
+});
+const water = z.strictObject({
+  /** The farthest floor distance, in spatial units, an actor may stand from a source to draw. */
+  reach: count,
+  sources: z
+    .array(name)
+    .min(1)
+    .max(64)
+    .refine((ids) => new Set(ids).size === ids.length),
+  vessels: z
+    .array(z.strictObject({ objectId: name, capacity: count }))
+    .min(1)
+    .max(64)
+    .refine((vessels) => new Set(vessels.map((vessel) => vessel.objectId)).size === vessels.length),
 });
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -43,6 +66,11 @@ const policySchema = z.strictObject({
       );
       return new Set(ids).size === ids.length;
     }),
+  water: water
+    .refine((value) => !value.vessels.some((vessel) => value.sources.includes(vessel.objectId)), {
+      path: ["vessels"],
+    })
+    .optional(),
 });
 const grant = z.strictObject({ actorId: name, uses });
 const helper = z.strictObject({ personaId: name, uses });
@@ -56,6 +84,10 @@ const stateSchema = z
           .max(64)
           .refine((grants) => sortedUnique(grants.map((value) => value.actorId))),
         holderPersonaId: name.optional(),
+        /** Canonical form: absent when the store is empty. */
+        seeds: count.optional(),
+        /** Cleared and not yet planted again. */
+        fallow: z.literal(true).optional(),
         // Canonical form: the key is absent when no one helps.
         helpers: z
           .array(helper)
@@ -84,7 +116,12 @@ export type PlotState = Readonly<{
   grants: readonly PlotGrant[];
   holderPersonaId?: string;
   helpers?: readonly PlotHelper[];
+  /** The plot's seed store; absent when empty. */
+  seeds?: number;
+  /** Present when the plot was cleared and not yet planted again. */
+  fallow?: true;
 }>;
+export type PlotWaterPolicy = NonNullable<PlotsPolicy["water"]>;
 type GrowthIntegration = Extract<EcologyEventData, { type: "growth.integrated" }>["payload"];
 /**
  * A visitor's decided plot action ([plots](../docs/plots.md#open-plots-and-visitors)). `personaId`
@@ -149,6 +186,18 @@ export interface PlotHarvestPayload {
   readonly toObjectId: string;
   readonly quantity: number;
 }
+export interface PlotClearPayload {
+  readonly schemaVersion: 1;
+  readonly plotId: string;
+  readonly actorId: string;
+}
+export type PlotPlantPayload = PlotClearPayload;
+export interface WaterDrawPayload {
+  readonly schemaVersion: 1;
+  readonly actorId: string;
+  readonly sourceObjectId: string;
+  readonly vesselObjectId: string;
+}
 export type PlotEventData =
   | Readonly<{
       type: "plot.granted";
@@ -170,6 +219,15 @@ export type PlotEventData =
         quantity: number;
         wetness: number;
       }>;
+    }>
+  | Readonly<{
+      type: "plot.cleared" | "plot.planted";
+      payload: Readonly<{ plotId: string; actorId: ObjectId; plantId: ObjectId }>;
+    }>
+  | Readonly<{
+      type: "plot.seeds-gathered";
+      /** `quantity` is the seed added to the plot's store. */
+      payload: Readonly<{ plotId: string; actorId: ObjectId; plantId: ObjectId; quantity: number }>;
     }>;
 
 function validate(schema: z.ZodType, value: unknown, path: string): void {
@@ -204,9 +262,13 @@ export function validatePlots(
 export function validatePlotState(value: unknown): asserts value is readonly PlotState[] {
   validate(stateSchema, value, "state.plots");
 }
-/** Genesis: every plot in policy order, with no grants. */
+/** Genesis: every plot in policy order, with no grants and its declared seed stock. */
 export function initialPlots(policy: PlotsPolicy): readonly PlotState[] {
-  return policy.entries.map((plot) => ({ plotId: plot.id, grants: [] }));
+  return policy.entries.map((plot) => ({
+    plotId: plot.id,
+    grants: [],
+    ...(plot.seeds === undefined ? {} : { seeds: plot.seeds }),
+  }));
 }
 /**
  * The first path where `state.plots` disagrees with `policy.plots`, else undefined. It never asks
@@ -260,7 +322,8 @@ export function openPlotHolderInPlace(
 }
 /**
  * Genesis: the first plot whose owner is not an actor (an entity with needs), or, for an open plot,
- * whose water or food holder is not in place (`openPlotHolderInPlace`); else undefined.
+ * whose water or food holder is not in place (`openPlotHolderInPlace`); then the first declared water
+ * source or vessel that is not a water holder, or is itself an actor; else undefined.
  */
 export function plotOwnerDisagreement(
   policy: WorldBehaviorPolicy,
@@ -276,6 +339,15 @@ export function plotOwnerDisagreement(
     for (const key of ["waterObjectId", "foodObjectId"] as const)
       if (!openPlotHolderInPlace(state, plot, key)) return `${at}.${key}`;
   }
+  const water = policy.plots?.water;
+  const holdsWater = (id: string) => {
+    const entity = state.entities.find((entry) => entry.objectId === id);
+    return entity?.resource?.kind === "water" && entity.needs === undefined;
+  };
+  for (const [index, id] of (water?.sources ?? []).entries())
+    if (!holdsWater(id)) return `policy.plots.water.sources[${index}]`;
+  for (const [index, vessel] of (water?.vessels ?? []).entries())
+    if (!holdsWater(vessel.objectId)) return `policy.plots.water.vessels[${index}].objectId`;
   return undefined;
 }
 /** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */
@@ -329,7 +401,64 @@ export function describePlotRefusal(
       return `${owned}; the holder must be yours or carried by you.`;
     case "plot.quantity@1":
       return `${owned}; there is not enough to do that.`;
+    case "plot.spent@1":
+      return `${owned}; its crop is still growing or holds food, so it cannot be cleared yet.`;
+    case "plot.fallow@1":
+      return `${owned}; it is already clear.`;
+    case "plot.occupied@1":
+      return `${owned}; it already has a crop, so clear it before planting.`;
+    case "plot.seed@1":
+      return `${owned}; it has no seed left to plant.`;
+    case "plot.crop@1":
+      return `${owned}; only its crop puts food on it.`;
     default:
       return `${owned}; you cannot tend it now.`;
+  }
+}
+
+/**
+ * Whether a plot's crop is spent: its plant holds no food and has no yielding stage after the one
+ * `state` records. Callers settle growth first, so the stage is the one at `state.simulationTime`.
+ */
+export function cropSpent(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  plantId: string,
+): boolean {
+  const stages = policy.ecology?.plants.find((entry) => entry.objectId === plantId)?.stages;
+  const entry = state.ecology?.plants.find((value) => value.objectId === plantId);
+  const food = state.entities.find((value) => value.objectId === plantId)?.resource?.quantity ?? 0;
+  return (
+    stages !== undefined &&
+    entry !== undefined &&
+    food === 0 &&
+    !stages.slice(entry.stage + 1).some((stage) => stage.yield !== undefined)
+  );
+}
+
+/**
+ * One English sentence for a refusal of a `water.*` check of `water.draw`, naming the source and
+ * the vessel; undefined for any other refusal.
+ */
+export function describeWaterRefusal(
+  payload: Readonly<{ sourceObjectId: string; vesselObjectId: string }>,
+  refusal: Readonly<{ path: string; check?: string }>,
+): string | undefined {
+  const { sourceObjectId: source, vesselObjectId: vessel } = payload;
+  switch (refusal.check) {
+    case "water.source@1":
+      return `${source} is not a well or barrel you can draw from.`;
+    case "water.vessel@1":
+      return `${vessel} is not a vessel you are carrying.`;
+    case "water.reach@1":
+      return `You are too far from ${source} to draw from it.`;
+    case "water.empty@1":
+      return `${source} is empty.`;
+    case "water.full@1":
+      return `${vessel} is already full.`;
+    case "water.actor@1":
+      return "Only you can draw water for yourself, and not while walking.";
+    default:
+      return undefined;
   }
 }

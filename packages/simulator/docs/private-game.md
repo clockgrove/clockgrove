@@ -96,7 +96,8 @@ included, and every discovery the referee could rule, from visitor entry without
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
-the player. Undo and restart are outside the check.
+the player. Where characters with [days](#word-of-deeds) can help or teach, the search also lets a
+turn pass where the visitor stands, with a `listen`, a `touch` or a `hush`, to meet one as it comes. Undo and restart are outside the check.
 
 With [tests of skill](#tests-of-skill), the search also claims a good and a poor try of every act,
 so a point only a good try earns counts as attainable and no result may trap the player. It then
@@ -641,8 +642,8 @@ give a leg up.") or `busy`. An ask lapses when either of you moves away or leave
 
 A character answers at once. It refuses `declined` with its pack's `declines` line for the help
 that line names ("The Pilot will not: My back is not what it was."). Otherwise it helps when its
-kind's body can. A character never leaves its place, so a move while you lift with one is refused
-`stays`.
+kind's body can. A character stays where it helps until the help ends, whatever its day says, so a
+move while you lift with one is refused `stays`.
 
 A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
 way must take each bearer's load and bear all they carry, and no one crossing steadies it. The
@@ -753,7 +754,8 @@ The action refuses with that code and takes no turn.
 
 ## Talk to characters
 
-In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
+In an ordinary game, each of `game.characters` stands at its `placeId`, or where its day puts it
+([word of deeds](#word-of-deeds)). `read().people` lists
 those in the visitor's place as `kind: "inhabitant"`, after any other visitors there,
 `scene().people` gives the characters' ids and names (never another visitor's), and
 `talk` is offered there. Without characters, `read().people` holds only other visitors, the scene
@@ -786,7 +788,9 @@ never ask a model.
 
 Memories come from the active turns on demand; nothing extra is stored. A character remembers
 each accepted action that started or ended in its place, oldest first. If the place was lit for
-that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
+that turn, it saw the action; in the dark it only heard it, as done by "someone" in a shared
+game, and a quiet one (taking, putting down or away, opening or fastening, asking to keep quiet)
+not at all. A talk there gives the question and
 the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
 game the actor is always "the visitor"; in a shared game each visitor is named as the others
 know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, and
@@ -876,6 +880,89 @@ A world deals new games only within those 2^24 draws. A visitor's `history()` le
 out, as it would let them work out every hand. Undo and start over restore hands with the turn.
 The winnability check and walkthrough hints do not model holdings or their `needs`.
 The host's journal and state name every piece: the world's owner sees every holding.
+
+## Word of deeds
+
+What a visitor does to a character's things or person is known only to the characters whose
+senses caught it, and to those they tell. Nothing holds a reputation for the game: every belief,
+fear and distrust is one character's own, folded from the active turns on demand like memories,
+so undo, replay and resume follow it and nothing extra is stored.
+
+**Days.** A character with `rounds` ([characters](../../world-pack-sdk/docs/visitors.md#characters))
+stands, for each of the game's accepted turns, where its day puts it; `people`, `talk` and its
+memories follow it there, and so do help, teaching and what it hears. One without stays at its
+`placeId`. One helping a visitor ([together](#together)) stays until the help ends and cannot be
+fetched meanwhile. A visitor leaving takes no turn, so one whose help that ends goes on with its day
+at the next turn, and whoever it met before stays met.
+
+**Deeds.** `took` is picking up a thing a character owns, alone or lifted with another, `forced` forcing a fastening (against
+the owner of its thing or place, if any), `shoved` the action `{ kind: "shove", characterId }` on
+a character here, and `returned`, a kind deed, putting down or away a thing where its owner
+stands. A shove has no other effect; a character elsewhere is refused `not-present`.
+
+**Perceiving.** A character where the deed happens sees, in the light, the doer's face (the
+visitor's `visitor-person-n` handle, never a guest id) and height (the visitor body's `height`
+fact, default `ordinary`), and the thing as it could tell it: one with `discoverBy` it never found
+is "something". In the dark it hears a forcing or a shove and learns no one, nor what was forced;
+a forcing is heard one or two passages away as well. Only a character shoved in the dark knows it
+was itself. A quiet taking in the dark, or out of sight, is known to no one.
+
+**Beliefs.** Each belief is `{ turn, kind, place?, heard?, thing?, owner?, about, sure, source,
+teller?, since }`: `place`, `thing` and `owner` once its senses, a trace or a teller gave them. A
+forcing heard from another room gives no `place`, only `heard: { at, distance, way? }`: where the
+hearer stood, how many passages off it was and the first exit toward it. Learning the place fills
+in that same belief, and a teller passes on only what its own belief holds. `sure`, `source`
+and `teller` how sure it is the deed happened, in basis points. `about` holds who did it apart:
+the face and height its senses or a teller gave, with their own `sure`, `source` and `teller`, so
+a crash heard surely and a face told doubtfully stay apart.
+Seen and heard are 9000, a trace 6000, and told `floor(min(teller's, 7500) × trust / 10000)`, the
+listener's trust in the teller (`trusts`, else 5000): told is always weaker than seen. These follow
+the kernel's [belief](../../kernel/docs/beliefs.md) and [relationship](../../kernel/docs/relationships.md)
+defaults. `session.beliefsOf(characterId)` gives the host one character's `beliefs` and
+`standings` (`{ face, fear, distrust }`); never show it to a visitor.
+
+**Telling.** At the end of each turn, characters standing together meet: each tells every other
+it trusts at least 5000 what that one holds less surely or knows less of. `{ kind: "hush",
+characterId }` asks a character here not to tell of the asker. It answers in `speech`: "The Pilot
+nods: they will keep it to themselves." and keeps quiet of that visitor from then on, or "The
+Keeper will not promise that." when it believes that visitor wronged it.
+
+**Fear and distrust.** A harm a character comes to believe of a face adds two thirds of its
+sureness of who did it to its distrust, a shove to its fear too (one deed seen: 6000), and only
+what it gains when it grows surer. Both ease 100 a turn, and 2500 once for each kind deed whose
+doer's face it comes to know.
+
+**Acts.** A talk request carries the character's `beliefs`, as lines it could say, and `acts`,
+what the rules let it do about the visitor before it, who is known only by a face seen in the
+light:
+
+| Act | Offered when | Effect |
+| --- | --- | --- |
+| `forgive` | it is sore at the visitor and knows a kind deed of theirs | fear and distrust go to 0 |
+| `refuse` | distrust 5000 or more | none beyond its words |
+| `fetch` | fear 5000 or more, and a character it trusts 5000 or more stands elsewhere | the most trusted comes to stand here for the rest of the game |
+| `guard` | it believes its property was harmed, by anyone | from then on, a `pickup` or `lift` of its things where it stands in the light is refused `guarded` |
+| `warn` | distrust 5000 or more and another visitor is here | the others here perceive "Keeper warns you about Ada." |
+| `question` | distrust under 5000, or a harm by someone of the visitor's height and no face | none beyond its words |
+
+`characterTalkPrompt` lists them; a model takes one by starting its answer with it in brackets,
+`[warn] Watch that one.`, and the tag is cut from the reply. With no valid tag the rules take the
+first offered in the table's order; with no model the reply is the act in the character's own words,
+such as "The Keeper turns away and will not deal with you.", source `fallback`. The journal keeps
+the reply's `act`, and `fetched` for a fetch, so replay never asks again; a journaled act the rules
+do not offer at that turn, or a fetch of anyone but the one they name, is refused
+`invalid-action`. A character a day or a fetch moves is where `people` puts it in `look`, the
+scene and every action's targeting too.
+
+**Traces.** A forced fastening stays broken where it was forced, and a walk into or out of a place
+whose `footing` fact is `soft` leaves the walker's prints there until rain falls
+(`game.rain`). A place whose `sky` fact is `covered` stays dry, and one whose `sky` is `rain`
+keeps no prints.
+While the place is lit, answers carry `traces`: "Someone forced the Chest: it is broken, the marks
+fresh." and "Prints cross the soft ground here, of someone tall.", a thing named as the reading
+visitor could tell it. A visitor who left reads, as everything else, what lay there when they left. A character standing in the
+light where a fastening was forced, lit after the turn's moves, reads it as a `trace` belief, with the height of the prints lying
+there, if any: a forcing it only heard gains that height.
 
 ## Play the humming stone cave
 

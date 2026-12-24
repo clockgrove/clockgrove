@@ -36,6 +36,7 @@ export {
   FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_HEATS,
+  FACT_HEIGHTS,
   FACT_LIGHTS,
   FACT_MOVES,
   FACT_POURABLES,
@@ -69,6 +70,7 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
   GameFact,
+  GameRain,
   HoldingPiece,
   KnowHowCause,
   KnowHowRule,

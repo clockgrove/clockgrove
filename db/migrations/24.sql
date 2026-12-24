@@ -1,96 +1,125 @@
--- A brought photo's or recording's words are read from their erasable row, never the journal (issue 1930).
--- The words of the brought photo or recording a visitor.media event showed (issue 1930), for a caller
--- in that event's space who may read public scenes. The table's policy shows a row only to its
--- sender, but everyone who perceives the thing learns its words. NULL once they were erased.
-CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT kept.words
-    FROM clockgrove.events AS played
-    JOIN clockgrove.media_desk_items AS kept
-      ON (kept.tenant_id, kept.world_id, kept.item_id) = (played.tenant_id, played.world_id, played.payload ->> 'mediaId')
-   WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
-     AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'
-     AND clockgrove.runtime_can_access(t, 'public_scene')
-     AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
-$$;
-REVOKE ALL ON FUNCTION clockgrove.brought_media_words(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.brought_media_words(text,text,text,text) TO clockgrove_runtime;
-
--- Recall quotes a brought thing's words from the same row.
-CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_id text, requested_episode_ids text[], historical boolean DEFAULT false) RETURNS TABLE(source_id text, actor_id text, source_event_type text, perception jsonb, source jsonb, policy jsonb)
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'clockgrove'
-    AS $$
-  WITH scope AS MATERIALIZED (
-    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id, historical)
-  ), world_policy AS MATERIALIZED (
-    SELECT (SELECT decoded.policy
-              FROM clockgrove_birth.pack_installations AS installation
-              JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
-              CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
-             WHERE installation.tenant_id = row_tenant_id AND installation.world_id = scope.world_id
-               AND resource.resource_kind = 'policies'
-               AND decoded.policy ->> 'type' = 'clockgrove.visitor-policy') AS policy
-      FROM scope
-  )
-  SELECT DISTINCT ON (item.source_id)
-         item.source_id, c.actor_id, c.payload ->> 'sourceEventType', p.payload,
-         CASE WHEN e.event_type = 'VisitorSpeech' THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'speakerPersonaId', e.attribution ->> 'personaId',
-           'text', CASE WHEN (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id)
-                          OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
-                              AND NOT e.payload ? 'recipientUnheard')
-                        THEN e.payload -> 'text' END)
-              WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
-           -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
-           'text', CASE WHEN e.payload ? 'mediaId' THEN (SELECT to_jsonb(kept.words) FROM clockgrove.media_desk_items AS kept
-                      WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (e.tenant_id, e.world_id, e.payload ->> 'mediaId'))
-                   ELSE e.payload -> 'text' END) END,
-         world_policy.policy
-    FROM scope
-    CROSS JOIN world_policy
-    JOIN clockgrove.cognitive_search AS item
-      ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
-     AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
-     AND item.actor_sequence <= scope.through_sequence
-    JOIN clockgrove.cognitive_events AS c
-      ON c.tenant_id = item.tenant_id AND c.world_id = item.world_id
-     AND c.timeline_id = item.timeline_id AND c.actor_id = item.actor_id
-     AND c.event_id = item.event_id AND c.event_type = 'EpisodeRecorded'
-    LEFT JOIN clockgrove.cognitive_events AS p
-      ON p.tenant_id = c.tenant_id AND p.world_id = c.world_id
-     AND p.timeline_id = c.timeline_id AND p.actor_id = c.actor_id AND p.event_type = 'PerceptionRecorded'
-     AND p.event_id = c.payload -> 'perceptionIds' ->> 0
-     AND p.payload ->> 'sourceEventId' = c.payload ->> 'sourceEventId'
-    LEFT JOIN clockgrove.events AS e
-      ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
-     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.media', 'VisitorSpeech')
-   WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
-     AND (historical OR NOT EXISTS (
-       SELECT 1 FROM clockgrove.cognitive_events AS accessibility
-        WHERE accessibility.tenant_id = row_tenant_id AND accessibility.world_id = scope.world_id
-          AND accessibility.timeline_id = scope.timeline_id AND accessibility.actor_id = scope.actor_id
-          AND accessibility.actor_sequence <= scope.through_sequence
-          AND accessibility.event_type = 'EpisodeAccessibilityChanged'
-          AND accessibility.payload ->> 'episodeId' = item.source_id
-          AND accessibility.payload ->> 'accessibility' = 'inaccessible'))
-     AND (NOT historical OR clockgrove.runtime_can_access(row_tenant_id, 'private_cognition')
-       OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS session
-         WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
-           AND clockgrove.actor_is_dead(session.tenant_id, session.world_id, session.timeline_id, session.actor_id))
-       OR clockgrove.runtime_can_access(row_tenant_id, 'operator_evidence') AND EXISTS (
-         SELECT 1 FROM clockgrove.context_manifests AS m
-          CROSS JOIN LATERAL clockgrove.actor_memory_scope(m.tenant_id, m.session_id, true) AS cited
-          WHERE (m.tenant_id, m.world_id, m.actor_id) = (item.tenant_id, item.world_id, item.actor_id)
-            AND (cited.world_id, cited.timeline_id, cited.actor_id) = (m.world_id, item.timeline_id, m.actor_id)
-            AND item.actor_sequence <= cited.through_sequence
-            AND m.entries @> jsonb_build_array(jsonb_build_object('decision', 'included',
-              'source', item.source_kind, 'sourceId', item.source_id,
-              'version', item.revision, 'sourceHash', item.source_hash))
-            AND clockgrove.runtime_conversation_participant(m.tenant_id, m.session_id)
-            AND NOT jsonb_path_exists(m.entries, '$[*].rank.relationship ? (@ > 0)')
-            AND clockgrove.manifest_sources_readable(m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.entries)))
-   ORDER BY item.source_id, item.revision DESC
+-- Rule replay crosses the clearing, planting and seed events of a replanted plot (#1924).
+CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
+RETURNS TABLE(head text, entry jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF NOT clockgrove.has_runtime_context(t)
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM ('system:world:' || w)
+     OR NOT clockgrove.privacy_allows('public_scene')
+     OR NOT EXISTS (SELECT FROM clockgrove.timeline_partitions x
+       WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)) THEN
+    RAISE EXCEPTION 'rule replay requires the scoped world system principal' USING ERRCODE = '42501';
+  END IF;
+  IF first_sequence < 1 OR last_sequence < first_sequence THEN
+    RAISE EXCEPTION 'invalid rule replay range' USING ERRCODE = '22023';
+  END IF;
+  RETURN QUERY
+  SELECT x.head_sequence::text,
+    CASE WHEN e.event_id IS NULL THEN NULL ELSE
+      jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
+      || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.brought',
+        'visitor.commons',
+        'visitor.mobility',
+        'visitor.referee',
+        'visitor.use',
+        'asset.bound',
+        'asset.rebound',
+        'asset.unbound',
+        'boundary.departed',
+        'boundary.returned',
+        'comfort.changed',
+        'component.authored',
+        'confrontation.opened',
+        'confrontation.resolved',
+        'confrontation.started',
+        'containment.put',
+        'containment.removed',
+        'containment.transferred',
+        'entity.relocated',
+        'entity.retyped',
+        'environment.phase-changed',
+        'exposure.threshold-crossed',
+        'growth.integrated',
+        'growth.stage-changed',
+        'health.threshold-crossed',
+        'lifecycle.born',
+        'lifecycle.conceived',
+        'lifecycle.died',
+        'lifecycle.gestation-milestone',
+        'lifecycle.stage-changed',
+        'lifecycle.successor-intended',
+        'location.changed',
+        'movement.completed',
+        'movement.interrupted',
+        'movement.portal-crossed',
+        'movement.region-entered',
+        'movement.region-exited',
+        'movement.region-remained',
+        'movement.replanned',
+        'movement.started',
+        'needs.changed',
+        'needs.relieved',
+        'needs.threshold-crossed',
+        'object.created',
+        'object.retired',
+        'object.settled',
+        'plot.cleared',
+        'plot.granted',
+        'plot.planted',
+        'plot.seeds-gathered',
+        'plot.watered',
+        'policy.successor-referenced',
+        'policy.successor-unreferenced',
+        'portal.authored',
+        'portal.closed',
+        'portal.opened',
+        'process.command-attempted',
+        'relationship.authored',
+        'resource.appeared',
+        'resource.boundary-exchanged',
+        'resource.boundary-paid',
+        'resource.consumed',
+        'resource.offered',
+        'resource.purchase-granted',
+        'resource.purchase-refunded',
+        'resource.spoiled',
+        'resource.transferred',
+        'resource.weather-integrated',
+        'routine.selected',
+        'rule.authored',
+        'social.demonstrated',
+        'social.lead-followed',
+        'social.lead-offered',
+        'social.promise-broken',
+        'social.promise-expired',
+        'social.promise-kept',
+        'social.promised',
+        'social.refused',
+        'social.taught',
+        'social.told',
+        'social.waited',
+        'space.authored',
+        'surface.band-crossed',
+        'surface.carried-drained',
+        'surface.interacted',
+        'surface.repaired',
+        'time.advanced',
+        'trade.offered',
+        'trade.settled',
+        'trade.withdrawn',
+        'weather.changed',
+        'weather.transitioned',
+        'wellbeing.integrated'
+      ]) THEN jsonb_build_object('physical',jsonb_build_object(
+        'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+          THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
+  FROM clockgrove.timeline_partitions x
+  LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
+    AND e.partition_sequence >= first_sequence
+    AND (last_sequence IS NULL OR e.partition_sequence <= last_sequence)
+  WHERE (x.tenant_id,x.world_id,x.timeline_id,x.partition_id)=(t,w,tl,p)
+  ORDER BY e.partition_sequence;
+END
 $$;
