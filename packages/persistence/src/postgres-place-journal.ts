@@ -29,22 +29,37 @@ import {
   JournalRouteNotFoundError,
   NO_METRICS,
   recordMetric,
-  VISITOR_HEARING,
-  VISITOR_MOBILITY,
-  VISITOR_SENSE,
 } from "@clockgrove/application";
+import type { CommandId } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
+import {
+  type PlaceCaller,
+  PlaceVisitors,
+  type ReachedVisitor,
+  writesVisitorEvidence,
+} from "./postgres-place-visitors.js";
 import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
-import { possessionsAt } from "./postgres-visitors.js";
+import {
+  namedDeskItem,
+  placeBrought,
+  possessionsAt,
+  readBringingItem,
+} from "./postgres-visitors.js";
 import {
   decodeLockedPartitionState,
   dueLearners,
   encodeAppend,
+  type HeldLearnedCognition,
   PostgreSqlWorldCommandJournal,
+  proposalCitation,
+  proposalRecorded,
+  proposedEvaluation,
+  readHeldLearnedCognition,
   readTimelineClockPolicy,
+  readWitnessedLead,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
 import { currentTrace } from "./trace-context.js";
@@ -71,9 +86,10 @@ interface PlaceMemory {
   /** `partition_states.clock_policy` once every stepped act is written, as JSON text. */
   clockPolicyText: string | null;
   readonly cognition: EncodedPartitionCognition | undefined;
-  /** Each object's holder by its latest `visitor.mobility` event in the place, which only visitor
-   * acts write; they run alone, so these change only with a reload. */
-  readonly possessions: Possessions;
+  /** Who holds what, where each visitor is and what they know, every stepped act applied. */
+  readonly visitors: PlaceVisitors;
+  /** The learned cognition acts have read, by actor, each fenced by its version. */
+  readonly learned: Map<string, HeldLearnedCognition>;
   /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
   encodedDocument: unknown;
   /** `greatest(clock_admitted_horizon, simulation_time)` as read or since admitted; it only grows. */
@@ -105,7 +121,20 @@ interface WrittenPlace {
   readonly clockPolicy: TimelineClockPolicy;
 }
 
-type Possessions = NonNullable<LockedPartitionState["holdings"]>["possessions"];
+/** What an act read beside the place, for its batch to check again before it writes the act. */
+interface ActFences {
+  /** The visitor whose act it is. */
+  readonly caller?: PlaceCaller;
+  /** The visitors it may have reached. */
+  readonly reached?: readonly ReachedVisitor[];
+  readonly learned?: ReadonlyMap<string, HeldLearnedCognition>;
+  readonly bringing?: LockedPartitionState["bringing"];
+  readonly proposal?: ReturnType<typeof proposedEvaluation>;
+}
+
+/** What only this act looks up: what it names outside the place, read before it steps. */
+type ActEvidence = Pick<ActFences, "bringing" | "proposal"> &
+  Pick<LockedPartitionState, "witnessedLead">;
 
 /** The clock facts that change with an act; the admitted horizon changes only alone. */
 type PlaceClockState = Pick<
@@ -116,6 +145,7 @@ type PlaceClockState = Pick<
 interface QueuedAct {
   readonly request: JournalExecuteRequest;
   readonly append: WorldCommandAppend;
+  readonly fences: ActFences;
   readonly basisRevision: bigint;
   /** Where the place stands once this act is written: the next batch's expected head. */
   readonly after: WrittenPlace;
@@ -248,7 +278,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       this.#open = client;
       this.#client = undefined;
     } else {
-      this.#open = (work) => work(client);
+      // One connection holds one transaction: a lookup never opens beside a write.
+      let turn: Promise<unknown> = Promise.resolve();
+      this.#open = (work) => {
+        const run = turn.then(() => work(client));
+        turn = run.catch(() => undefined);
+        return run;
+      };
       this.#client = client;
     }
   }
@@ -354,16 +390,24 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       (this.#client !== undefined && joinsWorldCommandGroup(this.#client)) ||
       !batchableRequest(request) ||
       changesetId !== undefined ||
-      previewStep !== undefined ||
-      learning?.lead !== undefined ||
-      isVisitorCommand(request.command.type) ||
-      (visitorPolicy?.standingSounds?.length ?? 0) > 0
+      previewStep !== undefined
     )
       return alone();
-    for (let attempt = 0; ; attempt += 1) {
+    const caller = callerOf(request);
+    if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
+    const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
+    // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
+    const { principalId, worldMembershipId, personaId } = request.command.attribution;
+    const bytes = JSON.stringify([
+      hex(request.commandBytes),
+      principalId,
+      worldMembershipId,
+      personaId,
+    ]);
+    let evidence: ActEvidence | undefined;
+    for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its batch gets that act's answer.
       // Its lane goes free as the stepped act's did; it keeps its slot and deadline until the answer.
-      const bytes = hex(request.commandBytes);
       let waiting = this.#pending.get(request.command.commandId);
       if (waiting !== undefined && waiting.bytes !== bytes) {
         // Other bytes under a pending act's ID: whether the ID is taken is for the committed rows to
@@ -402,21 +446,56 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         (clockPolicyVersion !== undefined && clockPolicyVersion !== memory.clockPolicy.version)
       )
         return alone();
-      if (learning !== undefined && dueLearners(memory.locked, learning.actorIds).length > 0)
-        return alone();
       if (memory.cognition === undefined && encodePartitionCognition(memory.locked.document.state))
         return alone();
+      const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
+      const unread = learners.filter((actorId) => !memory.learned.has(actorId));
+      if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
+        // What an act needs beside the place is read once and kept; the act then looks again, since
+        // others may have stepped meanwhile. What cannot be read is for the lone run to answer.
+        try {
+          evidence ??= await this.#evidence(act, request, learning);
+          if (evidence === undefined || !(await this.#lookUp(memory, act, request, asked, unread)))
+            return alone();
+        } catch {
+          return alone();
+        }
+        continue;
+      }
       const locked = memory.locked;
+      const visiting =
+        asked.caller !== undefined
+          ? memory.visitors.visitorFacts(
+              { ...asked, caller: asked.caller },
+              request.command.payload,
+            )
+          : asked.everyone
+            ? memory.visitors.physicalFacts()
+            : undefined;
+      const learned = new Map(learners.map((id) => [id, memory.learned.get(id)!]));
       let append: WorldCommandAppend;
       const stepStarted = performance.now();
       try {
         append = step({
           ...locked,
+          ...visiting?.locked,
           ...(readsPossessions(request.command.type)
-            ? { holdings: { possessions: memory.possessions, presentPersonas: [] } }
+            ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
-          policyProposalAuthorized: false,
+          ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
+          policyProposalAuthorized: evidence.proposal !== undefined,
           clockPolicy: memory.clockPolicy,
+          ...(evidence.witnessedLead === undefined
+            ? {}
+            : { witnessedLead: evidence.witnessedLead }),
+          ...(learned.size === 0
+            ? {}
+            : {
+                learned: {
+                  beliefs: [...learned.values()].flatMap(({ beliefs }) => beliefs),
+                  episodes: [...learned.values()].flatMap(({ episodes }) => episodes),
+                },
+              }),
         });
       } catch {
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
@@ -425,7 +504,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         return alone();
       }
       if (!batchableAppend(request, append)) return alone();
-      applyAppend(memory, append);
+      try {
+        applyAppend(memory, append, request.command.commandId);
+      } catch {
+        // Some of the act may already be in the memory, so nothing more steps on it.
+        this.forget();
+        return alone();
+      }
+      const { bringing, proposal } = evidence;
+      const fences: ActFences = {
+        ...(asked.caller === undefined ? {} : { caller: asked.caller }),
+        ...(visiting === undefined ? {} : { reached: visiting.reached }),
+        ...(learned.size === 0 ? {} : { learned }),
+        ...(bringing === undefined ? {} : { bringing }),
+        ...(proposal === undefined ? {} : { proposal }),
+      };
       const after: WrittenPlace = {
         revision: memory.locked.revision,
         headSequence: memory.headSequence,
@@ -438,6 +531,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         this.#queue.push({
           request,
           append,
+          fences,
           basisRevision: locked.revision,
           after,
           incarnation: memory.incarnation,
@@ -475,10 +569,97 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         if (!(error instanceof PlaceBatchStaleError)) throw error;
         // Stale twice: another writer keeps moving the place. A lone command waits for its locks and
         // decides on committed rows, as today's journal does.
-        if (error.alone || error.decidedCommandId === request.command.commandId || attempt > 0)
+        if (error.alone || error.decidedCommandId === request.command.commandId || stale)
           return alone();
+        stale = true;
+        evidence = undefined;
       }
     }
+  }
+
+  /**
+   * What only this act names outside the place: the offer a Lead answers, a policy proposal's
+   * recorded evaluation, a bring's desk item. `undefined` when it is not there, or not yet: only the
+   * rows a lone command reads under its locks may answer that.
+   */
+  async #evidence(
+    act: PlaceActOptions,
+    request: JournalExecuteRequest,
+    learning: WorldLearningRead | undefined,
+  ): Promise<ActEvidence | undefined> {
+    const { authorization, command } = request;
+    const lead = learning?.lead;
+    const item = command.type === "visitor.bring" ? namedDeskItem(command.payload) : undefined;
+    const proposes = command.type === "actor.policy-propose";
+    if (lead === undefined && item === undefined && !proposes) return {};
+    const scope = {
+      tenantId: authorization.tenantId,
+      worldId: command.target.worldId,
+      timelineId: command.target.timelineId,
+      partitionId: request.route!.partitionId,
+    };
+    return this.#connect(act, (client) =>
+      withClientTransaction(client, { authorization }, async () => {
+        if (lead !== undefined) {
+          const witnessedLead = await asWorldOwner(client, authorization, scope, () =>
+            readWitnessedLead(client, scope, lead),
+          );
+          return witnessedLead && { witnessedLead };
+        }
+        if (item !== undefined) {
+          const bringing = await readBringingItem(client, scope, item);
+          return bringing && { bringing };
+        }
+        // A proposal nobody recorded is refused by its step, a decided refusal like any other.
+        return (await proposalRecorded(client, request, false))
+          ? { proposal: proposedEvaluation(request) }
+          : {};
+      }),
+    );
+  }
+
+  /**
+   * Reads into `memory` the visitor facts and learned cognition an act needs and it lacks, in one
+   * snapshot. `false` when learned cognition does not decode: the lone run reports that.
+   */
+  #lookUp(
+    memory: PlaceMemory,
+    act: PlaceActOptions,
+    request: JournalExecuteRequest,
+    asked: ReturnType<typeof PlaceVisitors.asked>,
+    learners: readonly string[],
+  ): Promise<boolean> {
+    if (learners.length === 0 && memory.visitors.holds(asked)) return Promise.resolve(true);
+    const { authorization } = request;
+    const route = {
+      tenantId: authorization.tenantId,
+      worldId: request.command.target.worldId,
+      timelineId: request.command.target.timelineId,
+      partitionId: request.route!.partitionId,
+      spaceId: request.route!.spaceId,
+    };
+    return this.#connect(act, (client) =>
+      withClientTransaction(
+        client,
+        { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
+        async () => {
+          await memory.visitors.read(client, authorization, route, asked);
+          if (learners.length === 0) return true;
+          const learned = await asWorldOwner(client, authorization, route, () =>
+            readHeldLearnedCognition(client, route, learners),
+          );
+          if (learned === "malformed-row") return false;
+          for (const [actorId, held] of learned) memory.learned.set(actorId, held);
+          return true;
+        },
+      ),
+    );
+  }
+
+  /** The owner recorded what these actors learned: the next act that needs it reads it again, where
+   * its batch would otherwise be refused as stale. */
+  learnedChanged(actorIds: readonly string[]): void {
+    for (const actorId of actorIds) this.#memory?.learned.delete(actorId);
   }
 
   /** Records a utility answer as today's journal does, alone, after every act before it is written. */
@@ -768,17 +949,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             key,
           );
           const clockPolicy = await readTimelineClockPolicy(client, key);
-          const [cognition, possessions] = await asWorldOwner(
+          const place = {
+            ...key,
+            worldId: request.command.target.worldId,
+            spaceId: route.spaceId,
+          };
+          const [cognition, visitors] = await asWorldOwner(
             client,
             request.authorization,
             request.command.target,
             async () =>
               [
                 await readPartitionCognition(client, key),
-                await possessionsAt(
-                  client,
-                  { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
-                  false,
+                new PlaceVisitors(
+                  await possessionsAt(client, place, false),
+                  await placeBrought(client, place),
                 ),
               ] as const,
           );
@@ -807,7 +992,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
             clockPolicy,
             clockPolicyText: (row.clock_policy as string | null) ?? null,
             cognition,
-            possessions,
+            visitors,
+            learned: new Map(),
             encodedDocument,
             admittedHorizon: BigInt(row.horizon as string),
             remembered,
@@ -870,8 +1056,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
               lockTimeoutMs: String(WORLD_COMMAND_TIMEOUTS.lockTimeoutMs),
               // Every act was stepped on this placement, whatever fence its caller named.
               routingEpoch: memory.routingEpoch.toString(),
+              ...learnedFence(live),
             }),
-            `[${live.map(encodeAct).join(",")}]`,
+            encodeActs(live),
             this.options.testHooks?.failBeforeCommit?.() ? "before-commit" : null,
           ],
         ),
@@ -890,6 +1077,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
+    memory.visitors.trim(memory.written.headSequence);
     this.batches.push(live.length);
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
@@ -920,6 +1108,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           name,
           value,
           ...(name === "command_events_written" ? inputs : {}),
+        });
+      if (append.learnedReadFailure !== undefined)
+        recordMetric(this.#metrics, {
+          ...point,
+          name: "learned_read_failures",
+          label: append.learnedReadFailure,
+          value: 1,
         });
     }
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
@@ -1042,8 +1237,49 @@ const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
 const BATCH_HISTORY = 64;
 
-function encodeAct(act: QueuedAct): string {
-  const { request } = act;
+/** The visitor a visitor act runs as; none for any other act. */
+function callerOf(request: JournalExecuteRequest): PlaceCaller | undefined {
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
+  return isVisitorCommand(request.command.type) &&
+    principalId === request.authorization.principalId &&
+    worldMembershipId !== undefined &&
+    personaId !== undefined
+    ? {
+        principalId,
+        worldMembershipId,
+        personaId,
+        roles: request.authorityDecision.inputs.roles,
+      }
+    : undefined;
+}
+
+/** The learned cognition the batch's acts read, each actor's by every version one of them read. */
+function learnedFence(acts: readonly QueuedAct[]) {
+  const learned = new Map<string, { actor_id: string; version: string }>();
+  for (const { fences } of acts)
+    for (const [actorId, { version }] of fences.learned ?? [])
+      learned.set(`${version}:${actorId}`, { actor_id: actorId, version: version.toString() });
+  return learned.size === 0 ? {} : { learned: [...learned.values()] };
+}
+
+/**
+ * The batch's acts. A visitor's right to visit is checked where an act first relies on it: the check
+ * keeps their membership locked until the batch commits, so a later act need not ask again.
+ */
+function encodeActs(acts: readonly QueuedAct[]): string {
+  const checked = new Set<string>();
+  const encoded = acts.map((act) => {
+    const reached = (act.fences.reached ?? []).filter(({ visitor, authorized }) => {
+      const check = `${authorized}:${visitor}`;
+      return !checked.has(check) && checked.add(check);
+    });
+    return encodeAct(act, reached);
+  });
+  return `[${encoded.join(",")}]`;
+}
+
+function encodeAct(act: QueuedAct, reached: readonly ReachedVisitor[]): string {
+  const { request, fences } = act;
   const authorization = request.authorization;
   // The world owner's ceiling `asWorldOwner` installs: the caller's, with private cognition.
   const own = authorization.privacyCeiling;
@@ -1061,10 +1297,18 @@ function encodeAct(act: QueuedAct): string {
       : { correlationId: authorization.correlationId }),
     ...(act.traceId === undefined ? {} : { traceId: act.traceId }),
   });
-  const begin = encodeRequest(request, { aggregate: true, visitor: false });
+  const begin = encodeRequest(request, {
+    aggregate: true,
+    visitor: fences.caller !== undefined,
+  });
   const { append } = act;
   const committed = append.outcome === "committed";
-  const records = committed ? (append.cognitionReads ?? []) : [];
+  const records = committed
+    ? [
+        ...(append.cognitionReads ?? []),
+        ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
+      ]
+    : [];
   const captures = committed ? (append.utilityInputs ?? []) : [];
   // As `insertDecisionCognitionReads` writes them: each capture's document is its JSON text.
   const cognition =
@@ -1090,7 +1334,25 @@ function encodeAct(act: QueuedAct): string {
     committed && append.clockPolicy !== undefined
       ? `,"clockPolicy":${JSON.stringify(encodeCanonicalNode(append.clockPolicy))}`
       : "";
-  return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append)}${cognition}${graph}${clockPolicy}}`;
+  const { caller, bringing, proposal } = fences;
+  const checks = JSON.stringify({
+    ...(caller === undefined
+      ? {}
+      : {
+          visitor: {
+            membershipId: caller.worldMembershipId,
+            personaId: caller.personaId,
+            roles: caller.roles,
+          },
+        }),
+    ...(reached.length === 0
+      ? {}
+      : { reached: reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })) }),
+    ...(bringing === undefined ? {} : { bringing }),
+    ...(proposal === undefined ? {} : { proposal }),
+    ...(writesVisitorEvidence(append.events) ? { evidence: true } : {}),
+  }).slice(1, -1);
+  return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append)}${cognition}${graph}${clockPolicy}${checks && `,${checks}`}}`;
 }
 
 function hex(bytes: Uint8Array): string {
@@ -1099,7 +1361,6 @@ function hex(bytes: Uint8Array): string {
   return out;
 }
 
-/** The memory after an act: the state, schedules and continuation `append_command` writes. */
 /** The clock facts of a place state that an act can change. */
 function clockStateOf(
   locked: LockedPartitionState,
@@ -1141,13 +1402,15 @@ function factsOf(
   };
 }
 
-function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
+/** The memory after an act: the state, schedules and continuation `append_command` writes. */
+function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId: CommandId): void {
   if (append.outcome === "committed" && append.clockPolicy !== undefined) {
     memory.clockPolicy = append.clockPolicy;
     memory.clockPolicyText = JSON.stringify(encodeCanonicalNode(append.clockPolicy));
   }
   const state = append.state;
   if (append.outcome !== "committed" || state === undefined) return;
+  memory.visitors.apply(append.events, commandId, memory.headSequence + 1n);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);
   // `append_command` stores `continuation ?? null`: a committed state without one has none.
@@ -1240,7 +1503,13 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.route !== undefined &&
     request.authorityDecision.outcome === "allow" &&
     request.authorityDecision.inputs.promotion === undefined &&
-    type !== "actor.policy-propose"
+    // Both read what an earlier act's receipt holds: a referee's answer, or the act warned of.
+    type !== "visitor.referee" &&
+    !(
+      isVisitorCommand(type) &&
+      (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
+        undefined
+    )
   );
 }
 
@@ -1256,20 +1525,11 @@ function readsPossessions(type: string): boolean {
   );
 }
 
-/** What this journal writes in a batch today; anything else runs alone. */
+/** A batch writes only its own place's events; an act that writes elsewhere runs alone. */
 function batchableAppend(request: JournalExecuteRequest, append: WorldCommandAppend): boolean {
   const route = request.route!;
-  return (
-    append.visitorDenial === undefined &&
-    append.events.every(
-      (event) =>
-        event.partitionId === route.partitionId &&
-        event.streamId === route.streamId &&
-        event.type !== VISITOR_SENSE &&
-        event.type !== VISITOR_HEARING &&
-        // A holder changes: the memory's possessions would be behind it.
-        event.type !== VISITOR_MOBILITY,
-    )
+  return append.events.every(
+    (event) => event.partitionId === route.partitionId && event.streamId === route.streamId,
   );
 }
 

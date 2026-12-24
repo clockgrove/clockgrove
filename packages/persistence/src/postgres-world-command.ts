@@ -1,4 +1,5 @@
 import type {
+  EncodedDecisionCognitionReads,
   EncodedPartitionCognition,
   EncodedPartitionState,
   EncodedScheduleItem,
@@ -24,7 +25,6 @@ import {
   AuthorizationRefusedError,
   BranchRefusedError,
   CanonicalNodeError,
-  canonicalBytes,
   commandFamily,
   computePayloadHash,
   createTimelineClockPolicy,
@@ -80,7 +80,6 @@ import {
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
-import { sha256Hex } from "./r2-bucket.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -536,46 +535,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         // its routine decisions read of it is written apart from the receipt; both run under the world
         // owner's ceiling, which is restored before `append_command` writes the receipt and events.
         // The step is synchronous and does no I/O.
-        let policyProposalAuthorized = false;
-        if (!physicalBranch && request.command.type === "actor.policy-propose") {
-          const candidate = request.command.payload;
-          const payload =
-            typeof candidate === "object" && candidate !== null && !Array.isArray(candidate)
-              ? (candidate as { evaluationId?: unknown; proposal?: unknown })
-              : {};
-          if (
-            typeof payload.evaluationId === "string" &&
-            payload.proposal !== undefined &&
-            request.command.commandId ===
-              payload.evaluationId.replace("policy-evaluation:", "policy-command:")
-          ) {
-            const proposalHash = await sha256Hex(canonicalBytes(payload.proposal));
-            const matching = await this.client.query(
-              `SELECT 1 FROM clockgrove.run_steps step
-                  JOIN clockgrove.agent_runs run USING (tenant_id,run_id,session_id)
-                  JOIN clockgrove.conversation_sessions session USING (tenant_id,session_id)
-                  WHERE step.tenant_id=$1 AND step.evaluation_id=$2 AND step.kind='policy_evaluation'
-                    AND step.outcome_code='evaluated' AND step.status='succeeded'
-                    AND step.policy_proposal_hash=$3 AND run.world_id=$4 AND run.timeline_id=$5
-                    AND run.partition_id=$6 AND run.actor_id=$7 AND run.principal_id=$8
-                    AND session.actor_id=run.actor_id AND session.world_id=run.world_id
-                    AND session.timeline_id=run.timeline_id AND session.state IN ('active','archived')
-                    AND clockgrove.runtime_actor_memory_reader(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
-                    FOR NO KEY UPDATE OF session`,
-              [
-                key.tenantId,
-                payload.evaluationId,
-                proposalHash,
-                request.command.target.worldId,
-                key.timelineId,
-                key.partitionId,
-                request.command.attribution.effectiveActorId,
-                request.authorization.principalId,
-              ],
-            );
-            policyProposalAuthorized = matching.rows.length === 1;
-          }
-        }
+        const policyProposalAuthorized =
+          !physicalBranch &&
+          request.command.type === "actor.policy-propose" &&
+          (await proposalRecorded(this.client, request, true));
         const owner = request.command.target;
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
@@ -609,44 +572,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (learned === "malformed-row") learnedFailure = learned;
           const lead = learning?.lead;
-          // The offer precedes its ordinary movement events. Read only the named recipient's
-          // original private perception, at its existing (tenant_id, event_id) primary key.
-          let witnessedLead: LockedPartitionState["witnessedLead"];
-          if (!physicalBranch && lead) {
-            const found = await this.client.query(
-              `SELECT offered.payload FROM clockgrove.cognitive_events AS p
-                 JOIN clockgrove.events AS offered ON offered.tenant_id=p.tenant_id AND offered.event_id=p.payload->>'sourceEventId'
-                 WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=$4 AND p.event_id=$5
-                   AND p.event_type='PerceptionRecorded' AND p.schema_version=2
-                   AND p.payload->>'sourceEventType'='social.lead-offered' AND p.payload->>'detailLevel'='full'
-                   AND p.payload->'perceived'->>'actorId'=$6 AND p.payload->'perceived'->>'targetId'=$4
-                   AND offered.world_id=$2 AND offered.timeline_id=$3 AND offered.partition_id=$7
-                   AND offered.command_id=$8 AND offered.event_type='social.lead-offered'`,
-              [
-                key.tenantId,
-                request.command.target.worldId,
-                key.timelineId,
-                lead.recipientId,
-                lead.perceptionId,
-                lead.guideId,
-                key.partitionId,
-                lead.invitationId,
-              ],
-            );
-            if (found.rows.length === 1) {
-              const row = record(found.rows[0], "invitation");
-              const event = record(
-                decodeCanonicalNode(record(row.payload, "invitation payload").kernelEvent),
-                "invitation event",
-              );
-              witnessedLead = {
-                guideId: lead.guideId,
-                recipientId: lead.recipientId,
-                invitationId: lead.invitationId,
-                movementId: text(record(event.payload, "offered route"), "movementId"),
-              };
-            }
-          }
+          const witnessedLead =
+            !physicalBranch && lead
+              ? await readWitnessedLead(
+                  this.client,
+                  { ...key, worldId: request.command.target.worldId },
+                  lead,
+                )
+              : undefined;
           // Rule definitions are journalled separately from the physical state. Resolve their
           // latest declaration under the same lock as the append, including inherited changes.
           let branchPriorRule: LockedPartitionState["branchPriorRule"];
@@ -843,20 +776,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           request.command.type === "actor.policy-propose" &&
           append.outcome === "committed"
         ) {
-          const payload = request.command.payload as { evaluationId: string };
-          const document = {
-            kind: "clockgrove.decision-cognition-reads",
-            version: 1,
-            objectId: request.command.attribution.effectiveActorId,
-            inputRevision: BigInt(
-              (append.projectionDelta as { fromRevision: string }).fromRevision,
-            ),
-            simulationTime: BigInt(
-              (append.stableResult as { simulationTime: string }).simulationTime,
-            ),
-            reads: [],
-            evaluationId: payload.evaluationId,
-          };
           await insertDecisionCognitionReads(
             this.client,
             key,
@@ -865,18 +784,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               principalId: request.authorization.principalId,
               authorityDecisionId: request.authorityDecision.authorityDecisionId,
             },
-            [
-              {
-                draftIndex: 0,
-                objectId: request.command.attribution.effectiveActorId,
-                simulationTime: BigInt(
-                  (append.stableResult as { simulationTime: string }).simulationTime,
-                ),
-                documentVersion: 1,
-                document: encodeCanonicalNode(document),
-                readsHash: await sha256Hex(canonicalBytes(document)),
-              },
-            ],
+            [proposalCitation(request, append)],
           );
         }
         const appendCommand = () =>
@@ -1024,6 +932,175 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
   }
 }
 
+const hashOf = (value: unknown) => computePayloadHash(value).slice("sha256:".length);
+
+/** The recorded evaluation a policy proposal names, when its ID and shape are a proposal's. */
+export function proposedEvaluation(
+  request: JournalExecuteRequest,
+): { evaluationId: string; hash: string; actorId: string } | undefined {
+  const { payload, commandId, attribution } = request.command;
+  const { evaluationId, proposal } =
+    typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? (payload as { evaluationId?: unknown; proposal?: unknown })
+      : {};
+  return typeof evaluationId === "string" &&
+    proposal !== undefined &&
+    commandId === evaluationId.replace("policy-evaluation:", "policy-command:")
+    ? { evaluationId, hash: hashOf(proposal), actorId: attribution.effectiveActorId }
+    : undefined;
+}
+
+/** Whether the caller's own run recorded the evaluation a policy proposal names. With `lock`, its
+ * session stays as it is until the transaction ends. */
+export async function proposalRecorded(
+  client: PostgreSqlClient,
+  request: JournalExecuteRequest,
+  lock: boolean,
+): Promise<boolean> {
+  const proposed = proposedEvaluation(request);
+  if (proposed === undefined) return false;
+  const { rows } = await client.query(
+    `SELECT 1 FROM clockgrove.run_steps step
+        JOIN clockgrove.agent_runs run USING (tenant_id,run_id,session_id)
+        JOIN clockgrove.conversation_sessions session USING (tenant_id,session_id)
+        WHERE step.tenant_id=$1 AND step.evaluation_id=$2 AND step.kind='policy_evaluation'
+          AND step.outcome_code='evaluated' AND step.status='succeeded'
+          AND step.policy_proposal_hash=$3 AND run.world_id=$4 AND run.timeline_id=$5
+          AND run.partition_id=$6 AND run.actor_id=$7 AND run.principal_id=$8
+          AND session.actor_id=run.actor_id AND session.world_id=run.world_id
+          AND session.timeline_id=run.timeline_id AND session.state IN ('active','archived')
+          AND clockgrove.runtime_actor_memory_reader(session.tenant_id,session.world_id,session.timeline_id,session.actor_id)
+          ${lock ? "FOR NO KEY UPDATE OF session" : ""}`,
+    [
+      request.authorization.tenantId,
+      proposed.evaluationId,
+      proposed.hash,
+      request.command.target.worldId,
+      request.command.target.timelineId,
+      request.route!.partitionId,
+      proposed.actorId,
+      request.authorization.principalId,
+    ],
+  );
+  return rows.length === 1;
+}
+
+/** The private record a committed policy proposal leaves: the evaluation it acted on. */
+export function proposalCitation(
+  request: JournalExecuteRequest,
+  append: WorldCommandAppend,
+): EncodedDecisionCognitionReads {
+  const objectId = request.command.attribution.effectiveActorId;
+  const simulationTime = BigInt((append.stableResult as { simulationTime: string }).simulationTime);
+  const document = {
+    kind: "clockgrove.decision-cognition-reads",
+    version: 1,
+    objectId,
+    inputRevision: BigInt((append.projectionDelta as { fromRevision: string }).fromRevision),
+    simulationTime,
+    reads: [],
+    evaluationId: (request.command.payload as { evaluationId: string }).evaluationId,
+  };
+  return {
+    draftIndex: 0,
+    objectId,
+    simulationTime,
+    documentVersion: 1,
+    document: encodeCanonicalNode(document),
+    readsHash: hashOf(document),
+  };
+}
+
+/**
+ * The offer a Lead answers, as its named recipient perceived it: read by that perception's
+ * (tenant_id, event_id) primary key, in the world owner's step. Neither row ever changes, so what is
+ * found once stays true. The offer precedes its ordinary movement events.
+ */
+export async function readWitnessedLead(
+  client: PostgreSqlClient,
+  key: WorldPartitionScope,
+  lead: NonNullable<WorldLearningRead["lead"]>,
+): Promise<LockedPartitionState["witnessedLead"]> {
+  const found = await client.query(
+    `SELECT offered.payload FROM clockgrove.cognitive_events AS p
+       JOIN clockgrove.events AS offered ON offered.tenant_id=p.tenant_id AND offered.event_id=p.payload->>'sourceEventId'
+       WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=$4 AND p.event_id=$5
+         AND p.event_type='PerceptionRecorded' AND p.schema_version=2
+         AND p.payload->>'sourceEventType'='social.lead-offered' AND p.payload->>'detailLevel'='full'
+         AND p.payload->'perceived'->>'actorId'=$6 AND p.payload->'perceived'->>'targetId'=$4
+         AND offered.world_id=$2 AND offered.timeline_id=$3 AND offered.partition_id=$7
+         AND offered.command_id=$8 AND offered.event_type='social.lead-offered'`,
+    [
+      key.tenantId,
+      key.worldId,
+      key.timelineId,
+      lead.recipientId,
+      lead.perceptionId,
+      lead.guideId,
+      key.partitionId,
+      lead.invitationId,
+    ],
+  );
+  if (found.rows.length !== 1) return undefined;
+  const row = record(found.rows[0], "invitation");
+  const event = record(
+    decodeCanonicalNode(record(row.payload, "invitation payload").kernelEvent),
+    "invitation event",
+  );
+  return {
+    guideId: lead.guideId,
+    recipientId: lead.recipientId,
+    invitationId: lead.invitationId,
+    movementId: text(record(event.payload, "offered route"), "movementId"),
+  };
+}
+
+/** What a place's owner keeps of one actor's learned cognition. */
+export interface HeldLearnedCognition extends StoredLearnedCognition {
+  /** The actor's newest event that changes what a decision reads (`actor_sequence`, 0 for none). */
+  readonly version: bigint;
+}
+
+/**
+ * The learned cognition of `actorIds` for a live place's owner, each actor's with its version, in the
+ * world owner's step of one snapshot. A row that does not decode reads as `malformed-row`.
+ */
+export async function readHeldLearnedCognition(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+): Promise<ReadonlyMap<string, HeldLearnedCognition> | "malformed-row"> {
+  const learned = await readLearnedCognition(client, key, actorIds);
+  if (learned === "malformed-row") return learned;
+  const versions = await client.query(
+    `SELECT actor.actor_id, (
+         SELECT coalesce(max(learned.actor_sequence), 0)::text FROM clockgrove.cognitive_events AS learned
+          WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
+            AND learned.actor_id = actor.actor_id
+            AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
+              'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text])
+       ) AS version
+       FROM unnest($4::text[]) AS actor (actor_id)`,
+    [key.tenantId, key.worldId, key.timelineId, actorIds],
+  );
+  return new Map(
+    versions.rows.map((value) => {
+      const row = record(value, "learned version");
+      const actorId = text(row, "actor_id");
+      const own = ({ provenance }: { provenance: { ownerActorId: string } }) =>
+        provenance.ownerActorId === actorId;
+      return [
+        actorId,
+        {
+          version: BigInt(text(row, "version")),
+          beliefs: learned.beliefs.filter(own),
+          episodes: learned.episodes.filter(own),
+        },
+      ];
+    }),
+  );
+}
+
 /** The learning actors that hold a pending decision schedule in the locked partition, in ID order. */
 export function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]): string[] {
   const due = new Set(
@@ -1062,7 +1139,7 @@ export async function readTimelineLearnedCognition(
  * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
  * A world without rows reads none.
  */
-async function readLearnedCognition(
+export async function readLearnedCognition(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   actorIds: readonly string[],

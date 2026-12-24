@@ -2050,6 +2050,7 @@ export class SpaceDO extends OwnerAdapter {
           await this.perceptionPass();
           const done = await recordPerceptionPass(this.environment, result);
           recorded ||= done.recorded;
+          if (!branch && done.learned) this.place?.journal.learnedChanged(done.learned);
           const checks = done.beliefChecks;
           if (!branch && checks?.length) {
             this.state.waitUntil(

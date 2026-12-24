@@ -201,6 +201,11 @@ export async function visitorFixture(
     createSimulatorPackPorts({ sha256: sha256Hex }),
   );
   if (!validated.ok) throw new Error("invalid fixture");
+  const visitors = {
+    policy,
+    spaceDefinitions: validated.value.spaces,
+    contentHash: world.behavior.contentHash,
+  };
   const submit = (
     key: string,
     input?: string | object,
@@ -208,6 +213,7 @@ export async function visitorFixture(
     actor = identity,
     ordinary?: string,
     timelineId = target.timelineId,
+    journal?: WorldCommandPorts["journal"],
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -254,7 +260,7 @@ export async function visitorFixture(
           }),
         },
         {
-          journal: new PostgreSqlWorldCommandJournal(client),
+          journal: journal ?? new PostgreSqlWorldCommandJournal(client),
           behavior: provisioned.behavior,
           ...(variant === "sensory-targets" && {
             referee: {
@@ -265,11 +271,7 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
-          visitors: {
-            policy,
-            spaceDefinitions: validated.value.spaces,
-            contentHash: world.behavior.contentHash,
-          },
+          visitors,
         },
       ),
     );
