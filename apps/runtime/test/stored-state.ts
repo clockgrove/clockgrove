@@ -12,7 +12,7 @@ import { advanceCommand, kernelModel, type TestWorld } from "./world-fixture.js"
 
 /**
  * The database release that split stored worlds into rows (issue 1964) and its SQL, found by the table
- * it creates, since a release is renumbered when another one merges first.
+ * it creates.
  */
 export function rowsRelease(): { version: number; sql: string } {
   const directory = new URL("../../../db/migrations/", import.meta.url);

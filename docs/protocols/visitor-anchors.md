@@ -406,7 +406,7 @@ the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in
 `packages/application/test/visitor-senses.journey.test.ts` proves reconstruction.
 
-### Hosted commands and storage
+### Runtime commands and storage
 
 The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 `{ kind: "listen" }`, `{ kind: "touch" }`, `{ kind: "light", target }` or
@@ -414,12 +414,12 @@ The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 The optional `found` list pairs each new handle with its name. Optional
 `soundChanges` lists only changes heard by the acting visitor.
 
-In worlds with sensory rules, a successful hosted look lists the standing sounds
+In worlds with sensory rules, a successful runtime look lists the standing sounds
 currently audible in the room as `sounds` in policy order. Where standing sounds
 are declared, a successful listen also returns this list at the act’s journal cut.
 An empty list means none are audible. Beside it `heard` gives each one's description
 (`sound`, never its ID), its `text` and, from another room, the `exit` it comes through.
-Hosted sensory look includes `soundChanges`
+The runtime's sensory look includes `soundChanges`
 in journal order through the same sequence as the room and inventory. Each
 `{ kind, text, cause, act, eventId, sound, exit? }` explains the change inline, `sound`
 and `exit` being as `heard` gave them where and when it was heard: a source carried elsewhere

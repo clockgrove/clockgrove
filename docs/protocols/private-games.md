@@ -191,18 +191,23 @@ finished game can still be carried on, to read it. The client calls are
 `PrivateGameClient.carryOn(pass, {endOld?})`, which answers either shape: `answer` marks a game's,
 `scope` the shared space's.
 
-### Hosted guests
+### Programs that play for guests
 
-A program that hosts guests calls `POST /v1/private-games/hosted` (optional `{name}`) and later
-`POST /v1/private-games/{gameId}/resume` (empty body), both with `Authorization: Bearer` from one
-of the world's trusted issuers; not a service caller, not a guest token. The start answers as a
-guest start; the resume answers `{answer, identity, token}` for the same guest. Each token is
-fresh: keep it in memory only and store just `answer.gameId`. A resume counts as the guest's
-access: it restarts the 14-day interval and records a call. Refusals: 401 `untrusted-host`
-("This world does not trust the caller."); 403 `not-host` ("Only the program that started this
-game can resume it."), also for unknown, expired or another caller's games; 409 `game-finished`
-("This game has ended."). The client calls are `PrivateGameClient.startHosted(hostCredential,
-{name?})` and `PrivateGameClient.resume(gameId, hostCredential)`.
+A [storyteller](mcp.md#guest-play)'s program starts a guest's game and later resumes it from the
+game's id alone over `/mcp`; there is no HTTP route for it. It sends `Clockgrove-Program: <token>` on
+every `/mcp` request: a token from one of the world's trusted issuers, with no identity link needed;
+not a service caller, not a guest token. It is not `Authorization`, which selects a member's tools,
+nor a tool argument, which a model would see. Its `start_game` then also takes `agree:["harm"]`
+([agreement](#play-together)), and it alone is offered:
+
+- `resume_game {gameId}` picks up a game this program started, as the same guest:
+  `{gameId,narrator,token,answer,assists?,howTo,suggestions}`.
+
+A resume counts as the guest's access: it restarts the 14-day interval and records a call. Each
+token is fresh: keep it in memory only and store just `gameId`. Refusals: 401 `untrusted-host`
+("This world does not trust the caller."), from `start_game` too; 403 `not-host` ("Only the program
+that started this game can resume it."), also for unknown, expired or another program's games; 409
+`game-finished` ("This game has ended."). Without the header a caller is an ordinary guest.
 
 ## Play together
 
@@ -211,10 +216,10 @@ several visitors share one game, a cave's included. A start may send `{"name": "
 visitors see you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's
 `reason`, and a name in an expedition 409 `single-visitor`.
 
-Where the pack declares `"harm": true`, a start (hosted too), join or copy must also send
+Where the pack declares `"harm": true`, a start, join or copy must also send
 `"agree": ["harm"]`; without it the answer is 400 `harm-not-agreed`, before any game is read.
 `agree` holds nothing but `"harm"`. The journal's `started` and `joined` entries keep `agreed`.
-The client's `start`, `startHosted`, `join` and `copy` take `{agree}`.
+The client's `start`, `join` and `copy` take `{agree}`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
@@ -950,8 +955,8 @@ restores the earlier version's game. The Worker checks the bytes against the dig
 names the Durable Object by it. [Deploy files](#deploy-files) gives the binding, migration and deploy phases a world
 repository needs.
 
-Each world's rate limit counts requests per source IP. A hosted client that relays many
-players from one IP, such as an MCP server, shares one budget. Raise the world's
+Each world's rate limit counts requests per source IP. A program that relays many
+players from one IP, such as a storyteller's, shares one budget. Raise the world's
 `budgets.requestsPerMinute` for it.
 
 ### Deploy files
@@ -972,4 +977,4 @@ The fixture world's files in `worlds/fixture/deploy/wrangler/` show both, and it
 
 - **Publication.** When the pack declares a visitor policy, the deploy writes the game definition to the assets bucket (`resources.buckets.assets` of the [world's environment](../runbooks/infrastructure.md), bound as `ASSETS_BUCKET`) at `private-games/<sha256>.json`, before the Worker publication, and names it in the Worker's `PRIVATE_GAME_DEFINITION`. This is the "Wrangler private game publication" phase. When the pack declares none, the deploy publishes nothing and the Worker version names no definition. A changed definition starts a fresh game store.
 - **Cloud check.** With a visitor policy and the binding, the world's cloud check starts a guest game without a credential and plays one action. Otherwise it expects `private-games-not-served`. The account-free report gives `privateGames.binding`.
-- **Rate limit.** The world's rate limit counts requests per source IP. A client that relays many players from one IP, such as an MCP server, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.
+- **Rate limit.** The world's rate limit counts requests per source IP. A program that relays many players from one IP, such as a storyteller's, shares one budget. Raise the environment's `budgets.requestsPerMinute` for it.

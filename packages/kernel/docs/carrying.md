@@ -102,7 +102,7 @@ the put or the drop on everything it moves.
 
 ## Live worlds
 
-The hosted runtime keeps the pack's plain facts with its authoring declarations at birth.
+The runtime keeps the pack's plain facts with its authoring declarations at birth.
 For a carrying world, it passes them to the world command as the installed visitor policy's
 `facts`. A heavily laden crossing's `VisitorTransition` carries `laden: true`. A character who
 witnessed it then reads that the visitor moved noisily. A world born before its facts were kept
