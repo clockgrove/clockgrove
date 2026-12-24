@@ -158,6 +158,11 @@ const rules = new Map(
     "not-asked": "An open ask to answer",
     "not-together": "Help to let go of",
     stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 
@@ -308,6 +313,16 @@ export function action(value: unknown): GameAction | undefined {
           };
       }
       return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
+      return;
     case "talk":
       if (
         (fields === 2 || fields === 3) &&
@@ -363,6 +378,13 @@ export function action(value: unknown): GameAction | undefined {
       return fields === 1 ? { kind } : undefined;
     case "lift":
     case "hold":
+      // Held to another thing, a lit light say, rather than by a person.
+      if (kind === "hold" && fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
       if (fields === 3 && "objectId" in value && named(value, "personId"))
         return {
           kind,

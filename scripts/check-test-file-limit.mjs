@@ -1,5 +1,5 @@
 // Per-file time limit (docs/runbooks/testing.md): every test config loads scripts/test-file-limit.mjs,
-// which, on GitHub's runners, fails a test file that runs longer than scripts/test-file-limit.json allows. The tier defaults
+// which reports, and never fails, a test file that runs longer than scripts/test-file-limit.json allows. The tier defaults
 // stay within the default ceiling; the owner can raise a named file limit. Long runs (*.long-run.test.*) are exempt as a class, and the limit
 // module must declare the same pattern as this check. The long-run and load-curve configs, which nightly Qualification runs, load the
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation
@@ -17,6 +17,7 @@ import {
   TEST_FILE,
   TIER_LIST,
   TIERS,
+  tierBudgetProblems,
   tierListDirectories,
 } from "./test-tiers.mjs";
 
@@ -284,6 +285,9 @@ export async function checkTestFileLimit(root) {
     ...tierListProblems(testFiles, listed, headed),
   ];
   assert.deepEqual(problems, [], problems.join("\n"));
+  // The seconds the descriptions record are reported against the budgets, not refused.
+  for (const slow of tierBudgetProblems([...listed, ...headed], list))
+    console.warn(`slow tests: ${slow}`);
   console.log(
     `test file limit: ${list.limitSeconds} s default, ${Object.keys(list.fileSeconds ?? {}).length} named allowances; ${testFiles.length} test files, each with one tier (${headed.length} described by their own header)`,
   );

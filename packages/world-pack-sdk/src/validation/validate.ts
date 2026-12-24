@@ -28,6 +28,7 @@ import {
   withResourcePerception,
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
+import { type ElementClassRecord, parseElementClasses } from "../elements.js";
 import { fail } from "../errors.js";
 import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game.js";
@@ -733,6 +734,8 @@ export async function validateWorldPackSource(
   readonly freeTextMaterials: readonly string[];
   /** The source's `manifest.facts`, as `pack.facts` holds it. */
   readonly facts: readonly PlainFactRecord[];
+  /** The source's `manifest.elementClasses`, as `pack.elementClasses` holds it. */
+  readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
 }> {
@@ -761,7 +764,7 @@ export async function validateWorldPackSource(
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses", "facts"],
+    ["cueBindings", "materialClasses", "facts", "elementClasses"],
     "manifest",
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
@@ -845,6 +848,7 @@ export async function validateWorldPackSource(
   const randomStreams = parseRandomStreams(manifest);
   const materialClasses = parseMaterialClasses(manifest);
   const facts = parseFacts(manifest);
+  const elementClasses = parseElementClasses(manifest);
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
@@ -1474,6 +1478,9 @@ export async function validateWorldPackSource(
     migrations,
     ...(materialClasses.length ? { materialClasses: deepFreeze([...materialClasses]) } : {}),
     ...(facts.length ? { facts: deepFreeze(facts.map((entry) => ({ ...entry }))) } : {}),
+    ...(elementClasses.length
+      ? { elementClasses: deepFreeze(elementClasses.map((entry) => ({ ...entry }))) }
+      : {}),
     definitions: deepFreeze({
       traits: applyMaterialClasses(traitDocuments, materialClasses),
       archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
@@ -1502,6 +1509,7 @@ export async function validateWorldPackSource(
       actorDefinitions.flatMap((item) => item.overrides),
     ),
     facts,
+    elementClasses,
     factSubjects,
   };
 }
