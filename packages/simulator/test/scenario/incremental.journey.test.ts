@@ -20,8 +20,8 @@ it("retains incremental rule, retry and restart state with the pre-extraction ca
     ],
   });
   // Captured from executePlan before the extraction, including the event stream and rule records.
-  const digest = "055fed3feb6456d17b9657f6348da4d3829d7aa92bd9743ee6e0abb4c2da77db";
-  const stateHash = "399cf2741c1b340ee94c1cdcc02fcaa05aa902ba2dc3611fbdfa4ebac0e00e7c";
+  const digest = "801babba3d849a9b0727962618244c08b9eedc70f4f441be61a2392464aa123f";
+  const stateHash = "ab5c0d9c78cac05577e136f235d710538f2b2bd85c181dd78f77c211f639de98";
   const { bundle } = await runOk({ artifact, source, scenario: document });
   expect(await ports.sha256(canonicalBytes(bundle.runs[0]))).toBe(digest);
   const seeded = await seedGenesis({ artifact, source }, ports);

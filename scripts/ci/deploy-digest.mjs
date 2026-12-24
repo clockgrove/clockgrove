@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
 
@@ -64,6 +64,28 @@ function* workspaceConfigs(files) {
   }
 }
 
+// A root test's own tier header (scripts/test-tiers.mjs, which the release fixture does not copy).
+const TIER_HEADER = "^//\\s*test-(tier|seconds|claim|reason):";
+const ROOT_TEST = /^tests\/.*\.test\.[cm]?[jt]sx?$/u;
+
+/** Each root test's leading comment at `revision` when it holds a tier header, as `file\0lines`. */
+function tierHeaders(root, revision) {
+  const git = (args) =>
+    spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const search = git(["grep", "-l", "-E", TIER_HEADER, revision, "--", "tests/"]);
+  // git grep exits 1 when nothing matches.
+  if (search.status !== 0 && search.status !== 1) throw new Error(search.stderr);
+  return search.stdout
+    .split("\n")
+    .map((line) => line.slice(revision.length + 1))
+    .filter((file) => ROOT_TEST.test(file))
+    .map((file) => {
+      const lines = git(["show", `${revision}:${file}`]).stdout.split("\n");
+      const end = lines.findIndex((line) => !/^\s*(?:\/\/.*|#!.*)?$/u.test(line));
+      return `${file}\0${lines.slice(0, end === -1 ? lines.length : end).join("\n")}`;
+    });
+}
+
 export async function deployDigest(root, revision) {
   // The release build stamps package versions in place. Hash Git's ordered mode, blob and
   // path records so those writes and the commit identity never enter the comparison.
@@ -97,5 +119,7 @@ export async function deployDigest(root, revision) {
   for (const [index, file] of files.entries())
     if (inputs.has(file) || data.has(file) || configuration.some((pattern) => pattern.test(file)))
       hash.update(records[index]).update("\0");
+  // A root test's own tier header is data like tests/test-tiers.json (scripts/test-tiers.mjs).
+  for (const header of tierHeaders(root, revision)) hash.update(header).update("\0");
   return hash.digest("hex");
 }

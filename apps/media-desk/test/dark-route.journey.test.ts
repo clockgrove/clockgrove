@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 1.5
+// test-claim: A dark route through the humming cave, played by the real private game and sent by
+//  the client to a real desk, is told truly on every turn: lighting or putting out a light is no
+//  move, a move in the dark names no place, nothing seen or held before is new, and no plain map
+//  text reaches the picture's edge.
 // Issue 2069: a dark route through the humming cave, played by the real private game, shaped by the
 // runtime's player answer and sent by the client SDK to a real desk, which pictures every turn.
 import type { Server } from "node:http";

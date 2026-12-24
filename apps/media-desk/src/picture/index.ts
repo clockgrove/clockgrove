@@ -2,12 +2,32 @@
 import { altText } from "./alt.js";
 import { draw } from "./draw.js";
 import { type Look, readLook } from "./look.js";
-import { buildView, decodeAnswer, type View } from "./view.js";
+import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
 export { altText } from "./alt.js";
 export { draw, plainMap } from "./draw.js";
-export type { Look } from "./look.js";
+export type { Look, LookSound } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
+export {
+  AI_LABEL,
+  type Asked,
+  createPaintings,
+  DARK_ALT,
+  DARK_SVG,
+  MAX_PANELS,
+  PAINT_DEADLINE_MS,
+  type Paintings,
+  type Shown,
+} from "./painting.js";
+export {
+  CLIP_SECONDS,
+  type Clip,
+  type ClipLine,
+  chooseSounds,
+  createSounds,
+  SoundError,
+  type Sounds,
+} from "./sounds.js";
 export { buildView, decodeAnswer, type View } from "./view.js";
 
 export interface Picture {
@@ -31,17 +51,12 @@ export function createPictures(look: Look | undefined): Pictures {
   return {
     look,
     picture(answer, before, seen) {
-      if (
-        seen !== undefined &&
-        !(Array.isArray(seen) && seen.every((id: unknown) => typeof id === "string"))
-      )
-        return "invalid";
       let view: View | undefined;
       try {
         view = buildView(
           decodeAnswer(answer),
           before === undefined ? undefined : decodeAnswer(before),
-          seen as readonly string[] | undefined,
+          decodeSeen(seen),
         );
       } catch {
         return "invalid";

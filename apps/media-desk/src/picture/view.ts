@@ -178,3 +178,11 @@ export function buildView(
     },
   };
 }
+
+/** The ids a request says earlier answers showed; throws when they are not a list of strings. */
+export function decodeSeen(seen: unknown): readonly string[] | undefined {
+  if (seen === undefined) return undefined;
+  if (!Array.isArray(seen) || !seen.every((id: unknown) => typeof id === "string"))
+    throw new Error("seen is not a list of ids");
+  return seen as string[];
+}

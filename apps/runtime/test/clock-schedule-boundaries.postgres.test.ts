@@ -285,7 +285,7 @@ it("uses durable schedule boundaries independently of caps, admission grouping a
   expect(outcomes.slice(1)).toEqual([outcomes[0], outcomes[0], outcomes[0]]);
   expect(outcomes[0]).toEqual({
     // Fixture 1.7.0 changes the physical state hash and command IDs. Revision, time and targets stay fixed.
-    hash: "22c4a25abd38bddbc4646da7235783d9587445e6c75a7cfa863e36a851fe6407",
+    hash: "93d8d16f0de654aa7a57c7ddecff56d8db4f79deff85747a6eca68e597580126",
     revision: 25n,
     simulationTime: 220000n,
     targets: [100000n, 160000n, 220000n],

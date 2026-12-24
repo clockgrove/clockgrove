@@ -43,6 +43,8 @@ type PlayerAnswer = {
     | "hurt"
     | "fastenings"
     | "load"
+    | "skill"
+    | "together"
   >]: GameAnswer[K];
 } & {
   moves?: number;
@@ -55,6 +57,8 @@ type PlayerAnswer = {
   hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
   load?: NonNullable<GameAnswer["load"]>;
+  skill?: NonNullable<GameAnswer["skill"]>;
+  together?: NonNullable<GameAnswer["together"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
@@ -150,6 +154,8 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
+    ...(answer.skill === undefined ? {} : { skill: answer.skill }),
+    ...(answer.together === undefined ? {} : { together: answer.together }),
     look: look.ok
       ? {
           ok: true,
@@ -207,6 +213,11 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
     switch (kind) {
       case "action": {
         const { action } = entry;
+        // A test of skill's result shows whose word it was; the visitor's guest id stays private.
+        if (entry.skill) {
+          const { by: _by, ...skill } = entry.skill;
+          return { kind, action, skill, place };
+        }
         if (action.kind !== "referee" || !entry.ruling) return { kind, action, place };
         // The journal keeps the model's proposal for replay; a reader sees only the ruling.
         const { ruling: _proposal, ...described } = action;

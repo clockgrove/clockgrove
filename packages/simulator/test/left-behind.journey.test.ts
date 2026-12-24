@@ -193,6 +193,15 @@ it("finds nothing for a visitor handed a hidden thing in the dark", async () => 
   play(ada, move("mouth"));
   expect(cal.read().light).toBe("dark");
   play(ada, { kind: "give", objectId: id("stone"), characterId: "visitor-person-3" });
+  // A gift to a visitor waits for their yes, which names the offer as Cal's together lists it.
+  const offer = cal.read().together?.find(({ help }) => help === "give");
+  expect(offer?.objectId).toBeDefined();
+  play(cal, {
+    kind: "accept",
+    personId: offer!.person.id,
+    help: "give",
+    objectId: id(offer!.objectId!),
+  });
   expect(cal.read().inventory).toEqual([]);
   expect(cal.act({ kind: "drop", objectId: id("stone") }).refusal?.code).toBe("unknown-target");
 });
@@ -207,6 +216,14 @@ it("tells a visitor who never found a thing nothing of its recall", async () => 
     kind: "give",
     objectId: id("stone"),
     characterId: "visitor-person-2",
+  });
+  // Bo takes it only with a yes, naming it as Bo's together lists the offer.
+  const offer = bo.read().together?.find(({ help }) => help === "give");
+  play(bo, {
+    kind: "accept",
+    personId: "visitor-person-1",
+    help: "give",
+    objectId: id(offer!.objectId!),
   });
   bo.leave();
   const handle = cal.read().look;
