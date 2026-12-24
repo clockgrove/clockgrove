@@ -66,6 +66,9 @@ const actions = [
   "accept",
   "decline",
   "let-go",
+  "show",
+  "pass",
+  "play",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -193,6 +196,12 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), personId: string })(value, path);
     case "let-go":
       return fields({ kind: choice(kind) })(value, path);
+    // A piece the visitor holds, to one visitor here, or played for everyone here.
+    case "show":
+    case "pass":
+      return fields({ kind: choice(kind), pieceId: text, personId: text })(value, path);
+    case "play":
+      return fields({ kind: choice(kind), pieceId: text })(value, path);
   }
 }
 
@@ -358,6 +367,7 @@ const refusalCodes = [
   "not-asked",
   "not-together",
   "stays",
+  "needs-piece",
   "not-carried",
   "not-a-holder",
   "empty",
@@ -627,6 +637,11 @@ export const decodePrivateGameAnswer = fields(
         },
         { objectId: string, exit: string },
       ),
+    ),
+    /** In a game with holdings: the visitor's own pieces, and how many others here hold if told. */
+    holding: fields(
+      { pieces: list(fields({ id: string, name: string }, { description: string })) },
+      { others: list(fields({ id: string, name: string, count: nonNegativeInteger })) },
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,

@@ -1032,6 +1032,13 @@ export async function validateWorldPackSource(
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
       visitorPolicy = visitor;
+      const holdings = visitor.game?.holdings;
+      if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
+        fail(
+          "INVALID_POLICY",
+          `${policy.loc}.game.holdings.stream`,
+          "holdings stream is not declared in manifest.randomStreams",
+        );
       if (visitor.mobility) {
         checkVisitorReferences(
           visitor.mobility.archetypes,
