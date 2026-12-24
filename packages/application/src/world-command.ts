@@ -78,6 +78,7 @@ import {
   sha256Hex,
   thingsOf,
   versionOf,
+  visitorGoods,
   visitorInventory,
   visitorItemById,
   WholeWorldRefused,
@@ -1436,25 +1437,28 @@ export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iter
 /**
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
- * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
- * place adds every actor, and what is inside the things the act names or those people hold.
- * `undefined` for an act that makes or removes things or tends plants, and for a referee's, which
- * read the world whole.
+ * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act on a
+ * plot or an offer, the goods of everyone it is between. The kernel's place adds every actor, and what
+ * is inside the things the act names or those people hold. `undefined` for an act that makes or
+ * removes things, and for a referee's, which read the world whole.
  */
 function visitorPlace(
   command: CommandEnvelope<string, unknown>,
   policy: InstalledVisitorPolicy["policy"],
+  behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
   personaId: string,
-  world: Pick<WorldState, "commons" | "simulationTime">,
+  world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">,
   perceivers: readonly (WorldPerceptionPolicy | undefined)[],
 ): PlaceSeeds | undefined {
   const payload = command.payload as { readonly action?: unknown; readonly exit?: unknown };
   const named = new Set<string>();
+  let things: readonly string[] = [];
   switch (command.type) {
     case VISITOR_COMMONS: {
       const action = payload.action as VisitorCommonsAction;
-      if (isVisitorPlotAction(action) || isVisitorTradeAction(action)) return undefined;
+      if (isVisitorPlotAction(action) || isVisitorTradeAction(action))
+        things = visitorGoods(behavior, world, personaId, action);
       break;
     }
     case VISITOR_MOBILITY:
@@ -1495,7 +1499,7 @@ function visitorPlace(
     if (entityId !== undefined) referenced.add(entityId);
   for (const perceiver of perceivers)
     if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
-  return { spaces, named: [...named], referenced: [...referenced] };
+  return { spaces, things, named: [...named], referenced: [...referenced] };
 }
 
 function runKernel(
@@ -1698,6 +1702,7 @@ function runKernel(
       visitorPlace(
         command,
         visit.installed.policy,
+        behavior.policy,
         locked,
         authorityDecision.inputs.personaId!,
         state,

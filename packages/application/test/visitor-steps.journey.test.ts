@@ -1,0 +1,279 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade) takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
+import { join } from "node:path";
+import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { serializeNamedRandomState } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
+import {
+  behaviorPackOf,
+  createSimulatorPackPorts,
+  seedGenesis,
+} from "../../simulator/src/index.js";
+import { loadPack, REPO_ROOT } from "../../simulator/test/conformance/pack-source.js";
+import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  validateWorldPack,
+} from "../../world-pack-sdk/src/index.js";
+import {
+  decodePartitionState,
+  encodePartitionState,
+  executeWorldCommand,
+  LivePartition,
+  stateRowChanges,
+  type WorldCommandAppend,
+  type WorldCommandStep,
+} from "../src/index.js";
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
+
+const base = await scenarioInput(scenarios.weather);
+const { source } = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
+const ports = { sha256: sha256Hex };
+const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+if (!built.ok) throw new Error(built.error.code);
+const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+if (!seeded.ok) throw new Error(seeded.error.code);
+const born: WorldState = seeded.value.bundle.state;
+const validated = await validateWorldPack(source, createSimulatorPackPorts(ports));
+if (!validated.ok) throw new Error(validated.error.code);
+const pack = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
+const behavior = { ...pack, archetypes: [...pack.archetypes, "loose.thing@1"] };
+
+const GREEN = "wick.village";
+const LANE = "wick.lane";
+const [A, B] = ["ada", "ben"];
+const can = born.entities.find(({ objectId }) => objectId === "wick.can-green-1")!;
+const { resource: _resource, ...bare } = can;
+const physics = { movable: true, mass: 1, material: "tin", shape: "box", breakable: false };
+const thing = (objectId: string, spaceId: string, more: object = {}) =>
+  ({ ...bare, objectId, archetypeId: "loose.thing@1", spaceId, physics, ...more }) as WorldEntity;
+const uses = { targetUses: ["strike"], visitorUses: ["strike"], toolUses: ["strike"] };
+const HAND = ["ball", "bag", "lamp"];
+
+/** The village with something to carry, two grown beds and, in lanes nobody visits, the rest. */
+function village(size: number): WorldState {
+  const near = born.entities.map((entity) =>
+    /^wick\.crop-green-[12]$/u.test(entity.objectId)
+      ? { ...entity, resource: { kind: "food", quantity: 6 } }
+      : entity,
+  );
+  const hand = HAND.map((id) =>
+    thing(id, GREEN, id === "bag" ? { containment: { kind: "object", capacity: 4 } } : {}),
+  );
+  const far = Array.from({ length: size - near.length - hand.length }, (_, index) =>
+    thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
+  );
+  return createWorldState({ ...born, entities: [...near, ...hand, ...far] } as never);
+}
+
+const path = "policies/visitors.json";
+const map = decodeResource(source.resources[path]!, path) as unknown as {
+  entities: object[];
+  spaces: object[];
+};
+const policy = {
+  ...map,
+  entities: [
+    ...map.entities,
+    ...HAND.map((id) => ({
+      id,
+      name: id,
+      ...uses,
+      ...(id === "lamp" && { light: { lit: "Lit." } }),
+    })),
+  ],
+  spaces: [
+    { ...map.spaces[0], exits: [{ name: "north", to: LANE }] },
+    { id: LANE, name: "Lane", description: "A lane.", exits: [{ name: "south", to: GREEN }] },
+  ],
+  mobility: {
+    archetypes: [{ id: "loose.thing", mobility: "world", container: { open: true } }],
+    acceptsGifts: [],
+    bindings: [
+      {
+        policyId: "carry",
+        policyVersion: "1",
+        scopeType: "world",
+        scopeId: "world",
+        rules: Object.fromEntries(
+          ["pickup", "drop", "moveWithinSpace", "placeInContainer", "removeFromContainer"].map(
+            (rule) => [rule, "allow"],
+          ),
+        ),
+      },
+    ],
+  },
+};
+
+type Act = readonly [name: string, type: string, payload: object, who?: string, held?: boolean];
+const act = (type: string, action: object, who = A, held = false): Act => [
+  (action as { kind: string }).kind,
+  type,
+  { action },
+  who,
+  held,
+];
+const hand = (kind: string, more: object = {}, held = false) =>
+  act("visitor.mobility", { kind, objectId: "ball", ...more }, A, held);
+const commons = (kind: string, more: object, who = A) =>
+  act("visitor.commons", { kind, ...more }, who);
+const plot = (kind: string, more: object = {}, who = A) =>
+  commons(kind, { plotId: `wick.plot-green-${who === A ? 1 : 2}`, ...more }, who);
+const offer = (giveQuantity: number) =>
+  commons("trade-offer", { to: B, give: "food", giveQuantity, want: "water", wantQuantity: 1 });
+const answer = (kind: string, who = A) => commons(kind, { tradeId: "newest" }, who);
+const ACTS: readonly Act[] = [
+  ["join", "visitor.join", {}, "newcomer"],
+  ["move", "visitor.move", { exit: "north" }],
+  ["say", "visitor.say", { text: "Good day." }],
+  ["emote", "visitor.emote", { text: "waves" }],
+  [
+    "whisper",
+    "visitor.whisper",
+    { text: "Psst.", recipient: { kind: "character", characterId: "wick.bettany" } },
+  ],
+  act("visitor.sense", { kind: "listen" }),
+  act("visitor.sense", { kind: "touch" }),
+  hand("pickup"),
+  hand("drop", {}, true),
+  hand("placeInContainer", { containerId: "bag" }, true),
+  hand("removeFromContainer", { containerId: "bag" }),
+  ["use", "visitor.use", { toolId: "bag", targetId: "ball", use: "strike" }],
+  plot("plot-claim"),
+  plot("plot-claim", {}, B),
+  plot("plot-allow", { personaId: B, uses: ["water"] }),
+  plot("plot-water", { quantity: 4 }),
+  plot("plot-fill", { sourceObjectId: "wick.well" }),
+  plot("plot-harvest", { quantity: 4 }),
+  plot("plot-harvest", { quantity: 4 }, B),
+  offer(1),
+  answer("trade-withdraw"),
+  offer(2),
+  answer("trade-decline", B),
+  offer(2),
+  answer("trade-accept", B),
+];
+
+/** One act stepped as the owner's journal steps it, on the partition kept `live` or decoded. */
+async function step(
+  id: string,
+  [name, type, body, personaId = A, held]: Act,
+  document: LivePartition["document"],
+  live?: LivePartition,
+): Promise<WorldCommandAppend> {
+  const state = live?.head ?? document.state;
+  const { revision } = state;
+  const scope = {
+    ...FIXTURE_SCOPE,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    spaceId: GREEN,
+  };
+  const request = fixtureRequest(scope, id, []);
+  const person = { callerKind: "person", authentication: { method: "issuer-token" } };
+  const visitor = { personaId, worldMembershipId: `${personaId}-member` };
+  const { action } = body as { action?: { tradeId?: string } };
+  const payload = action?.tradeId
+    ? { action: { ...action, tradeId: state.trades!.at(-1)!.tradeId } }
+    : body;
+  const holder = { kind: "persona", personaId };
+  let append!: WorldCommandAppend;
+  await executeWorldCommand(
+    {
+      ...request,
+      authorization: { ...request.authorization, ...person },
+      authorityDecision: {
+        ...request.authorityDecision,
+        inputs: {
+          ...request.authorityDecision.inputs,
+          ...person,
+          ...visitor,
+          grants: ["runtime:world-command"],
+        },
+      },
+      command: {
+        ...request.command,
+        schemaVersion: 1,
+        type,
+        payload: { schemaVersion: 1, ...payload },
+        expected: { partitionRevision: revision },
+        attribution: {
+          ...request.command.attribution,
+          principalId: scope.principalId,
+          effectiveActorId: personaId,
+          ...visitor,
+        },
+      },
+    } as never,
+    {
+      behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
+      visitors: {
+        contentHash: behavior.contentHash,
+        spaceDefinitions: [{ id: GREEN, frame: bare.pose }],
+        policy,
+      },
+      journal: {
+        executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
+          append = run({
+            document,
+            ...(live && { live }),
+            schedules: [],
+            coveredHeadSequence: 0n,
+            revision,
+            packContentHash: behavior.contentHash,
+            visitorAnchor: name === "join" ? null : GREEN,
+            holdings: {
+              possessions: held ? [{ objectId: "ball", holder }] : [],
+              presentPersonas: [],
+            },
+          } as never);
+          return { value: append.stableResult, events: [], projectionDelta: null };
+        },
+      },
+    } as never,
+  );
+  return append;
+}
+
+it("steps each visitor's act alike in a village of 128 things and of 12,800", async () => {
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    let document: LivePartition["document"] = {
+      state: village(size),
+      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    };
+    const live = new LivePartition(document);
+    // The first act opens the world, which reads it whole.
+    await step("open", ACTS[2]!, document, live);
+    live.settle(true);
+    const steps: unknown[] = [];
+    for (const [index, each] of ACTS.entries()) {
+      const before = live.steps()!;
+      const onLive = await step(`act-${index}`, each, live.document, live);
+      const { state, rowChanges, ...rest } = onLive;
+      live.settle(rest.outcome === "committed");
+      const after = Object.entries(live.steps()!);
+      expect([each[0], rest.outcome]).toEqual([each[0], "committed"]);
+      const taken = after.map(([key, count]) => [key, count - before[key as keyof typeof before]]);
+      expect(taken).toContainEqual(["materialized", 0]);
+      steps.push([each[0], taken, rowChanges, rest.events]);
+      // What each act gives is compared with the decoded partition's where that is cheap to make.
+      if (size > 128) continue;
+      const { state: decoded, ...plain } = await step(`act-${index}`, each, document);
+      expect(rest).toEqual(plain);
+      expect(state!.stateHash).toBe(decoded!.stateHash);
+      expect(rowChanges).toEqual(
+        stateRowChanges(encodePartitionState(document).rows, decoded!.rows),
+      );
+      document = decodePartitionState(decoded!);
+    }
+    counted.push(steps);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});

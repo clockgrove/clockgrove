@@ -1,0 +1,323 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed
+
+import { join } from "node:path";
+import type { CommandId } from "@clockgrove/contracts";
+import {
+  checkedStateRecords,
+  createWorldState,
+  reduceWorldEvent,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  CommandRegistry,
+  createDeterministicIdSource,
+  executeWorldKernel,
+  LiveWorld,
+  WORLD_OWNER,
+  type WorldKernelInput,
+  worldRegistryIdentity,
+} from "@clockgrove/kernel";
+import { buildWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
+import { behaviorPackOf, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { sha256Hex } from "./fixtures/lamp-hall.js";
+
+/** Each leaves room for the one thing an act here may make. */
+const SIZES = [127, 12_799] as const;
+const HOUR = 3_600_000n;
+const base = await scenarioInput(scenarios.weather);
+const { source } = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
+const ports = createSimulatorPackPorts({ sha256: sha256Hex });
+const built = await buildWorldPack(source, ports);
+const validated = await validateWorldPack(source, ports);
+if (!built.ok || !validated.ok) throw new Error("the village's pack is refused");
+const { artifact } = built.value;
+const seeded = await seedGenesis({ artifact, source }, { sha256: sha256Hex });
+if (!seeded.ok) throw new Error(seeded.error.code);
+const born: WorldState = seeded.value.bundle.state;
+const villagePack = behaviorPackOf(validated.value, artifact)!;
+const pack = { ...villagePack, archetypes: [...villagePack.archetypes, "loose.thing@1"] };
+
+const { resource: _resource, ...bare } = born.entities.find(
+  ({ objectId }) => objectId === "wick.can-green-1",
+)!;
+const pose = bare.pose;
+const thing = (objectId: string, spaceId = "wick.village", more: object = {}) =>
+  ({
+    ...bare,
+    objectId,
+    archetypeId: "loose.thing@1",
+    spaceId,
+    physics: { movable: true, mass: 1, material: "tin", shape: "box", breakable: false },
+    ...more,
+  }) as WorldEntity;
+
+/** The village with food in every bed and basket, some loose things and, in lanes nobody visits, the rest. */
+function village(size: number): WorldState {
+  const near = [
+    ...born.entities.map((entity) =>
+      /^wick\.(?:crop|basket)-/u.test(entity.objectId)
+        ? { ...entity, resource: { kind: "food", quantity: 6 } }
+        : entity,
+    ),
+    thing("ball"),
+    thing("bag", "wick.village", { containment: { kind: "object", capacity: 4 } }),
+    thing("purse", "wick.village", { containment: { kind: "object", capacity: 4 } }),
+    thing("coin", "wick.village", {
+      containment: { kind: "object", capacity: 1, containerId: "purse" },
+    }),
+  ];
+  const far = Array.from({ length: size - near.length }, (_, index) =>
+    thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
+  );
+  return createWorldState({ ...born, entities: [...near, ...far] } as never);
+}
+
+type World = Pick<WorldKernelInput, "schedules" | "randomState"> & { readonly live: LiveWorld };
+const opened = (size: number): World => ({
+  live: LiveWorld.from(village(size)),
+  schedules: seeded.value.bundle.schedules as WorldKernelInput["schedules"],
+  randomState: base.randomState,
+});
+
+function run(
+  world: World,
+  id: string,
+  type: string,
+  version: number,
+  payload: object,
+  test = false,
+) {
+  if (base.input.kind !== "command") throw new Error("command required");
+  const state = world.live.current;
+  const actor = (payload as { actorId?: string }).actorId ?? "wick.corwin";
+  const attribution = {
+    ...base.attribution,
+    effectiveActorId: actor,
+    principalId: "creator",
+    worldMembershipId: "creator-member",
+  };
+  const { authorityDecisionId: _decision, ...intent } = attribution;
+  const { tenantId, worldId, timelineId, partitionId, revision, simulationTime } = state;
+  const commandId = id as CommandId;
+  const { command } = base.input;
+  const input = {
+    ...base,
+    partition: { schemaVersion: 1, partitionId, revision, state },
+    simulationTime,
+    attribution,
+    pack: { schemaVersion: 1, packId: pack.packId, packVersion: pack.packVersion, pack },
+    policies: {
+      schemaVersion: 1,
+      policyVersions: { routine: pack.policy.version },
+      policy: pack.policy,
+    },
+    schedules: world.schedules,
+    randomState: world.randomState,
+    branchAuthoringAuthorized: true,
+    branchAuthoringDefinitions: { assets: ["portrait"] },
+    ids: createDeterministicIdSource({ commandId, eventIndex: 0, randomStream: "scenario" }),
+    input: {
+      kind: "command",
+      command: {
+        ...command,
+        type,
+        commandId,
+        target: { ...command.target, tenantId, worldId, timelineId, id: worldId },
+        attribution: intent,
+        expected: { partitionRevision: revision },
+        payload: { schemaVersion: version, ...payload },
+      },
+    },
+  } as unknown as WorldKernelInput;
+  const before = world.live.steps();
+  const outcome = executeWorldKernel(input, {
+    mode: test ? "test" : "production",
+    live: world.live,
+  });
+  const steps = Object.entries(world.live.steps()).map(
+    ([key, count]) => [key, count - before[key as keyof typeof before]] as const,
+  );
+  return { outcome, steps };
+}
+
+const corwin = { actorId: "wick.corwin" };
+const [basket, can] = ["wick.basket-corwin", "wick.can-corwin"];
+const plot = { ...corwin, plotId: "wick.plot-corwin" };
+const other = { ...corwin, recipientId: "wick.bettany" };
+/** What a command is asked here; one not listed is asked something that names people and things. */
+const PAYLOADS: Readonly<Record<string, object>> = {
+  "boundary.exchange": {
+    ...corwin,
+    boundaryId: "wick.lowwater-exchange",
+    direction: "export",
+    kind: "food",
+    objectId: basket,
+    paymentObjectId: can,
+    quantity: 1,
+  },
+  "containment.put": { objectId: "ball", containerId: "bag" },
+  "containment.remove": { objectId: "coin", containerId: "purse" },
+  "containment.transfer": {
+    objectId: "coin",
+    fromContainerId: "purse",
+    toContainerId: "bag",
+  },
+  "movement.start": {
+    objectId: "wick.corwin",
+    destination: { kind: "pose", pose: { ...pose, coordinates: [1_000n, 0n] } },
+    unitsPerSecond: 1_000n,
+  },
+  "object.create": {
+    object: {
+      objectId: "new",
+      archetypeId: "loose.thing@1",
+      spatial: { spaceId: "wick.village", pose },
+      containment: { kind: "object", capacity: 2 },
+    },
+  },
+  "object.retire": { objectId: "ball", disposition: "discard" },
+  "plot.grant": { ...plot, granteeActorId: "wick.bettany", uses: ["water"] },
+  "plot.harvest": { ...plot, quantity: 2, toObjectId: basket },
+  "plot.water": { ...plot, fromObjectId: can, quantity: 1 },
+  "resource.consume": { objectId: basket, consumerId: "wick.corwin", kind: "food", quantity: 1 },
+  "resource.transfer": {
+    fromObjectId: basket,
+    toObjectId: "wick.basket-bettany",
+    kind: "food",
+    quantity: 1,
+  },
+  "trade.offer": {
+    ...corwin,
+    tradeId: "swap",
+    toActorId: "wick.bettany",
+    give: { kind: "food", objectId: basket, quantity: 1 },
+    receiveObjectId: can,
+    want: { kind: "water", objectId: "wick.can-bettany", quantity: 1 },
+  },
+  "world.advance": { targetTime: born.simulationTime + 1n, maxInputs: 64, maxEvents: 4_096 },
+  "world.asset-binding.create": {
+    opId: "ask-world.asset-binding.create",
+    action: "create",
+    target: "asset-binding",
+    id: "picture",
+    symbol: null,
+    subjectId: { id: "ball" },
+    assetId: "portrait",
+  },
+  "world.entity.remove": {
+    opId: "ask-world.entity.remove",
+    action: "remove",
+    target: "entity",
+    id: { id: "ball" },
+  },
+  "world.environment.seed": {
+    opId: "ask-world.environment.seed",
+    action: "seed",
+    kind: "environment",
+    field: "weather.rainIntensity",
+    value: 2_000,
+  },
+  "world.weather.set": { rainIntensity: 3_000 },
+};
+const ASKED = {
+  ...other,
+  objectId: "ball",
+  containerId: "bag",
+  plotId: plot.plotId,
+  tradeId: "swap",
+};
+
+it("runs every registered command on a place it says itself, however many things are elsewhere", () => {
+  // A command that does not say what it reads is not registered, so the kernel would not start.
+  const silent = new CommandRegistry({ scoped: true }).register({
+    type: "world.silent",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: () => {},
+    handler: () => [],
+  } as never);
+  expect(silent).toMatchObject({
+    ok: false,
+    error: { code: "missing-registration-part", path: "world.silent@1.scope" },
+  });
+  const { commands } = worldRegistryIdentity();
+  expect(commands.length).toBeGreaterThan(70);
+
+  const [small, large] = SIZES.map(opened) as [World, World];
+  const kept: string[] = [];
+  for (const [type, version] of commands) {
+    const payload = PAYLOADS[type] ?? ASKED;
+    // In test mode the act is run on the whole world too, and refused if the two differ.
+    const trial = small.live.hold();
+    const checked = run(small, `ask-${type}`, type, version, payload, true).outcome;
+    trial.undo();
+    if (!checked.ok) expect([type, checked.error.path]).not.toEqual([type, "options.live.place"]);
+    const [near, far] = [small, large].map((world) => {
+      const hold = world.live.hold();
+      const { outcome, steps } = run(world, `ask-${type}`, type, version, payload);
+      hold.undo();
+      const { ok, access } = outcome.ok ? { ok: true, ...outcome.result } : outcome;
+      return { type, ok, access, steps, error: outcome.ok ? null : outcome.error };
+    });
+    expect(near!.steps).toContainEqual(["materialized", 0]);
+    expect(near!.ok).toBe(checked.ok);
+    expect(far).toEqual(near);
+    if (checked.ok) kept.push(type);
+  }
+  expect(kept).toEqual(Object.keys(PAYLOADS));
+});
+
+it("passes time in the same steps at both sizes, more only for the events it brings", () => {
+  const counted = SIZES.map((size) => {
+    let world = opened(size);
+    const spans = [60_000n, HOUR, 8n * HOUR, 24n * HOUR, 72n * HOUR];
+    // Everyone chooses at the start; a look for due work an instant on then finds none.
+    return [{ ms: 1n }, { ms: 1n, lazy: true }, ...spans.map((ms) => ({ ms }))].map(
+      ({ ms, ...lazy }, index) => {
+        const targetTime = world.live.current.simulationTime + ms;
+        const payload = { targetTime, maxInputs: 1_024, maxEvents: 4_096, ...lazy };
+        const { outcome, steps } = run(world, `pass-${index}`, "world.advance", 1, payload);
+        if (!outcome.ok) throw new Error(outcome.error.path);
+        const { events, schedules, updatedRandomState: randomState } = outcome.result;
+        world = { ...world, schedules, randomState };
+        return { events: events.map(({ type }) => type), steps };
+      },
+    );
+  });
+  expect(counted[1]).toEqual(counted[0]);
+  const [first, quiet, ...passed] = counted[0]!;
+  const total = ({ steps }: typeof quiet & {}) => steps.reduce((sum, [, count]) => sum + count, 0);
+  // The weather wets the two barrels at every moment; nothing else is due.
+  expect(quiet!.events).toEqual(Array(2).fill("resource.weather-integrated"));
+  for (const step of [first!, ...passed]) {
+    expect(step.steps).toContainEqual(["materialized", 0]);
+    expect(total(step) - total(quiet!)).toBeLessThanOrEqual(6 * step.events.length);
+  }
+});
+
+it("checks of one event only what it changed", () => {
+  const counted = SIZES.map((size) => {
+    const world = opened(size);
+    let state = world.live.state;
+    return ["world.weather.set", "containment.put", "plot.water", "trade.offer"].flatMap((type) => {
+      const version = type === "world.weather.set" ? 2 : 1;
+      const { outcome } = run(world, `one-${type}`, type, version, PAYLOADS[type]!);
+      if (!outcome.ok) throw new Error(`${type} ${outcome.error.path}`);
+      return outcome.result.events.map((event) => {
+        const before = checkedStateRecords();
+        state = reduceWorldEvent(state, event);
+        return [event.type, checkedStateRecords() - before] as const;
+      });
+    });
+  });
+  expect(counted[1]).toEqual(counted[0]);
+  // The changed records, and the neighbours their order is checked against.
+  expect(Math.max(...counted[0]!.map(([, checked]) => checked))).toBeLessThanOrEqual(5);
+});
