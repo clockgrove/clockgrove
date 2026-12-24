@@ -169,7 +169,6 @@ interface QueuedAct {
   /** The trace the act arrived in, which its rows carry as a lone command's would. */
   readonly traceId: string | undefined;
   readonly eventlessContinuation: EventlessContinuationCommit | undefined;
-  readonly startingEntities: () => LockedPartitionState["document"]["state"]["entities"];
   readonly notifier: JournalPostCommitNotifier | undefined;
   readonly act: PlaceActOptions;
   readonly resolve: (result: JournalExecuteResult) => void;
@@ -626,7 +625,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
                   partitionSequence: locked.coveredHeadSequence,
                 }
               : undefined,
-          startingEntities: () => locked.document.state.entities,
           notifier: act.notifier,
           act,
           resolve,
@@ -1209,7 +1207,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       const result = answerOf(act, results[index]!);
       if (act.notifier)
         await act.notifier
-          .notify(result, act.eventlessContinuation, "live", true, act.startingEntities)
+          .notify(result, act.eventlessContinuation, "live", true, act.append.startingThings)
           .catch(() => undefined);
       act.resolve(result);
     }

@@ -1,5 +1,6 @@
 import {
   decodeCanonicalNode,
+  eventSubject,
   type JournalExecuteResult,
   type StoredEvent,
   VISITOR_REFEREE,
@@ -14,8 +15,7 @@ import type {
   SceneProjection,
   SceneTransientCue,
 } from "@clockgrove/contracts";
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { type MovementRecord, positionAt, type WorldState } from "@clockgrove/domain";
+import { type MovementRecord, positionAt, type WorldEntity } from "@clockgrove/domain";
 import type { WorldSemanticEvent } from "@clockgrove/kernel";
 import { now } from "./clock.js";
 import type { WorldCommandInput } from "./world-commands.js";
@@ -39,16 +39,6 @@ function movementKind(type: string): SceneCueKind | undefined {
   }
 }
 
-function subjectOf({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
-  if (type === "surface.interacted") return payload.actorId;
-  // A portal crossing names both the mover and the portal. The mover owns the step.
-  if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
-  if ("fromObjectId" in payload) return payload.fromObjectId;
-  if ("portalId" in payload) return payload.portalId;
-  if ("object" in payload) return payload.object.objectId;
-  return undefined;
-}
-
 /** Only public physical changes can identify a visitor sound source. */
 export function visitorSoundTarget(event: StoredEvent): ObjectId | undefined {
   if (event.privacyClass !== "public_scene") return undefined;
@@ -63,12 +53,11 @@ export function collectSceneCues(
   limit: number,
   events: JournalExecuteResult["events"],
   input?: Pick<WorldCommandInput, "command" | "effect">,
-  /** Read only for a cue that needs them: a place owner puts them together on the first call. */
-  startingEntities: () => WorldState["entities"] = () => [],
+  /** The things the events are about, as they stood before them. */
+  startingThings: ReadonlyMap<string, WorldEntity> = new Map(),
 ): void {
   const expiresAt = new Date(now() + 2_000).toISOString();
   const paths = new Map<string, MovementRecord>();
-  let indexed = false;
   let effect = input?.effect;
   for (const event of events) {
     if (pending.length >= limit) break;
@@ -110,18 +99,15 @@ export function collectSceneCues(
     const envelope = event.payload;
     if (!envelope || typeof envelope !== "object" || !("kernelEvent" in envelope)) continue;
     const semantic = decodeCanonicalNode(envelope.kernelEvent) as WorldSemanticEvent;
-    const objectId = subjectOf(semantic);
+    const objectId = eventSubject(semantic);
     if (!objectId) continue;
     const { payload } = semantic;
     let pose: LivingPose | undefined;
     // A single commit can cross several regions and arrive before the next projection.
     if (automatic) {
-      if (!indexed) {
-        for (const { movement } of startingEntities()) {
-          if (movement?.status === "active") paths.set(movement.movementId, movement);
-        }
-        indexed = true;
-      }
+      const started = startingThings.get(objectId)?.movement;
+      if (started?.status === "active" && !paths.has(started.movementId))
+        paths.set(started.movementId, started);
       const movement =
         "movement" in payload
           ? payload.movement
@@ -141,10 +127,7 @@ export function collectSceneCues(
     if (declared) {
       if (!pose) {
         // The next command can move this object before the projection read.
-        const entity =
-          "object" in payload
-            ? payload.object
-            : startingEntities().find((candidate) => candidate.objectId === objectId);
+        const entity = "object" in payload ? payload.object : startingThings.get(objectId);
         if (entity) {
           const { movement, pose: origin } = entity;
           const coordinates =

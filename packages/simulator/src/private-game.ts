@@ -195,7 +195,7 @@ import {
   rememberedNames,
   touched,
 } from "./private-game-visitors.js";
-import { type GameRows, GameWorld, ownState } from "./private-game-world.js";
+import { type GameMoment, type GameRows, GameWorld, ownState } from "./private-game-world.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 import { holdersOf, landing, lossesOf, nextFall, settlingOrder } from "./structures.js";
@@ -877,7 +877,7 @@ interface Table {
    * The world as the host's session began, once it plays live. A journal being replayed and a
    * search have none: they look at each turn as a list.
    */
-  began?: MobilityState;
+  began?: GameMoment;
   world?: GameWorld;
   /** A search's throwaway table: its visitors take in no answers, only the turns count. */
   readonly quiet?: true;
@@ -2746,14 +2746,24 @@ export function createPrivateGameWorld(
     return table;
   }
 
-  /** The table's latest turn, each character where its day or a fetch puts it. */
-  function latest({ turns, journal }: Table): MobilityState {
-    const { state, possessions } = turns.at(-1)!;
-    const { places } = wordOf(turns, journal, turns.length - 1).state;
-    return { state: placedCharacters(state, places), possessions };
+  const stood = new WeakMap<Turn, WorldState>();
+  /** The state of the table's latest turn, each character where its day or a fetch puts it. */
+  function latestState({ turns, journal }: Pick<Table, "turns" | "journal">): WorldState {
+    const turn = turns.at(-1)!;
+    let placed = stood.get(turn);
+    if (!placed) {
+      const { places } = wordOf(turns, journal, turns.length - 1).state;
+      stood.set(turn, (placed = placedCharacters(turn.state, places)));
+    }
+    return placed;
+  }
+  /** The table's latest turn, as its rows hold it. */
+  function latest(table: Table): GameMoment {
+    const { possessions, elements } = table.turns.at(-1)!;
+    return { state: latestState(table), possessions, elements };
   }
   /** The table's rows, moved to the turn `at`. */
-  function worldAt(table: Table, at: MobilityState): GameWorld {
+  function worldAt(table: Table, at: GameMoment): GameWorld {
     table.began ??= latest(table);
     table.world ??= new GameWorld(state, table.began);
     return table.world.move(at);
@@ -3273,7 +3283,10 @@ export function createPrivateGameWorld(
         seat = {
           ...shared,
           // Each character where its day or a fetch puts it, for looking, targeting and acting.
-          state: placedCharacters(shared.state, word().state.places),
+          state:
+            viewing === undefined && !departed
+              ? latestState(table)
+              : placedCharacters(shared.state, word().state.places),
           spaceId: places.get(guestId) ?? departed!.spaceId,
         };
         seats.set(turn, seat);
@@ -8623,11 +8636,22 @@ export function createPrivateGameWorld(
         session: enter(table, guestId, options?.name?.trim(), options?.agree).session,
       };
     },
-    resume(issuer: GameIssuer, history: readonly GameEvent[]): PlayableGameSession {
+    /**
+     * `kept`, when the host still has it, is `gameRows()` of its earlier session of this game: its
+     * live world moves on to this session by the rows that differ, and its `changes()` count from here.
+     */
+    resume(
+      issuer: GameIssuer,
+      history: readonly GameEvent[],
+      kept?: GameRows,
+    ): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       const game = restore(history);
       const table = tables.get(game);
-      if (table) table.began = latest(table);
+      if (table) {
+        table.began = latest(table);
+        if (kept) table.world = GameWorld.open(state, table.began, kept);
+      }
       return game;
     },
     replay(history: readonly GameEvent[]): PrivateGameSnapshot {

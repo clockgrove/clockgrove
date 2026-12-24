@@ -18,7 +18,7 @@ import type {
 
 import type { ConsolidationCadenceCommit } from "./consolidation.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
-import type { LockedPartitionState, WorldPartitionScope } from "./world-command.js";
+import type { WorldCommandAppend, WorldPartitionScope } from "./world-command.js";
 import type { WorldCommandPerceptions } from "./world-perception.js";
 
 /**
@@ -139,8 +139,11 @@ export interface JournalPostCommitNotifier {
     timelineKind?: "live" | "branch",
     /** True only for a fresh append. Stored outcomes can also send reconciliation hints. */
     newlyCommitted?: boolean,
-    /** Routes active before this command may have been interrupted or replaced by commit time. */
-    startingEntities?: () => LockedPartitionState["document"]["state"]["entities"],
+    /**
+     * The things its events are about, as they stood before it (`WorldCommandAppend.startingThings`):
+     * a route active then may have been interrupted or replaced by commit time.
+     */
+    startingThings?: WorldCommandAppend["startingThings"],
   ): Promise<void>;
 }
 

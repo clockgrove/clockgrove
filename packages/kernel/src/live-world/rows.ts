@@ -100,9 +100,11 @@ export interface RowHold {
   readonly keep: () => void;
   /**
    * Puts every row back and closes the hold. It always finishes: the first error the observer threw
-   * is thrown once every row and the fingerprint are back, as a rollback's is.
+   * is thrown once every row and the fingerprint are back, as a rollback's is. `restored` is told of
+   * the rows put back (`after` is what each held until then) once they are, before any throw; a hold
+   * that is refused because it is not the innermost restores nothing and tells it nothing.
    */
-  readonly undo: () => void;
+  readonly undo: (restored?: (rows: readonly RowChange[]) => void) => void;
 }
 
 type HeldRows = AddressMap<{ readonly before: Row | undefined }>;
@@ -208,16 +210,22 @@ export class RowStore {
           for (const [table, key] of held.addresses())
             if (outer.get(table, key) === undefined) outer.set(table, key, held.get(table, key)!);
       },
-      undo: () => {
+      undo: (restored?: (rows: readonly RowChange[]) => void) => {
         closing();
         this.#holds.pop();
         let failure: { readonly error: unknown } | undefined;
-        for (const [table, key] of held.addresses())
+        const undone: RowChange[] = [];
+        for (const [table, key] of held.addresses()) {
+          const { before } = held.get(table, key)!;
+          const after = this.#tables.get(table)?.get(key);
+          undone.push({ table, key, before: before?.value, after: after?.value });
           try {
-            this.#restore(table, key, held.get(table, key)!.before);
+            this.#restore(table, key, before);
           } catch (error) {
             failure ??= { error };
           }
+        }
+        restored?.(undone);
         if (failure !== undefined) throw failure.error;
       },
     });
@@ -261,6 +269,12 @@ export class RowStore {
       hashed: this.#hashed,
       restored: this.#restored,
     });
+  }
+
+  /** Every row, in no particular order. Whole-state. */
+  *entries(): Generator<readonly [table: string, key: string, value: unknown]> {
+    for (const [table, rows] of this.#tables)
+      for (const [key, row] of rows) yield [table, key, row.value];
   }
 
   /** Every row, sorted by table then key. Whole-state: for snapshots and full checks only. */
@@ -397,6 +411,17 @@ export class RowTransaction {
   /** The access so far: the rows read and the rows changed; the transaction stays open. */
   report(): RowAccessReport {
     return this.#report();
+  }
+
+  /** Each row written so far, with what it held before and holds now. */
+  written(): readonly RowChange[] {
+    this.#live();
+    return this.#undo.map(({ table, key, before }) => ({
+      table,
+      key,
+      before: before?.value,
+      after: this.#store.row(table, key)?.value,
+    }));
   }
 
   /** Keeps every write and reports the access. */

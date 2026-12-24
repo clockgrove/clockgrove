@@ -44,6 +44,8 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
 - Holds nest and close innermost first. One kept inside another is still undone with the outer one.
   A hold keeps only the rows written since it began.
 - `undo()` always finishes, as a rollback does, and then throws the first error the observer threw.
+  `undo(restored)` first calls `restored` once every row is back, so an owner's own record of the
+  world never stands apart from the rows, whatever the observer threw.
 - `fork(observer?)` gives another owner a store with the same rows, hashing none of them again.
 
 ## Fingerprint
@@ -116,7 +118,10 @@ private, so its rows always hold `live.state`; `live.steps()` and `live.rows()` 
 An owner also has, each at the cost of what changed:
 
 - `live.version()`, the world as it stands, to read later: `current()` names it and `state()` puts
-  it together. After 256 acts with no whole state read, their changes are merged into one set.
+  it together. `version.item(table, key)` reads one item of it, and `thingsOf(version)` one thing,
+  touching no other row. The newest version is the rows themselves; an older one keeps only the
+  values that acts since replaced, noted as they are written and counted in `steps().noted`. No act
+  copies or merges them, and a version nobody holds is freed.
 - `live.hold()`, a store's hold that also restores the version; its `changes()` are the rows to store.
 - `live.moveClock(time)`, which writes the header's time alone.
 - `live.fork()`, a world of its own with the same rows, and `live.thing(id)`, one thing.
@@ -126,8 +131,9 @@ An owner also has, each at the cost of what changed:
 
 `LivePartition` in `@clockgrove/application` is the runtime owner's use of them. The place owner's
 journal steps each act on it and stores the rows `changes()` lists. It keeps the act once queued for
-its write, and puts it back when it is refused, throws or runs another way. A visitor's act reads the
-whole state beside it.
+its write, and puts it back when it is refused, throws or runs another way. A visitor's act, first or
+later, begins on the same live world, and what follows it (the world graph, standing sounds, scene
+cues) looks up only the things it needs. The rules of a visit itself still read the whole state.
 
 ## The state hash
 
@@ -191,7 +197,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   else a stand-in holding only the header's fields. An owner passes it as `partition.state` with
   the world as `options.live`; `live.holds(state)` is how the kernel checks it.
 - After an act on a place, the whole state is not put together. `live.state` puts it together from
-  the last whole state and the rows changed since, the first time someone reads it, and counts each
+  the rows, the first time someone reads it, and counts each
   item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
   do the same, so serialise a spread copy of such a result, never the result itself.
 - The world kernel runs on a place the acts that read only the things they name and those things'

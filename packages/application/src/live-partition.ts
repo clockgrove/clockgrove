@@ -6,11 +6,13 @@ import {
   type RowChange,
   WORLD_HEADER_TABLE,
   type WorldHold,
+  type WorldVersion,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedPartitionState,
   encodePartitionRows,
+  encodePartitionState,
   encodeStateDocument,
   type PartitionStateDocument,
   type StateRowChanges,
@@ -35,6 +37,8 @@ export class LivePartition {
   #document: PartitionStateDocument;
   #world: LiveWorld | undefined;
   #hold: WorldHold | undefined;
+  /** The world as the open act found it. */
+  #found: WorldVersion | undefined;
   #next: Beside | undefined;
 
   /** `document` is a partition as decoded and verified; its world goes live with its first act. */
@@ -70,6 +74,7 @@ export class LivePartition {
   begin(pack: WorldBehaviorPack): LiveWorld {
     this.settle(false);
     this.#world ??= openLiveWorld(this.#document.state, pack, this.#document.schedules);
+    this.#found = this.#world.version();
     this.#hold = this.#world.hold();
     return this.#world;
   }
@@ -122,17 +127,34 @@ export class LivePartition {
     };
   }
 
-  /** The partition as stored after an act that changes none of its world, or `undefined` while its
-   * world is not live. */
-  unchanged(): LivePartitionCommit | undefined {
-    return this.#world === undefined ? undefined : this.encode(this.#document);
+  /**
+   * The partition as stored after an act decided on its whole state, which made `next` of it (a
+   * visitor's): moves the world there by the rows that differ. `undefined` while its world is not live.
+   */
+  move(next: WorldState, schedules = this.#document.schedules): LivePartitionCommit | undefined {
+    if (this.#world === undefined) return undefined;
+    this.#world.adopt(next);
+    return this.encode({ schedules, randomState: this.#document.randomState });
+  }
+
+  /**
+   * The partition as stored after an act that changes none of it: a clock the act only passed is put
+   * back. Its world need not be live, so a control of the clock or the rules leaves that, and the
+   * checks of the whole state, to the first act on the world.
+   */
+  unchanged(): LivePartitionCommit {
+    return this.#world === undefined
+      ? { state: encodePartitionState(this.#document), rowChanges: { put: [], removed: [] } }
+      : this.encode(this.#document, true);
   }
 
   /** Ends the act: keeps what `encode` gave, or puts the partition back as the act found it. */
   settle(kept: boolean): void {
     const hold = this.#hold;
     const next = this.#next;
+    const found = this.#found;
     this.#hold = undefined;
+    this.#found = undefined;
     this.#next = undefined;
     if (kept) {
       hold?.keep();
@@ -142,8 +164,9 @@ export class LivePartition {
     try {
       hold?.undo();
     } catch {
-      // The rows are back, but their indexes may not be: the next act opens the world afresh.
-      this.#document = { ...this.#document, state: this.#world!.state };
+      // The rows may be back without their indexes, or not back at all (a hold the act left open): the
+      // next act opens afresh the world this one found.
+      this.#document = { ...this.#document, state: found!.state() };
       this.#world = undefined;
     }
   }

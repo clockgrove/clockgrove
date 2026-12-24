@@ -19,6 +19,7 @@ import {
   openLiveWorld,
   type Possession,
   RowStore,
+  thingsOf,
   type VisitorMap,
   type WorldKernelInput,
   worldRows,
@@ -267,8 +268,26 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
   }
   // Nothing elsewhere is read, hashed, indexed or put together: every size takes these steps.
   const expected = {
-    act: { reads: 4, writes: 2, hashed: 2, restored: 0, lookups: 9, updates: 0, materialized: 0 },
-    undo: { reads: 4, writes: 2, hashed: 2, restored: 2, lookups: 9, updates: 0, materialized: 0 },
+    act: {
+      reads: 4,
+      writes: 2,
+      hashed: 2,
+      restored: 0,
+      lookups: 9,
+      updates: 0,
+      materialized: 0,
+      noted: 2,
+    },
+    undo: {
+      reads: 4,
+      writes: 2,
+      hashed: 2,
+      restored: 2,
+      lookups: 9,
+      updates: 0,
+      materialized: 0,
+      noted: 4,
+    },
     replay: {
       reads: 4,
       writes: 2,
@@ -277,6 +296,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       lookups: 9,
       updates: 0,
       materialized: 0,
+      noted: 2,
     },
     look: {
       reads: 4,
@@ -286,6 +306,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       lookups: 9,
       updates: 0,
       materialized: 0,
+      noted: 0,
       listing: { visited: 6, lookups: 25 },
     },
   };
@@ -774,7 +795,7 @@ it("an act whose staging fails and is rolled back still reports what it read and
 
 it("a live world gives an earlier version, puts acts back, moves its clock and forks", async () => {
   const base = await yard();
-  const live = openLiveWorld(worldOf(base.partition.state, 400), base.pack.pack);
+  const live = openLiveWorld(worldOf(base.partition.state, 1_803), base.pack.pack);
   const born = live.version();
   const { stateHash } = live;
   const move = (world: LiveWorld, act: number) => {
@@ -784,13 +805,23 @@ it("a live world gives an earlier version, puts acts back, moves its clock and f
     return outcome.result;
   };
   const hold = live.hold();
-  // More acts than a chain of versions keeps, with nobody reading the whole state between them.
-  for (let act = 0; act < 600; act += 1) move(live, act);
-  expect(live.steps().materialized).toBe(0);
-  expect(hold.changes().map(({ table, key }) => [table, key])).toEqual([
-    ["thing", "den-mouth"],
-    ["world", "header"],
-  ]);
+  // Six hundred acts on different things in other places, with nobody reading the whole state between
+  // them: the last does the work of the first, and notes no more for the versions before it.
+  const [first, ...later] = Array.from({ length: 600 }, (_, act) => {
+    const thing = act * 3;
+    const slot = Math.floor(act / FAR_SPACES);
+    const at = [1 + (slot % 9), 1 + Math.floor(slot / 9)] as const;
+    const space = `far-${thing % FAR_SPACES}`;
+    const input = settle(base, live.current, farId(thing), at, `far-act-${act}`, space);
+    const { result, steps } = measure(live, () =>
+      executeWorldKernel(input, { mode: "production", live }),
+    );
+    expect(result.ok).toBe(true);
+    return steps;
+  });
+  expect(first).toMatchObject({ materialized: 0, noted: 2, writes: 2 });
+  for (const steps of later) expect(steps).toEqual(first);
+  expect(hold.changes()).toHaveLength(601);
   const moved = live.version();
   expect(worldStateFingerprint(live.state)).toBe(live.stateHash);
 
@@ -803,11 +834,29 @@ it("a live world gives an earlier version, puts acts back, moves its clock and f
   expect(Object.keys(result)).not.toContain("place");
   expect(live.current.simulationTime).toBe(fork.current.simulationTime + 5n);
   expect(live.state.revision).toBe(fork.current.revision - 1n);
+  // One thing of an earlier version is read alone, before and after the world moves back past it.
+  const was = thingsOf(born)(farId(0));
+  const now = thingsOf(moved)(farId(0));
+  expect(now).toEqual(live.thing(farId(0)));
+  expect(now).not.toEqual(was);
   hold.undo();
+  expect(thingsOf(moved)(farId(0))).toEqual(now);
+  expect(live.thing(farId(0))).toEqual(was);
   expect(live.stateHash).toBe(stateHash);
   same(live.state, born.state());
   expect(moved.state().revision).toBe(born.state().revision + 600n);
   expect(() => live.moveClock(-1n as never)).toThrow("never moves back");
+  // A hold closed before the one inside it restores nothing, so the world stays where its rows are.
+  const outer = live.hold();
+  const inner = live.hold();
+  const start = live.current.simulationTime;
+  live.moveClock((start + 2n) as typeof start);
+  expect(() => outer.undo()).toThrow("innermost first");
+  expect(live.current.simulationTime).toBe(start + 2n);
+  expect(worldStateFingerprint(live.state)).toBe(live.stateHash);
+  inner.undo();
+  outer.undo();
+  expect(live.current.simulationTime).toBe(start);
   expect(worldStateFingerprint(fork.state)).toBe(fork.stateHash);
   move(live, 1);
   expect(worldStateFingerprint(live.state)).toBe(live.stateHash);

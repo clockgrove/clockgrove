@@ -1,7 +1,11 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: a place owner's act writes the same bytes at 128, 1,280, 12,800 and 50,000 things, and puts no whole state together
-import { executeWorldCommand, LivePartition } from "@clockgrove/application";
+import {
+  executeWorldCommand,
+  type JournalPostCommitNotifier,
+  LivePartition,
+} from "@clockgrove/application";
 import { PostgreSqlPlaceJournal } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -46,7 +50,11 @@ async function actAt(size: number): Promise<string[]> {
     await sql(`SET session_replication_role = replica; ${replaceStoredState(partitionId, stored)}`);
     const begun = vi.spyOn(LivePartition.prototype, "begin");
     await withClient(fixture.environment, async (client) => {
-      const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
+      const notify = vi.fn(async (..._: Parameters<JournalPostCommitNotifier["notify"]>) => {});
+      const journal = new PostgreSqlPlaceJournal(client, {
+        ownerGeneration: 0n,
+        notifier: { notify },
+      });
       const settle = (id: string, x: string, revision: bigint) =>
         executeWorldCommand(
           commandRequest(provisioned, settleLamp(world, PRINCIPAL, id, x, revision)),
@@ -59,6 +67,10 @@ async function actAt(size: number): Promise<string[]> {
       const first = await sql("SELECT pg_snapshot_xmax(pg_current_snapshot())");
       expect((await settle("settle-lamp-2", "310", state.revision + 1n)).outcome).toBe("committed");
       expect([journal.loads, journal.actsWritten]).toEqual([1, 2]);
+      // Whoever is told of the act is handed the lamp as it stood before it.
+      const before = notify.mock.lastCall![4]!;
+      expect([...before.keys()]).toEqual([LAMP]);
+      expect(before.get(LAMP)!.pose.coordinates[0]).toBe(305n);
       expect((begun.mock.contexts.at(-1) as LivePartition).steps()!.materialized).toBe(0);
       rows = await written(sql, first);
       expect(

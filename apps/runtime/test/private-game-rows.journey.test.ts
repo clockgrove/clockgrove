@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: A private game holds one row per thing, one act writes the same bytes at 128, 1,280,
-//  12,800 and 50,000 things, and the stored rows are the game its journal replays to
+//  12,800 and 50,000 things, its stored rows are the game its journal replays to, and its looks
+//  read the live world its last act left
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,12 +17,16 @@ import {
 } from "@clockgrove/kernel";
 import {
   createPrivateGameWorld,
+  ELEMENT_TABLE,
   type GameRow,
   POSSESSION_TABLE,
   type PrivateGameDefinition,
+  SPREAD_KEY,
+  SPREAD_TABLE,
 } from "@clockgrove/simulator";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { play as playElements } from "../../../packages/simulator/test/fixtures/elements-game.js";
 import { loadExpedition } from "../../../packages/simulator/test/fixtures/expedition.js";
 import {
   bucket,
@@ -94,9 +99,10 @@ async function play(definition: PrivateGameDefinition) {
     environment: "local",
   }).bind(async () => undefined);
   let headers = {};
-  const call = async (route: string, body: object) => {
+  const call = async (route: string, body?: object) => {
     const url = `${origin}/v1/private-games${route}`;
-    const request = new Request(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const sent = body ? { method: "POST", body: JSON.stringify(body) } : {};
+    const request = new Request(url, { ...sent, headers });
     const response = await fetch(request);
     expect(response.status).toBe(200);
     return JSON.parse(await response.text());
@@ -120,6 +126,7 @@ async function play(definition: PrivateGameDefinition) {
     writes,
     guestId: answer.guestId as string,
     journal: () => store.inspectJournal(answer.gameId)!,
+    look: () => call(`/${answer.gameId}/look`),
     act: (body: object) => call(`/${answer.gameId}/act`, body),
     control: (name: string) => call(`/${answer.gameId}/${name}`, {}),
   };
@@ -144,6 +151,30 @@ it("writes one act's own rows, and the same bytes, however many things the game 
     );
   }
   for (const act of acts.slice(1)) expect(act).toEqual(acts[0]);
+});
+
+it("answers a game's looks from the live world its last act left", async () => {
+  const opened = vi.spyOn(LiveWorld.prototype, "fork");
+  const moved = vi.spyOn(LiveWorld.prototype, "adopt");
+  try {
+    const game = await play(grown(1_280));
+    await game.look();
+    expect(opened).toHaveBeenCalledTimes(1);
+    moved.mockClear();
+    const first = await game.look();
+    expect(await game.look()).toEqual(first);
+    expect(moved).not.toHaveBeenCalled();
+    await game.act(pickup);
+    moved.mockClear();
+    const after = await game.look();
+    expect(after).not.toEqual(first);
+    expect(await game.look()).toEqual(after);
+    expect(moved).not.toHaveBeenCalled();
+    // Every request so far shared the one world the game's start opened.
+    expect(opened).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 it("keeps the world the journal replays to, through acts, undo and rows stored whole again", async () => {
@@ -244,4 +275,33 @@ it("keeps what the elements make of a thing in that thing's own row", async () =
     jug,
     { objectId: jug, elements: expect.objectContaining({ holds: "water", amount: 3 }) },
   ]);
+});
+
+it("keeps what the elements make of an ordinary game's things in rows of their own", async () => {
+  const [glass, cistern] = ["beacon.glass", "beacon.cistern"];
+  const { act, issuer, journal, session, world } = await playElements([
+    ["glass", "material", "clay"],
+    ["glass", "capacity", 4],
+    ["glass", "holds", "water"],
+    ["glass", "amount", 3],
+    ["cistern", "material", "tin"],
+    ["cistern", "capacity", 2],
+  ]);
+  act({ kind: "pickup", objectId: glass as never });
+  const resumed = world.resume(issuer, journal());
+  const pour = { kind: "pour", objectId: glass, into: cistern } as never;
+  expect(resumed.act(pour).refusal).toBeUndefined();
+  const changed = new Map(
+    resumed
+      .gameRows()
+      .changes()
+      .map(({ table, key, after }) => [`${table} ${key}`, after]),
+  );
+  expect(changed.get(`${ELEMENT_TABLE} ${cistern}`)).toMatchObject({ holds: "water", amount: 2 });
+  expect(changed.has(`${ELEMENT_TABLE} ${glass}`)).toBe(true);
+  expect(changed.get(`${SPREAD_TABLE} ${SPREAD_KEY}`)).toMatchObject({ spilled: [{ amount: 1 }] });
+  // The game played on and one resumed from its journal hold the same rows.
+  act(pour);
+  const again = world.resume(issuer, journal()).gameRows().all();
+  expect(new Set(again)).toEqual(new Set(session.gameRows().all()));
 });

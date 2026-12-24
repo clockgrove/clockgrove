@@ -527,8 +527,12 @@ restoring. A self-consistent journal does not authenticate its sender.
 
 `session.gameRows()` gives the host the game's world as rows `[table, key, value]`; never show them
 to a visitor. `all()` lists the kernel's [world rows](../../kernel/docs/live-world.md), one per
-thing, and one `possession` row per held thing, keyed by its id and holding who has it. `changes()`
-lists the rows that differ from where the session was started or resumed. A cave or an expedition
+thing, one `possession` row per held thing, keyed by its id and holding who has it, one `element`
+row per thing the elements act on (how wet, hot or full it is), and one `elements`/`spread` row for
+what was spilled and where. `changes()`
+lists the rows that differ from where the session was started or resumed. A host that still has an
+earlier session's rows passes them as `world.resume(issuer, journal, rows)`, which moves them on
+instead of building the world again; that earlier session is then only for reading. A cave or an expedition
 has a `thing` row for each thing its rules move or the elements act on, saying where it is or who has
 it and how wet, hot or full it is, and its other state in the header row. A definition's `state` must not change once a game was made from it. A
 search starts its session with `{ search: true }`, which looks at each turn without keeping rows.

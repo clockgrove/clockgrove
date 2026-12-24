@@ -1876,7 +1876,7 @@ export class SpaceDO extends OwnerAdapter {
         eventlessContinuation,
         timelineKind,
         newlyCommitted,
-        startingEntities,
+        startingThings,
       ) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
@@ -1913,7 +1913,7 @@ export class SpaceDO extends OwnerAdapter {
             SCENE_SOCKET_BOUNDS.perSpace,
             result.events,
             input,
-            startingEntities,
+            startingThings,
           );
       },
     };

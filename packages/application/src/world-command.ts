@@ -38,11 +38,14 @@ import {
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  LiveWorld,
   RelationshipPolicy,
+  ThingLookup,
   UtilityDecisionResolution,
   WorldKernelInput,
   WorldKernelOutcome,
   WorldSemanticEvent,
+  WorldVersion,
 } from "@clockgrove/kernel";
 import {
   audibleStandingSounds,
@@ -71,7 +74,10 @@ import {
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
+  thingsOf,
+  versionOf,
   visitorInventory,
+  WholeWorldRefused,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import {
@@ -170,7 +176,7 @@ import {
   projectsToGraph,
   projectWorldEvents,
   type WorldGraphBatch,
-  worldGraphEntities,
+  worldGraphEntitiesOf,
 } from "./world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
 import {
@@ -238,8 +244,9 @@ export interface LockedPartitionState {
   readonly packVersion?: string;
   readonly document: PartitionStateDocument;
   /**
-   * The partition as its owner keeps it between acts, when one does: the kernel then runs on its live
-   * world, and `document.state` is put together only if something reads it.
+   * The partition as its owner keeps it between acts, when one does: the act then runs on its live
+   * world, and `document.state` is put together only if something reads it. A visitor's act that runs
+   * alone has one too, opened for that act.
    */
   readonly live?: LivePartition;
   /** The pending schedule rows the document was rebuilt from, in queue order. */
@@ -331,6 +338,8 @@ export interface WorldCommandAppend {
    * the world's system principal; absent when they project none.
    */
   readonly graph?: WorldGraphBatch;
+  /** The things the committed events are about (`eventSubject`), as they stood before the act. */
+  readonly startingThings?: ReadonlyMap<string, WorldEntity>;
 }
 
 /** Why a command that asked for learned cognition read none (`learned_read_failures`). */
@@ -1117,7 +1126,10 @@ function appendControl(
   settlement?: Omit<Settlement, "firstEventIndex">,
   lifecycle: readonly WorldSemanticEvent[] = [],
   refereeTargetId?: ObjectId,
-  commons?: WorldState,
+  /** The state the act made, when it changed the world otherwise than by `movement`. */
+  changed?: WorldState,
+  /** The schedules the act left, when it ended some. */
+  remaining?: LockedPartitionState["document"]["schedules"],
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -1171,18 +1183,25 @@ function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const next = movement?.next ?? commons;
-  const unchanged = next ? undefined : locked.live?.unchanged();
+  const next = movement?.next ?? changed;
+  const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
   const state =
-    unchanged?.state ??
-    encodePartitionState(next ? { ...locked.document, state: next } : locked.document);
+    live?.state ??
+    encodePartitionState(
+      next
+        ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+        : locked.document,
+    );
   return {
     outcome: "committed",
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
-    ...(unchanged && { rowChanges: unchanged.rowChanges }),
+    ...(live && { rowChanges: live.rowChanges }),
     ...(dispatches && { dispatches }),
+    ...(lifecycle.length && {
+      startingThings: thingsBefore(lifecycle, thingsOf(versionOf(locked.document.state))),
+    }),
     schedules: lifecycle.length
       ? scheduleChanges(locked.schedules, state.schedules)
       : { done: [], put: [] },
@@ -1215,9 +1234,7 @@ function appendControl(
     },
     ...(movement ? { mobility: movement.evidence } : {}),
     projectionDelta:
-      next ||
-      type === VISITOR_USE ||
-      (type === VISITOR_REFEREE && locked.revision.toString() !== state.revision.toString())
+      next && (type !== VISITOR_REFEREE || locked.revision.toString() !== state.revision.toString())
         ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
         : null,
   };
@@ -1369,11 +1386,32 @@ function runKernel(
   // The rule's receipt identifies the firing independently of when it reaches this partition.
   // Only its kernel input binds the revision protected by the command transaction's lock.
   // An owner that keeps the partition live hands the kernel its live world, so the act decodes and
-  // encodes only what it touches. A visitor's act reads the state whole, and stores its clock only with
-  // a change of its own, so it runs beside the live world. A kernel a test supplies runs on a state of
-  // its own, as it always did.
-  const live = kernel === executeWorldKernel && !visit ? locked.live : undefined;
-  const world = live?.begin(behavior);
+  // encodes only what it touches; whichever act comes first opens it, which checks the whole state. A
+  // visitor's act reads the state whole and stores its clock only with a change of its own. A kernel a
+  // test supplies runs on a state of its own, as it always did.
+  const live = kernel === executeWorldKernel ? locked.live : undefined;
+  let world: LiveWorld | undefined;
+  try {
+    world = live?.begin(behavior);
+  } catch (error) {
+    if (!(error instanceof WholeWorldRefused)) throw error;
+    // What the kernel answers when it is handed the state whole.
+    const { code, path, check } = error.refusal;
+    return {
+      outcome: "rejected",
+      ...(visit && { visitorDenial: "unavailable" }),
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: {
+          code: String(code),
+          path: String(path),
+          ...(check === undefined ? {} : { check: String(check) }),
+        },
+      },
+    };
+  }
   const run: WorldKernel =
     world === undefined
       ? kernel
@@ -1455,27 +1493,37 @@ function runKernel(
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
     const trial = world?.hold();
-    const probe = run(
-      inputOf(
-        {
-          ...command,
-          commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
-          type: "world.advance",
-          expected: { partitionRevision: state.revision },
-          payload: { schemaVersion: 1, targetTime: runAt, ...DUE_WORK_ADVANCE_BUDGET, lazy: true },
-        } as CommandEnvelope<string, unknown>,
-        state,
-      ),
-    );
-    trial?.undo();
+    let probe: ReturnType<WorldKernel>;
+    try {
+      probe = run(
+        inputOf(
+          {
+            ...command,
+            commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
+            type: "world.advance",
+            expected: { partitionRevision: state.revision },
+            payload: {
+              schemaVersion: 1,
+              targetTime: runAt,
+              ...DUE_WORK_ADVANCE_BUDGET,
+              lazy: true,
+            },
+          } as CommandEnvelope<string, unknown>,
+          state,
+        ),
+      );
+    } finally {
+      trial?.undo();
+    }
     if (!probe.ok || probe.result.events.some((event) => event.type !== "time.advanced"))
       throw new WorldTimeWorkPendingError(runAt);
     world?.moveClock(runAt as SimTimeMs);
     state = world?.current ?? createWorldState({ ...state, simulationTime: runAt as SimTimeMs });
     moved = true;
   }
-  const basis = world?.version() ?? { current: () => state, state: () => state };
+  const basis = world?.version() ?? versionOf(state);
   if (visit) {
+    state = basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     const result = visit.run(state, senses);
     if (!result.ok)
@@ -1877,7 +1925,7 @@ function runKernel(
         append = {
           ...appendControl(
             request,
-            { ...locked, document: { ...locked.document, state: next, schedules: remaining } },
+            locked,
             VISITOR_REFEREE,
             confirmed && transition
               ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
@@ -1893,6 +1941,8 @@ function runKernel(
                 : undefined,
             lifecycle,
             "publicTargetId" in settled ? settled.publicTargetId : undefined,
+            next,
+            remaining,
           ),
           referee: settled.evidence,
         };
@@ -1931,7 +1981,7 @@ function runKernel(
         };
         append = appendControl(
           request,
-          { ...locked, document: { ...locked.document, state: next } },
+          locked,
           VISITOR_USE,
           payload,
           undefined,
@@ -1939,6 +1989,9 @@ function runKernel(
           next.simulationTime,
           undefined,
           { ...settlement, action: { kind: "use", after: next } },
+          [],
+          undefined,
+          next,
         );
       } else throw new TypeError("Missing visitor use action");
       if (!perception) return append;
@@ -2145,12 +2198,12 @@ function runKernel(
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
   const sensory =
-    placementPolicy?.standingSounds?.length && events.length
+    placementPolicy?.standingSounds?.length && events.length && locked.visitorListeners?.length
       ? settlePhysicalSounds({
           policy: placementPolicy,
-          current: { state: basis.state(), possessions: locked.holdings?.possessions ?? [] },
+          before: thingsOf(basis),
           senses: locked.visitorSenses ?? emptyVisitorSenses,
-          listeners: locked.visitorListeners ?? [],
+          listeners: locked.visitorListeners,
           commandId: command.commandId,
           firstEventIndex: events.length,
           principalId: request.authorization.principalId,
@@ -2167,7 +2220,7 @@ function runKernel(
                 : command.type === "containment.remove"
                   ? "removeFromContainer"
                   : "referee",
-            after: result.state,
+            after: thingsOf(world?.version() ?? versionOf(result.state)),
           },
         })
       : undefined;
@@ -2256,7 +2309,8 @@ function runKernel(
     continuation,
     // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
     inputs: drafts.length,
-    ...graphOf(events, result.events, basis.state),
+    ...graphOf(events, result.events, basis),
+    startingThings: thingsBefore(result.events, thingsOf(basis)),
     cognitionReads: routineCognitionReads(
       drafts.map((draft) => draft.decision),
       before.scriptedCognition,
@@ -2370,6 +2424,30 @@ function commandPerceptions(
   }
 }
 
+/** The thing a kernel event is about: whoever moved, acted or changed. */
+export function eventSubject({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
+  if (type === "surface.interacted") return payload.actorId;
+  // A portal crossing names both the mover and the portal. The mover owns the step.
+  if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
+  if ("fromObjectId" in payload) return payload.fromObjectId;
+  if ("portalId" in payload) return payload.portalId;
+  if ("object" in payload) return payload.object.objectId;
+  return undefined;
+}
+
+function thingsBefore(
+  events: readonly WorldSemanticEvent[],
+  thing: ThingLookup,
+): ReadonlyMap<string, WorldEntity> {
+  const things = new Map<string, WorldEntity>();
+  for (const event of events) {
+    const id = eventSubject(event);
+    const found = id === undefined ? undefined : thing(id);
+    if (found !== undefined) things.set(found.objectId, found);
+  }
+  return things;
+}
+
 /**
  * The graph a command's committed events project, keyed by their journal IDs. The entities (node
  * kinds and spaces) are read from the state the kernel stepped from, as a rebuild reads them from the
@@ -2378,7 +2456,7 @@ function commandPerceptions(
 function graphOf(
   drafts: readonly JournalEventDraft[],
   events: readonly WorldSemanticEvent[],
-  state: () => WorldState,
+  before: Pick<WorldVersion, "item">,
 ): { readonly graph?: WorldGraphBatch } {
   if (!drafts.some(({ type }) => projectsToGraph(type))) return {};
   const graph = projectWorldEvents(
@@ -2388,7 +2466,7 @@ function graphOf(
       simulationTime: BigInt(draft.simulationTime),
       payload: events[index]?.payload,
     })),
-    worldGraphEntities(state()),
+    worldGraphEntitiesOf(before),
   );
   return isEmptyGraphBatch(graph) ? {} : { graph };
 }

@@ -43,6 +43,7 @@ import {
   JournalRouteNotFoundError,
   JournalTimeoutError,
   LEARNED_READ_LIMIT,
+  LivePartition,
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
@@ -345,7 +346,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
-    let startingEntities: (() => LockedPartitionState["document"]["state"]["entities"]) | undefined;
     let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
@@ -571,8 +571,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
-          const { entities } = locked.document.state;
-          startingEntities = () => entities;
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
@@ -710,6 +708,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   }
                 : {}),
               ...locked,
+              // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
+              // beside the kernel, so its world opens here, which checks the same.
+              ...(isVisitorCommand(request.command.type)
+                ? { live: new LivePartition(locked.document) }
+                : {}),
               ...visitor,
               ...physicalSounds,
               ...(physicalBranch ? { physicalBranch: true } : {}),
@@ -930,7 +933,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               eventlessContinuation,
               physicalBranch ? "branch" : "live",
               written !== undefined,
-              startingEntities,
+              written?.startingThings,
             );
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.

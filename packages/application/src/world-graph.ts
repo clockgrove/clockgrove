@@ -12,7 +12,7 @@ import {
   type WorldId,
 } from "@clockgrove/contracts";
 import { compareUtf16, type WorldState } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex, type WorldVersion } from "@clockgrove/kernel";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_GENESIS_CREATED } from "./event-registry.js";
@@ -128,7 +128,7 @@ export interface WorldGraphEntity {
  * (`object.created`, a birth's child), so a later event of the same batch, or of a later page of a
  * rebuild, reads it too.
  */
-export type WorldGraphEntities = Map<string, WorldGraphEntity>;
+export type WorldGraphEntities = Pick<Map<string, WorldGraphEntity>, "get" | "set">;
 
 const isRecord = (value: unknown): value is Rec =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -157,6 +157,25 @@ export function worldGraphEntities(state: WorldState): WorldGraphEntities {
       entities.set(entry.objectId, { ...entity, householdId: entry.householdId });
   }
   return entities;
+}
+
+/** The entities of a version of the world, each read alone when the projection asks for it. */
+export function worldGraphEntitiesOf(version: Pick<WorldVersion, "item">): WorldGraphEntities {
+  const entities: WorldGraphEntities & Pick<Map<string, unknown>, "has"> = new Map();
+  return {
+    set: (id, entity) => entities.set(id, entity),
+    get(id) {
+      if (!entities.has(id)) {
+        const entity = version.item("thing", id);
+        if (isRecord(entity)) remember(entities, entity);
+        const known = entities.get(id);
+        const life = version.item("lifecycle", id);
+        if (known !== undefined && isRecord(life) && typeof life.householdId === "string")
+          entities.set(id, { ...known, householdId: life.householdId });
+      }
+      return entities.get(id);
+    },
+  };
 }
 
 /** Where an entity is: its location object, else its space. */
