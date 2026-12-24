@@ -411,6 +411,32 @@ it("keeps the words beside the history, lets characters quote them without effec
   ({ games, call } = open());
   expect([await call(id, token), await call(`${id}/journal`, token)]).toEqual(last);
   expect(JSON.stringify(await call(`${id}/recap?guest=1`, token))).not.toContain("PLANTED");
+
+  // A deletion is not play: a game won after its starter left stays won.
+  const { invitation } = await call(`${id}/invitations`, token, {});
+  const bo = (await call("/join", undefined, { invitation, name: "Bo" })).token;
+  const item2 = await brought(call, id, bo);
+  await call(`${id}/leave`, token, {});
+  await call(`${id}/act`, bo, north);
+  await call(`${id}/act`, bo, { kind: "move", exit: "up" });
+  const game = () => {
+    const db = new DatabaseSync(path.join(folder, "games.sqlite"), { readOnly: true });
+    try {
+      const { state, ...row } = db
+        .prepare("SELECT status, turn, state FROM games WHERE id = ?")
+        .get(answer.gameId) as { status: string; turn: number; state: string };
+      const { endings, visitors } = JSON.parse(state);
+      return { ...row, endings, visitors };
+    } finally {
+      db.close();
+    }
+  };
+  const won = game();
+  expect(won.status).toBe("won");
+  expect(await call(`${id}/media/erase`, bo, { version: 1, item: item2 })).toMatchObject({
+    thing: "withdrawn",
+  });
+  expect(game()).toEqual(won);
   await games.close();
 }, 30_000);
 

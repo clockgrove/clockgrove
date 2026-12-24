@@ -1252,11 +1252,7 @@ export function openPrivateGames(options: {
           withdraw(journal, thing, by) {
             const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
             if (!game.withdraw?.(thing, by)) return undefined;
-            return {
-              answer: game.read(),
-              standing: game.standing(),
-              journal: game.snapshot().journal,
-            };
+            return { turns: game.standing().turns, journal: game.snapshot().journal };
           },
         },
         route,

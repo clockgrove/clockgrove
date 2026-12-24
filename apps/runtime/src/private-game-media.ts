@@ -8,7 +8,7 @@ import {
   decodeBringingCap,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
+import type { GameEvent } from "@clockgrove/simulator";
 import {
   answerMedia,
   type DeskAccess,
@@ -100,7 +100,7 @@ export async function answerGameMedia(
       journal: GameEvent[],
       thing: string,
       by: "bringer" | "owner",
-    ) => { answer: GameAnswer; standing: GameStanding; journal: GameEvent[] } | undefined;
+    ) => { turns: number; journal: GameEvent[] } | undefined;
   },
   route: NonNullable<ReturnType<typeof gameMediaRoute>>["route"],
   body: Record<string, unknown>,

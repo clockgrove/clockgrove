@@ -645,9 +645,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       id: string,
       item: { item: string; kind: "photo" | "sound"; viewer: string },
       world: { tenantId: string; worldId: string },
-      run: (
-        journal: GameEvent[],
-      ) => { answer: GameAnswer; standing: GameStanding; journal: GameEvent[] } | undefined,
+      run: (journal: GameEvent[]) => { turns: number; journal: GameEvent[] } | undefined,
     ): boolean {
       return access((time) => {
         const game = inspectGame(id);
@@ -656,10 +654,9 @@ export function openGameStore(db: GameSql, now: () => number) {
         const saved = parsed(game.state);
         const next = run(saved.journal);
         if (!next) return false;
-        const guest = String(game.owner);
-        const kept = saved.visitors[guest] ?? freshVisitor();
-        const { answer, standing, journal } = next;
-        if (!save(id, game.state, game.status, guest, answer, standing, journal, kept))
+        // Only the journal changes: how the game stands and each visitor's state are play's to write.
+        const updated = stored({ ...saved, journal: next.journal });
+        if (change(updated, next.turns, String(game.status), id, game.state).length !== 1)
           throw new Error("Game changed inside its transaction");
         return true;
       });
