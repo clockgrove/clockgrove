@@ -812,6 +812,75 @@ it("the search for a win takes the help of a character there", async () => {
   ]);
 });
 
+it("the search lets a turn pass to meet a helper on its rounds", async () => {
+  const character = {
+    id: pilot,
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, on their rounds.",
+    speech: "Short and gruff.",
+    unavailable: "The Pilot only grunts.",
+    // In the hall on odd turns only, where walking east and back never finds them.
+    rounds: [
+      { placeId: "beacon.gallery", turns: 1 },
+      { placeId: "beacon.hall", turns: 1 },
+    ],
+  };
+  // Nothing moves and nothing is used, so nothing else takes a turn. `hidden`: a thing in the hall
+  // that refuses a listen, or a touch as well.
+  const route = async (hidden?: readonly string[], others: readonly object[] = []) => {
+    const { world, issuer, policy } = await lighthouse(
+      { "beacon.hall north": { steady: true } },
+      [character, ...others],
+      {
+        edit: (policy) =>
+          ({
+            ...policy,
+            entities: policy.entities.map(
+              ({ toolUses: _tool, visitorUses: _use, discoverBy: _by, ...item }) =>
+                hidden && item.id === "beacon.hammer" ? { ...item, discoverBy: "listen" } : item,
+            ),
+            ...(hidden && {
+              stateConditions: [
+                { entityId: "beacon.hammer", state: "found", actions: hidden, reason: "Not so." },
+              ],
+            }),
+            mobility: {
+              ...policy.mobility!,
+              bindings: policy.mobility!.bindings!.map((binding) => ({
+                ...binding,
+                rules: { ...binding.rules, pickup: "deny" },
+              })),
+            },
+            game: {
+              ...policy.game!,
+              points: [{ id: "in", when: { kind: "moved", spaceId: "beacon.gallery" } }],
+              win: { points: ["in"] },
+            } as never,
+          }) as never,
+      },
+    );
+    return explore(policy, () => world.start(issuer), "first-win").winning[0]?.route;
+  };
+  const meet = [
+    { kind: "steady", exit: "north", personId: pilot },
+    { kind: "move", exit: "north" },
+  ];
+  expect(await route()).toEqual([{ kind: "listen" }, ...meet]);
+  expect(await route(["touch"])).toEqual([{ kind: "touch" }, ...meet]);
+  // One already there declines, and the hidden thing refuses both senses.
+  const { rounds: _, ...stander } = character;
+  const master = {
+    ...stander,
+    id: "beacon.master",
+    placeId: "beacon.hall",
+    declines: { help: ["steady"], line: "Not I." },
+  };
+  expect(await route(["referee"], [master])).toEqual([
+    { kind: "hush", characterId: "beacon.master" },
+    ...meet,
+  ]);
+});
+
 it("the search tells two helpers who share a name apart", async () => {
   const master = "beacon.master";
   const keeper = (id: string) => ({

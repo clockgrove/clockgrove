@@ -69,6 +69,8 @@ const actions = [
   "show",
   "pass",
   "play",
+  "shove",
+  "hush",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -123,6 +125,10 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind) })(value, path);
     case "talk":
       return fields({ kind: choice(kind), characterId: string }, { topic: text })(value, path);
+    // Push a character here, or ask one not to tell what it knows of you.
+    case "shove":
+    case "hush":
+      return fields({ kind: choice(kind), characterId: string })(value, path);
     case "say":
       return fields({ kind: choice(kind), text })(value, path);
     // Speech only the named visitor or inhabitant hears.
@@ -208,9 +214,17 @@ function normalizedAction(value: unknown, path: string) {
 /** A character's answer as a talk's journal entry keeps it. */
 function characterReply(value: unknown, path: string) {
   const source = literal(record(value, path).source, ["model", "fallback"] as const, path);
+  // The act it took on what it believes of the visitor, and whom a fetch brought.
+  const took = {
+    act: choice("forgive", "refuse", "fetch", "guard", "warn", "question"),
+    fetched: text,
+  };
   return source === "model"
-    ? fields({ text, source: choice(source) })(value, path)
-    : fields({ text, source: choice(source), why: choice("off", "budget", "failed") })(value, path);
+    ? fields({ text, source: choice(source) }, took)(value, path)
+    : fields({ text, source: choice(source), why: choice("off", "budget", "failed") }, took)(
+        value,
+        path,
+      );
 }
 
 /** A journaled action: a talk also carries the answer it got, which no client submits. */
@@ -327,6 +341,7 @@ const refusalCodes = [
   "unknown-character",
   "not-present",
   "declined",
+  "guarded",
   "board-changed",
   "confirm",
   "shared-game",

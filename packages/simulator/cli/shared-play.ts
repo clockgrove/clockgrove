@@ -111,6 +111,8 @@ export function checkSharedPlay(
       // Asks and help in force: who lifts with whom, holds or steadies for whom.
       helpKey(turn.helping),
       daysKey(policy, turn.day ?? 0),
+      // A character whose help a departure ended stands where it helped until the next turn.
+      [...(turn.stayed ?? [])].sort(),
     ]);
   };
 

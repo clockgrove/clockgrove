@@ -71,16 +71,31 @@ function fact(subject: string, name: string, value: string): PlainFactRecord {
 
 async function lighthouse(
   game: { characters?: readonly object[]; rain?: object; fastenings?: readonly object[] } = {},
-  /** Things found only by a sense, by pack id, whether the hall is dark, and its sky. */
-  map: { hidden?: Readonly<Record<string, string>>; dark?: boolean; sky?: string } = {},
+  /** Things found only by a sense, by pack id, whether the hall is dark, its sky and its ways. */
+  map: {
+    hidden?: Readonly<Record<string, string>>;
+    dark?: boolean;
+    sky?: string;
+    /** What a way from the hall takes, by its exit. */
+    ways?: Readonly<Record<string, { high?: true; steady?: true }>>;
+  } = {},
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     entities: policy.entities.map((entity) =>
       map.hidden?.[entity.id] ? { ...entity, discoverBy: map.hidden[entity.id] } : entity,
     ),
-    spaces: policy.spaces.map((space) =>
-      map.dark && space.id === "beacon.hall" ? { ...space, dark: true } : space,
+    spaces: policy.spaces.map(({ denyEntry, ...space }) =>
+      space.id === "beacon.hall"
+        ? {
+            ...space,
+            ...(map.dark && { dark: true }),
+            exits: space.exits.map((exit) =>
+              map.ways?.[exit.name] ? { ...exit, way: map.ways[exit.name] } : exit,
+            ),
+          }
+        : // The store lets visitors in where the test says what the way there takes.
+          { ...space, ...(!map.ways && denyEntry !== undefined && { denyEntry }) },
     ),
     game: {
       visitors: { maximum: 2 },
@@ -485,6 +500,51 @@ it("lets a character choose to tell another as they meet, unless asked not to", 
   );
 });
 
+it("keeps what characters told as they meet when the visitor one helped then leaves", async () => {
+  // The Pilot is in the hall for turns 1 and 2, and the Keeper from turn 3.
+  const { ada, join } = await lighthouse(
+    {
+      characters: [
+        {
+          ...keeper,
+          rounds: [
+            { placeId: "beacon.hall", turns: 1 },
+            { placeId: "beacon.store", turns: 2 },
+            { placeId: "beacon.hall", turns: 5 },
+          ],
+        },
+        {
+          ...pilot,
+          rounds: [
+            { placeId: "beacon.gallery", turns: 1 },
+            { placeId: "beacon.hall", turns: 2 },
+            { placeId: "beacon.gallery", turns: 5 },
+          ],
+        },
+      ],
+      fastenings: [],
+    },
+    { ways: { east: { steady: true } } },
+  );
+  const bo = join();
+  done(ada, { kind: "listen" });
+  done(bo, { kind: "shove", characterId: PILOT });
+  // Steadying the way for Bo keeps the Pilot in the hall as the Keeper comes in: it tells of the shove.
+  done(bo, { kind: "steady", exit: "east", personId: PILOT });
+  const told = () => [
+    beliefs(ada, KEEPER).map(({ kind, sure, teller }) => [kind, sure, teller]),
+    standing(ada, KEEPER, "visitor-person-2")?.distrust,
+  ];
+  const before = told();
+  expect(before).toEqual([[["shoved", 3750, PILOT]], 2500]);
+  expect(bo.leave().refusal).toBeUndefined();
+  expect(told()).toEqual(before);
+  // Leaving took no turn; at the next, the Pilot goes on with its day.
+  expect(people(ada.read())).toContain(PILOT);
+  expect(people(done(ada, { kind: "listen" }))).toEqual([KEEPER]);
+  expect(told()[0]).toEqual(before[0]);
+});
+
 it("lets characters act on what they believe, a model choosing among the acts offered", async () => {
   const { ada, join } = await lighthouse({ characters: [homebody, pilot], fastenings: [] });
   const bo = join();
@@ -592,6 +652,17 @@ it("leaves traces that can be read: a forced lock, and prints in soft ground unt
     pace(under.ada, 1);
     expect(under.ada.read().traces?.map(({ kind }) => kind)).toEqual(left);
   }
+});
+
+it("leaves the trace of a visitor helped through a way after they leave the game", async () => {
+  const { ada, join } = await lighthouse({ fastenings: [] }, { ways: { east: { high: true } } });
+  const bo = join();
+  done(bo, { kind: "leg-up", exit: "east", personId: "visitor-person-1" });
+  done(ada, { kind: "accept", personId: "visitor-person-2", help: "leg-up", exit: "east" });
+  const prints = [{ kind: "prints", text: "Prints cross the soft ground here, of someone tall." }];
+  expect(ada.read().traces).toEqual(prints);
+  expect(bo.leave().refusal).toBeUndefined();
+  expect(ada.read().traces).toEqual(prints);
 });
 
 it("keeps no global reputation: a deed with no witness is known to no character", async () => {

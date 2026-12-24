@@ -96,7 +96,8 @@ included, and every discovery the referee could rule, from visitor entry without
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
-the player. Undo and restart are outside the check.
+the player. Where characters with [days](#word-of-deeds) can help or teach, the search also lets a
+turn pass where the visitor stands, with a `listen`, a `touch` or a `hush`, to meet one as it comes. Undo and restart are outside the check.
 
 With [tests of skill](#tests-of-skill), the search also claims a good and a poor try of every act,
 so a point only a good try earns counts as attainable and no result may trap the player. It then
@@ -891,7 +892,8 @@ so undo, replay and resume follow it and nothing extra is stored.
 stands, for each of the game's accepted turns, where its day puts it; `people`, `talk` and its
 memories follow it there, and so do help, teaching and what it hears. One without stays at its
 `placeId`. One helping a visitor ([together](#together)) stays until the help ends and cannot be
-fetched meanwhile.
+fetched meanwhile. A visitor leaving takes no turn, so one whose help that ends goes on with its day
+at the next turn, and whoever it met before stays met.
 
 **Deeds.** `took` is picking up a thing a character owns, alone or lifted with another, `forced` forcing a fastening (against
 the owner of its thing or place, if any), `shoved` the action `{ kind: "shove", characterId }` on

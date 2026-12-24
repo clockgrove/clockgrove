@@ -577,6 +577,12 @@ it("reads a talk's journaled reply, which no submitted action may carry", () => 
   });
   expect(read.journal[0]).toEqual({ kind: "action", action: talk });
   expect(() => decodePrivateGameAction(talk)).toThrow(ContractDecodeError);
+  // One where the character acted on what it believes keeps the act, and whom it fetched.
+  const fetch = { ...talk, reply: { ...reply, act: "fetch", fetched: "beacon.master" } };
+  expect(
+    decodePrivateGameJournal({ journal: [{ kind: "action", action: fetch }], refusals: [] })
+      .journal[0],
+  ).toEqual({ kind: "action", action: fetch });
   expect(() =>
     decodePrivateGameJournal({
       journal: [{ kind: "action", action: { ...talk, reply: { text: "Aye.", source: "oracle" } } }],

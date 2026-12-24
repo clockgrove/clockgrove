@@ -63,8 +63,12 @@ export function* actions(
   // An act that works out know-how is worth trying as much as one that scores.
   for (const { workedOutBy } of policy.game?.knowHow ?? [])
     if (workedOutBy) facts.push(workedOutBy);
+  // Where the characters stand turns on their days, letting a turn pass is worth trying: a listen
+  // passes one, or a touch where a hidden thing here refuses the listen.
+  const timed = daysKey(policy, snapshot.turn).length > 0;
   for (const kind of ["listen", "touch"] as const) {
     if (
+      timed ||
       policy.entities.some((item) => item.discoverBy === kind) ||
       // A found condition's own actions replace the thing's discoverBy.
       policy.stateConditions?.some(
@@ -106,6 +110,11 @@ export function* actions(
   // way where one takes it, a lift of what is too much for one, a hold of what one carries, a yes
   // to an ask (a gift's too), and letting go.
   const people = snapshot.people.map(({ id }) => id);
+  // Where a hidden thing refuses both, asking a character here to keep quiet passes the turn; unlike
+  // a talk, it has the character take no act.
+  if (timed)
+    for (const { id, kind } of snapshot.people)
+      if (kind === "inhabitant") yield { kind: "hush", characterId: id };
   for (const { name, way } of room.exits)
     for (const personId of people) {
       if (way?.high) yield { kind: "leg-up", exit: name, personId };

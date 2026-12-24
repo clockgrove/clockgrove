@@ -733,6 +733,11 @@ interface Turn extends MobilityState {
   readonly tired: ReadonlyMap<string, number>;
   /** Asks and help in force among the game's people; none when absent. */
   readonly helping?: Helping;
+  /**
+   * The characters helping someone as this turn ended, who stayed for its meetings. A visitor who
+   * leaves takes their help with them but not this: the turn already happened.
+   */
+  readonly stayed?: ReadonlySet<string>;
   /** The thing a lift with another took up this turn, or a let-go set down, and whose act it was. */
   readonly borne?: { readonly objectId: ObjectId; readonly by: string; readonly taken: boolean };
   /** The turns taken before this one, where a search keeps this turn alone. */
@@ -1383,6 +1388,8 @@ const characterFacts = new Set([
   "showed",
   "passed",
   "played",
+  "shoved",
+  "hushed",
 ]);
 function isGameFact(
   event: GameFact | CharacterFact | RefereeEvent | RecallEvent | ElementEvent,
@@ -1615,12 +1622,14 @@ export function createPrivateGameWorld(
       const from = turn.witnessed?.from;
       const to = turn.witnessed?.to;
       // Rain takes every print it reaches; a walk through soft ground leaves the walker's, one
-      // carried along or helped through a way by another's act included.
-      const walked = [...turn.places].map(([guest, at]) => [before.places.get(guest) ?? at, at]);
-      if (from !== undefined && to !== undefined) walked.push([from, to]);
-      for (const [left, reached] of walked)
-        if (left !== reached)
-          for (const place of [left!, reached!]) if (soft.has(place)) prints.set(place, height);
+      // carried along or helped through a way by another's act included. Both come from what the
+      // turn recorded, as whoever walked may have left the game since.
+      const { witnessed } = turn;
+      const alongside =
+        witnessed && "alongside" in witnessed.deed ? witnessed.deed.alongside : undefined;
+      for (const walk of [witnessed, alongside])
+        if (walk && walk.from !== walk.to)
+          for (const place of [walk.from, walk.to]) if (soft.has(place)) prints.set(place, height);
       for (const place of prints.keys()) if (rainedOn(place, index)) prints.delete(place);
       const lying = new Map(prints);
       const entry = journal[turn.action - 1];
@@ -1716,7 +1725,7 @@ export function createPrivateGameWorld(
         litAfter: (place) => !visitorDark(policy, place, turn.state, turn.senses),
         heardFrom: (at, place) =>
           at === place ? undefined : forcingHeard(policy.spaces, at, place),
-        kept: helpersIn(turn.helping),
+        ...(turn.stayed && { kept: turn.stayed }),
         prints: (place) => lying.get(place),
         ...(deed && { deed }),
         ...(named && { thingAs: named }),
@@ -1725,15 +1734,16 @@ export function createPrivateGameWorld(
       });
     }
     const first = turns[0]!;
-    const helpers = helpersIn(first.helping);
-    const state = foldWord(characters, steps, {
+    const folded = foldWord(characters, steps, {
       day: first.day ?? 0,
       kept: new Map(
         first.state.entities.flatMap(({ objectId, spaceId }) =>
-          helpers.has(objectId) ? [[objectId, spaceId]] : [],
+          first.stayed?.has(objectId) ? [[objectId, spaceId]] : [],
         ),
       ),
     });
+    // Who helps now, not who did as the turn ended: a departure frees a helper to be fetched.
+    const state = { ...folded, kept: helpersIn(last.helping) };
     const word = { state, prints, forced };
     words.set(last, word);
     return word;
@@ -6475,6 +6485,8 @@ export function createPrivateGameWorld(
             text: member.guestId === guestId ? "You won the game." : text,
           });
       }
+      const helped = settleHelp(helping, placed, possessions, (id) => word().state.places.get(id));
+      const stayed = helpersIn(helped);
       turns.push(
         settle(
           {
@@ -6490,7 +6502,8 @@ export function createPrivateGameWorld(
             ...(braces && { braces: activeBraces({ state, possessions, braces }) }),
             places: placed,
             ...(elements && { elements }),
-            helping: settleHelp(helping, placed, possessions, (id) => word().state.places.get(id)),
+            helping: helped,
+            ...(stayed.size && { stayed }),
             ...(borne && { borne }),
             ...(top.carried && { carried: top.carried }),
             earned,
@@ -6816,8 +6829,10 @@ export function createPrivateGameWorld(
         decide,
       );
       for (const { id } of answer.people) {
-        const talk = { kind: "talk", characterId: id } as const;
-        if (decide(talk).ok) offered.actions.push(talk);
+        for (const kind of ["talk", "hush", "shove"] as const) {
+          const act = { kind, characterId: id };
+          if (decide(act).ok) offered.actions.push(act);
+        }
       }
       return { spaceId, answer, exits, ...offered };
     }
