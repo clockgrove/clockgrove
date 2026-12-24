@@ -9,17 +9,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { gitEnvironment } from "../../packages/create-clockgrove/src/git.mjs";
 
 const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url));
 const doc = (words, budget) =>
   `# Title\n\n${"word ".repeat(words - 2).trim()}\n${budget ? `\n[word-budget]: # (${budget})\n` : ""}`;
 
 let directory;
+// A caller's GIT_DIR or GIT_INDEX_FILE (a hook's, say) must never point the fixture at its repository.
 const run = (command, args, env = {}) =>
   spawnSync(command, args, {
     cwd: directory,
     encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env },
+    env: { ...gitEnvironment(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env },
   });
 const git = (...args) => {
   const result = run("git", [
