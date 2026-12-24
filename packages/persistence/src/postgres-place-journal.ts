@@ -400,6 +400,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   actsWritten = 0;
   /** How many times this journal read the place from PostgreSQL. */
   loads = 0;
+  /** Whether a batch is being written now. */
+  get writing(): boolean {
+    return this.#writing !== undefined;
+  }
   /** How many batches were refused because the place had moved on without this memory (CG040). */
   staleBatches = 0;
 

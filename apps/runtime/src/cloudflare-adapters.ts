@@ -2440,6 +2440,9 @@ export class SpaceDO extends OwnerAdapter {
                 const generation = await this.claimAlarmGeneration(input.scope);
                 await this.retainAlarm(input.scope, generation);
                 const journal = this.placeJournal(input.scope, generation);
+                // The thread reads a finished write's reply between acts, not after all that wait:
+                // the next batch is then written while later acts step.
+                if (journal.writing) await new Promise((resolve) => setTimeout(resolve, 0));
                 const result = await this.withOwner(
                   (owner) =>
                     owner.submit(input, context, () => this.now(), generation, {
@@ -2469,6 +2472,7 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
+        // A preview or a branch's act: neither lives in the place's memory.
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);

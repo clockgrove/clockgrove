@@ -419,10 +419,10 @@ const SETTINGS = new Set([
   // Issue 270: the moderation retention functions' transaction-local exemption from the shadows',
   // case audit's and sanction journal's no-delete triggers.
   "clockgrove.moderation_retention",
-  // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each batched act's own caller, as
-  // `installAuthorization` does for a lone command from the same runtime role, so each act's row
-  // security runs as that act's caller; and the world owner's ceiling and the graph writer around
-  // the act's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
+  // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each of a batch's callers, as
+  // `installAuthorization` does for a lone command from the same runtime role, so row security
+  // checks what each caller may write, once per caller; and the world owner's ceiling and the graph
+  // writer around the batch's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
   "app.tenant_id",
   "app.principal_id",
   "app.privacy_ceiling",
@@ -430,7 +430,6 @@ const SETTINGS = new Set([
   "app.authentication_method",
   "app.world_step",
   "app.world_step_timeline",
-  "app.trace_id",
   "application_name",
   "lock_timeout",
 ]);
