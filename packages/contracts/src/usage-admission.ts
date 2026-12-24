@@ -63,7 +63,8 @@ export interface UsageAdmissionHookRegistration {
  * wake triage and moderation shadows before the reply, the actor-reply shadow after it), or a
  * crowded turn's `scene.reference` decision before its reply step (issue 1754), or the
  * personal-details judge's model call, which runs outside any turn (Say, world commands; issue 1889),
- * or a private game's character answering talk, outside any turn too (issue 1925).
+ * or a private game's character answering talk or its referee ruling an action, outside any turn
+ * too (issues 1925, 1952).
  */
 export const USAGE_ADMISSION_SOURCES = [
   "run_step",
@@ -73,10 +74,14 @@ export const USAGE_ADMISSION_SOURCES = [
   "scene_reference",
   "personal_details",
   "private_character",
+  "private_referee",
 ] as const;
 export type UsageAdmissionSource = (typeof USAGE_ADMISSION_SOURCES)[number];
 /** The sources a model call outside any turn admits, per space (`admit_space_usage`). */
-export type SpaceUsageAdmissionSource = "personal_details" | "private_character";
+export type SpaceUsageAdmissionSource =
+  | "personal_details"
+  | "private_character"
+  | "private_referee";
 /** The sources a conversation turn admits; a space's own sources are admitted per space instead. */
 export type TurnUsageAdmissionSource = Exclude<UsageAdmissionSource, SpaceUsageAdmissionSource>;
 
@@ -92,7 +97,7 @@ export interface UsageAdmissionRequestBody {
     readonly spaceId: string;
     readonly principalId: string;
     readonly personaId: string | null;
-    /** `null` only for `personal_details` and `private_character`, which have no actor or session. */
+    /** `null` only for the space sources (`SpaceUsageAdmissionSource`), which have no actor or session. */
     readonly actorId: string | null;
     readonly sessionId: string | null;
     readonly runId: string | null;

@@ -1,9 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
-import { createPictures, LookError, parseLook, readLook } from "../src/picture/index.js";
+import {
+  createPaintings,
+  createPictures,
+  LookError,
+  parseLook,
+  readLook,
+} from "../src/picture/index.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const styleDir = (style: string) => here(`fixtures/pictures/${style}/picture`);
@@ -89,7 +96,17 @@ describe("pictures of what a visitor perceives", () => {
       things: hallThings.map((name) => ({ id: expect.any(String), name })),
       carried: [],
       people: [{ id: "visitor-person-2", name: "Bo", kind: "visitor" }],
-      since: { relit: [], gone: [{ id: "beacon.hammer", name: "Hammer" }], left: [] },
+      since: {
+        relit: [],
+        taken: [],
+        dropped: [],
+        gained: [],
+        appeared: [],
+        gone: [{ id: "beacon.hammer", name: "Hammer" }],
+        held: [],
+        left: [],
+        joined: [],
+      },
     });
     // Bo found the axe in the same room; Ada never perceived it, so it is nowhere in hers.
     for (const planted of ["Axe", "visitor-object-9"]) {
@@ -101,15 +118,80 @@ describe("pictures of what a visitor perceives", () => {
     expect(pictures.picture(ada1, bo1)).toBe("invalid");
     expect(pictures.picture({ ...(ada1 as object), look: "elsewhere" })).toBe("invalid");
 
-    const moved = pictures.picture(ada2, ada1);
+    // Another game's answer before says nothing of this one.
+    expect(pictures.picture(ada1, { ...(ada0 as object), gameId: "game-2" })).toBe("invalid");
+
+    const moved = pictures.picture(ada2, ada1, []);
     if (typeof moved === "string") throw new Error(moved);
     expect(moved.view.since).toEqual({
+      moved: true,
       from: "Lighthouse hall",
       relit: [],
+      taken: [],
+      dropped: [],
+      gained: [],
+      appeared: [],
       gone: hallThings.map((name) => ({ id: expect.any(String), name })),
+      held: [],
       left: [{ id: "visitor-person-2", name: "Bo" }],
+      joined: [],
     });
     expect(moved.view.things).toEqual([{ id: "beacon.pilot", name: "Pilot", new: true }]);
+  });
+
+  it("never lets another visitor's or game's answer before into what this visitor is known to have seen", async () => {
+    const [ada, laterAda, bo] = [ada0, ada2, bo1].map((answer) => decodePrivateGameAnswer(answer));
+    if (!ada || !laterAda || !bo) throw new Error("no answers");
+    for (const foreign of [bo, { ...bo, guestId: ada.guestId, gameId: "game-2" }]) {
+      const sent: string[] = [];
+      const client = new MediaDeskPictures({
+        deskUrl: "http://desk.test",
+        fetch: async (_url, init) => {
+          sent.push(String(init?.body));
+          return new Response("{}", { status: 503 });
+        },
+      });
+      client.useSettings({ media: { picture: { allowed: true } }, mediaPass: "pass" } as never);
+      await client.turn(ada, foreign).picture;
+      await client.turn(laterAda, ada).picture;
+      expect(sent.map((body) => JSON.parse(body).seen?.length)).toEqual([0, 9]);
+      expect(sent.join()).not.toContain("visitor-object-9");
+    }
+  });
+
+  it("says what came as well as what went, and counts each as a change on a return", async () => {
+    const pictures = createPictures(undefined);
+    const alt = (answer: unknown, before: unknown) => {
+      const made = pictures.picture(answer, before);
+      if (typeof made === "string") throw new Error(made);
+      return made.alt;
+    };
+    const paintings = createPaintings({
+      desk: { makers: () => undefined } as Parameters<typeof createPaintings>[0]["desk"],
+      look: undefined,
+      shelf: { read: async () => undefined, put: async () => undefined },
+    });
+    const alone = { ...(ada1 as object), people: [] };
+    for (const [answer, before, words] of [
+      [bo2, bo1, "you took Hammer."],
+      [bo1, bo2, "you put down Hammer."],
+      [ada0, ada1, "now in view: Hammer."],
+      [ada1, alone, "now with you: Bo."],
+      [
+        { ...(ada1 as object), inventory: (bo2 as { inventory: unknown }).inventory },
+        ada1,
+        "you now have Hammer.",
+      ],
+    ] as const) {
+      expect(alt(answer, before)).toMatch(new RegExp(`Since your last look: ${words}$`, "u"));
+      const back = await paintings.paint(
+        { world: "world-1", holder: "member-1" },
+        { answer, before, asked: "return" },
+        new AbortController().signal,
+      );
+      // Eligible for a painting: only making, which is off here, stops it.
+      expect(back).toMatchObject({ why: "off" });
+    }
   });
 
   it("draws the same bytes for the same record, and every piece read back is what the record holds", async () => {
@@ -128,10 +210,8 @@ describe("pictures of what a visitor perceives", () => {
       (await readBack(svg, "ink")).filter(
         (seen) => typeof seen[2] === "number" && seen[2] < 400 && seen[2] > 370,
       );
-    expect(await carried(took.svg)).toEqual([
-      ["thing", 40, 390],
-      ["new", 54, 376],
-    ]);
+    // Bo took the hammer from in front of them: it is not new to Bo.
+    expect(await carried(took.svg)).toEqual([["thing", 40, 390]]);
     expect(await carried(lit.svg)).toEqual([["thing.lit", 40, 390]]);
     expect((await readBack(took.svg, "ink")).filter(([key]) => key === "thing")).toHaveLength(9);
   });
@@ -152,7 +232,7 @@ describe("pictures of what a visitor perceives", () => {
           "no longer in view: Hammer",
         ],
       ],
-      [bo2, bo1, ["Hammer (not lit, new)", "Axe", "Ada (visitor)"]],
+      [bo2, bo1, ["You carry: Hammer (not lit).", "you took Hammer", "Axe", "Ada (visitor)"]],
       [bo3, bo2, ["You carry: Hammer (lit)", "Hammer is now lit"]],
     ] as const;
     for (const [answer, before, facts] of cases) {
@@ -174,9 +254,12 @@ describe("pictures of what a visitor perceives", () => {
     const made = createPictures(undefined).picture(bo3, bo2);
     if (typeof made === "string") throw new Error(made);
     expect(await readBack(made.svg)).toEqual([
-      ["text", "north to Chart gallery"],
-      ["text", "east to Oil store"],
-      ["text", "Lighthouse hall"],
+      ["text", "north to Chart"],
+      ["text", "gallery"],
+      ["text", "east to Oil"],
+      ["text", "store"],
+      ["text", "Lighthouse"],
+      ["text", "hall"],
       ["text", "in daylight"],
       ["text", "Keeper"],
       ["text", "Larder"],
@@ -187,8 +270,8 @@ describe("pictures of what a visitor perceives", () => {
       ["text", "With you: Ada (visitor)"],
       ["text", "Since your last look: Hammer is now lit"],
     ]);
-    expect(made.svg).toContain(`x2="320" y2="40"`);
-    expect(made.svg).toContain(`x2="560" y2="200"`);
+    expect(made.svg).toContain(`x2="320" y2="38"`);
+    expect(made.svg).toContain(`x2="530" y2="172"`);
   });
 
   it("swaps the style by the look file's style text and pieces alone", async () => {

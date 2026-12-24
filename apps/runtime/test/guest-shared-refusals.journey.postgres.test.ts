@@ -21,7 +21,8 @@ it("keeps guests out of the shared space of a world without the opt-in or a visi
     turn: 0,
     refusal: {
       code: "referee-off",
-      reason: "That isn't something this world can work out. Try one of the actions look lists.",
+      reason:
+        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
     },
   });
   expect(refused.value).not.toHaveProperty("ruling");
