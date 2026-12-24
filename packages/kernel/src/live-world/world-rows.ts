@@ -853,9 +853,10 @@ export class LiveWorld implements LiveRows<WorldState> {
   /**
    * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
    * spaces of the things named; every actor and every portal; whatever holds, shelters or is in
-   * one of those; what time alone changes, for `timed` seeds; and their per-thing records. Read in a transaction, through the place indexes,
-   * so its cost is the place's size, not the world's. When those rows are not a valid state on
-   * their own, the place is the whole state (`whole`), read in the same transaction.
+   * one of those; for `timed` seeds, what time alone changes; and their per-thing records. Read in
+   * a transaction, through the place indexes, so its cost is the place's size, not the world's.
+   * When those rows are not a valid state on their own, the place is the whole state (`whole`),
+   * read in the same transaction.
    */
   place(seeds: PlaceSeeds): LivePlace<WorldState> {
     const transaction = this.#rows.begin();

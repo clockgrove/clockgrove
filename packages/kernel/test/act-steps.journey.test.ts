@@ -460,6 +460,9 @@ it("a look for due work reads only what time changes, and finds what the whole w
       if (!look.ok) throw new Error(`${name} ${world.state.simulationTime}: ${look.error.path}`);
       const { place, access } = look.result;
       looks[place === undefined ? "something" : "nothing"] += 1;
+      // A look run again on the whole state still reports what it first read, every actor included.
+      const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
+      for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
       if (place !== undefined) {
         if (walking) looks.walking += 1;
         expect(look.result.events.map((event) => event.type)).toEqual(["time.advanced"]);

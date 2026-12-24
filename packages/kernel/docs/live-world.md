@@ -274,5 +274,5 @@ households, so it is read and hashed whole.
 
 `pnpm run measure:act` times acts through a place owner's journal on PostgreSQL, at 128, 1,280, 12,800
 and 50,000 things, with the others in other places and all in the act's own place. It prints a Markdown
-table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes about a
-minute, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.
+table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes one to
+two minutes, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.
