@@ -104,17 +104,19 @@ Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Ver
 Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only twins
 (`_meta.ui.visibility=["app"]`) from models.
 
-- `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
+- `start_game {name?}` gives `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
 - `resume_game {gameId}`: [programs](private-games.md#programs-that-play-for-guests) only.
-- `join_game {invitation,name?}` likewise. [Leaders](private-games.md#leaving-and-removal) `invite`,
+- `join_game {invitation,name?}`. [Leaders](private-games.md#leaving-and-removal) `invite`,
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `make_pass {token,gameId?}`, then [elsewhere](private-games.md#carry-on-in-another-app)
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
+- `game_media`/`game_media_page`/`game_media_bring`/`game_media_delete`:
+  [media](private-games.md#bring-a-photo-or-recording); then `act` `bring {item}`/`play {objectId}`.
 - `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
   [news agreement](private-games.md#news-while-away).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
-  (default 0). `waitMs`: 0–30000 (default 0). Timeout: `{perceptions:[]}`.
+  (default 0). `waitMs`: 0–30000. Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
 - `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
@@ -170,7 +172,7 @@ Otherwise `guests-not-shared`.
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](media-desk.md#bringing-it-into-the-world).
-- `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](media-desk.md#the-upload-page) notice, tickets, link, passed file; never files. [`shared_media_delete {thingId?,item?}`](media-desk.md#deleting-it).
+- `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as

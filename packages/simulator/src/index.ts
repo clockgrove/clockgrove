@@ -55,6 +55,7 @@ export {
   triedFacts,
 } from "./plain-facts.js";
 export {
+  type BroughtMediaFact,
   createPrivateGameWorld,
   type GameAction,
   type GameAnswer,
@@ -71,6 +72,7 @@ export {
   type PrivateGameFeedPerception,
   type PrivateGameLight,
   type PrivateGameLightChange,
+  type PrivateGameMedia,
   type PrivateGamePerception,
   type PrivateGamePerson,
   type PrivateGameSession,

@@ -62,6 +62,8 @@ The answer's `thing` is `withdrawn`; `standing` when the world couldn't take it 
 
 The journal keeps every event: ids and a fingerprint, never the words. Replay folds the bring and the withdrawal, so state hashes and snapshots stay exact. Reads that show a past (a flashback, the journal's replay, a branch's scene and its preview's differences) leave out a thing withdrawn from that timeline or its parent. A causal chain still names its id.
 
+A private game has its own items, tickets and deletion, and its expiry erases what was brought into it ([private games](private-games.md#bring-a-photo-or-recording)).
+
 Deleting can't undo copies in someone's own messages or saved by them, a line a character already said, or a finder's saved chat until it ends; the notice says so.
 
 ## Routes

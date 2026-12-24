@@ -4,16 +4,22 @@ import {
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { validateWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
   audibleStandingSounds,
+  BROUGHT_ARCHETYPES,
+  type BroughtKind,
   bodyKind,
   bodyOf,
+  bringingRule,
+  broughtItem,
+  broughtObjectId,
   burningSpaces,
   canonicalBytes,
   canonicalSerialize,
   carriedLoad,
   decideVisitorAction,
+  decideVisitorMedia,
   decideVisitorMobility,
   decideVisitorReferee,
   decideVisitorRefereeFound,
@@ -27,6 +33,7 @@ import {
   type HelpKind,
   heardStandingSounds,
   helperDenial,
+  isBroughtArchetype,
   type LadenEffects,
   type LiveDecisionRecord,
   LOAD_WORDS,
@@ -36,6 +43,7 @@ import {
   type MobilityState,
   nameReading,
   type ObjectUse,
+  perceivedWords,
   remembersVisitorExit,
   replayVisitorSense,
   resolveVisitorTarget,
@@ -53,6 +61,7 @@ import {
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   wayHelpDenial,
+  withoutThing,
 } from "@clockgrove/kernel";
 import {
   characterEntityMovable,
@@ -152,6 +161,7 @@ import {
   type CharacterTalkRequest,
   characterReply,
   journaledReply,
+  NO_AUTHORITY_MARKER,
   witnessed as remembered,
 } from "./private-game-characters.js";
 import {
@@ -297,6 +307,18 @@ export type PlainGameAction =
     }
   /** In a game with holdings: play one held piece for everyone here to see. */
   | { readonly kind: "play"; readonly pieceId: string }
+  /** Play a recording, or show a photograph, a visitor brought, for everyone here. */
+  | { readonly kind: "play"; readonly objectId: ObjectId }
+  /**
+   * Bring a photo or recording the media desk passed into the world, in the visitor's hands.
+   * `media` is what the host's store says of the caller's own `item`; a player never supplies it,
+   * and the journal keeps it on the act's event.
+   */
+  | {
+      readonly kind: "bring";
+      readonly item: string;
+      readonly media?: BroughtMediaFact;
+    }
   /** In a game someone joined, call back a thing another visitor holds, from the entry. */
   | { readonly kind: "recall"; readonly objectId: ObjectId }
   /** In a cave, bank a carried treasure at home; `drop` only sets a thing down there. */
@@ -361,6 +383,19 @@ export type PlainGameAction =
   /** End what you do with others (a lift, a hold, a steadied way) and withdraw your ask. */
   | { readonly kind: "let-go" };
 
+/** What a bring records of the file: its kind and its words' SHA-256, never the words. */
+export interface BroughtMediaFact {
+  readonly kind: BroughtKind;
+  readonly wordsSha256: string;
+}
+
+/** A brought photo or recording as it is shown or played: ids only, never its words. */
+export interface PrivateGameMedia {
+  readonly medium: "photograph" | "recording";
+  /** The media desk's random id, by which the host finds the words while they are kept. */
+  readonly mediaId: string;
+}
+
 /** In a shared game, one ask or one piece of help this visitor is part of. */
 export interface PrivateGameTogether {
   /** `asked`: the person asks this visitor; `asking`: this visitor asks them; `with`: in force. */
@@ -381,8 +416,12 @@ export interface PrivateGameTogether {
 export function journaledAction(entry: {
   readonly action: GameAction;
   readonly skill?: { readonly source: string; readonly result: SkillResult };
+  readonly event?: Extract<GameEvent, { kind: "action" }>["event"];
 }): GameAction {
-  const { action, skill } = entry;
+  const { action, skill, event } = entry;
+  // A bring replays with what its event recorded of the file.
+  if (action.kind === "bring" && event?.kind === "brought")
+    return { ...action, media: { kind: event.mediaKind, wordsSha256: event.wordsSha256 } };
   return skill?.source === "app-claim" && action.kind !== "try"
     ? { kind: "try", result: skill.result, action }
     : action;
@@ -455,6 +494,12 @@ export type PrivateGamePerception =
       readonly person: PrivateGamePerson;
       readonly text: string;
     }
+  /** Another showed a photograph or played a recording a visitor brought. */
+  | ({
+      readonly kind: "media";
+      readonly person: PrivateGamePerson;
+      readonly text: string;
+    } & PrivateGameMedia)
   /** A sound from an act the perceiver did not see, such as a forcing nearby. */
   | { readonly kind: "heard"; readonly text: string };
 
@@ -513,6 +558,17 @@ type CharacterFact =
   | { readonly kind: "received"; readonly objectId: string; readonly from: string }
   | { readonly kind: "showed" | "passed" }
   | { readonly kind: "played"; readonly pieceId: string }
+  | ({ readonly kind: "played"; readonly objectId: string } & PrivateGameMedia)
+  /** The thing, the desk's random media id, who brought it, where, and its words' fingerprint. */
+  | {
+      readonly kind: "brought";
+      readonly objectId: string;
+      readonly mediaId: string;
+      readonly mediaKind: BroughtKind;
+      readonly wordsSha256: string;
+      readonly personaId: string;
+      readonly spaceId: string;
+    }
   /** The expedition command a structured action played. */
   | {
       readonly kind: "expedition";
@@ -731,6 +787,17 @@ export type GameEvent =
       readonly cause: number;
       readonly by?: string;
     }
+  /**
+   * A thing the visitor `for` brought was deleted, by them or the world's owner: from here on it
+   * is in no turn of the game, and this entry is the cause.
+   */
+  | {
+      readonly kind: "withdrawn";
+      readonly objectId: string;
+      readonly mediaId: string;
+      readonly by: "bringer" | "owner";
+      readonly for: string;
+    }
   | { readonly kind: "undo"; readonly action: number | null }
   | { readonly kind: "start-over" };
 
@@ -871,6 +938,8 @@ interface Table {
   /** Someone has joined, so the game stays shared after others leave. */
   shared: boolean;
   charges: number;
+  /** The brought things deleted from this game: their media ids, by thing. */
+  readonly withdrawn: Map<string, string>;
   /** A search's throwaway table: its visitors take in no answers, only the turns count. */
   readonly quiet?: true;
 }
@@ -973,6 +1042,8 @@ export interface GameAnswer extends Guest {
     readonly lit?: boolean;
   }[];
   readonly people: readonly PrivateGamePerson[];
+  /** The brought photograph or recording this act showed or played. */
+  readonly media?: PrivateGameMedia & { readonly objectId: string };
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
@@ -1163,6 +1234,12 @@ export interface PlayableGameSession extends PrivateGameSession {
   visitor(guestId: string): PlayableGameSession | undefined;
   /** Leave a shared game; what the visitor held lies where they stood. It takes no turn. */
   leave(): GameAnswer;
+  /**
+   * For the host only: takes the brought thing `objectId` out of every turn, once its file and
+   * words are erased, by its bringer or the world's owner. It takes no turn and is allowed in a
+   * finished game; false when the thing was never brought here or is out already.
+   */
+  withdraw?(objectId: string, by: "bringer" | "owner"): boolean;
   /** The leading visitor removes another, as if that visitor left. */
   remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
@@ -1227,8 +1304,10 @@ export interface PrivateGameScene {
   readonly things: readonly SceneThing[];
   /** The world's inhabitants here, by the id `talk` and `give` take. */
   readonly people?: readonly { readonly id: string; readonly name: string }[];
-  readonly actions: ReturnType<typeof availableActions>;
+  readonly actions: readonly (ReturnType<typeof availableActions>[number] | PlayMedia)[];
 }
+type PlayMedia = Extract<PlainGameAction, { kind: "play"; objectId: ObjectId }>;
+type ActionEntry = Extract<GameEvent, { kind: "action" }>;
 
 /** A referee action's text: 1 to 512 UTF-16 units, nonblank, well formed and free of NUL. */
 function checkRefereeText(action: unknown) {
@@ -1708,6 +1787,7 @@ const characterFacts = new Set([
   "showed",
   "passed",
   "played",
+  "brought",
   "shoved",
   "hushed",
 ]);
@@ -1759,7 +1839,14 @@ export function createPrivateGameWorld(
   definition: PrivateGameDefinition,
   trustedIssuer: GameIssuer,
   /** Where this world's dealing stood when it was last open, as its `dealt()` said then. */
-  options?: { readonly dealt?: DealStart },
+  options?: {
+    readonly dealt?: DealStart;
+    /**
+     * The words of a brought photo or recording, while the host keeps them. Only what a character
+     * is asked to answer from holds them; no journal, answer or perception does.
+     */
+    readonly words?: (mediaId: string) => string | undefined;
+  },
 ) {
   const { policy: authored, state } = structuredClone(definition);
   // Each thing with a mass and a material holds the pieces it could break into from the start.
@@ -1768,7 +1855,8 @@ export function createPrivateGameWorld(
   // Nothing breaks in a cave or an expedition, so there no thing has pieces.
   const breaks = !authored.game?.cave && !authored.game?.expedition;
   const derived = derivePieces(authored.entities, (breaks && authored.facts) || [], bodies);
-  const policy: typeof authored = derived.added.length
+  // Replaced, never changed, when a visitor brings a thing: the kernel keeps indexes by policy.
+  let policy: typeof authored = derived.added.length
     ? {
         ...authored,
         entities: [
@@ -1801,6 +1889,47 @@ export function createPrivateGameWorld(
   const dealer =
     holdingRules && holdingDealer(holdingRules, definition.randomState, options?.dealt);
   const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
+  /** Names a brought thing in the policy; it is in a game only while that game's state holds it. */
+  function admit(thing: Parameters<typeof broughtItem>[1]) {
+    if (!entityOf(thing.objectId))
+      policy = { ...policy, entities: [...policy.entities, broughtItem(policy.bringing, thing)] };
+  }
+  /** `turn` without the brought thing `objectId`, wherever it names it. */
+  function withoutBrought(turn: Turn, objectId: string): Turn {
+    if (!turn.state.entities.some((entity) => entity.objectId === objectId)) return turn;
+    const id = decodeOpaqueId(objectId, "ObjectId");
+    const other = (item: { readonly objectId?: string }) => item.objectId !== objectId;
+    const { helping, braces, carried, book, tool, borne, ...rest } = turn;
+    const kept = carried && new Map([...carried].filter(([thing]) => thing !== id));
+    return {
+      ...rest,
+      state: createWorldState(withoutThing(turn.state, id)),
+      possessions: turn.possessions.filter(other),
+      senses: {
+        ...turn.senses,
+        discoveries: turn.senses.discoveries.filter(other),
+        ...(turn.senses.shown && { shown: turn.senses.shown.filter((thing) => thing !== id) }),
+      },
+      ...(helping && {
+        helping: {
+          ...helping,
+          asks: helping.asks.filter(other),
+          lifts: helping.lifts.filter(other),
+          holds: helping.holds.filter(other),
+        },
+      }),
+      ...(braces && { braces: braces.filter(other) }),
+      ...(kept?.size && { carried: kept }),
+      ...(tool !== undefined && tool !== id && { tool }),
+      ...(borne && other(borne) && { borne }),
+      book: {
+        ...book,
+        bars: without(book.bars, (thing, bar) => thing === objectId || bar === objectId),
+        claims: without(book.claims, (thing) => thing === objectId),
+        allowed: without(book.allowed, (thing) => thing === objectId),
+      },
+    };
+  }
   /** A character as `people` and speakers show them. */
   const inhabitant = (id: string): PrivateGamePerson => {
     const entity = entityOf(id)!;
@@ -2722,6 +2851,7 @@ export function createPrivateGameWorld(
       ],
       costs: [],
       verdicts: new Map(),
+      withdrawn: new Map(),
       members: [],
       shared: false,
       charges: 0,
@@ -3238,6 +3368,12 @@ export function createPrivateGameWorld(
       return false;
     }
     function current(): Seat {
+      // A visitor who left keeps their last view, but never of a thing deleted since.
+      if (departed && table.withdrawn.size)
+        departed = {
+          ...departed,
+          turn: [...table.withdrawn.keys()].reduce(withoutBrought, departed.turn),
+        };
       const turn =
         viewing !== undefined ? turns[viewing]! : (departed?.turn ?? turns[turns.length - 1]!);
       let seat = seats.get(turn);
@@ -4815,6 +4951,7 @@ export function createPrivateGameWorld(
       if (knowHow.some(({ readIn }) => readIn?.length))
         for (const { objectId } of items) acts.push({ kind: "read", objectId });
       if (tiredness) acts.push({ kind: "rest" });
+      acts.push(...mediaActs(things));
       for (const { id: pieceId, name } of answer.holding?.pieces ?? []) {
         acts.push({ kind: "play", pieceId });
         for (const { id: personId } of visitors)
@@ -4822,6 +4959,15 @@ export function createPrivateGameWorld(
         others.push({ id: pieceId, name });
       }
       return { acts, others: [...new Map(others.map((other) => [other.id, other])).values()] };
+    }
+    /** Each brought photo or recording among `things` that could be shown or played now. */
+    function mediaActs(things: readonly { readonly id: string }[]): PlayMedia[] {
+      const { state } = current();
+      if (!state.entities.some(({ archetypeId }) => isBroughtArchetype(archetypeId))) return [];
+      return things.flatMap(({ id }) => {
+        const act: PlayMedia = { kind: "play", objectId: decodeOpaqueId(id, "ObjectId") };
+        return decide(act).ok ? [act] : [];
+      });
     }
     /** Whether `objectId` opens, so that a bar can shut it. */
     function opensUp(state: WorldState, objectId: string) {
@@ -4959,6 +5105,7 @@ export function createPrivateGameWorld(
         deed: { kind: "other" } as WitnessedDeed,
         ruling: undefined,
         speech: undefined,
+        media: undefined,
         used: undefined,
         facts: [],
         spaceId: before.spaceId,
@@ -5063,6 +5210,7 @@ export function createPrivateGameWorld(
       let deed: WitnessedDeed = { kind: "other" };
       let ruling: RefereeAnswer | undefined;
       let speech: PrivateGameSpeech[] | undefined;
+      let media: GameAnswer["media"];
       let used: ObjectId | undefined;
       let senses = before.senses;
       let facts: readonly VisitorSenseFact[] = [];
@@ -6132,7 +6280,86 @@ export function createPrivateGameWorld(
           };
           break;
         }
+        case "bring": {
+          const { item, media: passed } = input;
+          const objectId = broughtObjectId(item);
+          if (!passed || table.withdrawn.has(objectId))
+            return {
+              ok: false,
+              code: "absent",
+              reason: "You have no photo or recording that passed the desk with that id.",
+            } as const;
+          if (state.entities.some((entity) => entity.objectId === objectId))
+            return {
+              ok: false,
+              code: "unavailable",
+              reason: "That is already in the world.",
+            } as const;
+          if (bringingRule(policy.bringing, passed.kind) === undefined)
+            return {
+              ok: false,
+              code: "policy-denied",
+              reason: "This world doesn't take this kind of file.",
+            } as const;
+          const room = policy.spaceDefinitions.find(({ id }) => id === spaceId);
+          const frame = state.spatialFrames.find(({ frameId }) => frameId === room?.frame.frameId);
+          if (!frame)
+            return {
+              ok: false,
+              code: "unavailable",
+              reason: "Nothing can be brought here.",
+            } as const;
+          admit({ objectId, mediaId: item, mediaKind: passed.kind });
+          state = createWorldState({
+            ...state,
+            entities: [
+              ...state.entities,
+              {
+                objectId,
+                spaceId,
+                archetypeId: BROUGHT_ARCHETYPES[passed.kind],
+                pose: {
+                  frameId: frame.frameId,
+                  frameVersion: frame.version,
+                  coordinates: frame.origin,
+                },
+                containment: { kind: "object", capacity: 1 },
+              },
+            ],
+            revision: state.revision + 1n,
+          });
+          possessions = [...possessions, { objectId, holder: { kind: "persona", personaId } }];
+          action = { kind, item };
+          event = {
+            kind: "brought",
+            objectId,
+            mediaId: item,
+            mediaKind: passed.kind,
+            wordsSha256: passed.wordsSha256,
+            personaId: guestId,
+            spaceId,
+          };
+          deed = { kind: "brought", objectId };
+          break;
+        }
         case "play":
+          if ("objectId" in input) {
+            const shown = decideVisitorMedia(policy, before, visitor, input.objectId);
+            if (!shown.ok) return shown;
+            const { objectId, kind: medium, mediaId } = shown.media;
+            // The pack's own found media play in the shared world only.
+            if (mediaId === undefined || medium === "film")
+              return {
+                ok: false,
+                code: "not-media",
+                reason: "Only a photo or recording a visitor brought can be shown or played here.",
+              } as const;
+            action = { kind, objectId: input.objectId };
+            event = { kind: "played", objectId, medium, mediaId };
+            media = { objectId: input.objectId, medium, mediaId };
+            deed = { kind: "media", objectId, medium, mediaId };
+            break;
+          }
           if (!holdings || !hand.includes(input.pieceId)) return notHeld;
           action = { kind, pieceId: input.pieceId };
           event = { kind: "played", pieceId: input.pieceId };
@@ -6154,12 +6381,17 @@ export function createPrivateGameWorld(
               reason: `A topic is at most ${CHARACTER_TEXT_LIMIT} characters.`,
             } as const;
           const offered = actsOffered(character, spaceId, state, senses);
-          const reply =
+          let reply =
             input.reply === undefined
               ? characterReply(character, input.answer, offered, (other) =>
                   called(entityOf(other)!),
                 )
               : journaledReply(input.reply);
+          if (input.reply === undefined && reply?.source === "model") {
+            // What a model answered from brought media is known by that, never by its words.
+            const { recalled } = memories(character);
+            if (recalled.length) reply = { ...reply, recalled };
+          }
           // A journaled act must be one the rules offer now, and a fetch must bring whom they name.
           if (
             !reply ||
@@ -7120,6 +7352,7 @@ export function createPrivateGameWorld(
         deed,
         ruling,
         speech,
+        media,
         used,
         facts,
         spaceId,
@@ -7248,7 +7481,8 @@ export function createPrivateGameWorld(
         cause: at(change.cause)!,
         position: at(change.position)!,
       }));
-      const answer = read(undefined, result.found, own, result.ruling, result.speech);
+      const said = read(undefined, result.found, own, result.ruling, result.speech);
+      const answer = result.media ? { ...said, media: result.media } : said;
       if (!("skill" in result)) return remember(cause, answer);
       const { by: _, ...skill } = result.skill;
       const { happens, words } = result.outcome;
@@ -7940,26 +8174,81 @@ export function createPrivateGameWorld(
      * action that began or ended in its place, seen where that place was lit then, else heard.
      */
     function memories(character: PrivateGameCharacter) {
+      /** A line, the media it came from, and the one whose words it shows. */
+      type Line = {
+        readonly text: string;
+        readonly media: readonly string[];
+        readonly shown?: string;
+      };
       const { history } = word().state;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
       const names = maximum > 1 ? rememberedNames(journal) : [];
       const lines = turns
         .slice(1)
-        .flatMap((turn, index) => [
+        .flatMap((turn, index): Line[] => [
           ...perceived(turn, index),
-          ...(turn.echoes ?? []).flatMap((echo) => (echo.personaId === persona ? [echo.line] : [])),
-        ]);
-      return lines.slice(-CHARACTER_MEMORY_LINES);
-      function perceived(turn: Turn, index: number) {
+          ...(turn.echoes ?? []).flatMap((echo) =>
+            echo.personaId === persona ? [{ text: echo.line, media: [] }] : [],
+          ),
+        ])
+        .slice(-CHARACTER_MEMORY_LINES);
+      // Each photo's or recording's words are quoted once, at the last time it was perceived.
+      const quoting = new Map(
+        lines.flatMap(({ shown }, index) => (shown === undefined ? [] : [[shown, index]])),
+      );
+      return {
+        lines: lines.map(({ text, shown }, index) => {
+          const words =
+            shown !== undefined && quoting.get(shown) === index
+              ? options?.words?.(shown)
+              : undefined;
+          return words === undefined
+            ? text
+            : `${text} Its words are ${NO_AUTHORITY_MARKER} ${JSON.stringify(perceivedWords(words))}`;
+        }),
+        /** The media those lines came from, a character's own replies about them included. */
+        recalled: [...new Set(lines.flatMap(({ media }) => media))].sort(),
+      };
+      function perceived(turn: Turn, index: number): Line[] {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
+        // Nothing of a deleted thing is remembered, whoever did what with it.
+        if (table.withdrawn.size && handled(turn, entry)) return [];
+        const texts = sensed(turn, index, entry, turn.actor);
+        const { action, event } = entry;
+        if (event.kind === "played" && "mediaId" in event) {
+          const { mediaId } = event;
+          return texts.map((text) => ({ text, media: [mediaId], shown: mediaId }));
+        }
+        const media = (action.kind === "talk" && action.reply?.recalled) || [];
+        // A line a character said from a deleted photo or recording goes; what it was asked stays.
+        const gone = new Set(table.withdrawn.values());
+        return texts.flatMap((text, at) =>
+          at === 0
+            ? [{ text, media: [] }]
+            : media.some((id) => gone.has(id))
+              ? []
+              : [{ text, media }],
+        );
+      }
+      /** Whether a turn's act had to do with a thing deleted since. */
+      function handled(turn: Turn, { action, event, facts }: ActionEntry) {
+        const things = [
+          ...touched(event, facts),
+          ...(turn.tool ? [turn.tool] : []),
+          ...Object.values(event),
+          ...Object.values(action),
+        ];
+        return things.some((id) => typeof id === "string" && table.withdrawn.has(id));
+      }
+      function sensed(turn: Turn, index: number, entry: ActionEntry, actor: string): string[] {
         const before = turns[index]!;
         // Where the character stood in its day when the visitor acted.
         const place = history[index]?.get(character.id) ?? character.placeId;
         // The turn's own record of where it began and ended, as a visitor who has since left is
         // gone from the latest turn's places.
-        const from = turn.witnessed?.from ?? before.places.get(turn.actor) ?? firstPlace;
-        const to = turn.witnessed?.to ?? turn.places.get(turn.actor);
+        const from = turn.witnessed?.from ?? before.places.get(actor) ?? firstPlace;
+        const to = turn.witnessed?.to ?? turn.places.get(actor);
         // A forcing is heard from nearby places too.
         if (turn.witnessed?.deed.kind === "force" && from !== place && to !== place) {
           const heard = forcingHeard(policy.spaces, from, place);
@@ -7979,7 +8268,7 @@ export function createPrivateGameWorld(
         // In a shared game a character knows each visitor by the name the others know them by,
         // kept to one quoted line, as a visitor chose it, and by their own join order, so a
         // newcomer who took a departed visitor's name is never them.
-        const who = maximum > 1 ? names[ordinalOf(journal, turn.actor) - 1] : undefined;
+        const who = maximum > 1 ? names[ordinalOf(journal, actor) - 1] : undefined;
         // The other visitor of a gift taken with a yes: the one who gave it.
         const { event } = entry;
         const recipient =
@@ -8029,7 +8318,7 @@ export function createPrivateGameWorld(
         persona: character.persona,
         speech: character.speech,
         knew: [...(character.knew ?? [])],
-        memories: memories(character),
+        memories: memories(character).lines,
         question: topic ?? "",
         ...(beliefs.length && { beliefs }),
         ...(acts.length && { acts }),
@@ -8151,7 +8440,7 @@ export function createPrivateGameWorld(
           ...(people.length && { people }),
           exits: waysOut(answer, exits),
           things,
-          actions,
+          actions: [...actions, ...mediaActs(things)],
         };
       },
       hintCosts: () => {
@@ -8235,6 +8524,43 @@ export function createPrivateGameWorld(
         if (members.length <= 1) return read(refuse("last-visitor"));
         depart(table, guestId);
         return read();
+      },
+      withdraw(objectId, by) {
+        const brought = journal.findLast(
+          (entry) =>
+            entry.kind === "action" &&
+            entry.event.kind === "brought" &&
+            entry.event.objectId === objectId,
+        );
+        if (brought?.kind !== "action" || brought.event.kind !== "brought") return false;
+        if (table.withdrawn.has(objectId)) return false;
+        const { mediaId, personaId: bringer } = brought.event;
+        const held = turns
+          .at(-1)!
+          .possessions.find((possession) => possession.objectId === objectId)?.holder;
+        table.withdrawn.set(objectId, mediaId);
+        // Out of every turn, so that no undo brings it back.
+        turns.forEach((turn, index) => {
+          turns[index] = withoutBrought(turn, objectId);
+        });
+        const cause = journal.push({ kind: "withdrawn", objectId, mediaId, by, for: bringer });
+        const tell = (guest: string, text: string) =>
+          journal.push({
+            kind: "perception",
+            cause,
+            for: guest,
+            perception: { kind: "recalled", text },
+          });
+        const present = (guest: string) => members.some((member) => member.guestId === guest);
+        if (by === "owner" && present(bringer))
+          tell(bringer, "The world's owner deleted something you brought. It is gone.");
+        if (held?.kind === "persona" && held.personaId !== bringer && present(held.personaId))
+          tell(held.personaId, "Something you held is gone: it was deleted.");
+        for (const member of members) {
+          member.forget();
+          if (!table.quiet) member.observe();
+        }
+        return true;
       },
       remove(other) {
         if (departed) return read(gone());
@@ -8370,6 +8696,10 @@ export function createPrivateGameWorld(
           case "hint-request":
             by(entry.by).hint(entry.screen);
             break;
+          case "withdrawn":
+            if (!game.withdraw?.(entry.objectId, entry.by))
+              throw new Error("Inconsistent game journal");
+            break;
           case "undo":
             game.undo();
             break;
@@ -8418,6 +8748,7 @@ export function createPrivateGameWorld(
           ),
           costs: [],
           verdicts: new Map(),
+          withdrawn: new Map(),
           members: [],
           shared: guests.length > 1 || turn.shared === true,
           charges: 0,

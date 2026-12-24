@@ -1,0 +1,203 @@
+// Photos and recordings brought into private games (issue 1930): the media desk's world routes
+// (media-desk.ts) over one game's own items and tickets, and the desk work a game leaves behind.
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  type BringingCap,
+  type BringingPolicy,
+  capBringing,
+  decodeBringingCap,
+} from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
+import {
+  answerMedia,
+  type DeskAccess,
+  decodeMediaRequest,
+  deskErase,
+  deskPageAnswer,
+  MEDIA_ROUTES,
+  type MediaAnswer,
+  type MediaDeskService,
+  type MediaWorld,
+  mediaDeskConfig,
+  mediaDeskFetch,
+  mediaDeskSigner,
+} from "./media-desk.js";
+import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
+import type { GameStore } from "./private-game-store.js";
+import type { RuntimeScope } from "./types.js";
+
+/** The deployment's media desk settings, which the shared world reads too. */
+export interface MediaDeskSettings {
+  readonly MEDIA_DESK?: string;
+  readonly MEDIA_DESK_SIGNING_JWK?: string;
+  readonly MEDIA_DESK_SERVICE?: MediaDeskService;
+  readonly BRING_MEDIA?: string;
+  readonly RUNTIME_ORIGIN?: string;
+}
+
+/** The world's desk as its private games use it, with the deployment's cap on what may be brought. */
+export interface PrivateGameDesk extends DeskAccess {
+  readonly cap: BringingCap | undefined;
+}
+
+/** The desk the settings turn on; undefined when it is off or they can't be read. */
+export function privateGameDesk(env: MediaDeskSettings): PrivateGameDesk | undefined {
+  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
+  if (config === undefined || config === "invalid") return undefined;
+  let cap: BringingCap | undefined;
+  if (env.BRING_MEDIA)
+    try {
+      cap = decodeBringingCap(JSON.parse(env.BRING_MEDIA), "BRING_MEDIA");
+    } catch {
+      // An unreadable cap lets nothing in, as in the shared world.
+      cap = { level: "off" };
+    }
+  return {
+    url: config.url,
+    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
+    cap,
+  };
+}
+
+const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z]+)$/u;
+
+/** The game and media route a path names, or undefined. */
+export function gameMediaRoute(path: string) {
+  const [, gameId, name] = MEDIA_PATH.exec(path) ?? [];
+  const route = MEDIA_ROUTES[`/v1/runtime/media/${name}`];
+  return gameId && route ? { gameId, route } : undefined;
+}
+
+/** One caller of one game's media routes. */
+export interface GameMediaCaller {
+  readonly gameId: string;
+  readonly viewer: string;
+  /** Whether they own the world: then they may delete what anyone brought. */
+  readonly owner: boolean;
+}
+
+/**
+ * One media route for a player of the game, or an erase by the world's owner. `body` is the shared
+ * world's request without its scope: a game has only one. `withdraw` takes a brought thing out of
+ * the saved game, in the transaction that erases its words.
+ */
+export async function answerGameMedia(
+  {
+    desk,
+    store,
+    scope,
+    policy,
+    withdraw,
+  }: {
+    readonly desk: PrivateGameDesk;
+    readonly store: GameStore;
+    readonly scope: RuntimeScope;
+    /** The pack's bringing rules; undefined where the game's own rules take nothing. */
+    readonly policy: BringingPolicy | undefined;
+    readonly withdraw: (
+      journal: GameEvent[],
+      thing: string,
+      by: "bringer" | "owner",
+    ) => { answer: GameAnswer; standing: GameStanding; journal: GameEvent[] } | undefined;
+  },
+  route: NonNullable<ReturnType<typeof gameMediaRoute>>["route"],
+  body: Record<string, unknown>,
+  { gameId, viewer, owner }: GameMediaCaller,
+): Promise<MediaAnswer> {
+  const { tenantId, worldId } = scope;
+  const world: MediaWorld = { tenantId, worldId };
+  const input = decodeMediaRequest(route, { ...body, ...scope });
+  const { media } = store;
+  const items = media.items(gameId, viewer, world);
+  const tickets = media.tickets(gameId, viewer, world);
+  // One rule for the whole deletion, decided from the item before the desk is asked: its bringer or
+  // the world's owner. What they are admitted to, they finish.
+  const deletable = (key: string) => {
+    const found = media.holder(gameId, key);
+    if (!found) return undefined;
+    const deletesAs: "bringer" | "owner" | undefined =
+      found.viewer === viewer ? "bringer" : owner ? "owner" : undefined;
+    return deletesAs === undefined ? undefined : { ...found, deletesAs };
+  };
+  let admitted: NonNullable<ReturnType<typeof deletable>> | undefined;
+  const { cap, ...access } = desk;
+  const context = { principalId: deskSender(gameId, viewer) } as TrustedExecutionContext;
+  return answerMedia(
+    {
+      ...access,
+      expires: true,
+      mode: async () => "invited",
+      bringing: async () => policy && capBringing(policy, cap),
+      items: (operation) => operation(items),
+      tickets: (operation) => operation(tickets),
+      brought: {
+        async find(_authorization, _asked, key) {
+          const found = deletable(key);
+          return (
+            found && {
+              item: found.item,
+              thing: found.thing,
+              sender: deskSender(gameId, found.viewer),
+              held: found.held,
+              here: false,
+              elsewhere: false,
+              deletesAs: found.deletesAs,
+            }
+          );
+        },
+        async begin(_authorization, _asked, item) {
+          admitted = deletable(item);
+          // The desk's receipt alone proves an item the game never kept to be the caller's.
+          return admitted !== undefined || input.receipt !== undefined;
+        },
+        async forget(_authorization, _asked, item, own) {
+          const target = admitted ?? (own && { item, kind: own.kind, viewer });
+          if (!target) return undefined;
+          let thing: string | undefined;
+          store.eraseMedia(gameId, target, world, (journal) => {
+            if (!admitted || !everBrought(journal, item)) return undefined;
+            thing = admitted.thing;
+            return withdraw(journal, thing, admitted.deletesAs);
+          });
+          if (!admitted || thing === undefined) return undefined;
+          const { deletesAs } = admitted;
+          const sender = deskSender(gameId, admitted.viewer);
+          return { item, thing, sender, held: false, here: false, elsewhere: false, deletesAs };
+        },
+      },
+    },
+    route,
+    input,
+    context,
+    {} as RuntimeAuthorizationContext,
+  );
+}
+
+// Decision: one sweep asks the desk for at most this many things, one after another, so an alarm
+// ends in time; what is left is due at once and the next sweep takes it.
+const SWEEP = 20;
+
+/**
+ * Does the desk work that is due: erases the files of expired games, and looks up uploads nobody
+ * collected so that they are erased too. What the desk doesn't confirm is asked again later.
+ */
+export async function sweepMediaDesk(store: GameStore, desk: DeskAccess): Promise<void> {
+  for (const job of store.media.due(SWEEP)) {
+    if (await settled(store, desk, job).catch(() => false)) store.media.done(job);
+    else store.media.retry(job);
+  }
+}
+
+async function settled(store: GameStore, desk: DeskAccess, job: MediaDeskJob): Promise<boolean> {
+  const { gameId, viewer, world, subject } = job;
+  const sender = deskSender(gameId, viewer);
+  if (job.kind === "erase") return deskErase(desk, world, sender, subject);
+  const answer = await deskPageAnswer(desk, world, sender, subject);
+  if (answer === undefined) return false;
+  if (answer.status !== "passed") return true;
+  const receipt = await desk.signer.receipt(world, answer.receipt, sender, { anyAge: true });
+  store.media.abandon(job, receipt);
+  return true;
+}

@@ -1,7 +1,11 @@
+import { sweepMediaDesk } from "../src/private-game-media.js";
 import { openPrivateGames as openHandler } from "../src/private-games.js";
 import { openGameStore } from "./private-game-store.js";
 
 type HandlerOptions = Parameters<typeof openHandler>[0];
+
+// Decision: a running local world looks once a minute for games that expired and desk work due.
+const SWEEP_MS = 60 * 1000;
 
 /** The local world's private games, kept in `directory` across server restarts. */
 export function openPrivateGames(
@@ -18,9 +22,31 @@ export function openPrivateGames(
     guest: { issuer: "urn:clockgrove:private-games", audience: "clockgrove-local" },
     environment: "local",
   });
+  const { mediaDesk } = options;
+  let sweeping: Promise<void> | undefined;
+  /** Retires expired games and does the desk work due, one sweep at a time. */
+  const sweep = () => {
+    sweeping ??= (async () => {
+      try {
+        store.expiry();
+        if (mediaDesk) await sweepMediaDesk(store, mediaDesk);
+      } catch {
+        // The next sweep tries again; the store keeps what is left to do.
+      } finally {
+        sweeping = undefined;
+      }
+    })();
+    return sweeping;
+  };
+  void sweep();
+  const timer = setInterval(sweep, SWEEP_MS);
+  timer.unref();
   return {
     ...games,
+    sweep,
     async close() {
+      clearInterval(timer);
+      await sweeping;
       store.close();
       await games.close();
     },

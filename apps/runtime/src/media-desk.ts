@@ -511,7 +511,10 @@ const WORDS_SERVICE = {
 };
 
 /** The notice for the kinds the world's rules let a player bring, as they stand now. */
-export async function mediaNotice(view: BringingView | undefined): Promise<MediaNotice> {
+export async function mediaNotice(
+  view: BringingView | undefined,
+  expires?: true,
+): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
   const wordsOnly = photo !== "file" && sound !== "file";
@@ -524,8 +527,14 @@ export async function mediaNotice(view: BringingView | undefined): Promise<Media
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
     ],
-    deleting:
+    deleting: [
+      ...(expires
+        ? [
+            "What you bring stays in this game: when the game expires, its files and words are erased.",
+          ]
+        : []),
       "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+    ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -893,10 +902,15 @@ export const mediaDeskFetch =
   (input, init) =>
     service ? service.fetch(input, init) : fetch(input, init);
 
-/** The world's media desk: its signer, its store of items and the desk's erase route. */
-export interface MediaDeskPort {
+/** Where the desk is and how the world signs what it asks of it. */
+export interface DeskAccess {
   readonly url: string;
   readonly signer: MediaDeskSigner;
+  readonly fetch: typeof fetch;
+}
+
+/** The world's media desk: its signer, its store of items and the desk's erase route. */
+export interface MediaDeskPort extends DeskAccess {
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
   /** The pack's bringing rules as the deployment's cap lowers them; undefined, none. */
@@ -908,7 +922,8 @@ export interface MediaDeskPort {
   tickets<T>(operation: (tickets: MediaTickets) => Promise<T>): Promise<T>;
   /** What became of items brought into the world; absent, erasing one touches the item alone. */
   readonly brought?: BroughtMedia;
-  readonly fetch: typeof fetch;
+  /** True in a private game, whose items go with it when it expires: the notice says so. */
+  readonly expires?: true;
 }
 
 /** Brought photos and recordings, for whoever may delete them. */
@@ -1106,8 +1121,8 @@ async function checkedReceipt(
  * Sends the desk an erase request for the item, waiting at most 30 s; true only once the desk
  * answers `200 { erased: true }`.
  */
-async function deskErase(
-  port: MediaDeskPort,
+export async function deskErase(
+  port: DeskAccess,
   world: MediaWorld,
   sender: string,
   item: string,
@@ -1157,8 +1172,8 @@ type DeskPageAnswer =
  * Asks the desk, waiting at most 10 s, what it answered the sender's page upload on `ticket`;
  * undefined when it can't be reached or answers outside its contract.
  */
-async function deskPageAnswer(
-  port: MediaDeskPort,
+export async function deskPageAnswer(
+  port: DeskAccess,
   world: MediaWorld,
   sender: string,
   ticket: string,
@@ -1216,7 +1231,7 @@ export async function answerMedia(
   const { scope } = input;
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
-    const notice = await mediaNotice(await port.bringing(scope, context));
+    const notice = await mediaNotice(await port.bringing(scope, context), port.expires);
     if (route === "consent") {
       if (input.agree === false)
         await port.tickets((store) => store.withdraw(authorization, scope));
@@ -1247,7 +1262,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // No ticket before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view);
+    const notice = await mediaNotice(view, port.expires);
     const agreed = await port.tickets((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return noTicket("media_consent_needed");
     // Only a kind the world's bringing rules let members bring gets a ticket, and the ticket

@@ -1,0 +1,449 @@
+// What the games' SQLite store keeps of photos and recordings brought into private games (issue
+// 1930): each player's yes and tickets, each item's kind and words, and the desk work still to do.
+// The first three belong to a game and go with it; a desk erase outlives it until the desk confirms.
+import { broughtObjectId } from "@clockgrove/kernel";
+import type { GameEvent } from "@clockgrove/simulator";
+import {
+  answerTicket,
+  FINISHED_TICKETS_KEPT,
+  type MediaItem,
+  type MediaItemState,
+  type MediaItems,
+  type MediaKind,
+  type MediaReceipt,
+  type MediaTicketRow,
+  type MediaTickets,
+  type MediaWorld,
+} from "./media-desk.js";
+import type { GameSql, SqlValue } from "./private-game-store.js";
+
+type Row = Record<string, SqlValue>;
+
+/** The desk's name for a player of one game, so no other game's receipt or item is ever theirs. */
+export const deskSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
+
+// Decision: the desk keeps an upload page's answer for 24 hours, so an upload whose player never
+// asked for it is looked up, and erased, an hour before that.
+const UNCOLLECTED_MS = 23 * 60 * 60 * 1000;
+const FIRST_RETRY_MS = 60 * 1000;
+const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
+/** What a deleted item's words leave behind in what a player's app reported of its model calls. */
+const ERASED_INPUT = "erased";
+
+/** One thing left to do at the desk: erase an item, or look up an upload nobody collected. */
+export interface MediaDeskJob {
+  readonly id: number;
+  readonly kind: "erase" | "collect";
+  /** The desk's item id to erase, or the ticket id to look up. */
+  readonly subject: string;
+  readonly gameId: string;
+  readonly viewer: string;
+  readonly world: MediaWorld;
+}
+
+export type GameMediaStore = ReturnType<typeof openGameMediaStore>;
+
+export function openGameMediaStore(
+  db: GameSql,
+  now: () => number,
+  /** Runs one transaction, with expired games retired first. */
+  access: <T>(run: (time: number) => T) => T,
+) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_media_consents (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, notice TEXT NOT NULL, PRIMARY KEY (game_id, viewer)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_media_tickets (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      id TEXT NOT NULL, viewer TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+      outcome TEXT, item TEXT, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      PRIMARY KEY (game_id, id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_media (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      item TEXT NOT NULL, viewer TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+      words TEXT, recorded_at INTEGER NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
+      erased_through INTEGER,
+      PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS media_desk_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL,
+      game_id TEXT NOT NULL, viewer TEXT NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
+      attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, UNIQUE (kind, subject)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS media_desk_jobs_next ON media_desk_jobs(next_at);
+    -- A game that goes leaves each file the desk still keeps for it to be erased, due at once, in
+    -- the transaction that deletes it.
+    CREATE TRIGGER IF NOT EXISTS games_leave_media BEFORE DELETE ON games BEGIN
+      INSERT OR IGNORE INTO media_desk_jobs
+          (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at)
+        SELECT 'erase', item, game_id, viewer, tenant_id, world_id, 0, 0 FROM game_media
+        WHERE game_id = OLD.id AND state = 'kept';
+    END;
+  `);
+  const first = (sql: string, ...params: SqlValue[]): Row | undefined =>
+    db.query(sql, ...params)[0];
+  const hasGame = (id: string) =>
+    first("SELECT 1 AS hit FROM games WHERE id = ?", id) !== undefined;
+  const row = (id: string, item: string) =>
+    first("SELECT * FROM game_media WHERE game_id = ? AND item = ?", id, item);
+  function queue(
+    kind: MediaDeskJob["kind"],
+    subject: string,
+    { gameId, viewer, world }: Pick<MediaDeskJob, "gameId" | "viewer" | "world">,
+    at: number,
+  ) {
+    db.query(
+      `INSERT OR IGNORE INTO media_desk_jobs
+         (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+      kind,
+      subject,
+      gameId,
+      viewer,
+      world.tenantId,
+      world.worldId,
+      at,
+    );
+  }
+  const ticketRow = (found: Row): MediaTicketRow => ({
+    ticketId: String(found.id),
+    kind: found.kind as MediaKind,
+    state: found.state as MediaTicketRow["state"],
+    ...(found.outcome !== null && { outcome: String(found.outcome) }),
+    ...(found.item !== null && { item: String(found.item) }),
+    expired: found.state === "checking" && Number(found.expires_at) <= now(),
+  });
+  const ticket = (id: string, viewer: string, ticketId: string) =>
+    first(
+      "SELECT * FROM game_media_tickets WHERE game_id = ? AND viewer = ? AND id = ?",
+      id,
+      viewer,
+      ticketId,
+    );
+  /**
+   * Why a kind has no room, counted as the shared world counts: items still kept and tickets still
+   * being checked, `own` ticket's place being the one a new item takes.
+   */
+  function noRoom(
+    id: string,
+    viewer: string,
+    kind: MediaKind,
+    limits: { readonly perVisitor: number; readonly worldTotal: number },
+    time: number,
+    own = "",
+  ) {
+    const used = first(
+      `SELECT count(*) AS everyone, count(*) FILTER (WHERE viewer = ?) AS mine FROM (
+         SELECT viewer FROM game_media WHERE game_id = ? AND kind = ? AND state <> 'erased'
+         UNION ALL
+         SELECT viewer FROM game_media_tickets WHERE game_id = ? AND kind = ? AND id <> ?
+           AND state = 'checking' AND expires_at > ?)`,
+      viewer,
+      id,
+      kind,
+      id,
+      kind,
+      own,
+      time,
+    );
+    if (Number(used?.mine) >= limits.perVisitor) return "player_limit";
+    if (Number(used?.everyone) >= limits.worldTotal) return "world_limit";
+    return undefined;
+  }
+  /** Leaves only the marker of an item, and erases every reported model input that may quote it. */
+  function eraseWords(
+    id: string,
+    viewer: string,
+    world: MediaWorld,
+    { item, kind }: Pick<MediaReceipt, "item" | "kind">,
+    time: number,
+  ) {
+    if (!hasGame(id)) return;
+    const since = Number(row(id, item)?.recorded_at ?? time);
+    const through =
+      first("SELECT max(sequence) AS last FROM game_calls WHERE game_id = ?", id)?.last ?? 0;
+    db.query(
+      `INSERT INTO game_media VALUES (?, ?, ?, ?, 'erased', NULL, ?, ?, ?, ?)
+       ON CONFLICT (game_id, item) DO UPDATE SET state = 'erased', words = NULL,
+         erased_through = excluded.erased_through`,
+      id,
+      item,
+      viewer,
+      kind,
+      time,
+      world.tenantId,
+      world.worldId,
+      through,
+    );
+    const reported = db.query(
+      `SELECT sequence, completion FROM game_calls
+       WHERE game_id = ? AND completion IS NOT NULL AND completed_at >= ?`,
+      id,
+      since,
+    );
+    for (const { sequence, completion } of reported)
+      db.query(
+        "UPDATE game_calls SET completion = ? WHERE game_id = ? AND sequence = ?",
+        withoutInputs(String(completion)),
+        id,
+        sequence!,
+      );
+  }
+  return {
+    /** The text to keep of a call's report: without its inputs when an item was erased since the call. */
+    reported(id: string, sequence: number, completion: string) {
+      const erased = first(
+        "SELECT 1 AS hit FROM game_media WHERE game_id = ? AND erased_through >= ? LIMIT 1",
+        id,
+        sequence,
+      );
+      return erased ? withoutInputs(completion) : completion;
+    },
+    /** An item's words while they are kept, whoever brought it; read in the caller's transaction. */
+    words(id: string, item: string): string | undefined {
+      const words = row(id, item)?.words;
+      return typeof words === "string" ? words : undefined;
+    },
+    /** `viewer`'s own item while the game has it; read in the caller's transaction. */
+    own(id: string, viewer: string, item: string): MediaItem | undefined {
+      const found = row(id, item);
+      if (!found || found.viewer !== viewer) return undefined;
+      return {
+        item,
+        kind: found.kind as MediaKind,
+        state: found.state as MediaItemState,
+        keep: found.state === "kept" ? "file" : "words",
+        words: typeof found.words === "string" ? found.words : "",
+      };
+    },
+    /** Whose item `key` names, by its desk id or by the thing it became, and whether it is kept. */
+    holder(id: string, key: string) {
+      return access(() => {
+        for (const found of db.query("SELECT * FROM game_media WHERE game_id = ?", id)) {
+          const item = String(found.item);
+          const thing = broughtObjectId(item);
+          if (item !== key && thing !== key) continue;
+          return {
+            item,
+            thing,
+            kind: found.kind as MediaKind,
+            viewer: String(found.viewer),
+            held: found.state !== "erased",
+          };
+        }
+        return undefined;
+      });
+    },
+    eraseWords,
+    /** The items of one player of one game, as the media routes read and write them. */
+    items(id: string, viewer: string, world: MediaWorld): MediaItems {
+      const own = this.own;
+      return {
+        keep: async (_authorization, _scope, receipt, state, room) =>
+          access((time) => {
+            // The game ended while the desk checked the file: nothing of it is kept anywhere.
+            if (!hasGame(id)) {
+              if (state === "kept")
+                queue("erase", receipt.item, { gameId: id, viewer, world }, time);
+              return "erased";
+            }
+            const found = row(id, receipt.item);
+            if (found) return found.state as MediaItemState;
+            const full =
+              room && noRoom(id, viewer, receipt.kind, room.limits, time, room.ticket ?? "");
+            if (full) return full;
+            db.query(
+              "INSERT INTO game_media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+              id,
+              receipt.item,
+              viewer,
+              receipt.kind,
+              state,
+              receipt.words,
+              time,
+              world.tenantId,
+              world.worldId,
+            );
+            return state;
+          }),
+        find: async (_authorization, _scope, item) => access(() => own(id, viewer, item)),
+        settle: async (_authorization, _scope, receipt, state) =>
+          access((time) => {
+            if (state === "erased") return eraseWords(id, viewer, world, receipt, time);
+            db.query(
+              "UPDATE game_media SET state = 'words' WHERE game_id = ? AND item = ? AND state = 'kept'",
+              id,
+              receipt.item,
+            );
+          }),
+      };
+    },
+    /** The yes and tickets of one player of one game. */
+    tickets(id: string, viewer: string, world: MediaWorld): MediaTickets {
+      return {
+        agreed: async () => {
+          const notice = access(() =>
+            first(
+              "SELECT notice FROM game_media_consents WHERE game_id = ? AND viewer = ?",
+              id,
+              viewer,
+            ),
+          )?.notice;
+          return typeof notice === "string" ? notice : undefined;
+        },
+        agree: async (_authorization, _scope, notice) =>
+          access(() => {
+            if (hasGame(id))
+              db.query(
+                "INSERT OR REPLACE INTO game_media_consents VALUES (?, ?, ?)",
+                id,
+                viewer,
+                notice,
+              );
+          }),
+        withdraw: async () =>
+          access(() => {
+            db.query(
+              "DELETE FROM game_media_consents WHERE game_id = ? AND viewer = ?",
+              id,
+              viewer,
+            );
+          }),
+        issue: async (_authorization, _scope, { id: ticketId, kind, lifetimeS }, limits) =>
+          access((time) => {
+            const refusal = noRoom(id, viewer, kind, limits, time);
+            if (refusal) return refusal;
+            db.query(
+              `DELETE FROM game_media_tickets WHERE game_id = ? AND viewer = ? AND id IN (
+                 SELECT id FROM game_media_tickets WHERE game_id = ? AND viewer = ?
+                   AND (state <> 'checking' OR expires_at <= ?)
+                 ORDER BY issued_at DESC, id LIMIT -1 OFFSET ?)`,
+              id,
+              viewer,
+              id,
+              viewer,
+              time,
+              FINISHED_TICKETS_KEPT,
+            );
+            db.query(
+              "INSERT INTO game_media_tickets VALUES (?, ?, ?, ?, 'checking', NULL, NULL, ?, ?)",
+              id,
+              ticketId,
+              viewer,
+              kind,
+              time,
+              time + lifetimeS * 1000,
+            );
+            queue("collect", ticketId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS);
+            return undefined;
+          }),
+        list: async () =>
+          access(() =>
+            db
+              .query(
+                `SELECT * FROM game_media_tickets WHERE game_id = ? AND viewer = ?
+                 ORDER BY issued_at DESC, id LIMIT ?`,
+                id,
+                viewer,
+                FINISHED_TICKETS_KEPT,
+              )
+              .map(ticketRow),
+          ),
+        find: async (_authorization, _scope, ticketId) =>
+          access(() => {
+            const found = ticket(id, viewer, ticketId);
+            return found && ticketRow(found);
+          }),
+        answer: async (_authorization, _scope, ticketId, answer) =>
+          access(() => {
+            const found = ticket(id, viewer, ticketId);
+            if (!found) return undefined;
+            const next = answerTicket(ticketRow(found), answer);
+            if (typeof next === "string") return next;
+            db.query(
+              "UPDATE game_media_tickets SET state = ?, outcome = ?, item = ? WHERE game_id = ? AND id = ?",
+              next.state,
+              next.outcome ?? null,
+              next.item ?? null,
+              id,
+              ticketId,
+            );
+            return { ...next, expired: false };
+          }),
+      };
+    },
+    /** The desk work due now, the longest due first. */
+    due(limit: number): MediaDeskJob[] {
+      return access((time) =>
+        db
+          .query(
+            "SELECT * FROM media_desk_jobs WHERE next_at <= ? ORDER BY next_at, id LIMIT ?",
+            time,
+            limit,
+          )
+          .map((job) => ({
+            id: Number(job.id),
+            kind: job.kind as MediaDeskJob["kind"],
+            subject: String(job.subject),
+            gameId: String(job.game_id),
+            viewer: String(job.viewer),
+            world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
+          })),
+      );
+    },
+    /** When the next desk work is due; undefined when none is left. */
+    next(): number | undefined {
+      const next = first("SELECT min(next_at) AS next FROM media_desk_jobs")?.next;
+      return next === null || next === undefined ? undefined : Number(next);
+    },
+    /**
+     * An upload its player never collected: refused from here on, in any game still there, and its
+     * file, if the desk kept it, queued to be erased. An item the game holds is left as it is.
+     */
+    abandon({ gameId, viewer, world }: MediaDeskJob, receipt: MediaReceipt) {
+      access((time) => {
+        if (row(gameId, receipt.item)) return;
+        eraseWords(gameId, viewer, world, receipt, time);
+        if (receipt.keep === "file") queue("erase", receipt.item, { gameId, viewer, world }, time);
+      });
+    },
+    done(job: MediaDeskJob) {
+      db.query("DELETE FROM media_desk_jobs WHERE id = ?", job.id);
+    },
+    /** The desk did not confirm: ask again after a wait that doubles from a minute up to a day. */
+    retry(job: MediaDeskJob) {
+      const attempts = Number(
+        first("SELECT attempts FROM media_desk_jobs WHERE id = ?", job.id)?.attempts ?? 0,
+      );
+      const wait = Math.min(FIRST_RETRY_MS * 2 ** Math.min(attempts, 20), LAST_RETRY_MS);
+      db.query(
+        "UPDATE media_desk_jobs SET attempts = attempts + 1, next_at = ? WHERE id = ?",
+        now() + wait,
+        job.id,
+      );
+    },
+  };
+}
+
+/** A completion as stored, each model call's input text erased and its figures kept. */
+function withoutInputs(completion: string) {
+  const { modelCalls, ...rest } = JSON.parse(completion) as {
+    modelCalls: { input: { text: string } }[];
+  };
+  return JSON.stringify({
+    ...rest,
+    modelCalls: modelCalls.map((call) => ({
+      ...call,
+      input: { ...call.input, text: ERASED_INPUT },
+    })),
+  });
+}
+
+/** Whether the saved journal ever had `item` brought into the game. */
+export const everBrought = (journal: readonly GameEvent[], item: string) =>
+  journal.some(
+    (entry) =>
+      entry.kind === "action" && entry.event.kind === "brought" && entry.event.mediaId === item,
+  );
