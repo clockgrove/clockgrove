@@ -750,6 +750,13 @@ function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
   }
 }
 
+/** A pending promise was made by `time` and is not past its deadline. */
+function validatePromisesAt(promises: readonly WorldPromise[], time: SimTimeMs): void {
+  for (const [index, promise] of promises.entries())
+    if (promise.createdAt > time || promise.deadline < time)
+      throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
+}
+
 export function validateWorldState(state: WorldState): void {
   if (validatedOwnedStates.has(state)) return;
   requireVersion(state.schemaVersion, "state.schemaVersion");
@@ -769,12 +776,11 @@ export function validateWorldState(state: WorldState): void {
         validateWorldPromise(promise, index);
         if (ownedFrozenValues.has(promise)) validatedPromises.add(promise);
       }
-      if (promise.createdAt > state.simulationTime || promise.deadline < state.simulationTime)
-        throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
       if (ids.has(promise.promiseId))
         throw new DomainValidationError(`state.promises[${index}].promiseId`, "invalid promise");
       ids.add(promise.promiseId);
     }
+    validatePromisesAt(state.promises!, state.simulationTime);
   }
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
@@ -1075,8 +1081,14 @@ function ownedSortedEntities(entities: WorldState["entities"]): WorldState["enti
   return entities;
 }
 
-export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
-  validateWorldState(state);
+/** The state's revision and time after `event`, whose own fields are checked against the state's. */
+function advancedBy(
+  state: Pick<
+    WorldState,
+    "tenantId" | "worldId" | "timelineId" | "partitionId" | "revision" | "simulationTime"
+  >,
+  event: WorldEvent,
+): Pick<WorldState, "revision" | "simulationTime"> {
   if (event.schemaVersion !== worldEventVersion(event.type))
     throw new DomainValidationError("event.schemaVersion", "unsupported schema version");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
@@ -1093,11 +1105,40 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     requireName(name, "event.policyVersions.key");
     requireName(version, `event.policyVersions.${name}`);
   }
-  const advanced = {
-    ...state,
-    revision: state.revision + 1n,
-    simulationTime: event.simulationTime,
-  };
+  return { revision: state.revision + 1n, simulationTime: event.simulationTime };
+}
+
+function requireNoPayload(event: WorldEvent): void {
+  if (Object.keys(event.payload).length !== 0)
+    throw new DomainValidationError("event.payload", "time advance has no payload fields");
+}
+
+/**
+ * What `time.advanced` changes of a state, from the state's own fields alone: time moving on changes
+ * no thing or record, and only an open promise is bounded by it. `reduceWorldEvent` gives the same.
+ */
+export function advanceWorldClock(
+  state: Pick<
+    WorldState,
+    | "tenantId"
+    | "worldId"
+    | "timelineId"
+    | "partitionId"
+    | "revision"
+    | "simulationTime"
+    | "promises"
+  >,
+  event: Extract<WorldEvent, { type: "time.advanced" }>,
+): Pick<WorldState, "revision" | "simulationTime"> {
+  const advanced = advancedBy(state, event);
+  requireNoPayload(event);
+  validatePromisesAt(state.promises ?? [], advanced.simulationTime);
+  return advanced;
+}
+
+export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
+  validateWorldState(state);
+  const advanced = { ...state, ...advancedBy(state, event) };
   switch (event.type) {
     case "confrontation.started":
     case "confrontation.opened":
@@ -1580,8 +1621,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       });
     }
     case "time.advanced":
-      if (Object.keys(event.payload).length !== 0)
-        throw new DomainValidationError("event.payload", "time advance has no payload fields");
+      requireNoPayload(event);
       return createWorldState(advanced);
     case "object.created":
       if (

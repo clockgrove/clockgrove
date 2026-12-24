@@ -1,6 +1,8 @@
-import { fail } from "./errors.js";
-import { exact, nonNegativeInteger, text } from "./validation/shape.js";
-import type { VisitorPolicy } from "./visitor-policy.js";
+import { fail } from "../../errors.js";
+import { exact, nonNegativeInteger, text } from "../../validation/shape.js";
+import type { VisitorPolicy } from "../../visitor-policy.js";
+import { code } from "../parsing.js";
+import type { GameSubject } from "../subject.js";
 
 /** The kinds of part a structure is built of. */
 export const PART_KINDS = ["post", "beam", "panel", "floor", "door"] as const;
@@ -21,7 +23,12 @@ export interface StructurePart {
   readonly bears: number;
 }
 
-const code = "INVALID_POLICY";
+declare module "../subject.js" {
+  interface PrivateGameRules {
+    /** Parts that hold each other up; take one away and what it carried may fall. */
+    readonly structure?: readonly StructurePart[];
+  }
+}
 
 /**
  * `game.structure`: at most `STRUCTURE_PARTS` parts, each a listed entity at most once, resting on
@@ -79,3 +86,8 @@ export function parseStructure(
   for (const part of parts) visit(part.id, []);
   return parts;
 }
+
+export const structure: GameSubject<"structure"> = {
+  order: 150,
+  parse: (value, path, { visitor }) => parseStructure(value, path, visitor),
+};

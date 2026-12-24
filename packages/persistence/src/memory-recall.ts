@@ -97,7 +97,12 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   if (type === "visitor.use")
     return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
   const source = object(recall.source);
-  if (type === "VisitorSpeech") return speechText(indexed, source);
+  if (type === "VisitorSpeech")
+    return speechText(
+      indexed,
+      source,
+      (actorId) => policy.entities.find(({ id }) => id === actorId)?.name ?? actorId,
+    );
   const kind = text(source?.kind);
   const said = typeof source?.text === "string" ? source.text : undefined;
   const objectId = text(source?.objectId);
@@ -117,11 +122,20 @@ const SPEECH_ACTS: Readonly<Record<string, (speaker: string) => string>> = {
 };
 
 // The database returns text only for speech the actor itself heard; a whisper without it was only seen.
-function speechText(indexed: string, source: Json | undefined): string {
+function speechText(
+  indexed: string,
+  source: Json | undefined,
+  named: (actorId: string) => string,
+): string {
   const kind = text(source?.kind);
   const speaker = text(source?.speakerPersonaId);
   if (!kind || !speaker || !Object.hasOwn(SPEECH_ACTS, kind)) return indexed;
   const words = typeof source?.text === "string" ? source.text : undefined;
+  const resident = text(source?.speakerActorId);
+  if (resident !== undefined)
+    return words === undefined
+      ? indexed
+      : `${indexed}. I heard ${named(resident)} say; their words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
   if (words === undefined)
     return kind === "whisper" && source?.text === null
       ? `${indexed}. I saw visitor ${speaker} whisper to someone and caught no words`

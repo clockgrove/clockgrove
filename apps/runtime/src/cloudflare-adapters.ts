@@ -224,12 +224,15 @@ import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { isGuestPrincipal } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
   OPERATE_GRANT,
   type OwnerRuntimeState,
 } from "./inspector.js";
+import { KeptLooks } from "./kept-looks.js";
 import { LOCAL_CLOCK_GRANT } from "./local-clock.js";
 import type { RuntimeLocalStorage } from "./local-storage.js";
 import {
@@ -242,7 +245,11 @@ import {
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
-import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
+import {
+  guestActorCapabilities,
+  readActorCommandPolicy,
+  scopedActorCapabilities,
+} from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import {
@@ -312,13 +319,16 @@ import {
   type ClockAdvanceTarget,
   callWorldOwner,
   clockAdvanceComplete,
+  clockOwnerBehind,
   HINT_PASS_DEADLINE_MS,
   isBranchPhysicalCommand,
+  isWorldWatcher,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  type VisitorLook,
   visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
@@ -1926,6 +1936,7 @@ export class SpaceDO extends OwnerAdapter {
       this.placeActsInFlight -= 1;
     }
   }
+  private readonly looks = new KeptLooks(() => this.place?.journal);
   private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
     const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
     const place = this.place;
@@ -2258,6 +2269,28 @@ export class SpaceDO extends OwnerAdapter {
       },
     );
   }
+  /**
+   * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
+   * lane as any command is; true once it is out.
+   */
+  async withdrawGoneMedia(scope: RuntimeScope, thing: string): Promise<boolean> {
+    const attempt = crypto.randomUUID();
+    return this.admit(
+      { kind: "command", scope, commandId: `media-gone:${attempt}` },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.withdrawGoneMedia(scope, thing, attempt, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return result.outcome !== "rejected";
+      },
+    );
+  }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
   /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */
@@ -2541,6 +2574,30 @@ export class SpaceDO extends OwnerAdapter {
         return result;
       });
     });
+  }
+  /**
+   * A visitor's look, answered from the place this owner keeps (issue 1964). It writes nothing and
+   * claims nothing, so it takes no turn in the mailbox. `behind` says whether the clock of a private
+   * world, which may be at rest, waits for whoever came; a town never rests, so its looks read no clock.
+   */
+  async lookAround(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+    spanId = currentTrace()?.spanId,
+  ): Promise<WorldCommandRpcReply<{ look: VisitorLook; behind: boolean }>> {
+    return withTrace({ traceId, spanId }, () =>
+      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+        const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
+        await this.assertCommandRoute("space", scope, context, grant);
+        return this.withOwner(async (owner) => {
+          const look = await owner.look(scope, context, this.looks);
+          const clock =
+            clockNow() < this.restCheckAt ? undefined : await owner.reader.clockOwner(scope);
+          return { look, behind: clock !== undefined && clockOwnerBehind(clock) };
+        });
+      }),
+    );
   }
   async inspectWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     await this.assertCommandRoute("space", scope, context);
@@ -4113,6 +4170,19 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
+    if (isGuestPrincipal(context.principalId))
+      return withActorCapabilityClient(this.environment, (client) =>
+        guestActorCapabilities(
+          client,
+          {
+            scope: scope as ActivationAddress["scope"],
+            participant: { ...worldAuthorization(context), personaId: participant.personaId },
+            actorId,
+          },
+          context.grants.map(String),
+          actorCommands,
+        ),
+      );
     return withActorCapabilityClient(this.environment, (client) =>
       scopedActorCapabilities(
         client,
@@ -4578,6 +4648,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt) => {
+      // The fixture's words are no resident's: a world with models off gives a guest its plain line.
+      if (session.participants.some(({ principalId }) => isGuestPrincipal(principalId)))
+        return {
+          text: "Model unavailable. I could not finish this turn.",
+          outcomeCode: "model_unavailable",
+        };
       const { stale, ...reply } = scriptedConversationReply(
         session,
         caretakerMessages,
@@ -5078,6 +5154,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
+      plainLine: async (participant, fiber) =>
+        isGuestPrincipal(participant.principalId)
+          ? withActorCapabilityClient(this.environment, (client) =>
+              readPlainLine(client, participant, fiber.scope, fiber.actorId),
+            )
+          : undefined,
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
       admit: (participant, fiber, category, resource) =>
         this.admit(participant, fiber, category, resource),

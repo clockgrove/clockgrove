@@ -87,6 +87,7 @@ import {
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
+  forgetGoneMedia,
   freshTraceId,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -186,6 +187,7 @@ import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -219,6 +221,12 @@ import {
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
 } from "./media-desk.js";
+import {
+  catchUpWithDesk,
+  MEDIA_GONE_ROUTE,
+  type MediaGonePorts,
+  takeGoneMessage,
+} from "./media-gone.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -253,6 +261,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
+import { gameSender } from "./private-game-media-store.js";
 import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import { privateWorldsPort } from "./private-worlds.js";
@@ -344,6 +353,7 @@ import {
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   type WorldCommandInput,
+  WorldOwnerUnavailableError,
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
@@ -481,6 +491,13 @@ function personalDetailsPort<
 }
 
 /**
+ * As whom the world signs to its media desk, on every path: its runtime origin, which every deploy sets.
+ * A local world names itself instead, as its port changes and only its `/mcp` route is told it.
+ */
+const deskIssuer = (env: RuntimeEnvironment) =>
+  env.MEDIA_DESK_ISSUER ?? env.RUNTIME_ORIGIN ?? "clockgrove-local";
+
+/**
  * The world's media desk, when `MEDIA_DESK` turns it on: its mode is the world's own reading of its
  * space, the one the personal-details check uses, and its items live in the world's PostgreSQL.
  */
@@ -493,9 +510,8 @@ function mediaDeskPort(
   if (config === undefined || config === "invalid") return config;
   return {
     url: config.url,
-    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world. Each
-    // world is named apart within it (worldIssuer).
-    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    // Each world is named apart within its issuer (worldIssuer).
+    signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
     mode: async (scope, context) =>
       (
@@ -545,6 +561,58 @@ function mediaDeskPort(
     },
     fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
+}
+
+/** What deleting an item the media desk no longer keeps needs; undefined while no desk is on. */
+function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
+  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
+  const connection = env.HYPERDRIVE?.connectionString;
+  if (config === undefined || config === "invalid" || !connection) return undefined;
+  const sql: MediaGonePorts["sql"] = (operation) =>
+    withHyperdrivePostgreSqlClient(connection, operation);
+  return {
+    desk: {
+      url: config.url,
+      signer: mediaDeskSigner(config, deskIssuer(env)),
+      fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
+    },
+    sql,
+    forget: (gone) =>
+      sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
+    async withdraw({ tenantId, worldId }, { thing, timelineId, spaceId }) {
+      const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
+      const owner = durableObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      if (owner.withdrawGoneMedia === undefined) throw new Error("media withdrawal unavailable");
+      await owner.withdrawGoneMedia(scope, thing);
+    },
+  };
+}
+
+/** The desk's message that an item is gone, for the shared world or, by its sender, a private game. */
+async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  const ports = mediaGonePorts(env);
+  const token = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+  const message = token && (await ports?.desk.signer.gone(token));
+  if (!ports || !message) return Response.json({ error: "invalid_request" }, { status: 401 });
+  if (!gameSender(message.sender)) return takeGoneMessage(ports, message);
+  const { PRIVATE_GAMES: local } = env as {
+    PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
+  };
+  if (local) return local.fetch(request);
+  const headers = new Headers(request.headers);
+  headers.set(ADMITTED_HEADER, "1");
+  const games = env.PRIVATE_GAME_DO;
+  return servePrivateGames(
+    new Request(request, { headers }),
+    env,
+    games && ((digest) => durableObject(env, games, digest)),
+  );
+}
+
+/** Compares the world's kept items with the media desk's, and deletes what the desk no longer has. */
+export async function syncMediaDesk(env: RuntimeEnvironment) {
+  const ports = mediaGonePorts(env);
+  return ports && catchUpWithDesk(ports);
 }
 
 /** Deletes erased artifacts too large for a row from the bucket, then records that they are gone. */
@@ -1659,6 +1727,25 @@ async function submitOwnedWorldCommand(
   );
 }
 
+/** A live world's look, from the space owner that keeps its place in memory. */
+async function lookFromOwner(
+  env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+  scope: RuntimeScope,
+  context: TrustedContext,
+) {
+  const route = await runtimeRouteName("space", scope);
+  return unwrapWorldCommandRpc(
+    await callWorldOwner(() =>
+      durableObject(env, env.SPACE_DO, route).lookAround!(
+        scope,
+        context,
+        currentTrace()?.traceId,
+        currentTrace()?.spanId,
+      ),
+    ),
+  );
+}
+
 /** Sets offers (0086); the engine never calls their checkout URL, so they need no secret. */
 export function composeWorldOffers(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
@@ -2087,6 +2174,8 @@ export interface RuntimeEnvironment {
   readonly MEDIA_DESK_SERVICE?: MediaDeskService;
   /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
   readonly MEDIA_DESK_SIGNING_JWK?: string;
+  /** The local world's fixed name to its desk; a deployed world signs as its `RUNTIME_ORIGIN`. */
+  readonly MEDIA_DESK_ISSUER?: string;
   /**
    * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
    * owner's many sequential statements stay in that region.
@@ -2157,6 +2246,8 @@ export interface RuntimeEnvironment {
           | "fetch"
           | "advanceLocalClock"
           | "attend"
+          | "lookAround"
+          | "withdrawGoneMedia"
         >
       >
   >;
@@ -3957,8 +4048,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       },
       worldCommands: {
         look: async (scope, context) => {
-          if (scope.timelineId.startsWith("branch:"))
-            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          if (!scope.timelineId.startsWith("branch:"))
+            try {
+              const { look, behind } = await lookFromOwner(env, scope, context);
+              if (behind) await privateWorlds.arrive(scope, context);
+              return look;
+            } catch (error) {
+              // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
+              if (!(error instanceof WorldOwnerUnavailableError)) throw error;
+            }
+          else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           const { look, stored } = await withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
             (owner) => owner.lookWithState(scope, context),
@@ -4049,6 +4148,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        plainLine: (scope, context, actorId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readPlainLine(client, worldAuthorization(context), scope, actorId),
+          ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.authoredSensitiveValues(worldAuthorization(context), scope),
@@ -4172,6 +4275,8 @@ export default {
               verifyCaller(env, guestIssuer(env)),
               verifyTicketCaller(env),
             )) ?? runtimeFetch(inner, env);
+          if (request.method === "POST" && url.pathname === MEDIA_GONE_ROUTE)
+            return (await admitRequest(request, env)) ?? answerMediaGone(request, env);
           if (!guestMcp) return today(request);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is
@@ -4326,6 +4431,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     moderationRetention,
     deletedMedia,
     expiredWorlds,
+    mediaDesk,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4337,6 +4443,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     retireModerationRecords(env),
     sweepDeletedMedia(env),
     expireKeptWorlds(env),
+    syncMediaDesk(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4348,6 +4455,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
+  if (mediaDesk.status === "rejected") throw mediaDesk.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4359,6 +4467,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     moderationRetention: moderationRetention.value,
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
+    mediaDesk: mediaDesk.value,
   };
 }
 

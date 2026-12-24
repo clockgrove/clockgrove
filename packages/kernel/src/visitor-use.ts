@@ -10,6 +10,8 @@ import type { MobilityState } from "./mobility.js";
 import {
   type VisitorSenses,
   visitorConditionDenial,
+  visitorConditionsOf,
+  visitorItemById,
   visitorTargetDenial,
 } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
@@ -118,7 +120,7 @@ export function visitorUseLimit(
     (!entity.lifecycle || entity.lifecycle.status === "active");
   const tool = state.entities.find(({ objectId }) => objectId === toolId);
   const held = possessions.find(({ objectId }) => objectId === toolId)?.holder;
-  const toolPolicy = policy.entities.find(({ id }) => id === toolId);
+  const toolPolicy = visitorItemById(policy, toolId);
   if (
     !tool ||
     !toolPolicy ||
@@ -127,7 +129,7 @@ export function visitorUseLimit(
   )
     return refuse("tool-unreachable", "You need to carry the tool or have it within reach.");
   const target = state.entities.find(({ objectId }) => objectId === targetId);
-  const targetPolicy = policy.entities.find(({ id }) => id === targetId);
+  const targetPolicy = visitorItemById(policy, targetId);
   if (
     !target ||
     !targetPolicy ||
@@ -173,8 +175,8 @@ export function visitorUseDenial(
   transition: VisitorUseTransition,
 ) {
   const { targetId, spaceId, use, condition } = transition;
-  for (const rule of policy.stateConditions ?? []) {
-    if (rule.entityId !== targetId || rule.state === "found") continue;
+  for (const rule of visitorConditionsOf(policy, targetId)) {
+    if (rule.state === "found") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
     if (condition[field] === previous?.[field]) continue;
     const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);

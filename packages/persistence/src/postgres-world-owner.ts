@@ -240,6 +240,41 @@ export class PostgreSqlWorldOwnerReader {
     return { partitionId, spaceId, streamId, routingEpoch };
   }
 
+  /**
+   * Where the space's partition stands and the pack it runs, without its rows, to compare with a place
+   * an owner keeps; `undefined` when `authorization` reads no such partition.
+   */
+  async head(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<
+    | (Pick<WorldOwnerRoute, "partitionId"> & {
+        readonly revision: bigint;
+        readonly headSequence: bigint;
+        readonly packContentHash: string;
+      })
+    | undefined
+  > {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT head.partition_id, state.revision::text AS revision,
+                state.covered_head_sequence::text AS head, installation.content_hash AS pack
+           ${ROUTE_FROM}
+           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+          WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+      ),
+    );
+    if (rows.length !== 1) return undefined;
+    const row = record(rows[0], "partition head");
+    return {
+      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      revision: BigInt(text(row, "revision")),
+      headSequence: BigInt(text(row, "head")),
+      packContentHash: text(row, "pack"),
+    };
+  }
+
   /** The space's committed partition revision under `authorization`. */
   async revision(
     authorization: RuntimeAuthorizationContext,

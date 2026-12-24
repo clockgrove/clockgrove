@@ -6,6 +6,9 @@ import {
   visitorDark,
   visitorHandle,
   visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+  visitorPlayersInReach,
 } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
@@ -36,7 +39,7 @@ export function decideVisitorMedia(
   const resolved = resolveVisitorTarget(policy, current, visitor, target);
   if (!resolved.ok) return resolved;
   const { objectId } = resolved;
-  const media = policy.entities.find((item) => item.id === objectId)?.media;
+  const media = visitorItemById(policy, objectId)?.media;
   if (!media)
     return {
       ok: false,
@@ -50,12 +53,10 @@ export function decideVisitorMedia(
   if (!works(objectId))
     return { ok: false, code: "unplayable", reason: "It no longer works." } as const;
   if (media.playerId !== undefined || media.needsPlayer) {
-    const playerIds = new Set(
+    const players =
       media.playerId !== undefined
-        ? [media.playerId]
-        : policy.entities.flatMap((item) => item.media?.playerId ?? []),
-    );
-    const players = policy.entities.filter((item) => playerIds.has(item.id));
+        ? visitorItemsOf(policy, [media.playerId])
+        : visitorPlayersInReach(policy, current, visitor);
     const playable = players.some((player) => {
       const reached = resolveVisitorTarget(policy, current, visitor, visitorHandle(policy, player));
       return reached.ok && reached.objectId === player.id && works(player.id);

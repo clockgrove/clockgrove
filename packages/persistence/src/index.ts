@@ -49,6 +49,7 @@ export * from "./postgres-mcp-installations.js";
 export * from "./postgres-mcp-read-admission.js";
 export * from "./postgres-mcp-secrets.js";
 export * from "./postgres-mcp-write-admission.js";
+export * from "./postgres-media-gone.js";
 export * from "./postgres-moderation-cases.js";
 export * from "./postgres-moderation-retention.js";
 export * from "./postgres-moderation-review.js";
@@ -58,6 +59,11 @@ export * from "./postgres-object-history.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
+export {
+  type GlancedPlace,
+  LookedPlace,
+  type PlaceGlance,
+} from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";

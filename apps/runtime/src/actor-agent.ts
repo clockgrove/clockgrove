@@ -180,6 +180,11 @@ export interface TurnFiberHost {
     input: TurnInput,
   ): Promise<boolean | undefined>;
   /**
+   * The resident's authored line for a shared guest, whom every service outcome is answered with and
+   * told no cause; undefined for any other participant.
+   */
+  plainLine?(participant: ConversationParticipant, fiber: TurnFiber): Promise<string | undefined>;
+  /**
    * What this owner may do for the turn's member: the registry's grants for the member's runtime
    * grants. Undefined when the owner holds no trusted context (a recovered turn), which abandons
    * the attempt so the client's retry carries one.
@@ -790,7 +795,12 @@ export class TurnFibers {
                   };
                 }
               } catch (error) {
-                if (this.host.research === undefined && autonomous !== true) throw error;
+                if (
+                  this.host.research === undefined &&
+                  autonomous !== true &&
+                  (await this.host.plainLine?.(participant, current)) === undefined
+                )
+                  throw error;
                 // Provider exception text can contain prompts or credentials; only a fixed state leaves.
                 response = {
                   text: "Model unavailable. I could not finish this turn.",
@@ -817,7 +827,12 @@ export class TurnFibers {
               response = { ...response, text: citedReply(response.text, state.calls) };
             }
             const reply = await this.checkedReply(referral, response);
-            next = await this.store((store) => store.answerTurn(participant, current, reply));
+            const plain =
+              reply.outcomeCode === undefined
+                ? undefined
+                : await this.host.plainLine?.(participant, current);
+            const answer = plain === undefined ? reply : { ...reply, text: plain };
+            next = await this.store((store) => store.answerTurn(participant, current, answer));
             break;
           }
           case "proposal_validating": {

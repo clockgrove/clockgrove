@@ -26,6 +26,8 @@ export const VISITOR_BROUGHT = "visitor.brought";
 export const VISITOR_WITHDRAW = "visitor.withdraw";
 export const VISITOR_WITHDRAWN = "visitor.withdrawn";
 export const VISITOR_COMMONS = "visitor.commons";
+/** A resident's spoken answer to a visitor; only the runtime's guest talk route builds one. */
+export const VISITOR_ANSWER = "visitor.answer";
 export const VISITOR_SPEECH = "VisitorSpeech";
 export const VISITOR_TRANSITION = "VisitorTransition";
 export const RULE_CONTROL_CHANGED = "RuleControlChanged";

@@ -330,5 +330,5 @@ export async function visitorFixture(
       ),
     );
   };
-  return { sql, submit, authorization, target, route, identity, provisioned, policy };
+  return { sql, submit, authorization, target, route, identity, provisioned, policy, visitors };
 }

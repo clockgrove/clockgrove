@@ -57,10 +57,9 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
       ["thing", objectId],
       ["world", "header"],
     ]);
-    expect(kept.result.access?.reads).toEqual([
-      ["thing", objectId],
-      ["world", "header"],
-    ]);
+    // Making a thing runs on the whole state, so it read every row, and looked for the new one.
+    const every = [...live.rows()].map(([table, key]) => [table, key]);
+    expect(kept.result.access?.reads).toEqual(every);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
     world = {
       ...world,
@@ -102,12 +101,10 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
   const steps = live.steps();
   const refused = kernel.execute(nudge(live.state, true), { mode: "test", live });
   expect(refused).toMatchObject({ ok: false, error: { code: "invariant-violated" } });
-  // The refusal reports the rows the act read and wrote before they were put back.
+  // The refusal reports the rows the act read, all of them for an act on the whole state, and those
+  // it wrote before they were put back.
   expect(refused.ok ? undefined : refused.access).toEqual({
-    reads: [
-      ["thing", "bowl"],
-      ["world", "header"],
-    ],
+    reads: [...live.rows()].map(([table, key]) => [table, key]),
     writes: [
       ["thing", "bowl"],
       ["world", "header"],

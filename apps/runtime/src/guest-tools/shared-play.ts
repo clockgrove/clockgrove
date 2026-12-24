@@ -5,7 +5,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
-import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE, GUEST_TALK_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
@@ -120,6 +120,29 @@ function plain(code: unknown, reason: unknown) {
       ? refereeWord("referee-unavailable")
       : reason)
   );
+}
+
+/** A command result's canonical body, or undefined for any other answer. */
+function canonical(body: unknown): Fields | undefined {
+  try {
+    return message(decodeCanonicalNode(body));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The refused outcome a command result carries, or undefined when it carries none. */
+function commandRefusal(body: unknown): Fields | undefined {
+  const value = message(canonical(body)?.value);
+  const refusal = message(value?.refusal);
+  if (value?.status === "refused" && refusal)
+    return { status: "refused", code: refusal.code, reason: plain(refusal.code, refusal.reason) };
+  if (value?.status !== "denied") return undefined;
+  return {
+    status: "refused",
+    code: value.reasonCode,
+    reason: plain(value.reasonCode, value.reason),
+  };
 }
 
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
@@ -253,6 +276,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       });
     const exits = list(seen.exits);
     const people = list(seen.people).map(({ id, name, kind }) => ({ id, name, kind }));
+    const residents = list(seen.residents).map(({ id, name }) => ({ id, name }));
     // Only the exits a move would be accepted through now: a visible way may still be closed.
     const enterable = new Set(Array.isArray(seen.enterable) ? seen.enterable : []);
     const visible = new Set(exits.map(({ name }) => name));
@@ -278,6 +302,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       people,
       ...(watching && { watching }),
+      ...(residents.length > 0 && { residents }),
       actions: [
         ...(watching
           ? []
@@ -287,6 +312,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               { kind: "attempt" },
               { kind: "emote" },
               ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
+              ...residents.map(({ id }) => ({ kind: "talk", personId: id })),
             ]),
         { kind: "wait" },
         ...placeActions(seen.spaceId),
@@ -356,10 +382,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         return retry("personal-details-unavailable");
       return { ...unkept, code: "action-unknown" };
     }
-    let result: Fields | undefined;
-    try {
-      result = message(decodeCanonicalNode(body));
-    } catch {}
+    const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "committed") {
       const event = list(result?.events).find(({ type }) => type === "visitor.referee");
@@ -374,15 +397,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
       } as Fields;
     }
-    const refusal = message(value?.refusal);
-    if (value?.status === "refused" && refusal)
-      return { status: "refused", code: refusal.code, reason: plain(refusal.code, refusal.reason) };
-    if (value?.status === "denied")
-      return {
-        status: "refused",
-        code: value.reasonCode,
-        reason: plain(value.reasonCode, value.reason),
-      };
+    const declined = commandRefusal(body);
+    if (declined) return declined;
+    if (status >= 500 && !personalDetailsHold(body) && holdsSensitiveText(bytes))
+      return { ...unkept, code: message(body)?.error ?? `http-${status}` };
+    if (status >= 500 && !personalDetailsHold(body))
+      return retry(message(body)?.error ?? `http-${status}`);
+    return refused(status, body);
+  }
+
+  /** An answer that did nothing, as a refused outcome: the world's code and its plain reason. */
+  function refused(status: number, body: unknown): Fields {
     const error = message(body);
     // Held for personal details: nothing was kept. The same text sent again with the confirmation
     // or correction ticket as `ticket` goes ahead (docs/protocols/personal-details.md).
@@ -398,9 +423,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       };
     if (error?.error === "personal-details-unavailable")
       return { status: "refused", code: "personal-details-unavailable", reason: error.reason };
-    if (status >= 500 && holdsSensitiveText(bytes))
-      return { ...unkept, code: error?.error ?? `http-${status}` };
-    if (status >= 500) return retry(error?.error ?? `http-${status}`);
     return {
       status: "refused",
       code: error?.error ?? `http-${status}`,
@@ -456,6 +478,59 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (outcome.status === "committed" && claimed.bytes === bytes && withheldBytes(bytes))
       await claim.keep(bytes, listener, true);
     return outcome;
+  }
+
+  /**
+   * Says `text` aloud to a resident and answers what they said and did. One `talkId` is one talk:
+   * asked again with it, the world answers the same talk and neither line is said twice, so an
+   * unanswered one is `pending` with its `talkId`.
+   */
+  async function talk(
+    token: string,
+    scope: Fields,
+    resident: Fields,
+    text: string,
+    talkId: string = crypto.randomUUID(),
+    ticket?: string,
+  ) {
+    const said = { version: 1, ...scope, actorId: resident.id, messageId: talkId, text };
+    let status = 0;
+    let body: unknown;
+    let uncertain = false;
+    for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
+      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
+      ({ status, body } = await call("runtime", GUEST_TALK_ROUTE, token, said, ticket));
+      if (status < 500) break;
+    }
+    const answer = message(body);
+    if (status === 200 && answer?.said !== undefined) {
+      const reply = message(answer.reply);
+      return observed(
+        token,
+        scope,
+        {
+          status: "committed",
+          talkId,
+          reply: reply ? { speaker: resident, text: reply.text } : null,
+          ...(answer.code !== undefined && { code: answer.code }),
+          ...(answer.reason !== undefined && { reason: answer.reason }),
+          ...(answer.act !== undefined && { act: answer.act }),
+          ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
+        },
+        // Words that were not said are not told back as said.
+        answer.said === null ? undefined : "visitor.say",
+        { text },
+      );
+    }
+    if (uncertain || (status >= 500 && !personalDetailsHold(body)))
+      return observed(token, scope, {
+        status: "pending",
+        code: "talk-unanswered",
+        talkId,
+        reason:
+          "They have not answered yet. Send the same words again with this talkId for their answer.",
+      });
+    return observed(token, scope, commandRefusal(body) ?? refused(status, body));
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -692,6 +767,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     charge,
     observed,
     perform,
+    talk,
     keyed,
     async eventScope(token: string) {
       try {

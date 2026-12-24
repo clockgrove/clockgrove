@@ -192,11 +192,12 @@ import {
   nextLifecycleTime,
   planLifecycleAt,
 } from "./lifecycle/plan.js";
-import type { RowAccessReport } from "./live-world/rows.js";
+import { type RowAccessReport, readBefore, StagingFailed } from "./live-world/rows.js";
 import {
   type LivePlace,
   type LiveRows,
   LiveWorld,
+  NotOnAPlace,
   type PlaceSeeds,
   type StagedPlace,
   type StagedRows,
@@ -824,22 +825,84 @@ function partitionState(input: WorldKernelInput, live: LiveState | undefined): W
   return live.state;
 }
 
+/** Whether an act is a look for due work: a lazy advance, which stops nowhere when nothing is due. */
+function looksForDueWork(input: WorldKernelInput): boolean {
+  if (input.input?.kind !== "command" || input.continuation !== undefined) return false;
+  const command = input.input.command as { readonly type?: string; readonly payload?: unknown };
+  return (
+    command?.type === "world.advance" &&
+    (command.payload as { readonly lazy?: unknown } | undefined)?.lazy === true
+  );
+}
+
+/** The report of an act refused before it read any row. */
+const NOTHING_READ: RowAccessReport = Object.freeze({
+  reads: Object.freeze([]),
+  writes: Object.freeze([]),
+});
+
+/** Whether a look found nothing due: time passed, and nothing else happened or was decided. */
+function onlyTimePassed({
+  events,
+  scheduleMutations,
+  decisionDrafts,
+  extra,
+}: {
+  readonly events: readonly { readonly type: string }[];
+  readonly scheduleMutations: readonly unknown[];
+  readonly decisionDrafts: readonly unknown[];
+  readonly extra?: { readonly complete: boolean } | undefined;
+}): boolean {
+  return (
+    events.length === 1 &&
+    events[0]!.type === "time.advanced" &&
+    scheduleMutations.length === 0 &&
+    decisionDrafts.length === 0 &&
+    extra?.complete === true
+  );
+}
+
 /**
- * The place an act reads, for the acts that read only the things they name and those things'
- * place: moving an object within its space (#1964). A pack with declared processes may react
- * anywhere, so its acts run on the whole state.
+ * The acts that read only the things their payload names, in these fields, and those things' place:
+ * moving an object within its space, and putting things in and out of containers and using them up.
+ */
+const ACTS_ON_A_PLACE: ReadonlyMap<string, readonly string[]> = new Map([
+  ["object.move_within_space", ["objectId"]],
+  ["object.retire", ["objectId"]],
+  ["containment.put", ["objectId", "containerId"]],
+  ["containment.remove", ["objectId", "containerId"]],
+  ["containment.transfer", ["objectId", "fromContainerId", "toContainerId"]],
+  ["resource.consume", ["objectId", "consumerId"]],
+  ["resource.transfer", ["fromObjectId", "toObjectId"]],
+]);
+
+/**
+ * The place an act reads (#1964): that of the things it names, for `ACTS_ON_A_PLACE`; and for a look
+ * for due work and a change of weather, what time alone changes. A look that finds anything due is
+ * run again on the whole state. A pack with declared processes may react anywhere, so its acts run on
+ * the whole state.
  */
 function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const stimulus = input.input;
   if (stimulus.kind !== "command") return undefined;
-  const command = stimulus.command as { readonly type: string; readonly payload: unknown };
-  if (command.type !== "object.move_within_space") return undefined;
+  const command = stimulus.command as unknown as {
+    readonly type: string;
+    readonly payload: Readonly<Record<string, unknown>>;
+  };
+  const timed = looksForDueWork(input) || command.type === "world.weather.set";
+  const fields = timed ? [] : ACTS_ON_A_PLACE.get(command.type);
+  if (fields === undefined) return undefined;
   const policy = input.pack.pack.policy;
   if ((policy.processes?.length ?? 0) > 0) return undefined;
-  const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
-  if (typeof objectId !== "string") return undefined;
+  const things = fields
+    .map((name) => command.payload[name])
+    .filter((id): id is string => typeof id === "string");
+  if (!timed && things.length === 0) return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
-  const named: string[] = [];
+  const referenced: string[] = [];
+  // Whether whoever has something used up is a thing of the world is asked too.
+  const sender: unknown = input.attribution.effectiveActorId;
+  if (command.type === "resource.consume" && typeof sender === "string") referenced.push(sender);
   for (const item of Array.isArray(input.schedules)
     ? (input.schedules as readonly unknown[])
     : []) {
@@ -847,17 +910,16 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
       typeof item === "object" && item !== null
         ? (item as { readonly payload?: { readonly objectId?: unknown } | null }).payload
         : undefined;
-    if (typeof payload?.objectId === "string") named.push(payload.objectId);
+    if (typeof payload?.objectId === "string") referenced.push(payload.objectId);
   }
-  // Confrontations are checked whole with each act: each origin is read with its space, and each
-  // place an outcome sends someone to is read too. Their actors are read with every actor.
-  const things = [objectId];
+  // Confrontations are checked whole with each act: each origin, and each place an outcome sends
+  // someone to, is read too. Their actors are read with every actor.
   for (const declaration of policy.confrontations ?? []) {
-    things.push(declaration.at);
+    referenced.push(declaration.at);
     for (const outcome of Object.values(declaration.outcomes))
-      named.push(outcome.playerTo, outcome.residentTo);
+      referenced.push(outcome.playerTo, outcome.residentTo);
   }
-  return { things, named };
+  return { things, referenced, ...(timed ? { timed: true as const } : {}) };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
@@ -5941,8 +6003,13 @@ export function executeWorldKernel(
   // The executor's kept rows are held here until the world result is built too, so nothing after
   // the executor can refuse an act whose rows were kept.
   let held: StagedRows | undefined;
+  // What the act read before it ran again on the whole state, and whether it read that.
+  let tried: RowAccessReport | undefined;
+  let readWhole = false;
   // Whether the act ran on a place, the live rows it reads, rather than on the whole state.
   let onPlace = false;
+  // Whether that place could not take the act's changes, which only the whole state can.
+  let placeRefused = false;
   let placeBefore: WorldState | undefined;
   // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
   const given =
@@ -5971,6 +6038,7 @@ export function executeWorldKernel(
           ...options,
           live: Object.freeze({
             get state() {
+              readWhole = true;
               return live.state;
             },
             holds: (state: WorldState): boolean =>
@@ -5990,7 +6058,14 @@ export function executeWorldKernel(
                       ...(place.whole === true ? { whole: true } : {}),
                       release: () => place.release(),
                       stage: (next: WorldState): StagedPlace<WorldState> => {
-                        const staged = place.stage(next);
+                        let staged: StagedPlace<WorldState>;
+                        try {
+                          staged = place.stage(next);
+                        } catch (error) {
+                          placeRefused =
+                            error instanceof StagingFailed && error.failure instanceof NotOnAPlace;
+                          throw error;
+                        }
                         return Object.freeze({ ...hold(staged), state: staged.state });
                       },
                     });
@@ -5998,6 +6073,19 @@ export function executeWorldKernel(
                 }),
           } satisfies LiveRows<WorldState>),
         });
+  /** A refusal with everything the act read: every row, when it was refused with the whole state read. */
+  const reported = (refused: Extract<WorldKernelOutcome, { ok: false }>): typeof refused => {
+    let last = refused.access;
+    if (last === undefined && readWhole)
+      try {
+        last = live?.wholeRead?.();
+      } catch {
+        // Rows that cannot be opened, which is why the act was refused, name nothing.
+      }
+    last ??= NOTHING_READ;
+    const access = readBefore(tried, last);
+    return Object.freeze(access === NOTHING_READ ? refused : { ...refused, access });
+  };
   /**
    * The same act on the whole state, for an act on a place to be compared with. The input may name
    * the live world by its stand-in, so it is given the whole state the act began from.
@@ -6018,20 +6106,36 @@ export function executeWorldKernel(
       (policy?.processes?.length ?? 0) > 0
         ? new Map<CommandId, ValidatedProcessVerdict>()
         : undefined;
-    const previousSurfaceStates = activeSurfaceStates;
-    activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
-    const previousPlace = activePlace;
-    activePlace = false;
-    let outcome;
-    try {
-      outcome = withProcessVerdicts(verdicts, () =>
-        withActivePolicy(policy, () => kernel.execute(input, holding)),
-      );
-    } finally {
-      activeSurfaceStates = previousSurfaceStates;
-      activePlace = previousPlace;
+    const execute = (on: ExecuteOptions<WorldState>) => {
+      const previousSurfaceStates = activeSurfaceStates;
+      activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+      const previousPlace = activePlace;
+      activePlace = false;
+      try {
+        return withProcessVerdicts(verdicts, () =>
+          withActivePolicy(policy, () => kernel.execute(input, on)),
+        );
+      } finally {
+        activeSurfaceStates = previousSurfaceStates;
+        activePlace = previousPlace;
+      }
+    };
+    let outcome = execute(holding);
+    // A look that found something due runs again on the whole state, and so does an act whose rows
+    // its place cannot take, such as one that empties a batch a policy keeps in order.
+    if (
+      onPlace &&
+      (looksForDueWork(input) ? !(outcome.ok && onlyTimePassed(outcome.result)) : placeRefused)
+    ) {
+      tried = held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+      held = undefined;
+      onPlace = false;
+      placeBefore = undefined;
+      const { place: _place, ...whole } = holding.live!;
+      outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
     }
     if (!outcome.ok) {
+      outcome = reported(outcome);
       if (onPlace && checked) {
         const whole = onWhole();
         if (whole.ok || canonicalSerialize(whole.error) !== canonicalSerialize(outcome.error))
@@ -6057,7 +6161,7 @@ export function executeWorldKernel(
       evidenceDrafts: result.evidenceDrafts,
       updatedRandomState: result.updatedRandomState,
       state: onPlace ? (undefined as unknown as WorldState) : result.state,
-      ...(result.access === undefined ? {} : { access: result.access }),
+      ...(result.access === undefined ? {} : { access: readBefore(tried, result.access) }),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
       schedules: extra.schedules,
@@ -6108,7 +6212,7 @@ export function executeWorldKernel(
     const refused =
       error instanceof RefusalSignal ? error.refusal : refusal("invalid-input", "input");
     const access = held?.rollback();
-    return Object.freeze(
+    return reported(
       access === undefined ? { ok: false, error: refused } : { ok: false, error: refused, access },
     );
   }

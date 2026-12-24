@@ -64,9 +64,16 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"), {
-      "Whistle for rain.": { kind: "none" },
-    });
+    const serve = serving(
+      fixture,
+      workerScript,
+      wickerfold,
+      path.join(directory, "games"),
+      undefined,
+      {
+        "Whistle for rain.": { kind: "none" },
+      },
+    );
     await serve("provision", async (world, call) => {
       /** `text` with every minted ID, and the name a visitor's ID gives them, by first appearance. */
       const unnamed = (text: string) => {

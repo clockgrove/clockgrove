@@ -13,6 +13,7 @@ import {
   carriedLoad,
   decideVisitorMobility,
   type decideVisitorUse,
+  hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
   type Possession,
@@ -23,6 +24,7 @@ import {
   visitorDark,
   visitorInventory,
   visitorItem,
+  visitorItemById,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "./journal-verification.js";
 import { PartitionStateIntegrityError } from "./partition-state.js";
@@ -127,8 +129,7 @@ export function resolveVisitorOperands(
   visitor: VisitorObserver & { spaceId: SpaceId },
   input: LocalAction | ObjectUse,
 ) {
-  if (!policy.entities.some((item) => item.discoverBy || item.group))
-    return { ok: true, input } as const;
+  if (!hidesVisitorItems(policy)) return { ok: true, input } as const;
   const first = resolveVisitorTarget(
     policy,
     current,
@@ -168,12 +169,11 @@ export function publicVisitorInventory(
   visitor: VisitorObserver,
 ) {
   const held = visitorInventory(current.possessions, visitor.personaId);
-  if (!held.length || !policy.entities.some((item) => item.discoverBy || item.group)) return held;
+  if (!held.length || !hidesVisitorItems(policy)) return held;
   const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
-  const items = new Map(policy.entities.map((item) => [item.id, item]));
   const inventory = new Set(
     held.flatMap((id) => {
-      const item = items.get(id);
+      const item = visitorItemById(policy, id);
       if (!item?.discoverBy && !item?.group) return [id];
       const view = visitorItem(policy, visitor, item, lit);
       return view ? [view.id] : [];

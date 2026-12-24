@@ -43,6 +43,8 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
+import { worldDigest } from "./media-desk.js";
+import { MEDIA_GONE_ROUTE } from "./media-gone.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
@@ -52,7 +54,14 @@ import {
 } from "./personal-details.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
-import { answerGameMedia, gameMediaRoute, type PrivateGameDesk } from "./private-game-media.js";
+import {
+  answerGameMedia,
+  type ForgetGone,
+  finishDeskJob,
+  gameMediaRoute,
+  type PrivateGameDesk,
+} from "./private-game-media.js";
+import { everBrought, gameSender } from "./private-game-media-store.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   changedAnswer,
@@ -1260,6 +1269,53 @@ export function openPrivateGames(options: {
     );
   }
 
+  /** Takes a brought thing out of saved game `gameId`; `stored` follows the transaction that did. */
+  function takingOut(gameId: string, viewer: string) {
+    const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: viewer }) };
+    // The session a stored deletion left, and the journal it stands at.
+    let left: { journal: readonly GameEvent[]; session: Session } | undefined;
+    return {
+      withdraw(journal: GameEvent[], thing: string, by: "bringer" | "owner" | "desk") {
+        const game = resumed(gameId, issuer, journal);
+        if (!game.withdraw?.(thing, by)) return undefined;
+        const after = game.snapshot().journal;
+        left = { journal: after, session: game };
+        return { turns: game.standing().turns, journal: after, rows: game.gameRows() };
+      },
+      stored() {
+        if (!left) return;
+        keepSession(gameId, left.journal, left.session);
+        notify(gameId);
+      },
+    };
+  }
+
+  /** Forgets an item the desk no longer keeps, with the thing it became, as its bringer would. */
+  const forgetGone: ForgetGone = ({ gameId, viewer, world, subject: item }) => {
+    const { withdraw, stored } = takingOut(gameId, viewer);
+    const held = store.media.holder(gameId, item);
+    // The game went, and its media with it.
+    if (!held) return true;
+    store.eraseMedia(gameId, held, world, (journal) =>
+      everBrought(journal, item) ? withdraw(journal, held.thing, "desk") : undefined,
+    );
+    stored();
+    return true;
+  };
+
+  /** The media desk's own message that it no longer keeps an item one of these games has. */
+  async function mediaGone(request: Request): Promise<Response> {
+    const desk = options.mediaDesk;
+    const token = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    const message = token && (await desk?.signer.gone(token));
+    const sender = message && gameSender(message.sender);
+    if (!desk || !sender || message.world !== (await worldDigest(options.scope)))
+      return json({ error: "invalid_request" }, 401);
+    const job = store.media.gone(sender.gameId, sender.viewer, message.item);
+    if (!job) return json({ error: "media_item_not_found" }, 404);
+    return json({ gone: true, finished: await finishDeskJob(store, desk, job, forgetGone) }, 200);
+  }
+
   /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   async function mediaRoute(
     request: Request,
@@ -1296,9 +1352,7 @@ export function openPrivateGames(options: {
         },
         503,
       );
-    const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: viewer }) };
-    // The session a stored deletion left, and the journal it stands at.
-    let left: { journal: readonly GameEvent[]; session: Session } | undefined;
+    const { withdraw, stored } = takingOut(gameId, viewer);
     try {
       const { status, body: answer } = await answerGameMedia(
         {
@@ -1310,22 +1364,13 @@ export function openPrivateGames(options: {
             rulesOfPlay?.cave || rulesOfPlay?.expedition
               ? undefined
               : options.definition.policy.bringing,
-          withdraw(journal, thing, by) {
-            const game = resumed(gameId, issuer, journal);
-            if (!game.withdraw?.(thing, by)) return undefined;
-            const after = game.snapshot().journal;
-            left = { journal: after, session: game };
-            return { turns: game.standing().turns, journal: after, rows: game.gameRows() };
-          },
+          withdraw,
         },
         route,
         value as Record<string, unknown>,
         { gameId, viewer, owner },
       );
-      if (left) {
-        keepSession(gameId, left.journal, left.session);
-        notify(gameId);
-      }
+      stored();
       return json(answer, status);
     } catch (error) {
       if (error instanceof ContractDecodeError)
@@ -1353,6 +1398,7 @@ export function openPrivateGames(options: {
     const { pathname: path, searchParams } = new URL(request.url);
     const media = gameMediaRoute(path);
     if (media) return mediaRoute(request, verifier, inspectOwner, media);
+    if (path === MEDIA_GONE_ROUTE && request.method === "POST") return mediaGone(request);
     // Only the MCP adapter sends this path over the private games binding. It is
     // outside /v1/private-games so neither public router forwards it.
     const observation = /^\/internal\/private-game-events\/([a-f0-9-]{36})$/u.exec(path);
@@ -2740,6 +2786,7 @@ export function openPrivateGames(options: {
   return {
     issuers,
     keys,
+    forgetGone,
     async close() {
       closing = true;
       for (const gameId of [...waiters.keys()]) notify(gameId);

@@ -39,6 +39,7 @@ import {
 import type {
   BeliefPolicy,
   LiveWorld,
+  PlaceSeeds,
   RelationshipPolicy,
   ThingLookup,
   UtilityDecisionResolution,
@@ -52,6 +53,7 @@ import {
   burningSpaces,
   canonicalBytes,
   cognitionTime,
+  commonsVisitorMap,
   createDeterministicIdSource,
   decideCommons,
   decideVisitorMedia,
@@ -77,6 +79,7 @@ import {
   thingsOf,
   versionOf,
   visitorInventory,
+  visitorItemById,
   WholeWorldRefused,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
@@ -98,6 +101,7 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
@@ -162,6 +166,7 @@ import {
   isVisitorPlotAction,
   isVisitorTradeAction,
   recordedVisitorFact,
+  type VisitorCommonsAction,
   visitorAction,
   witnessedSpeech,
   witnessedVisit,
@@ -765,6 +770,8 @@ async function runWorldCommand(
   ports: WorldCommandPorts,
   ruleControl?: RuleControl,
   changesetId?: string,
+  /** The brought thing the world itself takes out, its desk item gone. */
+  goneThing?: ObjectId,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const visit =
@@ -775,7 +782,8 @@ async function runWorldCommand(
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
-    ruleControl === undefined
+    ruleControl === undefined &&
+    goneThing === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
           worldId: command.target.worldId,
@@ -790,6 +798,7 @@ async function runWorldCommand(
   const roomSpeech =
     visit !== undefined &&
     (command.type === "visitor.say" ||
+      command.type === VISITOR_ANSWER ||
       command.type === "visitor.emote" ||
       command.type === "visitor.whisper");
   const speechPolicy = roomSpeech ? await ports.perception?.policyFor(worldScope) : undefined;
@@ -893,6 +902,7 @@ async function runWorldCommand(
         if (ruleControl !== undefined) {
           return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
         }
+        if (goneThing !== undefined) return withdrawGone(journalRequest, locked, goneThing);
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
         const folded: FoldedLearned =
           learning === undefined || beliefs === undefined || locked.learned === undefined
@@ -1068,6 +1078,40 @@ function visitorRefusal({ code, reason }: { code: string; reason: string }): Wor
     projectionDelta: null,
     stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
   };
+}
+
+/** The world's own `visitor.withdrawn`: the journal's check says whether it may. */
+function withdrawGone(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  thing: ObjectId,
+): WorldCommandAppend {
+  if (locked.continuation !== undefined)
+    throw new WorldContinuationPendingError(
+      request.command.commandId,
+      locked.continuation.commandId,
+    );
+  const { state } = locked.document;
+  const withdrawn = withdrawThing(state, locked.brought ?? [], thing, locked.withdrawal);
+  if (!withdrawn.ok) {
+    // No visitor asked, so there is no visitor's denial to record.
+    const { visitorDenial: _, ...refused } = visitorRefusal(withdrawn);
+    return refused;
+  }
+  return appendControl(
+    request,
+    locked,
+    VISITOR_WITHDRAWN,
+    withdrawn.payload,
+    undefined,
+    withdrawn.payload.spaceId,
+    state.simulationTime,
+    undefined,
+    undefined,
+    [],
+    undefined,
+    withdrawn.next,
+  );
 }
 
 function refereeDeathEvents(
@@ -1290,10 +1334,13 @@ function exceedsMobilityCeiling(
   policy: InstalledVisitorPolicy["policy"],
 ) {
   if (!policy.mobility) return false;
-  const managed = new Set(policy.entities.map(({ id }) => id));
   const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
   for (const [entity, updated] of things)
-    if (managed.has(entity.objectId) && exceedsCeiling(entity, updated, ceilings)) return true;
+    if (
+      visitorItemById(policy, entity.objectId) !== undefined &&
+      exceedsCeiling(entity, updated, ceilings)
+    )
+      return true;
   return false;
 }
 
@@ -1319,37 +1366,142 @@ function exceedsCeiling(
   );
 }
 
+type ThingChange = readonly [before: WorldEntity | undefined, after: WorldEntity | undefined];
+
+/** Every thing of either state, as it was and as it is. */
+function* everyThing(before: WorldState, after: WorldState): Iterable<ThingChange> {
+  const next = new Map(after.entities.map((entity) => [entity.objectId, entity]));
+  for (const entity of before.entities) {
+    yield [entity, next.get(entity.objectId)];
+    next.delete(entity.objectId);
+  }
+  for (const entity of next.values()) yield [undefined, entity];
+}
+
+/** The things an act on a live world changed, made or removed, and everything possessed. */
+function* possessionsAndChanges(
+  live: LivePartition,
+  world: LiveWorld,
+  holdings: VisitorHoldings,
+): Iterable<ThingChange> {
+  for (const { table, before, after } of live.changes())
+    if (table === "thing")
+      yield [before as WorldEntity | undefined, after as WorldEntity | undefined];
+  for (const thing of world.within(holdings.possessions.map(({ objectId }) => objectId)))
+    yield [thing, thing];
+}
+
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
-function changesPossessions(before: WorldState, after: WorldState, holdings: VisitorHoldings) {
-  const held = new Set(holdings.possessions.map(({ objectId }) => objectId));
-  const previous = new Map(before.entities.map((e) => [e.objectId, e]));
-  const next = new Map(
-    after.entities.filter((e) => e.lifecycle?.status !== "retired").map((e) => [e.objectId, e]),
-  );
-  function possessed(id: WorldState["entities"][number]["objectId"] | undefined) {
+function changesPossessions(
+  things: Iterable<ThingChange>,
+  before: ThingLookup,
+  holdings: VisitorHoldings,
+) {
+  const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
+  function possessed(id: string | undefined) {
     while (id !== undefined) {
       if (held.has(id)) return true;
-      id = previous.get(id)?.containment?.containerId;
+      id = before(id)?.containment?.containerId;
     }
     return false;
   }
-  for (const [id, entity] of previous) {
-    const updated = next.get(id);
+  for (const [entity, after] of things) {
+    const updated = after?.lifecycle?.status === "retired" ? undefined : after;
     if (
+      entity &&
       (!updated ||
         updated.spaceId !== entity.spaceId ||
         updated.containment?.kind !== entity.containment?.kind ||
         updated.containment?.containerId !== entity.containment?.containerId ||
         (!entity.conversationMode && updated.conversationMode)) &&
-      possessed(id)
+      possessed(entity.objectId)
     )
       return true;
-  }
-  for (const [id, entity] of next) {
-    const parent = entity.containment?.containerId;
-    if (parent !== previous.get(id)?.containment?.containerId && possessed(parent)) return true;
+    const parent = updated?.containment?.containerId;
+    if (parent !== entity?.containment?.containerId && possessed(parent)) return true;
   }
   return false;
+}
+
+/** Every text in `value`, at any depth, with the names of its fields. */
+function* textsIn(value: unknown): Iterable<string> {
+  if (typeof value === "string") yield value;
+  else if (Array.isArray(value)) for (const item of value) yield* textsIn(item);
+  else if (typeof value === "object" && value !== null)
+    for (const [name, item] of Object.entries(value)) {
+      yield name;
+      yield* textsIn(item);
+    }
+}
+
+/** Everything a world's perception policy names: whoever perceives, and what its rules are about. */
+export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iterable<string> {
+  return textsIn([actors, policy]);
+}
+
+/**
+ * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
+ * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
+ * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
+ * place adds every actor, and what is inside the things the act names or those people hold.
+ * `undefined` for an act that makes or removes things or tends plants, and for a referee's, which
+ * read the world whole.
+ */
+function visitorPlace(
+  command: CommandEnvelope<string, unknown>,
+  policy: InstalledVisitorPolicy["policy"],
+  locked: LockedPartitionState,
+  personaId: string,
+  world: Pick<WorldState, "commons" | "simulationTime">,
+  perceivers: readonly (WorldPerceptionPolicy | undefined)[],
+): PlaceSeeds | undefined {
+  const payload = command.payload as { readonly action?: unknown; readonly exit?: unknown };
+  const named = new Set<string>();
+  switch (command.type) {
+    case VISITOR_COMMONS: {
+      const action = payload.action as VisitorCommonsAction;
+      if (isVisitorPlotAction(action) || isVisitorTradeAction(action)) return undefined;
+      break;
+    }
+    case VISITOR_MOBILITY:
+    case VISITOR_SENSE:
+    case VISITOR_USE:
+    case VISITOR_PLAY:
+      for (const text of textsIn(payload)) named.add(text);
+      break;
+    case "visitor.join":
+    case "visitor.move":
+    case "visitor.say":
+    case "visitor.emote":
+    case "visitor.whisper":
+      break;
+    default:
+      return undefined;
+  }
+  const anchor = locked.visitorAnchor ?? undefined;
+  const spaces = [anchor ?? policy.entrySpaceId];
+  if (command.type === "visitor.move" && anchor !== undefined)
+    // The rooms visitors build have exits too.
+    for (const { id, exits } of commonsVisitorMap(
+      policy,
+      world.commons,
+      personaId,
+      world.simulationTime,
+      anchor,
+    ).spaces)
+      if (id === anchor)
+        for (const { name, to } of exits) if (name === payload.exit) spaces.push(to);
+  const referenced = new Set<string>();
+  const receivers = new Set(named).add(personaId);
+  for (const { objectId, holder } of locked.holdings?.possessions ?? [])
+    if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
+      named.add(objectId);
+  for (const id of locked.visitorSenses?.burning ?? []) referenced.add(id);
+  for (const { entityId } of policy.standingSounds ?? [])
+    if (entityId !== undefined) referenced.add(entityId);
+  for (const perceiver of perceivers)
+    if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
+  return { spaces, named: [...named], referenced: [...referenced] };
 }
 
 function runKernel(
@@ -1405,8 +1557,8 @@ function runKernel(
   // Only its kernel input binds the revision protected by the command transaction's lock.
   // An owner that keeps the partition live hands the kernel its live world, so the act decodes and
   // encodes only what it touches; whichever act comes first opens it, which checks the whole state. A
-  // visitor's act reads the state whole and stores its clock only with a change of its own. A kernel a
-  // test supplies runs on a state of its own, as it always did.
+  // visitor's act reads the visitor's place (`visitorPlace`) and stores its clock only with a change of
+  // its own. A kernel a test supplies runs on a state of its own, as it always did.
   const live = kernel === executeWorldKernel ? locked.live : undefined;
   let world: LiveWorld | undefined;
   try {
@@ -1547,7 +1699,17 @@ function runKernel(
   }
   const basis = world?.version() ?? versionOf(state);
   if (visit) {
-    state = basis.state();
+    const seeds =
+      live &&
+      visitorPlace(
+        command,
+        visit.installed.policy,
+        locked,
+        authorityDecision.inputs.personaId!,
+        state,
+        [visit.speechPolicy, perception?.policy],
+      );
+    state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     const result = visit.run(state, senses);
     if (!result.ok)
@@ -1590,7 +1752,7 @@ function runKernel(
     }
     if (result.speech) {
       const recipient = result.speech.recipientPersonaId;
-      const character = result.speech.recipientActorId;
+      const character = result.speech.recipientActorId ?? result.speech.speakerActorId;
       if (
         (recipient !== undefined &&
           (recipient === authorityDecision.inputs.personaId ||
@@ -1921,7 +2083,7 @@ function runKernel(
         killed = false,
       ): WorldCommandAppend | undefined => {
         if (confirmed) return;
-        const target = context.policy.entities.find((item) => item.id === targetId)!;
+        const target = visitorItemById(context.policy, targetId)!;
         if (
           !killed &&
           !(result.referee && effect.broken) &&
@@ -2235,7 +2397,13 @@ function runKernel(
   }
   const possessionChange =
     locked.holdings?.possessions.length &&
-    changesPossessions(basis.state(), result.state, locked.holdings);
+    changesPossessions(
+      live === undefined || world === undefined
+        ? everyThing(basis.state(), result.state)
+        : possessionsAndChanges(live, world, locked.holdings),
+      thingsOf(basis),
+      locked.holdings,
+    );
   if (
     possessionChange ||
     (placementPolicy?.mobility &&
@@ -2901,6 +3069,50 @@ export function executeEcologyControl(
     payload: { schemaVersion: 1, ruleId: evidence.ruleId, evidence },
   };
   return runWorldCommand(trustedRequest(request, command), ports, control);
+}
+
+/** The world's own command that takes out a brought thing the media desk no longer keeps. */
+export const MEDIA_WITHDRAWAL = "MediaWithdrawal";
+
+/**
+ * Host-only: takes `thing` out of the world as its system principal, once its desk item is gone and
+ * its words are forgotten (issue 1930). The journal checks both under the partition's lock. `attempt`
+ * makes each try a command of its own, so one refused is not the answer for ever.
+ */
+export function executeMediaWithdrawal(
+  request: WorldPartitionRequest,
+  thing: ObjectId,
+  attempt: string,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  const { authorization, target } = request;
+  const { tenantId, worldId, timelineId } = target;
+  if (
+    authorization.tenantId !== tenantId ||
+    authorization.principalId !== `system:world:${worldId}`
+  )
+    throw new TypeError("media withdrawal requires the world system principal");
+  const commandId = decodeOpaqueId(`${TRUSTED_ID_PREFIX}media-gone:${attempt}`, "CommandId");
+  const command: CommandEnvelope<string, unknown> = {
+    schemaVersion: 1,
+    commandId,
+    type: MEDIA_WITHDRAWAL,
+    target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+    expected: {},
+    issuedAt: TRUSTED_COMMAND_ISSUED_AT,
+    context: {
+      version: 1,
+      correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+      requestId: commandId,
+    },
+    attribution: {
+      principalId: authorization.principalId,
+      effectiveActorId: "clockgrove:media-desk",
+      causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
+    },
+    payload: { schemaVersion: 1, thing },
+  };
+  return runWorldCommand(trustedRequest(request, command), ports, undefined, undefined, thing);
 }
 
 /** A rule firing's command as the post-commit rule pass submits it (issue 526). */

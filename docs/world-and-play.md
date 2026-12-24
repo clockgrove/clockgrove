@@ -95,6 +95,7 @@ doesn't link here.
 - [docs/protocols/diff.md](protocols/diff.md): the clocks of two compared previews
 - [docs/protocols/game-target.md](protocols/game-target.md): a game with no running clock, and how it advances
 - [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
+- [docs/protocols/guest-talk.md](protocols/guest-talk.md): how a guest talks with a resident
 - [docs/protocols/learning.md](protocols/learning.md): when a learned policy expires
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
 - [docs/protocols/mcp.md](protocols/mcp.md): an endpoint that lets guests in without credentials

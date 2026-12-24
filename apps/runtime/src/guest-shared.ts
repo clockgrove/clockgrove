@@ -18,6 +18,7 @@ import type { TrustedIssuerPort } from "./trusted-issuers.js";
 export const GUEST_JOIN_ROUTE = "/v1/runtime/guests/join";
 export const GUEST_PATH = "/v1/private-games/guest";
 export const GUEST_PERCEPTIONS_ROUTE = "/v1/runtime/guests/perceptions";
+export const GUEST_TALK_ROUTE = "/v1/runtime/guests/talk";
 
 /** A principal `admit_world_guest` made: a guest of a world's shared space, with no account. */
 export function isGuestPrincipal(principalId: string) {

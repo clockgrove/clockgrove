@@ -47,6 +47,7 @@ import {
   safeMcpNetworkRefusal,
   speechReceipt,
   TokenRefusedError,
+  VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_HEARING,
   VISITOR_MEDIA,
@@ -82,6 +83,7 @@ import {
   type ContextInspection,
   type ContextInspectRequest,
   ContractDecodeError,
+  type ConversationSession,
   type CreatePreviewPair,
   capBringing,
   DEFAULT_CHANNEL,
@@ -186,6 +188,7 @@ import {
   type SettingsRequest,
   type SettingsTargetRequest,
   type StartAuthoringWorkflowRequest,
+  type TalkReceipt,
   type UsageAdmissionHookRegistration,
   type UsageAdmissionHookRequest,
   type UsageBudgetList,
@@ -258,9 +261,21 @@ import {
 import {
   GUEST_JOIN_ROUTE,
   GUEST_PERCEPTIONS_ROUTE,
+  GUEST_TALK_ROUTE,
   guestJoin,
   isGuestPrincipal,
 } from "./guest-shared.js";
+import {
+  DECLINED_LINE,
+  decodeGuestTalkRequest,
+  guestTalkId,
+  guestThread,
+  guestTurnContext,
+  moderationReason,
+  residentAct,
+  spokenLines,
+  UNHEARD_REASON,
+} from "./guest-talk.js";
 import { identityLink } from "./identity-links.js";
 import type { IngestionAccepted } from "./ingestion.js";
 import {
@@ -555,6 +570,8 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
     ): Promise<ReadonlySet<string>>;
+    /** The line a resident's author wrote for when it has no other answer. */
+    plainLine?(scope: RuntimeScope, context: TrustedContext, actorId: string): Promise<string>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -759,6 +776,8 @@ interface RequestNote {
   operator?: boolean;
   /** A visitor's command: its caller-made IDs are logged only in the generated form. */
   callerIds?: boolean;
+  /** A usage budget left the text unjudged, so it was held; never in an answer. */
+  spent?: boolean;
 }
 
 /** The outcome each stable error code stands for, when no command outcome was set. */
@@ -1171,6 +1190,8 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
       );
+    if (request.method === "POST" && url.pathname === GUEST_TALK_ROUTE)
+      return this.answer("world_command_answered", (note) => this.guestTalk(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/map")
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorMap"),
@@ -3077,6 +3098,235 @@ export class RuntimeWorker {
     return withdrawn;
   }
 
+  /**
+   * A shared guest talks with a resident aloud (issue 2192): the guest's line is its own `visitor.say`,
+   * the resident answers through its ordinary Talk turn, and the answer is journaled as the resident's
+   * speech, so whoever hears either line perceives it. A turn that gives no answer is answered with
+   * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
+   * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
+   */
+  private async guestTalk(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identify(request.clone());
+      const talk = decodeGuestTalkRequest(await request.clone().json());
+      const { scope, actorId } = talk;
+      // The correlation is logged and journaled, so a caller's own is taken only in the generated form.
+      const { correlationHeader } = identified;
+      const metadata = readMetadata(
+        correlationHeader !== null && generatedId(correlationHeader) ? correlationHeader : null,
+      );
+      note.ids = { ...scope, ...metadata };
+      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      const { personaId, worldMembershipId } = context;
+      if (
+        !isGuestPrincipal(context.principalId) ||
+        personaId === undefined ||
+        worldMembershipId === undefined
+      )
+        throw new AuthorizationRefusedError("guest talk refused");
+      note.authorization = "authorized";
+      const unsafe = this.freeTextSafety(context, note);
+      if (unsafe !== undefined) return unsafe;
+      const voice = await this.addressed(scope, actorId, context, note);
+      if (voice instanceof Response) return voice;
+      const { conversations: stores, turns: owners } = this.bindings;
+      const plainLine = this.bindings.worldCommands?.plainLine;
+      if (stores === undefined || owners === undefined || plainLine === undefined) {
+        note.outcome = "unavailable";
+        return jsonResponse({ error: "conversation_unavailable" }, 503);
+      }
+      const talkId = guestTalkId(context.principalId, talk);
+      const line = (
+        suffix: string,
+        type: string,
+        payload: object,
+        heard?: readonly string[],
+        lineNote?: RequestNote,
+      ) =>
+        this.guestLine(
+          request,
+          scope,
+          context,
+          metadata.correlationId,
+          `${talkId}:${suffix}`,
+          type,
+          payload,
+          heard,
+          lineNote,
+        );
+      const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
+      const say = await line("said", "visitor.say", { text: talk.text }, [talk.text], sayNote);
+      if (say instanceof Response && sayNote.spent !== true) return say;
+      const said = say instanceof Response ? undefined : say;
+      note.outcome = "committed";
+      const answered = (body: object) =>
+        jsonResponse({
+          version: 1,
+          said: said === undefined ? null : { commandId: said.commandId },
+          ...body,
+        });
+      if (said !== undefined) {
+        const heard = (said.events[0]?.payload as { witnesses?: unknown } | undefined)?.witnesses;
+        if (!Array.isArray(heard) || !heard.includes(actorId))
+          return answered({ reply: null, reason: "They did not hear you." });
+      }
+
+      const turnContext = guestTurnContext(context);
+      const participant = { ...turnContext, personaId };
+      let receipt: TalkReceipt | undefined;
+      let refused: string | undefined;
+      let session: ConversationSession | undefined;
+      try {
+        session = await stores((store) =>
+          store.open(participant, {
+            scope,
+            actorId,
+            threadId: guestThread(actorId),
+            voiceMode: voice,
+          }),
+        );
+        if (said !== undefined) {
+          const last = await lastTalkFrame(
+            await owners.talk(actorId, participant, turnContext, {
+              scope,
+              sessionId: session.sessionId,
+              messageId: talkId,
+              text: talk.text,
+            }),
+          );
+          // The turn is durable and still running or lost its owner: the same message resumes it.
+          if (last === undefined || last.type === "delta" || last.type === "tool")
+            return jsonResponse({ error: "turn_interrupted" }, 503, UNAVAILABLE_RETRY);
+          if (last.type === "refused" && last.error === "conversation_busy")
+            return jsonResponse({ error: "turn_interrupted" }, 503, UNAVAILABLE_RETRY);
+          if (last.type === "receipt") receipt = last.receipt;
+          else refused = last.error;
+        }
+      } catch (error) {
+        if (ownerInterrupted(error))
+          return jsonResponse({ error: "turn_interrupted" }, 503, UNAVAILABLE_RETRY);
+        if (!(error instanceof ConversationRefusedError)) throw error;
+        refused = error.code;
+      }
+      if (receipt === undefined) {
+        // Another refusal may come before moderation is asked, and an unheard line starts no turn.
+        if (moderationReason(refused) === undefined)
+          refused = await stores((store) =>
+            store.turnModeration(participant, scope, actorId, session?.sessionId ?? null, talkId),
+          );
+        const reason = moderationReason(refused);
+        if (reason !== undefined) return answered({ reply: null, code: refused, reason });
+      }
+      const act = receipt?.command && residentAct(receipt.command);
+      const words =
+        receipt === undefined
+          ? []
+          : act?.status === "declined"
+            ? [DECLINED_LINE]
+            : spokenLines(receipt.reply.text);
+      const lines = words.length ? words : [await plainLine(scope, context, actorId)];
+      for (const [index, text] of lines.entries()) {
+        // A retry whose words are heard later answers them under its own command.
+        const suffix = said === undefined ? "plain" : `answer-${index}`;
+        const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
+        if (!(spoken instanceof Response)) continue;
+        // With no line of the guest's own, this is the first word of a guest the world refuses.
+        if (spoken.status >= 500 || said === undefined) return spoken;
+        // The resident left or died while it was answering.
+        return answered({ reply: null, reason: "They did not answer." });
+      }
+      return answered({
+        reply: { actorId, text: lines.join(" ") },
+        ...(act && { act }),
+        ...(said === undefined && { reason: UNHEARD_REASON }),
+        ...(session && { disclosure: session.disclosure }),
+      });
+    } catch (error) {
+      return this.observationRefusal(note, error);
+    }
+  }
+
+  /**
+   * One line of a guest's talk, journaled as the guest's own visitor command under the fixed `id`: a
+   * retry replays it. The committed result, or the answer the command route gives a refusal.
+   */
+  private async guestLine(
+    request: Request,
+    scope: RuntimeScope,
+    context: TrustedContext,
+    correlationId: RuntimeRequestMetadata["correlationId"],
+    id: string,
+    type: string,
+    fields: object,
+    heard?: readonly string[],
+    note: RequestNote = { ids: {}, authorization: "not_evaluated" },
+  ): Promise<WorldCommandResult | Response> {
+    const { principalId, personaId, worldMembershipId } = context;
+    const { tenantId, worldId, timelineId } = scope;
+    const commandId = decodeOpaqueId(id, "CommandId");
+    let committed: WorldCommandResult | undefined;
+    const response = await this.submitWorldCommand(
+      request,
+      note,
+      async (identified) => {
+        const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
+        if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
+        const metadata = { requestId: crypto.randomUUID(), correlationId };
+        const issuedAt = nowDate().toISOString();
+        const prepared = await prepareBuilt(
+          scope,
+          identified.principalId,
+          commandId,
+          (built) => ({
+            scope,
+            epochs: built.epochs,
+            requireVisitorIdentity: true,
+            command: {
+              schemaVersion: 1,
+              commandId,
+              type,
+              target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+              expected: {},
+              issuedAt: built.issuedAt ?? issuedAt,
+              context: { version: 1, ...(built.context ?? metadata) },
+              attribution: {
+                principalId,
+                worldMembershipId,
+                personaId,
+                effectiveActorId: personaId,
+                causalRootActionId: `action-${commandId}`,
+              },
+              payload: { schemaVersion: 1, ...fields },
+            } as unknown as WorldCommandInput["command"],
+          }),
+          {
+            correlationId: metadata.correlationId,
+            externalIdentityId: identified.identity.externalIdentityId,
+          },
+        );
+        if (prepared.input === undefined)
+          throw new AuthorizationRefusedError("tenant membership required");
+        return {
+          input: prepared.input,
+          prepared,
+          ...(heard !== undefined && { heard }),
+          ...(heard?.some((text) => findSensitiveText(text).length > 0) && { sensitive: heard }),
+        };
+      },
+      (result, replayed) => {
+        if (result.value.status === "committed") committed = result;
+        return worldResult(
+          { ids: {}, outcome: "refused", authorization: "not_evaluated" },
+          result,
+          replayed,
+          { type } as WorldCommandInput["command"],
+        );
+      },
+      { recordDenial: false },
+    );
+    return committed ?? response;
+  }
+
   private async say(request: Request, note: RequestNote): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -3205,6 +3455,7 @@ export class RuntimeWorker {
     });
     if (answer === undefined) return undefined;
     note.outcome = answer.status === 503 ? "unavailable" : "refused";
+    if (answer.status === 503 && answer.spent) note.spent = true;
     return jsonResponse(answer.body, answer.status);
   }
 

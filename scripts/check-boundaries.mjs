@@ -25,6 +25,7 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
+import { checkGameSubjects } from "./check-game-subjects.mjs";
 import { checkMembershipInForce } from "./check-membership-in-force.mjs";
 import { checkModelAccounting } from "./check-model-accounting.mjs";
 import { checkRetention } from "./check-retention.mjs";
@@ -1257,6 +1258,7 @@ await checkTestTimeouts(repositoryRoot);
 await checkTestFileLimit(repositoryRoot);
 await checkWorldBoundaries(repositoryRoot);
 await checkWorldKinds(repositoryRoot);
+await checkGameSubjects(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
 checkDocumentationLinks(repositoryRoot);

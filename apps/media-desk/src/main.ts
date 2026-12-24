@@ -25,6 +25,7 @@ import type { Look } from "./picture/look.js";
 import { DEFAULT_READER, type Maker } from "./ports.js";
 import { createRadio, type Radio } from "./radio/play.js";
 import { createDeskServer, DESK_PARTS, type DeskPart, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
+import { type TellWorld, tellWorld, worldUrl } from "./tell.js";
 import { createTicketBook } from "./tickets.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -64,6 +65,8 @@ export interface DeskConfig {
   readonly port: number;
   readonly parts: ReadonlySet<DeskPart>;
   readonly worldId: string;
+  /** Where the world is reached, when its tickets don't say: a world on the owner's own machine. */
+  readonly worldUrl?: string;
   readonly worldKey: Record<string, unknown>;
   readonly deskKey: Record<string, unknown>;
   readonly ownerToken: string;
@@ -296,12 +299,16 @@ export function readConfig(env: Env): DeskConfig {
       `MEDIA_DESK_OWNER_TOKEN has at least ${MIN_OWNER_TOKEN_LENGTH} characters`,
     );
   storesApart(names.holdUri, names.keepUri);
+  const reachedAt = env.MEDIA_DESK_WORLD_URL?.trim();
+  if (reachedAt && worldUrl(reachedAt) === undefined)
+    throw new ConfigError("MEDIA_DESK_WORLD_URL is an https URL, or http on this machine");
   const lookDir = env.MEDIA_DESK_LOOK_DIR;
   const soundSetDir = env.MEDIA_DESK_SOUND_SET;
   return {
     port,
     parts,
     worldId: names.worldId,
+    ...(reachedAt ? { worldUrl: reachedAt } : {}),
     worldKey: jwk(names.worldKey, "MEDIA_DESK_WORLD_PUBLIC_JWK", false),
     deskKey: jwk(names.deskKey, "MEDIA_DESK_PRIVATE_JWK", true),
     ownerToken: names.ownerToken,
@@ -534,6 +541,7 @@ export interface RunningDesk {
 export async function startDesk(
   config: DeskConfig,
   stores?: { readonly hold: BlobStore; readonly kept: BlobStore },
+  tell: TellWorld = tellWorld(config.worldUrl),
 ): Promise<RunningDesk> {
   // A named look directory that can't be read stops the start before anything else runs.
   const pictures = config.parts.has("pictures") ? await loadPictures(config.lookDir) : undefined;
@@ -561,6 +569,7 @@ export async function startDesk(
     keeper: groveKeeper({ hold, kept }),
     ledger: groveLedger(kept),
     pageAnswers,
+    tellWorld: tell,
     // Drawn pictures alone cost nothing, and take no budget.
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
     ...(maker === undefined ? {} : { maker }),
