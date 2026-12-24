@@ -560,7 +560,7 @@ export const decodePrivateGameAnswer = fields(
     refusal,
     ruling: decodeRefereeRuling,
     sounds: list(string),
-    /** Each of `sounds` by its standing sound's id, with the exit a distant one comes through. */
+    /** Each of `sounds` by its description, with the exit a distant one comes through. */
     heard: list(fields({ sound: string, text: string }, { exit: string })),
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */

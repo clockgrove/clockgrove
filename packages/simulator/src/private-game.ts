@@ -618,7 +618,7 @@ export interface SoundExplanation {
   /** The kind of action that caused it, given only when that action is the hearer's own. */
   readonly act?: GameAction["kind"];
   readonly position: number;
-  /** The standing sound's id. */
+  /** The standing sound's description, as `heard` names it; never its id. */
   readonly sound?: string;
 }
 
@@ -785,7 +785,7 @@ export interface GameAnswer extends Guest {
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
-  /** Each sound in `sounds`, by its standing sound's id, with the exit it is heard through. */
+  /** Each sound in `sounds`, by its description, with the exit it is heard through. */
   readonly heard?: readonly HeardSound[];
   /**
    * In a game with limited light: the light, by the pack's id and name, and how much of its
@@ -5283,6 +5283,11 @@ export function createPrivateGameWorld(
         id === undefined || !found(id) ? undefined : policy.entities.find((item) => item.id === id);
       return told(didTo(item, entry.event, entry.facts));
     }
+    /** A standing sound by its description, the words it is heard as; never its id. */
+    function described(soundId: string): { sound?: string } {
+      const description = policy.standingSounds?.find(({ id }) => id === soundId)?.description;
+      return description === undefined ? {} : { sound: description };
+    }
     /** The standing sound changes an act by this visitor, journaled at `cause`, makes each member hear. */
     function hearingsOf(
       cause: number,
@@ -5398,7 +5403,7 @@ export function createPrivateGameWorld(
             cause,
             act: kind,
             position,
-            sound: hearing.soundId,
+            ...described(hearing.soundId),
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });

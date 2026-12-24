@@ -170,12 +170,12 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     ...["joined", "action", "action", "action", "point", "action"],
     ...["hint-request", "hint", "action", "hearing", "point", "won"],
   ]);
-  const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light", sound: "hum" };
+  const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light", sound: "A low hum." };
   expect(lit.changes).toEqual([{ ...hum, cause: 9, position: 10 }]);
   expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
   // Ada heard the hum stop; what Bo did to stop it is not hers to know.
   expect(ada.whySounds()).toEqual([
-    { kind: "sound-stopped", text: "The hum stops.", cause: 7, position: 7, sound: "hum" },
+    { kind: "sound-stopped", text: "The hum stops.", cause: 7, position: 7, sound: "A low hum." },
   ]);
   expect(bo.why()).toEqual([
     { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },

@@ -40,7 +40,7 @@ const RADIO = {
   visitor: "nova",
   places: { "Cave mouth": { ambience: "wind", floor: "stone" }, "Dry hall": { floor: "wood" } },
   things: { cup: "glass", bone: "bone" },
-  sounds: { hum: "hum" },
+  sounds: { "A low hum": "hum" },
 };
 async function lookWith(radio: unknown) {
   const dir = await mkdtemp(join(tmpdir(), "radio-"));
@@ -50,7 +50,7 @@ async function lookWith(radio: unknown) {
   return readLook(dir);
 }
 const thing = (id: string) => ({ id, name: id === "cup" ? "Cup" : "Bone", description: "Old." });
-const HUM = { sound: "hum", text: "A low hum comes from the west.", exit: "west" };
+const HUM = { sound: "A low hum", text: "A low hum comes from the west.", exit: "west" };
 function answer(turn: number, place: string, extra: Record<string, unknown> = {}) {
   return {
     gameId: "cave",
@@ -279,7 +279,7 @@ it("a shared game's hum stops where the lantern is lit, at the line that tells i
     cause: 1,
     act: "light",
     position: 3,
-    sound: "hum",
+    sound: "A low hum",
   };
   const before = answer(1, "Cave mouth", { mode: "shared", heard: [HUM], sounds: [HUM.text] });
   const now = answer(2, "Cave mouth", { mode: "shared", heard: [], sounds: [], changes: [stop] });

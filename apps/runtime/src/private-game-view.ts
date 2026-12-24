@@ -135,6 +135,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     outcome: answer.outcome,
     inventory: answer.inventory.map(named),
     sounds: answer.sounds,
+    heard: answer.heard,
     changes: answer.changes,
     found: answer.found,
     explanations: answer.explanations,

@@ -103,7 +103,7 @@ export function standingSoundActive(
 
 /** A standing sound as heard from a place, with the exit it is heard through. */
 export interface HeardSound {
-  /** The standing sound's id. */
+  /** The standing sound's description: the words it is heard as, never its id. */
   readonly sound: string;
   /** Exactly what `audibleStandingSounds` gives for it. */
   readonly text: string;
@@ -136,10 +136,10 @@ export function heardStandingSounds(
           sound.fromByExit && Object.hasOwn(sound.fromByExit, exit)
             ? ` ${sound.fromByExit[exit]}`
             : "";
-        return [{ sound: sound.id, text: `${sound.description}${from}`, exit }];
+        return [{ sound: sound.description, text: `${sound.description}${from}`, exit }];
       }
     }
-    return [{ sound: sound.id, text: sound.description }];
+    return [{ sound: sound.description, text: sound.description }];
   });
 }
 

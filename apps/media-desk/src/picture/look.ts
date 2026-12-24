@@ -46,7 +46,7 @@ export interface LookRadio {
   readonly places: ReadonlyMap<string, RadioPlace>;
   /** What each thing is made of, by its id. */
   readonly things: ReadonlyMap<string, string>;
-  /** The sound key of each standing sound, by its id; without one it is made from its words. */
+  /** The sound key of each standing sound, by the words it is heard as; else made from them. */
   readonly sounds: ReadonlyMap<string, string>;
 }
 

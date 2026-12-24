@@ -482,7 +482,7 @@ With sound on, each turn a player plays can come back as a radio play as well as
 | `inhabitant`, `visitor` | The voice of any other character, and of another visitor. |
 | `places`, optional | By the place's name: `ambience`, the key of its own sound, and `floor`, what its floor is made of. |
 | `things`, optional | What each thing is made of, by its id. |
-| `sounds`, optional | The sound key of each standing sound, by its id. |
+| `sounds`, optional | The sound key of each standing sound, by the words it is heard as (`heard[].sound`). |
 
 A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway. Anything else, a sample or a name included, refuses the file. The library takes no sample and the desk names no other voice, so no voice is anyone's own. Keys and materials are lowercase words of letters, digits and `. : _ -`.
 

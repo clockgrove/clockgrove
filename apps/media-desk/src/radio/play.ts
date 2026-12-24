@@ -126,7 +126,7 @@ export function wantsOf(
     wants.push({
       key,
       kind: "ambience",
-      prompt: entry.text,
+      prompt: entry.sound,
       name: entry.text,
       role: "bed",
       from: started === -1 ? 0 : { line: started },
