@@ -27,8 +27,12 @@ import {
 import {
   CONTAINMENT_PAYLOAD_SCHEMAS,
   compareUtf16,
+  cropSpent,
+  PLOT_USES,
+  plotAllows,
   sha256Hex,
   TRADE_PAYLOAD_SCHEMAS,
+  type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -114,6 +118,8 @@ export interface PerceptionFocus {
   readonly sessionId?: string;
   /** Object ids a `scene.reference` decision judged the message to refer to (issue 1754). */
   readonly referred?: readonly string[];
+  /** The world's behavior policy, set when it has plots: the actor is told of those it tends. */
+  readonly policy?: WorldBehaviorPolicy;
 }
 
 /**
@@ -329,6 +335,65 @@ export async function describeReferredScene(
     : describeScene(scene, state, { ...focus, referred: kept }, visit);
 }
 
+/**
+ * What an actor that owns or helps on a plot perceives of its tending, with the ids its commands
+ * name: each such plot whose crop it perceives, what it perceives itself carrying, and the wells and
+ * barrels it perceives. `perceived` bounds every line, so none tells what the scene leaves out.
+ */
+function tendingLines(
+  state: WorldState,
+  { actorId, policy }: PerceptionFocus,
+  perceived: LivingScene["entities"],
+): string[] {
+  if (actorId === undefined || policy?.plots === undefined) return [];
+  const entities = new Map(state.entities.map((entity) => [String(entity.objectId), entity]));
+  const seen = new Set(perceived.map((entity) => String(entity.objectId)));
+  const tended = policy.plots.entries.flatMap((plot) => {
+    const uses = PLOT_USES.filter((use) => plotAllows(policy, state, plot.id, actorId, use));
+    return uses.length === 0 ? [] : [{ plot, uses }];
+  });
+  if (tended.length === 0) return [];
+  const plots = tended.flatMap(({ plot, uses }) => {
+    if (!seen.has(plot.plantId)) return [];
+    const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
+    const food = entities.get(plot.plantId)?.resource?.quantity ?? 0;
+    const crop =
+      cursor?.fallow === true
+        ? "clear, ready to plant"
+        : cropSpent(policy, state, plot.plantId)
+          ? "spent, ready to clear"
+          : food > 0
+            ? `${food} food ready to harvest`
+            : "still growing";
+    const whose = plot.ownerActorId === actorId ? "yours" : `where you may ${uses.join(" and ")}`;
+    return [`\nPlot ${plot.id} (${whose}): ${crop}; ${cursor?.seeds ?? 0} seed in its store.`];
+  });
+  const carriedByActor = (entity: WorldState["entities"][number]) => {
+    const passed = new Set<string>();
+    let at = entity.containment?.containerId;
+    while (at !== undefined && at !== actorId && !passed.has(at)) {
+      passed.add(at);
+      at = entities.get(at)?.containment?.containerId;
+    }
+    return at === actorId;
+  };
+  const carried = state.entities.flatMap((entity) =>
+    entity.resource !== undefined && seen.has(entity.objectId) && carriedByActor(entity)
+      ? [
+          `\nYou carry ${entity.objectId}, holding ${entity.resource.quantity} ${entity.resource.kind}.`,
+        ]
+      : [],
+  );
+  const sources = (policy.plots.water?.sources ?? []).filter((id) => seen.has(id));
+  return [
+    ...plots,
+    ...carried,
+    ...(sources.length === 0
+      ? []
+      : [`\nWater is drawn, standing beside it, from ${sources.join(", ")}.`]),
+  ];
+}
+
 function listScene(
   scene: LivingScene,
   state: WorldState,
@@ -370,6 +435,10 @@ function listScene(
     if (focus.actorId === undefined || !("toActorId" in offer) || offer.toActorId !== focus.actorId)
       continue;
     const line = `\nOffer ${offer.tradeId} to you: ${offer.give.quantity} ${offer.give.kind} for ${offer.want.quantity} ${offer.want.kind} from your ${offer.want.objectId}.`;
+    if (octets(digest) + octets(line) > room) break;
+    digest += line;
+  }
+  for (const line of tendingLines(state, focus, perceived)) {
     if (octets(digest) + octets(line) > room) break;
     digest += line;
   }
@@ -434,6 +503,8 @@ function commandFieldHint(type: string): string {
   if (type === "social.promise-keep" || type === "social.promise-break")
     return '"promiseId":<own pending promise id>';
   if (type === "social.wait") return "";
+  if (type === "plot.grant")
+    return `"plotId":<your plot id>,"actorId":<your own id>,"granteeActorId":<helper actor id>,"uses":[<any of ${PLOT_USES.join(", ")}; none revokes>]`;
   if (type === "social.lead" || type === "social.invite")
     return '"recipientId":<actor id>,"destinationId":<destination object>';
   if (type === "social.demonstrate")
@@ -978,7 +1049,11 @@ export function actorWorldCommand(
             call.type === "social.refuse" ||
             call.type === "social.demonstrate" ||
             call.type === "trade.accept" ||
-            call.type === "trade.withdraw"
+            call.type === "trade.withdraw" ||
+            call.type === "plot.grant" ||
+            call.type === "plot.clear" ||
+            call.type === "plot.plant" ||
+            call.type === "water.draw"
               ? {}
               : { quantity: 1 }),
           },

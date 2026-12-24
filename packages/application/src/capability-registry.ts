@@ -1,4 +1,5 @@
 import { decodeCapturedWeatherRead, MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
+import { PLOT_USES } from "@clockgrove/domain";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -521,6 +522,20 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           topic: text(fields.topic),
           learningGoal: text(fields.learningGoal),
           evidence: fields.evidence.map(text),
+        };
+      }
+      if (type === "plot.grant") {
+        record(input, ["type", "plotId", "actorId", "granteeActorId", "uses"]);
+        const { uses } = fields;
+        // Empty uses revoke the grant, as the command itself reads them.
+        if (!Array.isArray(uses) || uses.length > PLOT_USES.length)
+          throw new CapabilityInputError("uses refused");
+        return {
+          type,
+          plotId: identifier(fields.plotId),
+          actorId: identifier(fields.actorId),
+          granteeActorId: identifier(fields.granteeActorId),
+          uses: uses.map(identifier),
         };
       }
       const names = Object.keys(fields);
