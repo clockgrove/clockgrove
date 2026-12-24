@@ -820,7 +820,9 @@ export class PostgreSqlActorDocuments {
             if (texts === undefined) continue;
             const fits = (text: string) =>
               admit([{ ...item, tokens: estimateTokens(text) }]).length > 0;
-            recalled.set(memoryKey(item), texts.find(fits) ?? texts[0]);
+            // Only an episode that also has a cut rendering leaves a choice.
+            const text = texts.length > 1 ? texts.find(fits) : undefined;
+            recalled.set(memoryKey(item), text ?? texts[0]);
           }
         }
         return entries.map((item) => {
