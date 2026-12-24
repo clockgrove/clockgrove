@@ -399,7 +399,7 @@ and a new value needs an owner decision.
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
 | GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
-| POST /act | Answer after one action |
+| POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
 

@@ -63,6 +63,7 @@ export {
   type GameStanding,
   type GameVisitor,
   type JoinResult,
+  journaledAction,
   type KnowHowRecord,
   type PlayableGameSession,
   type PrivateGameDefinition,
@@ -78,6 +79,10 @@ export {
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,
+  type SkillConsequence,
+  type SkillPreview,
+  type SkillRecord,
+  type SkillTry,
   type ThingChange,
   type ThingHistory,
 } from "./private-game.js";

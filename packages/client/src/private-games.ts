@@ -19,6 +19,12 @@ const fields = fieldsAt("privateGame");
 const use = choice("strike", "pry", "open", "consume");
 const sense = choice("listen", "touch", "light", "extinguish");
 const sound = choice("sound-stopped", "sound-returned");
+/** How a test of skill went, and whether the player's app claimed it or the rules gave it. */
+const skill = {
+  test: string,
+  result: choice("good", "fair", "poor"),
+  source: choice("app-claim", "fair-default"),
+};
 const actions = [
   "move",
   "pickup",
@@ -218,14 +224,25 @@ function observation(value: unknown, path: string) {
     : fields({ kind: choice(kind), characterId: string })(value, path);
 }
 
+/** A test of skill's try: the player's app claims how it went; the game decides what it causes. */
+function skillTry(value: unknown, path: string) {
+  return fields({
+    kind: choice("try"),
+    result: skill.result,
+    action: normalizedAction,
+  })(value, path);
+}
+
 export type PrivateGameAction =
   | ReturnType<typeof observation>
-  | ReturnType<typeof normalizedAction>;
+  | ReturnType<typeof normalizedAction>
+  | ReturnType<typeof skillTry>;
 
 export function decodePrivateGameAction(value: unknown, path = "action"): PrivateGameAction {
   const { kind } = record(value, path);
   if (kind === "status" || kind === "inventory" || kind === "examine")
     return observation(value, path);
+  if (kind === "try") return skillTry(value, path);
   return normalizedAction(value, path);
 }
 
@@ -308,6 +325,9 @@ const refusalCodes = [
   "last-visitor",
   "not-starter",
   "unknown-visitor",
+  "no-skill-test",
+  "unknown-skill-result",
+  "skill-not-yours",
   "harm-not-agreed",
   "no-matter",
   "not-damaged",
@@ -595,6 +615,8 @@ export const decodePrivateGameAnswer = fields(
       words: string,
       effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
     }),
+    /** Only after an act a test of skill covers: its result, whose word it is, and what it did. */
+    skill: fields({ ...skill, happens: boolean, words: string }),
     /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
     together: list(
       fields(
@@ -841,6 +863,7 @@ const factKind = choice(
   "use",
   "sound-stopped",
   "sound-returned",
+  "skill",
 );
 function fact(value: unknown, path: string) {
   const kind = factKind(record(value, path).kind, path);
@@ -859,6 +882,8 @@ function fact(value: unknown, path: string) {
     case "sound-stopped":
     case "sound-returned":
       return fields({ kind: sound })(value, path);
+    case "skill":
+      return fields({ kind: choice(kind), test: string, result: skill.result })(value, path);
   }
 }
 const point = { cause: nonNegativeInteger };
@@ -930,7 +955,7 @@ function entry(value: unknown, path: string) {
     case "action": {
       const result = fields(
         { kind: choice(kind), action: journaledAction },
-        { ...visit, ruling: decodeRefereeRuling, ...by },
+        { ...visit, ruling: decodeRefereeRuling, skill: fields(skill), ...by },
       )(value, path);
       if (result.ruling && result.action.kind !== "referee")
         throw new ContractDecodeError(

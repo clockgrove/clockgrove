@@ -2,7 +2,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Desk, MAX_BYTES } from "./desk.js";
-import type { Paintings, Pictures } from "./picture/index.js";
+import type { Paintings, Pictures, Sounds } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
@@ -118,8 +118,24 @@ function field(body: Record<string, unknown> | undefined, name: string): string 
   return typeof value === "string" ? value : "";
 }
 
+/** The parts of the desk an owner turns on separately. */
+export const DESK_PARTS = ["pictures", "uploads", "making"] as const;
+export type DeskPart = (typeof DESK_PARTS)[number];
+
 /** An owner token shorter than this is refused: it guards the counts and appeal decisions. */
 export const MIN_OWNER_TOKEN_LENGTH = 16;
+
+/** The part a route belongs to; the owner's counts and the budget belong to the whole desk. */
+function partOf(method: string | undefined, path: string): DeskPart | undefined {
+  // Sounds are mixed, free, from the look file, as pictures are drawn from it.
+  if (method === "POST" && (path === "/pictures" || path === "/sounds")) return "pictures";
+  if (method === "POST" && (path === "/paintings" || path === "/strips")) return "making";
+  if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
+  if (path === "/intake" || path === "/links" || path === "/erase") return "uploads";
+  if (path === "/appeals" || ID.test(path)) return "uploads";
+  if (path === "/owner/appeals" || OWNER_DECIDE.test(path)) return "uploads";
+  return undefined;
+}
 
 export function createDeskServer(
   desk: Desk,
@@ -127,6 +143,9 @@ export function createDeskServer(
     readonly ownerToken: string;
     readonly pictures?: Pictures;
     readonly paintings?: Paintings;
+    readonly sounds?: Sounds;
+    /** The parts that are on; all of them unless named. */
+    readonly parts?: ReadonlySet<DeskPart>;
   },
 ): Server {
   if (
@@ -141,6 +160,12 @@ export function createDeskServer(
   };
 
   const page = loadUploadPage();
+  const parts = options.parts ?? new Set(DESK_PARTS);
+  // A part that is off says so plainly, and reads nothing the sender sent.
+  const off = (response: ServerResponse, part: DeskPart) => {
+    response.setHeader("connection", "close");
+    send(response, 503, { error: "media-part-off", part });
+  };
 
   async function intake(
     request: IncomingMessage,
@@ -193,8 +218,12 @@ export function createDeskServer(
 
   // Draws only from the answers the caller sends and the world's own look file, and only for the
   // holder of the world's pass allowing a picture while the budget lasts; a refusal reads no body.
-  async function holder(request: IncomingMessage, response: ServerResponse) {
-    const may = await desk.mayMake(bearer(request), "picture");
+  async function holder(
+    request: IncomingMessage,
+    response: ServerResponse,
+    kind: "picture" | "ambient_sound" = "picture",
+  ) {
+    const may = await desk.mayMake(bearer(request), kind);
     if (typeof may !== "string") return may;
     response.setHeader("connection", "close");
     if (may === "budget-spent") send(response, 402, { error: "media-budget-spent" });
@@ -243,9 +272,34 @@ export function createDeskServer(
     send(response, 200, made);
   }
 
+  // Mixes only from the answers the caller sends and the world's own look file, for the holder of
+  // the world's pass allowing ambient sound while the budget lasts; a world with no sounds sends none.
+  async function sound(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const sounds = options.sounds;
+    if (sounds === undefined) return send(response, 404, { error: "no-sounds" });
+    if ((await holder(request, response, "ambient_sound")) === undefined) return;
+    const body = await readJson(request, PICTURE_JSON_LIMIT);
+    if (body === undefined) {
+      response.setHeader("connection", "close");
+      return send(response, 400, { error: "invalid-answer" });
+    }
+    const made = await sounds.clip(body.answer, body.before);
+    if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
+    if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    if (made === "busy") return send(response, 429, { error: "busy" });
+    send(response, 200, {
+      type: made.type,
+      audio: Buffer.from(made.bytes).toString("base64"),
+      transcript: made.transcript,
+      view: made.view,
+    });
+  }
+
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = new URL(request.url ?? "/", "http://desk").pathname;
     const method = request.method;
+    const part = partOf(method, path);
+    if (part !== undefined && !parts.has(part)) return off(response, part);
     if (method === "POST" && path === "/intake") return intake(request, response);
     if (method === "POST" && path === "/upload/intake") return intake(request, response, true);
     if (method === "POST" && path === "/upload/answer") {
@@ -282,6 +336,7 @@ export function createDeskServer(
     if (method === "POST" && path === "/pictures") return picture(request, response);
     if (method === "POST" && path === "/paintings") return painting(request, response, false);
     if (method === "POST" && path === "/strips") return painting(request, response, true);
+    if (method === "POST" && path === "/sounds") return sound(request, response);
     if (method === "POST" && path === "/budget") {
       const budget = await desk.budget(bearer(request));
       return budget === undefined

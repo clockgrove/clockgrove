@@ -73,5 +73,15 @@
     "tier": 0,
     "seconds": 1.5,
     "claim": "On recorded answers, a look or a changed return is painted from the drawn picture and the look's pieces with the facts apart from the style, read back by a second model and sent only on an exact match, kept for its moment, labelled AI-made in file and answer, counted per world and model within the one budget; a move, an unchanged return, the dark, a misreading, a can't-tell, a failure, a slow painting or a spent budget give the drawn or one dark picture; a strip after days away checks each panel; a newer look drops the older."
+  },
+  "test/sounds.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A look file's sounds and the picture's record alone make the same ten-second clip every time, through Assetgrove's mixer, with each fact in its transcript; a sound only another visitor could hear never reaches it; a world without sounds sends none; and the client asks only on a return or when the player asks."
+  },
+  "test/parts.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
   }
 }
