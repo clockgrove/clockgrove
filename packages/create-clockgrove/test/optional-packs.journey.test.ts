@@ -57,20 +57,11 @@ it("scaffolds another free world when an add-on is installed only in the first w
         "Fixture author",
       ]);
     expect(create("first")).toContain("World created and quest replay passed");
-    const icons = path.dirname(
-      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
-    );
-    await symlink(
-      icons,
-      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-icons"),
-      "dir",
-    );
     config.extensions.push("@clockgrove/assetgrove-icons");
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
-    expect(create("second")).toContain("World created and quest replay passed");
-    const world = path.join(scratch, "second");
-    // The second world's own Assetgrove, with an add-on in the settings that this world lacks.
+    const world = path.join(scratch, "first");
+    // The first world's own Assetgrove, with an add-on in the settings that it lacks so far.
     const inWorld = (...args: string[]) => {
       const result = spawnSync(path.join(world, "node_modules/.bin/assetgrove"), args, {
         cwd: world,
@@ -116,10 +107,18 @@ it("scaffolds another free world when an add-on is installed only in the first w
     );
     expect(preview.exitCode).toBe(0);
     expect(preview.fromLook).toContain("tokens.palette");
-    expect(create("third")).toContain("World created and quest replay passed");
+    const icons = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
+    );
+    await symlink(
+      icons,
+      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-icons"),
+      "dir",
+    );
+    expect(create("second")).toContain("World created and quest replay passed");
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
-      JSON.parse(await readFile(path.join(scratch, "third/.assetgrove/profile.json"), "utf8"))
+      JSON.parse(await readFile(path.join(scratch, "second/.assetgrove/profile.json"), "utf8"))
         .format,
     ).toBe("assetgrove-target-profile/2");
   } finally {
