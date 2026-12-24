@@ -132,7 +132,8 @@ const busyPlacePoint = ({ points, waits, ...run }) => ({
   writeMs: summary(values(points, "journal_latency_ms", "world")),
   reactions: values(points, "journal_latency_ms", "autonomous").length,
   catchUps: {
-    started: values(points, "alarm_batch_ms", "catch-up").length,
+    // Recorded by the Workflow as it runs: a registered catch-up whose launch failed never started.
+    started: values(points, "catch_up_starts").length,
     steps: values(points, "catch_up_step_ms").length,
   },
 });

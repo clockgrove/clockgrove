@@ -489,7 +489,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         const owner = new PostgreSqlCommandOwner(client) as unknown as MemoryClock;
         const decided = owner.earnedInMemory(journal, scope, 1_700_000_060_000n);
-        expect(decided).toEqual({ policyVersion: running.version + 1n });
+        expect(decided).toMatchObject({ policyVersion: running.version + 1n });
         release();
         expect(await pausing).toBeInstanceOf(Error);
         fail = false;

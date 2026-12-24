@@ -3,9 +3,16 @@ import {
   executeWorldCommand,
   InMemoryRuntimeMetrics,
   JournalRevisionConflictError,
+  type WorldCommandJournal,
+  type WorldCommandResult,
 } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlPlaceJournal, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlPlaceJournal,
+  type PostgreSqlPlaceJournalTestHooks,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
@@ -170,16 +177,26 @@ it("finishes an immutable accepted continuation after cap reduction without admi
   });
 }, 60_000);
 
-it("answers an act on a running clock whose wall time moves on every read, in a world with a water holder", async () => {
+/** A running world with a water holder, whose wall time moves on every read, and its place's journal. */
+async function movingClock(
+  testHooks: PostgreSqlPlaceJournalTestHooks,
+  work: (world: {
+    client: PostgreSqlClient;
+    fixture: DatabaseFixture;
+    journal: PostgreSqlPlaceJournal;
+    submit: (id: string, inPlace: boolean, type?: string) => Promise<WorldCommandResult["value"]>;
+    /** One act straight to `journal`, at the stored time. */
+    act: (journal: WorldCommandJournal, id: string) => Promise<WorldCommandResult>;
+  }) => Promise<void>,
+) {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
-    const { authorization, partition } = await provisionTestWorld(
-      fixture,
-      world,
-      "principal-moving-clock",
-    );
+    const provisioned = await provisionTestWorld(fixture, world, "principal-moving-clock");
+    const { authorization, partition } = provisioned;
     const scope = { ...partition.target, spaceId: partition.route.spaceId };
+    // Each act's own weather, so each leaves an event.
+    const rain = (id: string) => ({ schemaVersion: 2, rainIntensity: 1000 + id.length * 100 });
     await withClient(fixture.environment, async (client) => {
       const owner = new PostgreSqlCommandOwner(client);
       const generation = await owner.claimClockOwner(
@@ -187,32 +204,139 @@ it("answers an act on a running clock whose wall time moves on every read, in a 
         "moving-clock",
         await owner.clockOwnerGeneration(scope),
       );
-      const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+      const journal = new PostgreSqlPlaceJournal(client, {
+        ownerGeneration: generation,
+        testHooks,
+      });
       let wall = 1000n;
-      const submit = async (type: string, payload: object, inPlace: boolean) => {
-        const command = { ...advanceCommand(world, `${type}-${wall}`, 0n, null), type, payload };
-        const input = {
-          scope,
-          command,
-          epochs: { routingEpoch: 0n, authorityEpoch: 0n },
-          ...(type === "ResumeWorld" ? { clockCommand: { type, schemaVersion: 1 } } : {}),
-        } as WorldCommandInput;
-        const context = constructTrustedExecutionContext({
-          ...trustedTestContext(),
-          ...scope,
-          ...authorization,
-          worldMembershipId: "moving-clock",
-          grants: ["runtime:world-command", "runtime:world-clock"],
-        });
-        const now = () => (wall += 25n);
-        const place = inPlace ? { journal } : undefined;
-        return (await owner.submit(input, context, now, generation, place)).value;
-      };
-      await submit("ResumeWorld", { schemaVersion: 1 }, false);
-      for (const inPlace of [false, true])
-        expect(
-          await submit("world.weather.set", { schemaVersion: 2, rainIntensity: 5000 }, inPlace),
-        ).toMatchObject({ status: "committed" });
+      await work({
+        client,
+        fixture,
+        journal,
+        submit: async (id, inPlace, type = "world.weather.set") => {
+          const payload = type === "ResumeWorld" ? { schemaVersion: 1 } : rain(id);
+          const input = {
+            scope,
+            command: { ...advanceCommand(world, id, 0n, null), type, payload },
+            epochs: { routingEpoch: 0n, authorityEpoch: 0n },
+            ...(type === "ResumeWorld" ? { clockCommand: { type, schemaVersion: 1 } } : {}),
+          } as WorldCommandInput;
+          const context = constructTrustedExecutionContext({
+            ...trustedTestContext(),
+            ...scope,
+            ...authorization,
+            worldMembershipId: "moving-clock",
+            grants: ["runtime:world-command", "runtime:world-clock"],
+          });
+          const now = () => (wall += 25n);
+          const place = inPlace ? { journal } : undefined;
+          return (await owner.submit(input, context, now, generation, place)).value;
+        },
+        act: (to, id) =>
+          executeWorldCommand(
+            commandRequest(provisioned, {
+              ...advanceCommand(world, id, 0n, null),
+              type: "world.weather.set",
+              payload: rain(id),
+            }),
+            { journal: to, behavior: provisioned.behavior },
+          ),
+      });
     });
+  });
+}
+
+/** Each act that left events, in commit order, with the time it ran at. */
+const timeline = async (fixture: DatabaseFixture) =>
+  JSON.parse(
+    await truthOf(fixture)(`SELECT json_agg(json_build_array(command_id, at) ORDER BY first)
+      FROM (SELECT command_id, max(simulation_time)::text AS at, min(journal_position) AS first
+              FROM clockgrove.events
+             WHERE command_id NOT LIKE 'trusted:world-provisioning:%' GROUP BY command_id) AS acts`),
+  ) as [string, string][];
+
+it("answers an act on a running clock whose wall time moves on every read, in a world with a water holder", async () => {
+  await movingClock({}, async ({ submit }) => {
+    await submit("resume", false, "ResumeWorld");
+    expect(await submit("alone", false)).toMatchObject({ status: "committed" });
+    expect(await submit("in-place", true)).toMatchObject({ status: "committed" });
+  });
+}, 60_000);
+
+it("steps an act and the boundary it met again together when their write fails", async () => {
+  let overtake: (() => Promise<unknown>) | undefined;
+  const beforeWrite = async (ids: readonly string[]) => {
+    if (!ids.includes("overtaken")) return;
+    const other = overtake;
+    overtake = undefined;
+    await other?.();
+  };
+  await movingClock({ beforeWrite }, async ({ fixture, submit, act }) => {
+    await submit("resume", false, "ResumeWorld");
+    await submit("loading", true);
+    overtake = () =>
+      withClient(fixture.environment, (other) =>
+        act(new PostgreSqlWorldCommandJournal(other), "other"),
+      );
+    expect(await submit("overtaken", true)).toMatchObject({ status: "committed" });
+    expect(overtake).toBeUndefined();
+    const written = await timeline(fixture);
+    // The other writer's act stood at the stored time. This one still runs at the time it earned,
+    // behind the reaction that act left due and its own boundary.
+    const from = written.findIndex(([id]) => id === "other");
+    const [other, reaction, boundary, overtaken, ...rest] = written.slice(from);
+    expect(rest).toEqual([]);
+    expect(reaction![1]).toBe(other![1]);
+    expect(boundary![0]).toMatch(/:lazy$/u);
+    expect(overtaken).toEqual(["overtaken", boundary![1]]);
+    expect(BigInt(boundary![1])).toBeGreaterThan(BigInt(other![1]));
+  });
+}, 60_000);
+
+it("answers a retry whose answer was lost from its receipt, and writes no boundary for it", async () => {
+  await movingClock({}, async ({ fixture, submit }) => {
+    await submit("resume", false, "ResumeWorld");
+    const first = await submit("answered", true);
+    expect(first).toMatchObject({ status: "committed" });
+    const written = await timeline(fixture);
+    // Time has passed since, with another boundary in it.
+    expect(await submit("answered", true)).toEqual(first);
+    expect(await timeline(fixture)).toEqual(written);
+  });
+}, 60_000);
+
+it("writes a due step with the act that follows it, however long that act takes, or once released", async () => {
+  const batches: (readonly string[])[] = [];
+  const gate = Promise.withResolvers<void>();
+  const beforeWrite = async (ids: readonly string[]) => {
+    batches.push(ids);
+    await gate.promise;
+  };
+  await movingClock({ beforeWrite }, async ({ client, journal, act }) => {
+    const step = async (id: string, group: { speculative: boolean }) => {
+      const stepped = Promise.withResolvers<void>();
+      const options = { group, followed: true, stepped: () => stepped.resolve() };
+      const answer = act(journal.forAct(options), id);
+      await stepped.promise;
+      return answer.then.bind(answer);
+    };
+    const front = act(journal, "front");
+    await expect.poll(() => batches.length).toBe(1);
+    const group = { speculative: false };
+    const due = await step("due", group);
+    gate.resolve();
+    await front;
+    // The write before it is done and its act still looks something up.
+    await client.query("SELECT 1");
+    expect(batches).toEqual([["front"]]);
+    await act(journal.forAct({ group }), "follower");
+    await due(() => undefined);
+    const refused = { speculative: false };
+    const unfollowed = await step("unfollowed", refused);
+    await client.query("SELECT 1");
+    expect(batches).toEqual([["front"], ["due", "follower"]]);
+    journal.release(refused);
+    await unfollowed(() => undefined);
+    expect(batches.at(-1)).toEqual(["unfollowed"]);
   });
 }, 60_000);
