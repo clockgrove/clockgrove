@@ -69,6 +69,28 @@ export function nextFall(
 }
 
 /**
+ * The parts whose loss makes `part` fall: when nothing holds it up, those that did; when it is
+ * overloaded, those that held what it now bears, at any height above it.
+ */
+export function lossesOf(
+  ordered: readonly StructurePart[],
+  part: StructurePart,
+  standing: (id: string) => boolean,
+): ReadonlySet<string> {
+  const lost = ({ restsOn, joinedTo }: StructurePart) =>
+    (restsOn.some(standing) ? restsOn : [...restsOn, ...joinedTo]).filter((id) => !standing(id));
+  if (!holdersOf(part, standing).length && lost(part).length) return new Set(lost(part));
+  const borne = new Set([part.id]);
+  const losses = new Set<string>();
+  for (const above of ordered) {
+    if (!standing(above.id) || !holdersOf(above, standing).some((id) => borne.has(id))) continue;
+    borne.add(above.id);
+    for (const id of lost(above)) losses.add(id);
+  }
+  return losses;
+}
+
+/**
  * Where a falling part comes to rest: on the first standing part found down what held it, in
  * declared order (what it rests on, then what it hung from), or, with none, on the ground where
  * the last part down that way stood (`at`). A part with nothing under it falls where it stood.

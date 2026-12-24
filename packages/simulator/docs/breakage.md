@@ -149,9 +149,11 @@ shows, or the pack id of a thing they saw change; for any other it is undefined.
   `{ kind: "change", before, act, outcome, thing, things, people }`: "The Chair was whole.", "Bo hit
   the Chair with the Hammer.", "The Chair cracked." The reader is "You".
 - **A step they did not perceive** is `{ kind: "missed" }` and nothing else. The game's starter and
-  the thing's claimer are no exception, and hearing of it in talk changes nothing.
+  the thing's claimer are no exception, and hearing of it in talk changes nothing. A thing burning
+  away out of their sight is missed too, even when their own act passed the turn.
 - **The thing now**, when it is in view, ends the chain: `{ kind: "now", text, thing }`. Out of view,
-  the chain ends at the last change they perceived, so it never says that more has happened.
+  the chain ends at the last change of the thing itself they perceived, and nothing later adds to
+  it, so it never says that more has happened.
 
 Onlookers who can see the act read it in their feed: "Bo hit the Chair with the Hammer. The Chair
 cracked."

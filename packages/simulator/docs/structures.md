@@ -66,8 +66,9 @@ after, the post before that, and the blow that broke the post. A reader other th
 starter or a thing's claimer is told `after` and `on` only when they could name those parts.
 `session.whyChain(thing)` walks the same way back in words, each step only as the reader perceived it.
 
-What a fire brings down follows the burned part's `fire` change, and `by` is who set the fire. Like
-the burning itself, only the starter and a thing's claimer read it.
+What a fire brings down follows the burned part's `fire` change, and `by` is who set the fire. When
+several parts burn away in one turn, each fall follows the one that held it up, so unrelated fires
+stay apart. Like the burning itself, only the starter and a thing's claimer read it.
 
 ## The warning
 
@@ -82,7 +83,9 @@ In the player's own words, a blow that would take a part away is never offered, 
 
 Someone who could not tell is not warned: a visitor above who breaks a floor that falls on people
 below, out of sight, brings it down at once. A fire burns a part through some turns after it is lit,
-so what it brings down comes with no warning. Falls harm no bodies.
+so what it brings down alone comes with no warning. An act that takes a part away on the turn a fire
+burns another is warned of what only the two together bring down, if the actor can see what burns.
+Falls harm no bodies.
 
 ## Consent
 
@@ -95,4 +98,7 @@ nothing they have not seen.
 
 A fire is held to the same rule. Holding a flame to a part that would catch, when its loss would bring
 down or strike another's claimed part, is refused the same way, and a fire that visitor lit or carried
-there never catches on such a part.
+there never catches on such a part. Taking a part away counts every part then on fire as gone: when
+that would bring down or strike another's claimed part that the fire alone would not, the act needs
+their yes, even turns before the fire burns through. The reason is in plain words only for a visitor
+who can see the fire too.
