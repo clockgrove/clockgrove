@@ -87,12 +87,16 @@ export {
   currentVisitorSenses,
   currentVisitorTransition,
   currentVisitorView,
+  type DeletableMedia,
+  deletableMedia,
+  forgetBroughtMedia,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,
   scenePossessions,
   sceneVisitorAnchor,
   sceneVisitorAnchors,
+  withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-command.js";

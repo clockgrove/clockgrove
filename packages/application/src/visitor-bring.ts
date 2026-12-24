@@ -25,6 +25,8 @@ export interface BringingItem {
 /** A thing brought into this partition, as its `visitor.brought` event records it. */
 export interface BroughtThing {
   readonly objectId: ObjectId;
+  /** Who brought it, and so may delete it. */
+  readonly personaId: WorldPersonaId;
   readonly mediaId: string;
   readonly mediaKind: BroughtKind;
 }
@@ -41,6 +43,19 @@ export interface BroughtPayload {
   readonly spaceId: SpaceId;
   readonly frameId: string;
   readonly wordsSha256: string;
+  readonly revision: string;
+  readonly simulationTime: string;
+}
+
+/**
+ * The `visitor.withdrawn` payload: a deleted thing left the world, from where, and whether its
+ * bringer or the world's owner took it out. Who did is the event's attribution.
+ */
+export interface WithdrawnPayload {
+  readonly objectId: ObjectId;
+  readonly mediaId: string;
+  readonly by: "bringer" | "owner";
+  readonly spaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
 }
@@ -134,7 +149,7 @@ export function replayBrought(state: WorldState, payload: unknown): WorldState {
   const event = payload as BroughtPayload;
   if (
     event.revision !== (state.revision + 1n).toString() ||
-    BigInt(event.simulationTime) !== state.simulationTime
+    BigInt(event.simulationTime) < state.simulationTime
   )
     throw new PartitionStateIntegrityError("revision-mismatch");
   const entity = broughtEntity(
@@ -154,7 +169,104 @@ export function replayBrought(state: WorldState, payload: unknown): WorldState {
     ...state,
     entities: [...state.entities, entity],
     revision: state.revision + 1n,
+    // The live clock may have moved past the last journaled event without one of its own.
+    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
+}
+
+/** The entities without the thing; what it held takes its place, loose or in the same container. */
+function without(state: WorldState, objectId: ObjectId): WorldState["entities"] {
+  const holder = state.entities.find((entity) => entity.objectId === objectId)?.containment
+    ?.containerId;
+  return state.entities
+    .filter((entity) => entity.objectId !== objectId)
+    .map((entity) => {
+      if (entity.containment?.containerId !== objectId) return entity;
+      const { containerId: _gone, ...rest } = entity.containment;
+      return {
+        ...entity,
+        containment: { ...rest, ...(holder !== undefined && { containerId: holder }) },
+      };
+    });
+}
+
+/**
+ * Takes a brought thing out of the world once its file and words are erased: its bringer may, and
+ * the world's owner (`owner`). `held` says the desk's item is still kept, so its deletion hasn't
+ * begun and the thing stays.
+ */
+export function withdrawThing(
+  state: WorldState,
+  brought: readonly BroughtThing[],
+  objectId: ObjectId,
+  held: boolean,
+  personaId: WorldPersonaId,
+  owner: boolean,
+): Refusal | { readonly ok: true; readonly next: WorldState; readonly payload: WithdrawnPayload } {
+  const thing = brought.find((item) => item.objectId === objectId);
+  const entity = state.entities.find((item) => item.objectId === objectId);
+  if (!thing || !entity)
+    return { ok: false, code: "absent", reason: "Nothing a visitor brought has that id here." };
+  const bringer = thing.personaId === personaId;
+  if (!bringer && !owner)
+    return {
+      ok: false,
+      code: "policy-denied",
+      reason: "Only whoever brought it, or the world's owner, can delete it.",
+    };
+  if (held)
+    return {
+      ok: false,
+      code: "unavailable",
+      reason: "Erase its file and words first (media erase).",
+    };
+  const next = createWorldState({
+    ...state,
+    entities: without(state, objectId),
+    revision: state.revision + 1n,
+  });
+  return {
+    ok: true,
+    next,
+    payload: {
+      objectId,
+      mediaId: thing.mediaId,
+      by: bringer ? "bringer" : "owner",
+      spaceId: entity.spaceId,
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+    },
+  };
+}
+
+/** Folds a recorded withdrawal: the thing was there, and is gone at the recorded revision. */
+export function replayWithdrawn(state: WorldState, payload: unknown): WorldState {
+  const event = payload as WithdrawnPayload;
+  if (
+    event.revision !== (state.revision + 1n).toString() ||
+    BigInt(event.simulationTime) < state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  if (!state.entities.some((entity) => entity.objectId === event.objectId))
+    throw new PartitionStateIntegrityError("malformed-document");
+  return createWorldState({
+    ...state,
+    entities: without(state, event.objectId),
+    revision: state.revision + 1n,
+    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
+  });
+}
+
+/**
+ * A past state as it is shown: without the things withdrawn since. The fold itself keeps them
+ * until their withdrawal, so hashes still match; a state with none of them is returned as it is.
+ */
+export function shownWithout(state: WorldState, withdrawn: ReadonlySet<string>): WorldState {
+  const gone = state.entities.filter((entity) => withdrawn.has(entity.objectId));
+  return gone.reduce(
+    (shown, { objectId }) => createWorldState({ ...shown, entities: without(shown, objectId) }),
+    state,
+  );
 }
 
 function bringingRule(bringing: BringingPolicy | undefined, kind: BroughtKind) {

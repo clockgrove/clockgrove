@@ -193,7 +193,7 @@ from the journal rebuilds it.
 ### The search projection
 
 The same pass writes one `clockgrove.cognitive_search` row for each version-2 `BeliefRevised` and
-`EpisodeRecorded` it inserts. A row is class `private_cognition`, scoped by tenant, world, timeline
+`EpisodeRecorded` it inserts, class `private_cognition`, scoped by tenant, world, timeline
 and actor. It holds:
 
 - the source kind (`belief` or `episode`) and its ID;
@@ -209,7 +209,7 @@ and actor. It holds:
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
 `system:world:<world>`; the pass and any rebuild insert from it. The writer policy admits a row only
 beside the event it indexes, in the same transaction, with exactly that event's fields. No row is
-updated or deleted.
+updated; [deleting media](media-desk.md#deleting-it) removes its rows.
 
 Readers need `private_cognition` or participation in a session addressing the actor.
 `clockgrove.actor_memory_candidates(tenant, session, query)` searches the session actor's timeline

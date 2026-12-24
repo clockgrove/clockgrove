@@ -487,7 +487,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           partitionId: route.partitionId,
         };
         let visitor:
-          | Pick<LockedPartitionState, "holdings" | "visitorAnchor" | "brought" | "bringing">
+          | Pick<
+              LockedPartitionState,
+              "holdings" | "visitorAnchor" | "brought" | "bringing" | "withdrawalHeld"
+            >
           | undefined;
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;

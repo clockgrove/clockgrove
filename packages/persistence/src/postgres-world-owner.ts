@@ -17,7 +17,12 @@ import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-sc
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { currentVisitorSenses, scenePossessions, sceneVisitorAnchor } from "./postgres-visitors.js";
+import {
+  currentVisitorSenses,
+  scenePossessions,
+  sceneVisitorAnchor,
+  withdrawnThings,
+} from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -331,6 +336,14 @@ export class PostgreSqlWorldOwnerReader {
         result.rows.length === 1 && record(result.rows[0], "world").lifecycle_status === "ready"
       );
     });
+  }
+
+  /** What visitors deleted from this timeline or the one it branched from. */
+  withdrawnThings(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<ReadonlySet<string>> {
+    return withdrawnThings(this.client, authorization, scope);
   }
 
   async hydrate(

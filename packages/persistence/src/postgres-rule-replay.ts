@@ -15,6 +15,7 @@ import {
   VISITOR_REFEREE,
   VISITOR_SPEECH,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
 import {
@@ -32,6 +33,7 @@ const physicalTypes = new Set([
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
 ]);
 const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
 

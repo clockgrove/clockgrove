@@ -80,7 +80,9 @@ import {
   conversationMessageLimit,
   currentTrace,
   currentVisitorTransition,
+  deletableMedia,
   type EffectIntentMetadata,
+  forgetBroughtMedia,
   freshTraceId,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -504,6 +506,24 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaTickets(client)),
       ),
+    brought: {
+      find: (authorization, scope, key) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          deletableMedia(client, authorization, scope, key),
+        ),
+      forget: async (authorization, scope, item) => {
+        const stored = await withHyperdrivePostgreSqlClient(connection, (client) =>
+          withClientTransaction(client, { authorization }, () =>
+            forgetBroughtMedia(client, scope, item),
+          ),
+        );
+        // A prompt too large for its row lies in the bucket under a key of its own.
+        if (stored.length === 0) return;
+        const bucket = env.ARTIFACTS_BUCKET;
+        if (bucket === undefined) throw new Error("artifact bucket unavailable");
+        for (const key of stored) await workersR2Eraser(bucket).delete(key);
+      },
+    },
     fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
 }

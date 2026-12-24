@@ -2283,6 +2283,7 @@ BEGIN
         'visitor.mobility',
         'visitor.referee',
         'visitor.use',
+        'visitor.withdrawn',
         'asset.bound',
         'asset.rebound',
         'asset.unbound',

@@ -111,7 +111,7 @@ async function readPossessions(
     `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
  ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
    OR event_type='visitor.brought')
- AND ($8::bigint IS NULL OR partition_sequence<=$8)
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
  ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
@@ -135,7 +135,40 @@ export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const heldObject = "coalesce(payload#>>'{action,objectId}',payload->>'objectId')";
+const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
+
+/**
+ * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
+ * moment asked for: a deleted thing is gone from its past too.
+ */
+const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+   SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
+      AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
+      AND gone.payload->>'objectId'=${object})`;
+
+/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+export async function withdrawnThings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT payload->>'objectId' AS id FROM clockgrove.events
+        WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
+          AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+      [scope.tenantId, scope.worldId, scope.timelineId],
+    ),
+  );
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
+}
+
+/** The brought thing a withdrawal names, if it names one. */
+export function namedThing(payload: unknown): string | undefined {
+  const thing = (payload as { thing?: unknown } | null)?.thing;
+  return typeof thing === "string" ? thing : undefined;
+}
 
 /** The things brought into this partition's lineage: their ids and kinds, never their words. */
 async function readBrought(
@@ -146,8 +179,9 @@ async function readBrought(
 ): Promise<BroughtThing[]> {
   const { rows } = await client.query(
     `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
-       payload->>'mediaKind' AS "mediaKind"
+       payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
      ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
+       ${notWithdrawn("events.payload->>'objectId'")}
      ORDER BY partition_sequence`,
     [
       scope.tenantId,
@@ -160,8 +194,11 @@ async function readBrought(
       through?.toString() ?? null,
     ],
   );
-  return (rows as { objectId: string; mediaId: string; mediaKind: string }[]).map((row) => ({
+  return (
+    rows as { objectId: string; mediaId: string; mediaKind: string; personaId: string }[]
+  ).map((row) => ({
     objectId: decodeOpaqueId(row.objectId, "ObjectId"),
+    personaId: decodeOpaqueId(row.personaId, "WorldPersonaId"),
     mediaId: row.mediaId,
     mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
   }));
@@ -204,6 +241,53 @@ export function broughtMediaWords(
     );
     return (rows[0] as { words: string | null } | undefined)?.words ?? undefined;
   });
+}
+
+/** A brought thing its caller may delete: they brought it, or hold the world owner's repair grant. */
+export interface DeletableMedia {
+  readonly item: string;
+  readonly thing: string;
+  /** Whose item it is, as the desk knows them. */
+  readonly sender: string;
+  /** Its file or words are still kept. */
+  readonly held: boolean;
+  /** It stands in the place asked about, not withdrawn. */
+  readonly here: boolean;
+}
+
+/** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
+export function deletableMedia(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaPlace,
+  key: string,
+): Promise<DeletableMedia | undefined> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT item, thing, sender, held, here
+         FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5)`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, key],
+    );
+    return rows[0] as DeletableMedia | undefined;
+  });
+}
+
+type MediaPlace = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
+
+/**
+ * Forgets a brought item in the caller's open transaction: its words, characters' memories of it and
+ * the prompts that quoted it. Answers with the storage keys of erased prompts kept outside the row.
+ */
+export async function forgetBroughtMedia(
+  client: PostgreSqlClient,
+  scope: MediaPlace,
+  item: string,
+): Promise<readonly string[]> {
+  const { rows } = await client.query(
+    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3,$4,$5)",
+    [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, item],
+  );
+  return (rows as { key: string }[]).map(({ key }) => key);
 }
 
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
@@ -539,6 +623,19 @@ export async function lockedVisitorAnchor(
   const brought = await readBrought(client, scope, cut);
   const item = namedDeskItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
+  const thing = namedThing(payload);
+  const withdrawalHeld =
+    thing === undefined
+      ? undefined
+      : (
+          (
+            await client.query("SELECT clockgrove.brought_media_held($1,$2,$3) AS held", [
+              scope.tenantId,
+              scope.worldId,
+              thing,
+            ])
+          ).rows[0] as { held: boolean }
+        ).held;
   let presentRecipient: VisitorHoldings["presentRecipient"];
   const recipient = namedPersona(payload);
   if (recipient) {
@@ -570,6 +667,7 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
     ...(bringing ? { bringing } : {}),
+    ...(withdrawalHeld === undefined ? {} : { withdrawalHeld }),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),

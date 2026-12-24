@@ -4,11 +4,14 @@
 // It never holds, fetches or serves the file itself. Before a player's first ticket it shows them
 // what happens to the file and takes their yes, and it records each ticket so the player alone can
 // follow it (issue 1929).
+
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { OWNER_REPAIR_GRANT } from "@clockgrove/application";
 import {
   type BringingView,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeOpaqueId,
   exactKeys,
   literal,
   literalVersion,
@@ -16,7 +19,11 @@ import {
   string,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type DeletableMedia,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeJwt, importJWK, type JWK, jwtVerify, SignJWT } from "jose";
 import { now as wallClock } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
@@ -504,15 +511,15 @@ export async function mediaNotice(view: BringingView | undefined): Promise<Media
   const wordsOnly = photo !== "file" && sound !== "file";
   const words = {
     seenBy: wordsOnly
-      ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can."
-      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it.",
+      ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
+      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it. If you bring it into the world, those in the room when it is shown or played, characters too, learn its words.",
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
     ],
     deleting:
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -893,7 +900,24 @@ export interface MediaDeskPort {
   ): Promise<BringingView | undefined>;
   items<T>(operation: (items: MediaItems) => Promise<T>): Promise<T>;
   tickets<T>(operation: (tickets: MediaTickets) => Promise<T>): Promise<T>;
+  /** What became of items brought into the world; absent, erasing one touches the item alone. */
+  readonly brought?: BroughtMedia;
   readonly fetch: typeof fetch;
+}
+
+/** Brought photos and recordings, for whoever may delete them. */
+export interface BroughtMedia {
+  find(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    key: string,
+  ): Promise<DeletableMedia | undefined>;
+  /** Forgets the item's words, characters' memories of it and every prompt that quoted it. */
+  forget(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    item: string,
+  ): Promise<void>;
 }
 
 export type MediaRoute =
@@ -921,6 +945,8 @@ export interface MediaRequest {
   readonly kind?: MediaKind;
   readonly receipt?: string;
   readonly item?: string;
+  /** Erase: the brought thing, by its id in the world, in place of its item. */
+  readonly thing?: string;
   /** Receipt (optional), report and collect: the ticket the answer is for. */
   readonly ticketId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
@@ -969,8 +995,9 @@ const uuid = (value: unknown, path: string, what: string): string => {
 export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequest {
   const v = record(value, "media");
   // An erase names its item, or the receipt that proves the item the sender's, for one the
-  // world never kept.
-  const fields = route === "erase" && "receipt" in v ? ["receipt"] : routeKeys[route];
+  // world never kept, or the thing it became.
+  const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
+  const fields = other ? [other] : routeKeys[route];
   exactKeys(v, [...scopeKeys, ...fields], route === "receipt" ? ["ticketId"] : [], "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
@@ -1004,12 +1031,15 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
         ticketId: uuid(v.ticketId, "media.ticketId", "ticket id"),
       }),
     };
+  if (fields[0] === "thing") return { scope, thing: decodeOpaqueId(v.thing, "ObjectId") };
   return { scope, item: uuid(v.item, "media.item", "desk item id") };
 }
 
 export interface MediaAnswer {
   readonly status: number;
   readonly body: Record<string, unknown>;
+  /** An erase's thing that still stands in this place: the caller's `visitor.withdraw` takes it out. */
+  readonly withdraw?: string;
 }
 
 const refused = (status: number, error: string): MediaAnswer => ({ status, body: { error } });
@@ -1352,21 +1382,45 @@ export async function answerMedia(
   // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
   // kept: a sender who lost the race to register it can still have it erased.
   let target: MediaReceipt | undefined;
+  let brought: DeletableMedia | undefined;
   if (input.receipt !== undefined) {
     target = await checkedReceipt(port, scope, input.receipt, sender, true);
     if (target === undefined) return refused(422, "media_receipt_refused");
+    brought = await port.brought?.find(authorization, scope, target.item);
   } else {
-    const found = await port.items((store) =>
-      store.find(authorization, scope, input.item as string),
-    );
-    if (found === undefined || found.state === "erased")
+    brought = await port.brought?.find(authorization, scope, (input.item ?? input.thing) as string);
+    // The world's owner deletes what another player brought, as the owner's own token allows.
+    if (
+      brought !== undefined &&
+      brought.sender !== sender &&
+      !context.grants.some((grant) => grant === OWNER_REPAIR_GRANT)
+    )
+      brought = undefined;
+    const item = input.item ?? brought?.item;
+    const found =
+      item === undefined
+        ? undefined
+        : await port.items((store) => store.find(authorization, scope, item));
+    if (found !== undefined && found.state !== "erased") target = found;
+    else if (brought === undefined || !(brought.held || brought.here))
       return refused(404, "media_item_not_found");
-    target = found;
   }
   // The world forgets the item only once the desk confirms, so it never forgets an item the desk
   // still keeps; the marker it leaves refuses the item's receipt from then on.
-  if (!(await deskErase(port, scope, sender, target.item)))
+  // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
+  // still there because its withdrawal was lost, has nothing left at the desk.
+  const item = target?.item ?? brought!.item;
+  const kept = target !== undefined || brought!.held;
+  if (kept && !(await deskErase(port, scope, target ? sender : brought!.sender, item)))
     return refused(502, "media_desk_unreachable");
-  await port.items((store) => store.settle(authorization, scope, target, "erased"));
-  return { status: 200, body: { erased: true } };
+  // Forgotten before the item is settled: until then asking again does all of it again.
+  if (brought !== undefined) await port.brought!.forget(authorization, scope, item);
+  if (target !== undefined) {
+    const own = target;
+    await port.items((store) => store.settle(authorization, scope, own, "erased"));
+  }
+  if (brought === undefined) return { status: 200, body: { erased: true } };
+  return brought.here
+    ? { status: 200, body: { erased: true }, withdraw: brought.thing }
+    : { status: 200, body: { erased: true, thing: "elsewhere" } };
 }

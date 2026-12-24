@@ -171,8 +171,8 @@ Partition replay (`packages/application/src/partition-replay.ts`) decodes `event
 
 - `replayBirth` calls `readBirth` and `reconstructBirthState`, requiring the stored `seedProjectionHash` or throwing `ReplayIntegrityError("birth")`.
 - `replayPartition` pages through subsequent events (2,000/page), skipping provisioning and folding kernel events with `replayWorldEvents`. Domain refusal raises `ReplayIntegrityError("replay-threw")`, premature end `ReplayIntegrityError("truncated")`. Range-read errors propagate.
-- Partition replay, rule recovery and scene history apply `visitor.referee` effects (`{effect, outcome}`) without model calls. Null transitions restore simulation time at unchanged revision. Changed marks use `visitor.use` sound under visibility rules, retaining the referee event ID and `visitor.referee` cue reference.
-- Replay adds [brought things](../protocols/media-desk.md#bringing-it-into-the-world).
+- Replay, rule recovery and scene history apply `visitor.referee` effects (`{effect, outcome}`) without model calls. Null transitions restore simulation time at unchanged revision. Changed marks use `visitor.use` sound under visibility rules, retaining the referee event ID and `visitor.referee` cue reference.
+- Replay adds [brought things](../protocols/media-desk.md#bringing-it-into-the-world), minus [deleted](../protocols/media-desk.md#deleting-it).
 
 `verifyPartitionReplay(authorization, scope, mode, ports)` reads the committed target once and replays from birth and the latest snapshot. During full replay, `diagnostic` also checks each snapshot’s `state_hash`. Differences yield `verified: false` and `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`). Corrupt births, events or snapshots raise typed errors.
 

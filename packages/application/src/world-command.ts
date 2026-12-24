@@ -98,6 +98,8 @@ import {
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WITHDRAW,
+  VISITOR_WITHDRAWN,
 } from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
@@ -132,7 +134,13 @@ import {
   isClockCommand,
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
-import { type BringingItem, type BroughtThing, bringThing, withBrought } from "./visitor-bring.js";
+import {
+  type BringingItem,
+  type BroughtThing,
+  bringThing,
+  withBrought,
+  withdrawThing,
+} from "./visitor-bring.js";
 import {
   characterPresent,
   type InstalledVisitorPolicy,
@@ -199,6 +207,9 @@ export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents:
 /** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
 export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
+/** The world owner's own right to undo what was left in it: a surface's marks, a brought thing. */
+export const OWNER_REPAIR_GRANT = "runtime:world-repair";
+
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly warningActHash?: string;
@@ -212,6 +223,8 @@ export interface LockedPartitionState {
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
+  /** Whether the thing a withdrawal names still has its desk item, so its deletion hasn't begun. */
+  readonly withdrawalHeld?: boolean;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
@@ -1082,6 +1095,7 @@ function appendControl(
     | typeof VISITOR_USE
     | typeof VISITOR_MEDIA
     | typeof VISITOR_BROUGHT
+    | typeof VISITOR_WITHDRAWN
     | typeof VISITOR_SPEECH
     | typeof VISITOR_COMMONS,
   payload: object | null,
@@ -1424,7 +1438,8 @@ function runKernel(
         command.type === VISITOR_USE ||
         command.type === VISITOR_REFEREE ||
         command.type === VISITOR_PLAY ||
-        command.type === VISITOR_BRING
+        command.type === VISITOR_BRING ||
+        command.type === VISITOR_WITHDRAW
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1584,6 +1599,32 @@ function runKernel(
       return receipt.status === "committed"
         ? { ...append, stableResult: { ...receipt, brought: brought.payload.objectId } }
         : append;
+    }
+    if (result.withdraw) {
+      const { grants } = authorityDecision.inputs;
+      const withdrawn = withdrawThing(
+        state,
+        locked.brought ?? [],
+        result.withdraw.thing,
+        locked.withdrawalHeld !== false,
+        personaId,
+        grants.some((grant) => grant === OWNER_REPAIR_GRANT),
+      );
+      if (!withdrawn.ok) return visitorRefusal(withdrawn);
+      return appendControl(
+        request,
+        locked,
+        VISITOR_WITHDRAWN,
+        withdrawn.payload,
+        undefined,
+        withdrawn.payload.spaceId,
+        state.simulationTime,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        withdrawn.next,
+      );
     }
     const worldMembershipId = authorityDecision.inputs.worldMembershipId!;
     const current = { state, possessions: holdings?.possessions ?? [] };
