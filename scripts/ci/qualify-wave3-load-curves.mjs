@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Wave 3 load curves (plan §19; issue 851): the hot-space and catch-up-storm curves of the native
-// workerd/PostgreSQL owner path, and where each runtime budget trips.
+// Wave 3 load curves (plan §19; issue 851): the hot-space, busy-place (issue 1968) and
+// catch-up-storm curves of the native workerd/PostgreSQL owner path, and where each runtime budget trips.
 // Usage: pnpm run qualify:wave3:load-curves [<evidence-dir>]
 // It runs apps/runtime/test/load-curves.long-run.test.ts alone (vitest.load-curves.config.ts), so
 // no other suite shares the host while it measures, and writes wave3-load-curves.json: host facts,
@@ -118,6 +118,24 @@ const hotSpacePoint = ({ points, answered, ...run }) => ({
   serviceMs: summary(values(points, "mailbox_service_ms", "command")),
   transactionMs: summary(values(points, "journal_latency_ms", "world")),
   lockWaitMs: summary(values(points, "lock_wait_ms", "world")),
+});
+
+/**
+ * A busy place's point: acts a second, the client's wait, the time of the write that carried each
+ * act, the characters' reactions and the catch-ups that ran (none, on a place that keeps up).
+ */
+const busyPlacePoint = ({ points, waits, ...run }) => ({
+  ...run,
+  committed: waits.length,
+  committedPerSecond: Math.round((waits.length / run.elapsedMs) * 1000),
+  waitMs: summary(waits.map((ms) => Math.round(ms))),
+  laneWaitMs: summary(values(points, "mailbox_wait_ms", "command")),
+  writeMs: summary(values(points, "journal_latency_ms", "world")),
+  reactions: values(points, "journal_latency_ms", "autonomous").length,
+  catchUps: {
+    started: values(points, "alarm_batch_ms", "catch-up").length,
+    steps: values(points, "catch_up_step_ms").length,
+  },
 });
 
 const stormPoint = ({ points, caughtUpMs, ...run }) => {
@@ -348,6 +366,7 @@ function candidate() {
 export function loadCurvesResult(raw) {
   const loadCurves = {
     hotSpace: raw.hotSpace.map(hotSpacePoint),
+    busyPlace: raw.busyPlace.map(busyPlacePoint),
     catchUpStorm: raw.catchUpStorm.map(stormPoint),
     overdueInline: raw.overdueInline.map(overduePoint),
   };
