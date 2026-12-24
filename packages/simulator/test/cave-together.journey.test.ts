@@ -139,3 +139,49 @@ it("lets whoever stays call back what a leaver held, and a pack character tell v
   ]);
   expect(world.resume(issuer, ada.snapshot().journal).snapshot()).toEqual(ada.snapshot());
 });
+
+it("keeps the tinker from trading away the only key a leaver left on his round", async () => {
+  const { definition } = await caveFixture();
+  const { policy } = definition;
+  const { cave } = policy.game!;
+  const together = {
+    ...definition,
+    policy: {
+      ...policy,
+      game: {
+        ...policy.game,
+        cave: {
+          ...cave!,
+          items: cave!.items.map((item) =>
+            item.id === "cave.key" ? { ...item, sound: "ring" } : { id: item.id, weight: 1 },
+          ),
+        },
+        visitors: { maximum: 2 },
+      },
+    },
+  };
+  const guests = ["guest-ada", "guest-bo"];
+  const issuer = { issue: () => ({ gameId: "game-key", guestId: guests.shift()! }) };
+  const world = createPrivateGameWorld(together, issuer);
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = world.join(issuer, ada, { name: "Bo" });
+  if (!bo.ok) throw new Error("Expected a second seat");
+  const key = decodeOpaqueId("cave.key", "ObjectId");
+  const stone = decodeOpaqueId("cave.stone", "ObjectId");
+
+  // Bo leaves the ringing key at the mouth, where the tinker passes; only it opens the way there.
+  expect(bo.session.act({ kind: "pickup", objectId: key }).refusal).toBeUndefined();
+  expect(bo.session.act({ kind: "move", exit: "mouth" }).refusal).toBeUndefined();
+  expect(bo.session.leave().refusal).toBeUndefined();
+  for (let turn = 0; turn < 4; turn++) ada.act({ kind: "wait" });
+  for (const action of [
+    { kind: "recall", objectId: key },
+    { kind: "pickup", objectId: key },
+    { kind: "move", exit: "mouth" },
+    { kind: "pickup", objectId: stone },
+    { kind: "move", exit: "hut" },
+    { kind: "deposit", objectId: stone },
+  ] as const)
+    expect(ada.act(action).refusal).toBeUndefined();
+  expect(ada.read().outcome).toBe("won");
+});

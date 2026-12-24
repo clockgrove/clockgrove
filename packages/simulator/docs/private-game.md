@@ -1046,5 +1046,6 @@ gates, the tinker's walk and the score. The lantern burns only for its holder. E
 visitor in the place perceives a visitor's arrival, departure, words and visible acts, and the
 hermit's speech and the tinker's acts. `recall` works at home only once someone joined
 (`policy-denied` before), and also returns a thing a visitor who left was holding, wherever
-it lies loose. A pack character's reply is heard by every visitor in its room; once someone
+it lies loose. The tinker never trades for such a thing until someone moves it, so a departure
+leads only to positions `pack winnability` already checks. A pack character's reply is heard by every visitor in its room; once someone
 joined, it remembers each visitor by name.

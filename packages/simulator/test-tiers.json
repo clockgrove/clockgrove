@@ -22,7 +22,7 @@
   "test/cave-together.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back"
+    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back and is never traded away"
   },
   "test/cave-rules.journey.test.ts": {
     "tier": 0,

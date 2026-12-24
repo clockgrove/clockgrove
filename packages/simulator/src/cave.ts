@@ -24,7 +24,7 @@ export interface CaveState {
   readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
-  /** Things lying where a visitor who left the game held them: anyone at home can recall them. */
+  /** Things lying where a visitor who left the game held them: anyone at home can recall them, and the tinker leaves them be. */
   readonly left?: readonly string[];
 }
 
@@ -333,13 +333,19 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         });
     }
     events.push({ kind: "walk", actorId: tinker.actorId, place });
+    // Taken or recalled, a thing is no longer lying where a visitor left it.
+    const moved = m.item && items[m.item.index]!.id;
+    const left = s.left?.filter((id) => id !== moved);
     let exchange: Exchange | undefined;
     if (
       place !== home &&
       place !== tinker.choir &&
       trinkets.some(({ i }) => locations[i] === "tinker")
     ) {
-      const nearby = sounding.filter(({ i }) => loose(locations[i]!, place));
+      // What a leaver held waits to be recalled: traded away, it could strand whoever stays.
+      const nearby = sounding.filter(
+        ({ item, i }) => loose(locations[i]!, place) && !left?.includes(item.id),
+      );
       if (nearby.length)
         exchange = yield* collect(
           tinker,
@@ -358,9 +364,6 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         .with(index.get(exchange.itemId)!, { room: tinker.choir })
         .with(index.get(exchange.trinketId)!, { room: place });
     }
-    // Taken, recalled or traded, a thing is no longer lying where a visitor left it.
-    const moved = m.item && items[m.item.index]!.id;
-    const left = s.left?.filter((id) => id !== moved && id !== exchange?.itemId);
     const state: CaveState = {
       visitors: m.move && m.move.place !== home ? [...visitors, m.move] : visitors,
       locations: after,
