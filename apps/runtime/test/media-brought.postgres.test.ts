@@ -3,9 +3,11 @@
 // test-claim: A player's own bring puts their desk-passed photo into their hands as a new thing,
 //  once, which they then put down, pick up, hide in a container, take out and give; replay from
 //  birth holds it; and the journal records only its id, the media id, the bringer, the place and
-//  the words' SHA-256, so the words, a file name and the file's bytes are found in no table but
-//  the words' own row, no snapshot and no log.
+//  the words' SHA-256, so a photo and a recording sent through the desk, as sent and as the desk
+//  keeps them, their words and a file name are in no table but the words' own row, no snapshot
+//  and no log.
 import { createHash } from "node:crypto";
+import { inspect } from "node:util";
 import {
   broughtObjectId,
   createPartitionSnapshot,
@@ -25,9 +27,11 @@ import {
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
+import { type MediaKind, mediaDeskSigner, PostgreSqlMediaItems } from "../src/media-desk.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
@@ -39,15 +43,40 @@ import { type DatabaseFixture, withClient } from "./world-fixture.js";
 const description = "A shop sign reads PLANTED-DESCRIPTION-6153";
 const transcript = "PLANTED-TRANSCRIPT-2209 meet me by the lamp";
 const fileName = "PLANTED-FILENAME-IMG_4471.HEIC";
-const fileBytes = "PLANTED-PICTURE-BYTES-ffd8ffe0";
-const photo = "0b5c9a52-41f4-4d0e-9a54-7f2d8e0c1a11";
-const sound = "6e1f0d3c-2a7b-4c5e-8f90-1b2c3d4e5f60";
+const pictureBytes = "PLANTED-PICTURE-BYTES-5310";
+const recordingBytes = "PLANTED-RECORDING-BYTES-8842";
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
+/** The photo with the marker in a JPEG comment right after its start marker. */
+const markedPhoto = async () => {
+  const jpeg = await smallPhoto();
+  const comment = Buffer.from([0xff, 0xfe, 0, 2 + pictureBytes.length]);
+  return Buffer.concat([jpeg.subarray(0, 2), comment, Buffer.from(pictureBytes), jpeg.subarray(2)]);
+};
+/** The voice memo with the marker in a `free` box after its last box. */
+const markedRecording = () => {
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(8 + recordingBytes.length);
+  return Buffer.concat([deskFile("voice-memo.m4a"), size, Buffer.from(`free${recordingBytes}`)]);
+};
+/** How bytes read inside a row or a log line: as text, as hex, or as base64 at any alignment. */
+const spellings = (bytes: Buffer, text?: string) => [
+  ...(text === undefined ? [] : [text]),
+  bytes.toString("hex"),
+  ...[0, 1, 2].map((skip) => {
+    const rest = bytes.subarray(skip);
+    return rest.subarray(0, rest.length - (rest.length % 3)).toString("base64");
+  }),
+];
+
 it("brings a passed photo into its player's hands as a thing they carry, hide, put down and give, and records only its ids, place and words' fingerprint", async () => {
-  const logged: unknown[] = [];
+  const logged: string[] = [];
+  const line = (value: unknown) =>
+    ArrayBuffer.isView(value)
+      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex")
+      : inspect(value, { depth: null, maxArrayLength: null, maxStringLength: null });
   for (const method of ["log", "info", "warn", "error", "debug"] as const)
-    vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args));
+    vi.spyOn(console, method).mockImplementation((...args) => void logged.push(...args.map(line)));
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { submit, sql, identity, target, route, authorization } = await visitorFixture(
       fixture,
@@ -60,10 +89,59 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
     };
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
       INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader';
-      INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES
-        ('${target.tenantId}','${target.worldId}','${photo}','reader','photo','${description}','words'),
-        ('${target.tenantId}','${target.worldId}','${sound}','reader','sound','${transcript}','kept')`);
+      SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+
+    // The marked photo and recording go to the desk on the world's tickets, and its signed receipts
+    // come back to the world: the photo's words alone are kept, and the recording's file too.
+    const desk = await startDesk("clear", {
+      describer: {
+        maxCostMicrousd: () => 0,
+        describe: async () => ({ text: description, costMicrousd: 0 }),
+      },
+      transcriber: {
+        maxCostMicrousd: () => 0,
+        transcribe: async () => ({ text: transcript, costMicrousd: 0 }),
+      },
+    });
+    onTestFinished(() => desk.close());
+    const signer = mediaDeskSigner(
+      { url: desk.url, worldKey: desk.worldSigningKey, deskKey: desk.tickets.deskPublicKey },
+      "clockgrove-local",
+    );
+    const sender = identity.principalId;
+    const pass = async (kind: MediaKind, keep: "file" | "words", file: Buffer) => {
+      const filters = { violence: false, hate: false, words: null };
+      const ticketId = crypto.randomUUID();
+      const ticket = await signer.ticket(target, sender, kind, "invited", keep, filters, ticketId);
+      const response = await fetch(`${desk.url}/intake`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${ticket}`,
+          "content-disposition": `attachment; filename="${fileName}"`,
+        },
+        body: new Uint8Array(file),
+      });
+      const answer = (await response.json()) as { status: string; receipt: string };
+      expect(answer).toMatchObject({ status: "passed", keep });
+      const receipt = await signer.receipt(target, answer.receipt, sender);
+      const state = keep === "file" ? "kept" : "words";
+      const kept = await withClient(fixture.environment, (client) =>
+        new PostgreSqlMediaItems(client).keep(
+          authorization,
+          { ...target, spaceId: route.spaceId },
+          receipt,
+          state,
+        ),
+      );
+      expect(kept).toBe(state);
+      return receipt.item;
+    };
+    const photoFile = await markedPhoto();
+    const soundFile = markedRecording();
+    const photo = await pass("photo", "words", photoFile);
+    const sound = await pass("sound", "file", soundFile);
+    // The desk's own copy is cleaned of the marker, so its own last bytes, random per file, stand for it.
+    const keptRecording = Buffer.from(desk.items.get(sound)!.bytes).subarray(-16);
     await submit("join");
     await submit("alice-join", undefined, null, alice);
     const bring = (key: string, item: string, actor = identity, extra = {}) =>
@@ -72,7 +150,12 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       BigInt((result.value as { revision: string }).revision);
 
     // Only the player's own passed item, once, and nothing but its id in the command.
-    await expect(bring("named", photo, identity, { fileName })).rejects.toThrow();
+    for (const [key, extra] of Object.entries({
+      named: { fileName },
+      pictured: { file: photoFile.toString("base64") },
+      recorded: { file: soundFile.toString("base64") },
+    }))
+      await expect(bring(key, photo, identity, extra)).rejects.toThrow();
     for (const [key, item, actor] of [
       ["unknown", "11111111-2222-4333-8444-555555555555", identity],
       ["not-hers", photo, alice],
@@ -262,21 +345,24 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
     // Nothing of the picture, the sound, the words or the file's name is anywhere but the words'
     // own erasable row: not in the journal, the snapshot, any other table or the logs.
     expect(Number(await sql("SELECT count(*) FROM clockgrove.snapshots"))).toBeGreaterThan(0);
-    for (const planted of [description, transcript, fileName, fileBytes]) {
-      const hex = Buffer.from(planted, "utf8").toString("hex");
-      const found = await sql(`CREATE FUNCTION pg_temp.hits(needle text, hex text) RETURNS text
-        LANGUAGE plpgsql AS $$ DECLARE t record; n bigint; hits text := ''; BEGIN
-        FOR t IN SELECT table_schema, table_name FROM information_schema.tables
-          WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'
-            AND NOT (table_schema='clockgrove' AND table_name='media_desk_items') LOOP
-          EXECUTE format('SELECT count(*) FROM %I.%I x WHERE x::text LIKE %L OR x::text LIKE %L',
-            t.table_schema, t.table_name, '%' || needle || '%', '%' || hex || '%') INTO n;
-          IF n > 0 THEN hits := hits || t.table_name || ' '; END IF;
-        END LOOP;
-        RETURN 'hits:' || hits; END $$;
-        SELECT pg_temp.hits('${planted}', '${hex}')`);
-      expect(found).not.toMatch(/hits:\S/u);
-      expect(JSON.stringify(logged)).not.toContain(planted);
-    }
+    const planted = [description, transcript, fileName, pictureBytes, recordingBytes];
+    const needles = [
+      ...planted.flatMap((text) => spellings(Buffer.from(text), text)),
+      ...spellings(keptRecording),
+    ];
+    const found = await sql(`CREATE FUNCTION pg_temp.hits(needles text[]) RETURNS text
+      LANGUAGE plpgsql AS $$ DECLARE t record; n bigint; hits text := ''; BEGIN
+      FOR t IN SELECT table_schema, table_name FROM information_schema.tables
+        WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'
+          AND NOT (table_schema='clockgrove' AND table_name='media_desk_items') LOOP
+        EXECUTE format('SELECT count(*) FROM %I.%I x WHERE EXISTS
+          (SELECT 1 FROM unnest($1) needle WHERE strpos(x::text, needle) > 0)',
+          t.table_schema, t.table_name) INTO n USING needles;
+        IF n > 0 THEN hits := hits || t.table_name || ' '; END IF;
+      END LOOP;
+      RETURN 'hits:' || hits; END $$;
+      SELECT pg_temp.hits(ARRAY['${needles.join("','")}'])`);
+    expect(found).toMatch(/hits:\s*$/u);
+    expect(needles.filter((needle) => logged.some((text) => text.includes(needle)))).toEqual([]);
   });
 });
